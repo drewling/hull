@@ -23,6 +23,7 @@ mod briefing;
 mod decision;
 mod execution;
 mod lifecycle;
+mod migration;
 mod persistence;
 mod project_mutation;
 mod project_tree;
@@ -285,6 +286,10 @@ pub enum StoreError {
     #[error("todo plan access is not authorized for this actor")]
     TodoNotAuthorized,
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct PoisonedConnectionLock(String);
 
 impl StoreError {
     /// Attaches the original typed failure while preserving the existing context text.
@@ -1502,7 +1507,13 @@ impl Store {
                         id: parse_id(&id).map_err(to_sql_conversion_error)?,
                         owner: parse_id(&owner).map_err(to_sql_conversion_error)?,
                         state: parse_queue_item_state(&state).map_err(to_sql_conversion_error)?,
-                        queue_version: u64::try_from(version).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(3, version))?,
+                        queue_version: u64::try_from(version).map_err(|source| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                3,
+                                rusqlite::types::Type::Integer,
+                                Box::new(source),
+                            )
+                        })?,
                         predecessor: predecessor.map(|value| parse_id(&value).map_err(to_sql_conversion_error)).transpose()?,
                         successor: successor.map(|value| parse_id(&value).map_err(to_sql_conversion_error)).transpose()?,
                         blocked_reason,
@@ -4888,11 +4899,12 @@ impl Store {
         &self,
         operation: impl FnOnce(&mut MutexGuard<'_, Connection>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        let mut connection = self
-            .inner
-            .connection
-            .lock()
-            .map_err(|_| StoreError::Poisoned)?;
+        let mut connection = self.inner.connection.lock().map_err(|source| {
+            StoreError::caused(
+                StoreError::Poisoned,
+                PoisonedConnectionLock(source.to_string()),
+            )
+        })?;
         operation(&mut connection)
     }
 }
@@ -5431,63 +5443,12 @@ fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         transaction.commit()?;
     }
     user_model::migrate(connection)?;
-    migrate_project_list(connection)?;
-    migrate_work_execution_inputs(connection)?;
+    migration::migrate_project_list(connection)?;
+    migration::migrate_work_execution_inputs(connection)?;
     routine::migrate(connection)?;
     todo::migrate(connection)?;
     seat_turn::migrate(connection)?;
     project_mutation::migrate(connection)?;
-    Ok(())
-}
-
-fn migrate_project_list(connection: &mut Connection) -> Result<(), StoreError> {
-    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version >= 19 {
-        return Ok(());
-    }
-    if version != 18 {
-        return Err(StoreError::MalformedRecord);
-    }
-
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-    transaction.execute_batch(
-        "ALTER TABLE projects ADD COLUMN root TEXT;
-         ALTER TABLE projects ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0 CHECK(sort_order >= 0);
-         ALTER TABLE projects ADD COLUMN archived_at TEXT;
-         UPDATE projects
-            SET sort_order=(
-                SELECT COUNT(*)
-                  FROM projects AS earlier
-                 WHERE (earlier.created_at IS NOT NULL
-                        AND (projects.created_at IS NULL OR earlier.created_at < projects.created_at))
-                    OR (earlier.created_at IS projects.created_at AND earlier.id < projects.id)
-            );
-         CREATE INDEX projects_by_archive_order ON projects(archived_at, sort_order, id);
-         PRAGMA user_version=19;",
-    )?;
-    transaction.commit()?;
-    Ok(())
-}
-
-fn migrate_work_execution_inputs(connection: &mut Connection) -> Result<(), StoreError> {
-    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version >= 20 {
-        return Ok(());
-    }
-    if version != 19 {
-        return Err(StoreError::MalformedRecord);
-    }
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-    transaction.execute_batch(
-        "CREATE TABLE work_execution_inputs(
-             task_id TEXT PRIMARY KEY REFERENCES tasks(id),
-             project_id TEXT NOT NULL REFERENCES projects(id),
-             revision INTEGER NOT NULL CHECK(revision > 0),
-             artifact_json TEXT NOT NULL
-         );
-         PRAGMA user_version=20;",
-    )?;
-    transaction.commit()?;
     Ok(())
 }
 
@@ -6541,9 +6502,31 @@ fn parse_id<T: for<'de> Deserialize<'de>>(value: &str) -> Result<T, StoreError> 
 
 #[cfg(test)]
 mod store_error_tests {
-    use super::StoreError;
+    use super::{PoisonedConnectionLock, Store, StoreError};
     use hull_core::{TodoItem, TodoItemId, TodoPlanContent, TodoPlanError, TodoStatus};
     use std::error::Error as _;
+
+    #[test]
+    fn poisoned_connection_keeps_diagnostic_source_and_public_context() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("poisoned.sqlite3")).unwrap();
+        let poisoned = store.clone();
+        let join = std::thread::spawn(move || {
+            let _connection = poisoned.inner.connection.lock().unwrap();
+            panic!("poison test lock");
+        });
+        assert!(join.join().is_err());
+
+        let error = store.verify_durability().unwrap_err();
+        assert_eq!(error.to_string(), "database mutex was poisoned");
+        assert!(error.is_kind(&StoreError::Poisoned));
+        assert!(
+            error
+                .source()
+                .and_then(|source| source.downcast_ref::<PoisonedConnectionLock>())
+                .is_some_and(|source| source.0.contains("poisoned lock"))
+        );
+    }
 
     #[test]
     fn contextual_errors_keep_the_validation_source_and_existing_display() {

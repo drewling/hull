@@ -32,7 +32,8 @@ use crate::{
         RuntimeProjectData,
     },
     theme::{
-        CONTROL_RADIUS, INBOX_DECISION_ROW_HEIGHT, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, Theme, spacing,
+        BODY_SIZE, CONTROL_RADIUS, INBOX_DECISION_ROW_HEIGHT, LABEL_SIZE, LIST_ROW_HEIGHT,
+        META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, TITLE_SIZE, Theme, spacing,
     },
 };
 
@@ -938,7 +939,7 @@ impl DecisionsView {
 
     fn render_tabs(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let mut tabs = div()
-            .h(px(32.))
+            .h(px(LIST_ROW_HEIGHT))
             .flex()
             .items_center()
             .gap_1()
@@ -1015,7 +1016,7 @@ impl DecisionsView {
         };
         tabs = tabs.child(
             div()
-                .text_size(px(10.))
+                .text_size(px(LABEL_SIZE))
                 .text_color(theme.text_muted)
                 .child(proposal_hint),
         );
@@ -1084,13 +1085,13 @@ impl DecisionsView {
             .overflow_hidden()
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(px(BODY_SIZE))
                     .truncate()
                     .child(request.question.clone()),
             )
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .truncate()
                     .child(subtitle),
@@ -1123,7 +1124,7 @@ impl DecisionsView {
                                 .rounded(px(CONTROL_RADIUS))
                                 .border_1()
                                 .border_color(theme.accent)
-                                .text_size(px(10.))
+                                .text_size(px(LABEL_SIZE))
                                 .text_color(theme.accent)
                                 .child(status),
                         ),
@@ -1131,7 +1132,7 @@ impl DecisionsView {
                 } else {
                     row.child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(px(LABEL_SIZE))
                             .text_color(theme.text_faint)
                             .child(status),
                     )
@@ -1189,10 +1190,10 @@ impl DecisionsView {
                     rows.push(
                         div()
                             .id(("decision-project", index))
-                            .h(px(32.))
+                            .h(px(LIST_ROW_HEIGHT))
                             .px_3()
                             .pt_2()
-                            .text_size(px(11.))
+                            .text_size(px(META_SIZE))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(theme.text_muted)
                             .child(format!("{name}  {count}"))
@@ -1239,10 +1240,14 @@ impl DecisionsView {
         if let Some(snapshot) = self.state.selected().cloned() {
             let request = snapshot.request.clone();
             detail = detail
-                .child(div().text_size(px(17.)).child(request.question.clone()))
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(px(TITLE_SIZE))
+                        .child(request.question.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
                         .child(format!(
                             "Asked by {} · project {}",
@@ -1258,25 +1263,30 @@ impl DecisionsView {
                         )),
                 )
                 .child(
-                    div().text_size(px(11.)).text_color(theme.text_muted).child(
-                        request
-                            .route
-                            .iter()
-                            .map(|hop| match hop.holder {
-                                Actor::User => "you".to_owned(),
-                                Actor::Seat(id) => {
-                                    seat_name(request.scope.project(), id, &self.state.seat_names)
-                                        .to_owned()
-                                }
-                                Actor::System => "system".to_owned(),
-                            })
-                            .collect::<Vec<_>>()
-                            .join(" > "),
-                    ),
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(
+                            request
+                                .route
+                                .iter()
+                                .map(|hop| match hop.holder {
+                                    Actor::User => "you".to_owned(),
+                                    Actor::Seat(id) => seat_name(
+                                        request.scope.project(),
+                                        id,
+                                        &self.state.seat_names,
+                                    )
+                                    .to_owned(),
+                                    Actor::System => "system".to_owned(),
+                                })
+                                .collect::<Vec<_>>()
+                                .join(" > "),
+                        ),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(META_SIZE))
                         .child(if request.blocked.count == 0 {
                             "Doesn't block other work".into()
                         } else {
@@ -1285,16 +1295,22 @@ impl DecisionsView {
                 )
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(px(BODY_SIZE))
                         .child(request.blocked.summary.clone()),
                 );
             for item in &request.blocked.items {
-                detail = detail.child(div().text_size(px(12.)).child(item.summary.clone()));
+                detail = detail.child(div().text_size(px(META_SIZE)).child(item.summary.clone()));
             }
             for evidence in &request.evidence {
-                detail = detail.child(div().text_size(px(11.)).text_color(theme.text_muted).child(
-                    format!("Evidence: {} · {}", evidence.path, evidence.content_hash),
-                ));
+                detail = detail.child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(format!(
+                            "Evidence: {} · {}",
+                            evidence.path, evidence.content_hash
+                        )),
+                );
             }
             detail = proposal::render_model_proposal(self, detail, &snapshot, theme, cx);
             if let Some(banner) = self.notices.banner() {
@@ -1318,7 +1334,7 @@ impl DecisionsView {
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(11.))
+                .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
                 .child(status.to_owned()),
         );
@@ -1351,26 +1367,30 @@ impl DecisionsView {
                 detail = detail.child(
                     div()
                         .py_2()
-                        .text_size(px(10.))
+                        .text_size(px(LABEL_SIZE))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.text_faint)
                         .child("OR ANSWER YOURSELF"),
                 );
             }
             detail = detail
-                .child(div().text_size(px(12.)).child("Your answer"))
+                .child(div().text_size(px(META_SIZE)).child("Your answer"))
                 .child(Textarea::new(&self.editor).h(px(76.)));
             for (index, option) in request.response_options.iter().enumerate() {
                 if let Some(action) = &option.action {
-                    detail = detail.child(div().p_3().bg(theme.surface).text_size(px(12.)).child(
-                        format!(
-                            "Exact action: {}\nArtifact: {}\nSource: {}\nRevision: {}",
-                            action.artifact.path,
-                            action.artifact.content_hash,
-                            action.source_revision.path,
-                            action.source_revision.content_hash
-                        ),
-                    ));
+                    detail = detail.child(
+                        div()
+                            .p_3()
+                            .bg(theme.surface)
+                            .text_size(px(META_SIZE))
+                            .child(format!(
+                                "Exact action: {}\nArtifact: {}\nSource: {}\nRevision: {}",
+                                action.artifact.path,
+                                action.artifact.content_hash,
+                                action.source_revision.path,
+                                action.source_revision.content_hash
+                            )),
+                    );
                 }
                 let payloads = option_payloads(option, &self.state.draft);
                 for (value_index, payload) in payloads.into_iter().enumerate() {
@@ -1407,7 +1427,7 @@ impl DecisionsView {
             detail = detail
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(META_SIZE))
                         .child("Approve this exact action? This permits the action shown above."),
                 )
                 .child(
@@ -1440,7 +1460,7 @@ impl DecisionsView {
         for event in &self.history {
             detail = detail.child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(event.clone()),
             );
@@ -1448,7 +1468,7 @@ impl DecisionsView {
         if let Some(error) = self.state.error.as_ref().or(self.notices.error.as_ref()) {
             detail = detail.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(META_SIZE))
                     .text_color(theme.status_error)
                     .child(error.clone()),
             );
@@ -1520,7 +1540,7 @@ impl Render for DecisionsView {
             .flex_col()
             .bg(theme.bg)
             .text_color(theme.text)
-            .text_size(px(13.))
+            .text_size(px(BODY_SIZE))
             .child(Self::render_header())
             .child(tabs)
             .when_some(self.state.answer_confirmation.as_ref(), |root, message| {
@@ -1542,7 +1562,7 @@ impl Render for DecisionsView {
                 .border_1()
                 .border_color(theme.border)
                 .shadow_md()
-                .text_size(px(12.))
+                .text_size(px(META_SIZE))
                 .child(toast.text.clone())
                 .on_hover(cx.listener(|this, hovered, _, _cx| {
                     if let Some(toast) = &mut this.notices.toast {
