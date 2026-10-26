@@ -52,7 +52,7 @@ The 15:45 cleanup direction replaces opportunistic-only splitting. Each PR extra
 | --- | --- | ---: | ---: | --- |
 | core-impl | Runtime `lib.rs` | 265,273 | 265,587 | first extract Generate preflight/admission/hooks from `lib.rs`, excluding provider/tool dispatch and compaction; dependent capability modules each <50,000. |
 | core-runtime-split, tests first | Runtime `tests.rs` | 215,410 | 215,410 | Cohesive test modules with identical bodies; test-only size is not the production threshold. |
-| core-impl-2 after compaction design / core-store-split routine first | Store `lib.rs` / `routine.rs` | 252,577 / 110,124 | 252,540 / 110,124 | <50,000 each and children; begin with private work validation/payload/receipt helpers from `lib.rs`, keeping SQL/Immediate boundaries and public APIs intact. |
+| core-impl-2 after compaction design / core-store-split routine first | Store `lib.rs` / `routine.rs` | 252,577 / 110,124 | 252,540 / 41,984 | `lib.rs` remains owned by core-impl-2. Routine now has `occurrence_admission.rs` at 29,266 bytes and `occurrence_input.rs` at 15,240 bytes; parent and each production child are under 50,000. `routine/tests.rs` is 35,286 bytes and test-only. |
 | core-impl-2, same queue | Store `seat_view.rs` / `user_model.rs` | 90,414 / 85,779 | 90,414 / 85,779 | <50,000 each; control/delivery and user-model capabilities, not arbitrary line slices. |
 | core-app-split, only presentation ranges released by ui-impl-2 | App `shell.rs` | 116,970 | 117,202 | <50,000 each; preserve same-feed selection, startup/switch/retry and control paths. |
 | design-designer | App `user_model_view.rs` | 110,326 | 110,326 | State/actions, keys, page rendering, beliefs/evidence and byte-identical tests; all production children <50,000. |
