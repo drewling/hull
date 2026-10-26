@@ -1,0 +1,739 @@
+use super::*;
+use crate::components::{empty_state, error_state, loading_state};
+use crate::theme::{CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, ICON_SIZE, spacing};
+use gpui_component::{Icon, IconName, kbd::Kbd};
+
+impl DecisionsView {
+    pub(super) fn render_decision_row(
+        &self,
+        id: DecisionId,
+        index: usize,
+        window: &Window,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let snapshot = self.state.rows.iter().find(|row| row.request.id == id)?;
+        let request = &snapshot.request;
+        let requester = seat_name(
+            request.scope.project(),
+            request.origin.requester,
+            &self.state.seat_names,
+        );
+        let summary = request.blocked.summary.trim();
+        let subtitle = if summary.is_empty() {
+            requester.to_owned()
+        } else {
+            format!("{requester} · {summary}")
+        };
+        let selected = self.state.selected == Some(id);
+        let mut row = HullRow::new(("decision", index), theme)
+            .selected(selected)
+            .accessibility_label(request.question.clone())
+            .w_full()
+            .min_h(px(INBOX_DECISION_ROW_HEIGHT))
+            .px_3()
+            .py_1()
+            .flex()
+            .flex_col()
+            .justify_start()
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(BODY_SIZE))
+                    .child(request.question.clone()),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .truncate()
+                    .child(subtitle),
+            )
+            .when_some(snapshot.model_proposal.as_ref(), |row, proposal| {
+                let status = match (&proposal.content, &proposal.status) {
+                    (ModelProposalContent::Suggested(_), ModelProposalStatus::Proposed)
+                        if proposal.request_revision == request.revision =>
+                    {
+                        "✦ Suggested"
+                    }
+                    (
+                        _,
+                        ModelProposalStatus::Expired { .. }
+                        | ModelProposalStatus::Invalidated { .. }
+                        | ModelProposalStatus::Superseded { .. },
+                    )
+                    | (ModelProposalContent::Suggested(_), ModelProposalStatus::Proposed) => {
+                        "Suggestion out of date"
+                    }
+                    _ => "",
+                };
+                if status.is_empty() {
+                    row
+                } else if status == "✦ Suggested" {
+                    row.child(
+                        div().flex().child(
+                            div()
+                                .px_1()
+                                .rounded(px(CONTROL_RADIUS))
+                                .border_1()
+                                .border_color(theme.accent)
+                                .text_size(px(LABEL_SIZE))
+                                .text_color(theme.accent)
+                                .child(status),
+                        ),
+                    )
+                } else {
+                    row.child(
+                        div()
+                            .w_full()
+                            .text_size(px(LABEL_SIZE))
+                            .text_color(theme.text_faint)
+                            .child(status),
+                    )
+                }
+            });
+        if selected {
+            row = row
+                .track_focus(&self.row_focus_handle)
+                .focusable()
+                .keyboard_focused(self.row_focus_handle.is_focused(window));
+        }
+        row = row.on_click(cx.listener(move |this, _, window, cx| {
+            this.select(id, window, cx);
+        }));
+        Some(row.into_any_element())
+    }
+
+    pub(super) fn render_list(
+        &self,
+        window: &Window,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let theme = *theme;
+        let mut list = div()
+            .w(px(INBOX_LIST_WIDTH))
+            .min_w(px(INBOX_LIST_MIN_WIDTH))
+            .h_full()
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(theme.border);
+        list = self.render_list_status(list, &theme, cx);
+        if self.state.skeleton_visible(Instant::now()) {
+            for _ in 0..3 {
+                list = list.child(
+                    div().h(px(INBOX_SKELETON_ROW_HEIGHT)).p_3().child(
+                        div()
+                            .h(px(INBOX_SKELETON_LINE_HEIGHT))
+                            .w_full()
+                            .bg(theme.hover),
+                    ),
+                );
+            }
+        } else if self.state.status == InboxStatus::Loading {
+            list = list.child(loading_state("Loading questions…", &theme));
+        } else if self.state.visible_rows().next().is_none()
+            && self.state.status == InboxStatus::Ready
+        {
+            let guidance = match self.state.filter {
+                DecisionInboxFilter::WaitingOnYou => "Questions routed to you will appear here.",
+                DecisionInboxFilter::InProgressElsewhere => {
+                    "Questions your teammates are handling will appear here."
+                }
+                DecisionInboxFilter::Answered => "Completed decisions will appear here.",
+            };
+            list = list.child(div().p_6().child(empty_state(
+                IconName::Inbox,
+                self.state.empty_message(),
+                guidance,
+                &theme,
+            )));
+        } else {
+            let mut entries = Vec::new();
+            for (name, ids) in self.grouped_visible_ids() {
+                entries.push((Some((name, ids.len())), None));
+                entries.extend(ids.into_iter().map(|id| (None, Some(id))));
+            }
+            let mut rows = Vec::with_capacity(entries.len());
+            for (index, (header, decision)) in entries.into_iter().enumerate() {
+                if let Some((name, count)) = header {
+                    rows.push(
+                        div()
+                            .id(("decision-project", index))
+                            .h(px(LIST_ROW_HEIGHT))
+                            .px_3()
+                            .pt_2()
+                            .text_size(px(META_SIZE))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(theme.text_muted)
+                            .child(format!("{name}  {count}"))
+                            .into_any_element(),
+                    );
+                    continue;
+                }
+                let Some(id) = decision else { continue };
+                if let Some(row) = self.render_decision_row(id, index, window, &theme, cx) {
+                    rows.push(row);
+                }
+            }
+            list = list.child(
+                div()
+                    .id("inbox-list")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .children(rows),
+            );
+        }
+        if self.state.next.is_some() {
+            list = list.child(
+                Button::new("more-decisions")
+                    .label("Load more")
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| this.reload(true, cx))),
+            );
+        }
+        list
+    }
+
+    fn render_list_status(
+        &self,
+        mut list: gpui::Div,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let message = match self.state.status {
+            InboxStatus::Failed => Some("Could not load Inbox"),
+            InboxStatus::Disconnected => Some("Inbox connection stopped"),
+            InboxStatus::Loading | InboxStatus::Ready => None,
+        };
+        if let Some(message) = message {
+            list = list.child(error_state(
+                "retry-inbox-load",
+                message,
+                false,
+                cx.listener(|this, _, _, cx| this.reload(false, cx)),
+                theme,
+            ));
+            if let Some(error) = self.state.error.as_ref() {
+                list = list.child(
+                    div()
+                        .px_3()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(error.clone()),
+                );
+            }
+        }
+        list
+    }
+
+    pub(super) fn render_detail(
+        &self,
+        window: &Window,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let mut content = div()
+            .id("inbox-detail-content")
+            .w_full()
+            .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+            .flex()
+            .flex_col()
+            .gap(px(spacing::MD));
+        if let Some(snapshot) = self.state.selected().cloned() {
+            content = self.render_selected_detail(content, &snapshot, window, theme, cx);
+        }
+        content = self.render_detail_status(content, theme, cx);
+        div()
+            .id("decision-detail")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_y_scroll()
+            .p_6()
+            .flex()
+            .flex_col()
+            .items_start()
+            .child(content)
+    }
+
+    fn render_selected_detail(
+        &self,
+        mut content: gpui::Stateful<gpui::Div>,
+        snapshot: &hull_core::DecisionSnapshot,
+        window: &Window,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let request = &snapshot.request;
+        content = content
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(TITLE_SIZE))
+                    .child(request.question.clone()),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(format!(
+                        "Asked by {} · project {}",
+                        seat_name(
+                            request.scope.project(),
+                            request.origin.requester,
+                            &self.state.seat_names,
+                        ),
+                        self.state
+                            .project_names
+                            .get(&request.scope.project())
+                            .map_or("Unknown project", String::as_str)
+                    )),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(
+                        request
+                            .route
+                            .iter()
+                            .map(|hop| match hop.holder {
+                                Actor::User => "you".to_owned(),
+                                Actor::Seat(id) => {
+                                    seat_name(request.scope.project(), id, &self.state.seat_names)
+                                        .to_owned()
+                                }
+                                Actor::System => "system".to_owned(),
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" > "),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(META_SIZE))
+                    .child(if request.blocked.count == 0 {
+                        "Doesn't block other work".into()
+                    } else {
+                        format!("Blocks {} tasks", request.blocked.count)
+                    }),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(BODY_SIZE))
+                    .child(request.blocked.summary.clone()),
+            );
+        for item in &request.blocked.items {
+            content = content.child(
+                div()
+                    .w_full()
+                    .text_size(px(META_SIZE))
+                    .child(item.summary.clone()),
+            );
+        }
+        for evidence in &request.evidence {
+            content = content.child(
+                div()
+                    .w_full()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(format!(
+                        "Evidence: {} · {}",
+                        evidence.path, evidence.content_hash
+                    )),
+            );
+        }
+        content = proposal::render_model_proposal(self, content, snapshot, theme, cx);
+        if let Some(banner) = self.notices.banner() {
+            content = content.child(
+                div()
+                    .w_full()
+                    .text_color(theme.status_waiting)
+                    .child(banner),
+            );
+        }
+        if let Some(status) = &self.state.answer_status {
+            content = content.child(self.render_answer_status(status, theme, cx));
+        }
+        self.render_answers(content, request, window, theme, cx)
+    }
+
+    fn render_answer_status(
+        &self,
+        status: &str,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let row = div().w_full().flex().items_center().gap_2().child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(status.to_owned()),
+        );
+        if self.state.can_retry_answer() || self.proposal_transition.is_some() {
+            row.child(
+                Button::new("retry-inbox-inline")
+                    .label("Retry (R)")
+                    .small()
+                    .disabled(self.state.answer_in_flight || self.proposal_transition_in_flight)
+                    .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
+            )
+        } else {
+            row
+        }
+    }
+
+    fn render_answers(
+        &self,
+        content: gpui::Stateful<gpui::Div>,
+        request: &hull_core::DecisionRequest,
+        window: &Window,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let mut content = content;
+        if self.state.can_answer() {
+            content = self.render_answer_entry(content, request, window, theme, cx);
+        }
+        if let Some(input) = self.confirmation.clone() {
+            content = Self::render_confirmation(content, input, cx);
+        }
+        if self.state.can_answer() {
+            content = self.render_snooze(content, theme, cx);
+        }
+        content
+    }
+
+    fn render_answer_entry(
+        &self,
+        mut content: gpui::Stateful<gpui::Div>,
+        request: &hull_core::DecisionRequest,
+        window: &Window,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        if self
+            .state
+            .selected()
+            .is_some_and(|snapshot| snapshot.model_proposal.is_some())
+        {
+            content = content.child(
+                div()
+                    .w_full()
+                    .py_2()
+                    .text_size(px(LABEL_SIZE))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(theme.text_faint)
+                    .child("OR ANSWER YOURSELF"),
+            );
+        }
+        content = content
+            .child(div().w_full().text_size(px(META_SIZE)).child("Your answer"))
+            .child(
+                Textarea::new(&self.editor)
+                    .w_full()
+                    .h(px(INBOX_ANSWER_INPUT_HEIGHT)),
+            );
+        content = Self::render_action_artifacts(content, request, theme);
+        self.render_answer_choices(content, request, window, theme, cx)
+    }
+
+    fn render_action_artifacts(
+        mut content: gpui::Stateful<gpui::Div>,
+        request: &hull_core::DecisionRequest,
+        theme: &Theme,
+    ) -> gpui::Stateful<gpui::Div> {
+        for option in &request.response_options {
+            if let Some(action) = &option.action {
+                content = content.child(
+                    div()
+                        .w_full()
+                        .p_3()
+                        .bg(theme.surface)
+                        .text_size(px(META_SIZE))
+                        .child(format!(
+                            "Exact action: {}\nArtifact: {}\nSource: {}\nRevision: {}",
+                            action.artifact.path,
+                            action.artifact.content_hash,
+                            action.source_revision.path,
+                            action.source_revision.content_hash
+                        )),
+                );
+            }
+        }
+        content
+    }
+
+    fn render_answer_choices(
+        &self,
+        content: gpui::Stateful<gpui::Div>,
+        request: &hull_core::DecisionRequest,
+        window: &Window,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let choices = answer_choices(request, &self.state.draft);
+        if choices.is_empty() {
+            return content;
+        }
+        let decision_id = request.id;
+        let active = self.choice_focus_handle.is_focused(window);
+        let selected_index = self
+            .choice_selection
+            .filter(|(id, _)| *id == decision_id)
+            .map_or(0, |(_, index)| index.min(choices.len() - 1));
+        let rows = choices
+            .into_iter()
+            .enumerate()
+            .map(|(index, (option, payload, label))| {
+                let selected = active && selected_index == index;
+                let click_payload = payload.clone();
+                HullRow::new(("answer-choice", index), theme)
+                    .selected(selected)
+                    .keyboard_focused(selected)
+                    .accessibility_label(label.clone())
+                    .min_h(px(CONTROL_HEIGHT))
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .w(px(ICON_SIZE))
+                            .h(px(CONTROL_HEIGHT))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(selected, |mark| {
+                                mark.child(
+                                    Icon::new(IconName::Check)
+                                        .size(px(ICON_SIZE))
+                                        .text_color(theme.accent),
+                                )
+                            }),
+                    )
+                    .child(div().flex_1().min_w_0().child(label))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.choice_selection = Some((decision_id, index));
+                        this.choice_focus_handle.focus(window, cx);
+                        this.choose(option, click_payload.clone(), false, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>();
+        content.child(
+            div()
+                .id("inbox-answer-choices")
+                .w_full()
+                .track_focus(&self.choice_focus_handle)
+                .focusable()
+                .tab_stop(true)
+                .border_1()
+                .border_color(theme.border)
+                .rounded(px(CONTROL_RADIUS))
+                .overflow_hidden()
+                .children(rows),
+        )
+    }
+
+    fn render_confirmation(
+        content: gpui::Stateful<gpui::Div>,
+        input: AnswerDecisionInput,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        content
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(META_SIZE))
+                    .child("Approve this exact action? This permits the action shown above."),
+            )
+            .child(
+                Button::new("cancel-approval")
+                    .label("Cancel")
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.confirmation = None;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("confirm-approval")
+                    .label("Approve exact action")
+                    .small()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.begin_submission(input.clone(), cx);
+                    })),
+            )
+    }
+
+    fn render_snooze(
+        &self,
+        content: gpui::Stateful<gpui::Div>,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let snooze_key = gpui::Keystroke::parse("h").map_or_else(
+            |_| div().child("H").into_any_element(),
+            |stroke| Kbd::new(stroke).into_any_element(),
+        );
+        content.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Button::new("snooze-decision")
+                        .label("Snooze")
+                        .small()
+                        .ghost()
+                        .h(px(CONTROL_HEIGHT))
+                        .disabled(self.state.answer_in_flight)
+                        .on_click(cx.listener(|this, _, _, cx| this.snooze_selected(cx))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_color(theme.text_faint)
+                        .text_size(px(LABEL_SIZE))
+                        .child("(")
+                        .child(snooze_key)
+                        .child(")"),
+                ),
+        )
+    }
+
+    fn render_detail_status(
+        &self,
+        mut content: gpui::Stateful<gpui::Div>,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        for event in &self.history {
+            content = content.child(
+                div()
+                    .w_full()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(event.clone()),
+            );
+        }
+        if let Some(error) = self.notices.error.as_ref() {
+            content = content.child(
+                div()
+                    .w_full()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.status_error)
+                    .child(error.clone()),
+            );
+        }
+        if self.state.error.is_some()
+            || self.notices.error.is_some()
+            || (self.can_retry_selected()
+                && !self.state.can_retry_answer()
+                && self.proposal_transition.is_none())
+        {
+            content = content.child(
+                Button::new("retry-inbox")
+                    .label("Retry")
+                    .small()
+                    .disabled(self.state.answer_in_flight || self.proposal_transition_in_flight)
+                    .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
+            );
+        }
+        content
+    }
+}
+
+pub(super) fn handle_choice_key(
+    this: &mut DecisionsView,
+    event: &gpui::KeyDownEvent,
+    window: &mut Window,
+    cx: &mut Context<DecisionsView>,
+) -> bool {
+    if event.is_held || !this.choice_focus_handle.is_focused(window) {
+        return false;
+    }
+    let Some(snapshot) = this.state.selected() else {
+        return false;
+    };
+    let decision_id = snapshot.request.id;
+    let choices = answer_choices(&snapshot.request, &this.state.draft);
+    if choices.is_empty() {
+        return false;
+    }
+    let current = this
+        .choice_selection
+        .filter(|(id, _)| *id == decision_id)
+        .map_or(0, |(_, index)| index.min(choices.len() - 1));
+    match event.keystroke.key.to_ascii_lowercase().as_str() {
+        "j" | "down" => {
+            this.choice_selection = Some((decision_id, (current + 1) % choices.len()));
+            cx.notify();
+            window.prevent_default();
+            true
+        }
+        "k" | "up" => {
+            this.choice_selection = Some((
+                decision_id,
+                if current == 0 {
+                    choices.len() - 1
+                } else {
+                    current - 1
+                },
+            ));
+            cx.notify();
+            window.prevent_default();
+            true
+        }
+        "enter" => {
+            let (option, payload, _) = choices[current].clone();
+            this.choose(option, payload, false, cx);
+            window.prevent_default();
+            true
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn answer_choices(
+    request: &hull_core::DecisionRequest,
+    draft: &str,
+) -> Vec<(DecisionOptionId, DecisionResponsePayload, String)> {
+    request
+        .response_options
+        .iter()
+        .flat_map(|option| {
+            option_payloads(option, draft)
+                .into_iter()
+                .map(|payload| {
+                    (
+                        option.id,
+                        payload.clone(),
+                        option_button_label(&option.label, &payload),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+pub(super) fn value_label(value: &DecisionValue) -> String {
+    match value {
+        DecisionValue::Text(text) => text.clone(),
+        DecisionValue::Count(count) => count.to_string(),
+        DecisionValue::Scope(scope) => format!("{}", scope.project()),
+    }
+}
