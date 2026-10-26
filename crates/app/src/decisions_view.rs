@@ -397,9 +397,6 @@ impl DecisionsView {
             })
         });
         let key = event.keystroke.key.to_ascii_lowercase();
-        if detail::handle_choice_key(self, event, window, cx) {
-            return true;
-        }
         if self.editor.read(cx).focus_handle(cx).is_focused(window)
             || event.is_held
             || ((event.keystroke.modifiers.platform
@@ -408,6 +405,9 @@ impl DecisionsView {
                 && named_action.is_none())
         {
             return false;
+        }
+        if detail::handle_choice_key(self, event, window, cx) {
+            return true;
         }
         let context = InboxKeyContext {
             detail_open: self.detail_open,
@@ -1117,7 +1117,7 @@ impl Render for DecisionsView {
                 .flex_col()
                 .items_start()
                 .child(
-                    div().w_full().flex().justify_start().px_4().child(
+                    div().w_full().flex().justify_start().px_6().child(
                         Button::new("inbox-back")
                             .label("‹ Questions")
                             .small()

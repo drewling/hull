@@ -237,21 +237,29 @@ fn render_proposal_card(
                 .child(note),
         );
     }
-    let option = div()
-        .w_full()
-        .px_3()
-        .py_2()
-        .rounded(px(CONTROL_RADIUS))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.surface)
-        .text_size(px(META_SIZE))
-        .child(option_label);
-    card = card.child(if current {
-        option
+    if current {
+        card = card.child(
+            div()
+                .w_full()
+                .px_3()
+                .py_2()
+                .rounded(px(CONTROL_RADIUS))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.surface)
+                .text_size(px(META_SIZE))
+                .child(option_label),
+        );
     } else {
-        option.line_through().text_color(theme.text_faint)
-    });
+        card = card.child(
+            div()
+                .w_full()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_faint)
+                .line_through()
+                .child(option_label),
+        );
+    }
     card = card.child(
         div()
             .w_full()
@@ -311,6 +319,16 @@ fn render_evidence(
     evidence_error: bool,
     theme: &Theme,
 ) -> gpui::Div {
+    if !answer.evidence.is_empty() {
+        card = card.child(
+            div()
+                .mt_1()
+                .text_size(px(LABEL_SIZE))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme.text_muted)
+                .child("Past choices behind this suggestion"),
+        );
+    }
     if let Some(evidence) = evidence {
         if evidence.is_empty() && !answer.evidence.is_empty() {
             return card.child(
@@ -322,8 +340,8 @@ fn render_evidence(
         }
         for episode in evidence.iter().take(3) {
             let label = match episode.trust() {
-                EvidenceTrust::ObservedUserChoice => "You chose",
-                EvidenceTrust::ExplicitUser => "You said",
+                EvidenceTrust::ObservedUserChoice => "Prior choice",
+                EvidenceTrust::ExplicitUser => "Prior answer",
                 EvidenceTrust::ImportedAttributed => "Imported choice",
                 EvidenceTrust::AgentInference => "Observed pattern",
             };
