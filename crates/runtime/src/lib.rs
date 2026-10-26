@@ -10,6 +10,7 @@ mod auto_seat;
 pub mod cli;
 pub mod commands;
 pub mod diagnostics;
+mod generation_admission;
 mod generation_payload;
 mod generation_setup;
 mod hooks;
@@ -114,10 +115,11 @@ use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::{
     PRICE_CATALOG_REVISION, ProviderEffort, ProviderRateLimitWindow, calculate_usage_cost,
 };
+#[cfg(test)]
+use hull_store::GeneratePayloadHashV1;
 use hull_store::{
-    GeneratePayloadHashV1, HumanControlLease, LifecyclePreconditions, OwnerLease,
-    SeatLifecycleState, SnapshotWithCursor, StartupSnapshot, WakeClaim, WakeFailure, WakeState,
-    WakeStopReason,
+    HumanControlLease, LifecyclePreconditions, OwnerLease, SeatLifecycleState, SnapshotWithCursor,
+    StartupSnapshot, WakeClaim, WakeFailure, WakeState, WakeStopReason,
 };
 use lifecycle::{IdleBlockers, IdleDecision, IdlePolicy, WakeBackoffPolicy, WakeRetryDecision};
 use project_mutation::ProjectMutationContext;
@@ -406,6 +408,8 @@ pub enum RuntimeError {
     StoreWorkerFailedCause(#[source] tokio::task::JoinError),
     #[error("Generate command payload could not be encoded")]
     CommandPayloadEncoding,
+    #[error("Generate command payload could not be encoded")]
+    CommandPayloadEncodingCause(#[source] serde_json::Error),
     #[error("provisional event subscribers lagged behind the bounded stream")]
     SubscriberLagged,
     #[error("decision read context must contain 1 to 100 authorized projects")]
@@ -2845,7 +2849,7 @@ impl Runtime {
 
     #[allow(
         clippy::too_many_lines,
-        reason = "Generation lifecycle ordering remains centralized while route preparation is extracted as a phase."
+        reason = "Generation lifecycle ordering remains centralized while route preparation and admission are extracted as phases."
     )]
     #[tracing::instrument(
         name = "runtime.run",
@@ -2863,7 +2867,20 @@ impl Runtime {
         &self,
         input: generation_payload::GenerateInnerInput,
     ) -> Result<GenerateOutcome, RuntimeError> {
-        let payload_bytes = generation_payload::encode(&input)?;
+        let prepared = match generation_admission::prepare(self, input).await? {
+            generation_admission::AdmissionResult::Replayed(outcome) => return Ok(outcome),
+            generation_admission::AdmissionResult::Prepared(prepared) => prepared,
+        };
+        let generation_admission::PreparedGenerationAdmission {
+            input,
+            payload_hash: external_payload_hash,
+            routes: prepared_routes,
+            route_plan,
+            admission,
+            lease,
+            mut transcript_history,
+            mut prior_transcript_sequence,
+        } = *prepared;
         let generation_payload::GenerateInnerInput {
             command_id,
             run,
@@ -2871,261 +2888,25 @@ impl Runtime {
             task,
             scope,
             owner,
-            route_id,
             route_source,
-            mut messages,
+            messages,
             max_output_tokens,
             effort,
             retry_interrupted,
-            route_plan,
-            held_submission,
-            wake_admission,
             tool_dispatch,
             rewrite_pin,
             seat_message,
+            ..
         } = input;
-        let external_payload_hash = GeneratePayloadHashV1(ContentHash::sha256(&payload_bytes));
-        let hash_for_replay = external_payload_hash.clone();
-        if seat_message.is_none()
-            && let Some(admission) = self
-                .store_call(move |store| store.replay_generate(command_id, &hash_for_replay))
-                .await?
-        {
-            if let Some(cursor) = admission.receipt.last_cursor {
-                let attempt_state = self
-                    .attempt_terminal_state(scope.project(), admission.attempt, cursor)
-                    .await?;
-                if route_plan.is_none() {
-                    match attempt_state {
-                        Some(AttemptState::Failed) => return Err(RuntimeError::PreviousRunFailed),
-                        Some(AttemptState::Cancelled) => {
-                            return Err(RuntimeError::Provider(ProviderError::Cancelled));
-                        }
-                        Some(AttemptState::Interrupted) => {
-                            return Err(RuntimeError::PreviousRunUncertain);
-                        }
-                        Some(AttemptState::Running | AttemptState::Completed) | None => {
-                            match self
-                                .run_terminal_state(scope.project(), run, cursor)
-                                .await?
-                            {
-                                Some(RunState::Failed) => {
-                                    return Err(RuntimeError::PreviousRunFailed);
-                                }
-                                Some(RunState::Cancelled) => {
-                                    return Err(RuntimeError::Provider(ProviderError::Cancelled));
-                                }
-                                Some(RunState::Interrupted | RunState::Uncertain) => {
-                                    return Err(RuntimeError::PreviousRunUncertain);
-                                }
-                                Some(RunState::Running | RunState::Completed) | None => {}
-                            }
-                        }
-                    }
-                } else {
-                    match self
-                        .run_terminal_state(scope.project(), run, cursor)
-                        .await?
-                    {
-                        Some(RunState::Failed) => return Err(RuntimeError::PreviousRunFailed),
-                        Some(RunState::Cancelled) => {
-                            return Err(RuntimeError::Provider(ProviderError::Cancelled));
-                        }
-                        Some(RunState::Interrupted | RunState::Uncertain) => {
-                            return Err(RuntimeError::PreviousRunUncertain);
-                        }
-                        Some(RunState::Running | RunState::Completed) | None => {}
-                    }
-                }
-            }
-            return Ok(GenerateOutcome::Submitted(admission.receipt));
-        }
-
-        // Held-submit replay is resolved from the command receipt above. Only a first admission
-        // needs to reopen and verify the immutable artifact bytes.
-        if let Some(held) = held_submission.as_ref() {
-            let artifact_root = self.inner.artifact_root.clone();
-            let payload = held.payload.clone();
-            messages.push(
-                self.blocking_call(move || {
-                    crate::seat_view::load_held_delivery_message(&artifact_root, &payload)
-                })
-                .await?,
-            );
-        }
-
-        let prepared_routes = self
-            .prepare_generation_routes(generation_setup::RoutePreparationInput {
-                run,
-                attempt,
-                scope: &scope,
-                route_id: &route_id,
-                route_plan: route_plan.as_deref(),
-                wake_admission: wake_admission.as_ref(),
-                tool_dispatch,
-            })
-            .await?;
         let generation_setup::PreparedGenerationRoutes {
             route,
             provider,
             has_tools,
             candidate_routes,
             route_deadline,
-            expiry,
             admission_holder,
+            ..
         } = prepared_routes;
-        let hash_for_admission = external_payload_hash.clone();
-        let (admission, lease, mut transcript_history, mut prior_transcript_sequence) =
-            if retry_interrupted {
-                let project = scope.project();
-                let snapshot = self
-                    .store_call(move |store| {
-                        store.startup_snapshot(project, DEFAULT_STARTUP_RECOVERY_LIMIT)
-                    })
-                    .await?;
-                let run_record = snapshot
-                    .runs
-                    .iter()
-                    .find(|record| record.context.run == run)
-                    .ok_or(RuntimeError::StartupReconciliationRequired)?;
-                if run_record.state != RunState::Interrupted
-                    || run_record.context.task != task
-                    || run_record.context.scope != scope
-                    || run_record.context.owner.seat != owner
-                {
-                    return Err(RuntimeError::StartupReconciliationRequired);
-                }
-                let route_snapshot = AttemptRouteSnapshot {
-                    provider: provider.name.clone(),
-                    route: route.id.as_str().to_owned(),
-                    model: route.model.clone(),
-                    source_revision: route_source.clone(),
-                    credential_ref: None,
-                };
-                let prior_attempt = snapshot
-                    .attempts
-                    .iter()
-                    .rev()
-                    .find(|record| record.run == run)
-                    .ok_or(RuntimeError::StartupReconciliationRequired)?;
-                if prior_attempt.route != route_snapshot {
-                    return Err(RuntimeError::StartupReconciliationRequired);
-                }
-                let transcript_history = self.load_transcript_history(run).await?;
-                let prior_transcript_sequence = self
-                    .store_call(move |store| store.latest_transcript_sequence(run))
-                    .await?
-                    .unwrap_or_default();
-                let holder = admission_holder.clone();
-                let owner_lease = self
-                    .store_call(move |store| store.acquire_owner(owner, &holder, expiry))
-                    .await?;
-                let admission = hull_store::GenerateAdmission {
-                    receipt: CommitReceipt {
-                        command_id,
-                        first_cursor: None,
-                        last_cursor: None,
-                        task: Some(task),
-                        queue_item: None,
-                    },
-                    context: run_record.context.clone(),
-                    attempt,
-                    newly_admitted: true,
-                };
-                (
-                    admission,
-                    owner_lease,
-                    transcript_history,
-                    prior_transcript_sequence,
-                )
-            } else {
-                let holder_for_admission = admission_holder.clone();
-                let scope_for_admission = scope.clone();
-                let route_source_for_admission = route_source.clone();
-                let held_for_admission = held_submission;
-                let wake_for_admission = wake_admission.clone();
-                let seat_message_for_admission = seat_message.clone();
-                let admission_decision = self
-                    .store_call(move |store| {
-                        let mut sources = vec![route_source_for_admission];
-                        if let Some(wake) = &wake_for_admission {
-                            sources.push(SourceRevision::new(
-                                wake.input.path.clone(),
-                                wake.input.content_hash.clone(),
-                            ));
-                        }
-                        if let Some(message) = seat_message_for_admission {
-                            return store.admit_seat_message(
-                                command_id,
-                                &hash_for_admission,
-                                run,
-                                attempt,
-                                task,
-                                &scope_for_admission,
-                                sources,
-                                owner,
-                                &holder_for_admission,
-                                expiry,
-                                &message,
-                            );
-                        }
-                        match (held_for_admission, wake_for_admission) {
-                            (_, Some(wake)) => store.admit_wake_generate(
-                                command_id,
-                                &hash_for_admission,
-                                run,
-                                attempt,
-                                task,
-                                &scope_for_admission,
-                                sources,
-                                owner,
-                                expiry,
-                                &wake,
-                            ),
-                            (Some(held), None) => store.admit_held_generate(
-                                command_id,
-                                &hash_for_admission,
-                                run,
-                                attempt,
-                                task,
-                                &scope_for_admission,
-                                sources,
-                                owner,
-                                &holder_for_admission,
-                                expiry,
-                                &held,
-                            ),
-                            (None, None) => store.admit_generate(
-                                command_id,
-                                &hash_for_admission,
-                                run,
-                                attempt,
-                                task,
-                                &scope_for_admission,
-                                sources,
-                                owner,
-                                &holder_for_admission,
-                                expiry,
-                            ),
-                        }
-                        .map(hull_store::SeatMessageAdmission::Admitted)
-                    })
-                    .await?;
-                let admission = match admission_decision {
-                    hull_store::SeatMessageAdmission::Held { record, receipt } => {
-                        return Ok(GenerateOutcome::Held {
-                            record: Box::new(record),
-                            receipt,
-                        });
-                    }
-                    hull_store::SeatMessageAdmission::Admitted(admission) => admission,
-                };
-                let lease = OwnerLease {
-                    fence: admission.context.owner,
-                    expires_at: expiry,
-                };
-                (admission, lease, Vec::new(), 0)
-            };
         let hull_store::GenerateAdmission {
             receipt: admission_receipt,
             context,
