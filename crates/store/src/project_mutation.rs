@@ -160,8 +160,8 @@ impl Store {
         })
     }
 
-    /// Counts installed file snapshots in one retained round using only SQLite metadata.
-    /// Stored before-image bytes are not read.
+    /// Counts installed file snapshots for one retained round using SQLite row metadata only.
+    /// Snapshot before-image bytes are never loaded.
     ///
     /// # Errors
     /// Returns an error if the project/run/seat tuple does not match, the stored identity is
