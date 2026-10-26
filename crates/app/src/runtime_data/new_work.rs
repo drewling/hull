@@ -21,7 +21,7 @@ use crate::{
         AppShell,
         runtime_data::{RuntimeProjectData, StartedRun, WorkStartPlan},
     },
-    theme::Theme,
+    theme::{COMPOSER_MAX_WIDTH, Theme},
 };
 
 const PROJECT_PAGE_SIZE: usize = 500;
@@ -1146,7 +1146,12 @@ impl Render for NewWorkComposer {
         let pill = ComposerPill::new(ComposerPillProps {
             id_prefix: "new-work".to_owned(),
             editor: self.editor.clone(),
+            input_label: "Describe the work".to_owned(),
+            send_label: "Send work".to_owned(),
+            empty_send_label: "Send work unavailable: Write a task to start".to_owned(),
             project: presentation.project_name,
+            max_width: COMPOSER_MAX_WIDTH,
+            show_schedule: true,
             seat: presentation.seat_label,
             model: presentation.model_label,
             error: presentation.error,
