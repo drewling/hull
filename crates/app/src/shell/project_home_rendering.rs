@@ -1,4 +1,6 @@
+use super::project_home_age::{active_time_label, waiting_time_label};
 use super::*;
+use crate::components::status_chip;
 
 pub(super) fn project_home_view(
     model: Option<&ProjectHomeModel>,
@@ -131,6 +133,7 @@ fn project_home_header(
                         .child(
                             Button::new("project-home-routines")
                                 .label("Routines")
+                                .small()
                                 .ghost()
                                 .tab_stop(true)
                                 .h(px(28.))
@@ -147,7 +150,8 @@ fn project_home_header(
                         .child(
                             Button::new("project-home-new-work")
                                 .label("New work")
-                                .outline()
+                                .small()
+                                .primary()
                                 .h(px(28.))
                                 .rounded(px(CONTROL_RADIUS))
                                 .child(Kbd::new(Keystroke::parse("cmd-n").expect("valid shortcut")))
@@ -382,6 +386,7 @@ fn project_home_sections(
                     _ => project_home_activity_label(seat.view.last_activity),
                 };
                 let seat_id = seat.view.seat.to_string();
+                let status_chip_id = format!("project-home-seat-status-{seat_id}");
                 let seat_id_value = seat.view.seat;
                 let status = home_seat_status(seat);
                 let live_age = if status == AppSeatStatus::Running {
@@ -390,8 +395,7 @@ fn project_home_sections(
                             let elapsed_seconds = chrono::Utc::now()
                                 .signed_duration_since(at.as_utc())
                                 .num_seconds();
-                            let age = relative_age_label(elapsed_seconds);
-                            Some(format!("Active {age}"))
+                            Some(active_time_label(elapsed_seconds))
                         }
                         hull_core::LastActivity::NeverActive | hull_core::LastActivity::Unknown => {
                             None
@@ -438,7 +442,7 @@ fn project_home_sections(
                                         .w_full()
                                         .min_w_0()
                                         .gap(px(spacing::SM))
-                                        .child(status_dot(status, theme))
+                                        .child(status_chip(status, status_chip_id, theme))
                                         .child(
                                             div()
                                                 .max_w(px(160.))
@@ -596,6 +600,7 @@ fn project_home_seat_plan_row(
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     let seat_id = plan.seat.to_string();
+    let status_chip_id = format!("project-home-plan-status-{seat_id}");
     let weak = shell.clone();
     let status = seat.map_or(AppSeatStatus::Idle, home_seat_status);
     div()
@@ -620,7 +625,7 @@ fn project_home_seat_plan_row(
                         .min_w_0()
                         .items_center()
                         .gap(px(spacing::SM))
-                        .child(status_dot(status, theme))
+                        .child(status_chip(status, status_chip_id, theme))
                         .child(
                             div()
                                 .max_w(px(160.))
@@ -808,35 +813,4 @@ fn project_cost_label(model: &ProjectHomeModel) -> String {
         ""
     };
     format!("{prefix}{}", totals.join(" · "))
-}
-
-fn waiting_time_label(seconds: i64) -> String {
-    format!("Waiting {}", relative_age_label(seconds))
-}
-
-fn relative_age_label(seconds: i64) -> String {
-    let seconds = seconds.max(0);
-    if seconds < 60 {
-        "now".to_owned()
-    } else if seconds < 3_600 {
-        format!("{} min", seconds / 60)
-    } else if seconds < 86_400 {
-        format!("{} hr", seconds / 3_600)
-    } else {
-        format!("{} days", seconds / 86_400)
-    }
-}
-
-#[cfg(test)]
-mod age_label_tests {
-    use super::{relative_age_label, waiting_time_label};
-
-    #[test]
-    fn project_home_uses_one_explicit_age_style_for_activity_and_waiting() {
-        assert_eq!(relative_age_label(0), "now");
-        assert_eq!(relative_age_label(300), "5 min");
-        assert_eq!(relative_age_label(10_800), "3 hr");
-        assert_eq!(waiting_time_label(300), "Waiting 5 min");
-        assert_eq!(waiting_time_label(10_800), "Waiting 3 hr");
-    }
 }
