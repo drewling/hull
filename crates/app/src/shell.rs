@@ -31,7 +31,8 @@ use crate::{
         append_prompt_commands, label_match_ranges,
     },
     theme::{
-        BODY_SIZE, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
+        BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, DIALOG_WIDTH, ICON_SIZE, LABEL_SIZE,
+        LIST_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, PALETTE_SEARCH_HEIGHT,
         PROJECT_HOME_DECISION_ROW_HEIGHT, PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_ROW_HEIGHT,
         PROJECT_HOME_SECTION_GAP, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH,
         SURFACE_RADIUS, TITLE_SIZE, TITLEBAR_CONTENT_LEADING_INSET,
@@ -2702,15 +2703,15 @@ fn project_rename_overlay(
         .flex()
         .items_center()
         .justify_center()
-        .bg(gpui::black().opacity(0.32))
+        .bg(theme.overlay_scrim)
         .child(
             div()
-                .w(px(420.))
-                .p(px(20.))
+                .w(px(DIALOG_WIDTH))
+                .p(px(spacing::LG))
                 .flex()
                 .flex_col()
-                .gap(px(12.))
-                .rounded(px(CONTROL_RADIUS))
+                .gap(px(spacing::SM))
+                .rounded(px(SURFACE_RADIUS))
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.raised)

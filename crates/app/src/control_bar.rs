@@ -8,7 +8,7 @@ use gpui_component::tooltip::Tooltip;
 
 use crate::{
     seat_view::ControlPresentation,
-    theme::{CONTROL_RADIUS, Theme},
+    theme::{CONTROL_HEIGHT, CONTROL_RADIUS, META_SIZE, Theme, spacing},
 };
 
 pub(crate) fn render(
@@ -36,17 +36,17 @@ pub(crate) fn render(
     let mut bar = div()
         .h(px(40.))
         .w_full()
-        .px(px(16.))
+        .px(px(spacing::MD))
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(spacing::XS))
         .bg(theme.surface)
         .border_t_1()
         .border_color(theme.border)
         .child(
             div()
                 .flex_1()
-                .text_size(px(12.))
+                .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
                 .child(status),
         );
@@ -54,14 +54,14 @@ pub(crate) fn render(
         bar = bar.child(
             div()
                 .id(label)
-                .h(px(28.))
-                .px(px(10.))
+                .h(px(CONTROL_HEIGHT))
+                .px(px(spacing::SM))
                 .flex()
                 .items_center()
                 .rounded(px(CONTROL_RADIUS))
                 .border_1()
                 .border_color(theme.border)
-                .text_size(px(12.))
+                .text_size(px(META_SIZE))
                 .text_color(theme.text)
                 .child(label)
                 .focusable()
