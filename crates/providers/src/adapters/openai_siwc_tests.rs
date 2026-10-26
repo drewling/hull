@@ -683,7 +683,10 @@ async fn sign_out_invalidates_an_already_started_sign_in_attempt() {
 }
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One integration scenario verifies the sign-out race across exchange, validation, and token persistence."
+)]
 async fn sign_out_during_code_exchange_prevents_late_token_persistence() {
     let token_listener = TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -908,7 +911,10 @@ async fn refresh_waiter_uses_keychain_profile_rotated_by_another_process() {
 }
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One integration scenario checks valid and invalid signed-token claims against the JWKS fixture."
+)]
 async fn id_token_validation_checks_claims_key_id_algorithm_and_signature() {
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await

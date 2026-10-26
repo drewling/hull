@@ -36,7 +36,7 @@ pub(crate) async fn send_cancellable(
     pin_mut!(cancelled);
     match select(cancelled, send).await {
         Either::Left(_) => Err(ProviderError::Cancelled),
-        Either::Right((response, _)) => response.map_err(|error| map_transport_error(&error)),
+        Either::Right((response, _)) => response.map_err(map_transport_error),
     }
 }
 
@@ -76,12 +76,13 @@ pub(crate) async fn checked_response(
     Err(map_error(status.as_u16(), source, &body))
 }
 
-pub(crate) fn map_transport_error(error: &reqwest::Error) -> ProviderError {
-    if error.is_timeout() || error.is_connect() || error.is_body() {
-        ProviderError::Transient
+pub(crate) fn map_transport_error(error: reqwest::Error) -> ProviderError {
+    let class = if error.is_timeout() || error.is_connect() || error.is_body() {
+        crate::ProviderErrorClass::Transient
     } else {
-        ProviderError::Protocol
-    }
+        crate::ProviderErrorClass::Protocol
+    };
+    ProviderError::with_source(class, error)
 }
 
 async fn consume_error_body_prefix(
@@ -185,7 +186,7 @@ impl SseResponseStream {
                 Some(Err(error)) => {
                     self.done = true;
                     self.pending.clear();
-                    return Err(map_transport_error(&error));
+                    return Err(map_transport_error(error));
                 }
                 None => {
                     self.done = true;
@@ -200,5 +201,34 @@ impl SseResponseStream {
                 return Ok(Some(data));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error as _;
+
+    use super::map_transport_error;
+
+    #[test]
+    fn transport_classification_keeps_a_redacted_reqwest_source() {
+        let source = reqwest::Client::new()
+            .get("not a URL")
+            .build()
+            .expect_err("the URL is invalid");
+        let error = map_transport_error(source);
+
+        assert_eq!(error.failure_kind(), crate::FailureKind::Other);
+        let redacted_source = error.source().expect("the provider cause is retained");
+        assert!(
+            redacted_source
+                .source()
+                .is_some_and(<dyn std::error::Error>::is::<reqwest::Error>)
+        );
+        assert_eq!(
+            format!("{redacted_source:?}"),
+            "ProviderErrorSource([REDACTED])"
+        );
+        assert_eq!(error.to_string(), "provider returned an invalid response");
     }
 }
