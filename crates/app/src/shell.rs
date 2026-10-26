@@ -163,6 +163,7 @@ pub struct AppShell {
     _contrast_task: Task<()>,
     ui: ShellUiState,
     focus_handle: FocusHandle,
+    main_content_focus: FocusHandle,
     overlay_focus_handle: FocusHandle,
     palette_return_focus: Option<FocusHandle>,
     palette_scroll_handle: ScrollHandle,
@@ -234,7 +235,6 @@ struct ShellLayout {
 struct FocusVisibility {
     project_switcher: bool,
     roster: bool,
-    detail: bool,
 }
 
 fn toggle_sidebar_state(
@@ -470,6 +470,7 @@ impl AppShell {
         let increase_contrast = fixture_increase_contrast(system_increase_contrast_enabled());
         let contrast_task = watch_contrast_preference(cx);
         let focus_handle = cx.focus_handle();
+        let main_content_focus = cx.focus_handle();
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let palette = PaletteState::new(app_palette_results(
@@ -546,6 +547,7 @@ impl AppShell {
                 ..Default::default()
             },
             focus_handle,
+            main_content_focus,
             overlay_focus_handle,
             palette_return_focus: None,
             palette_scroll_handle: ScrollHandle::new(),
@@ -1467,6 +1469,64 @@ impl AppShell {
         }
     }
 
+    fn handle_detail_tab(
+        &mut self,
+        reverse: bool,
+        wide_mode: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.destination == AppDestination::ProjectHome
+            && !self.main_content_focus.contains_focused(window, cx)
+        {
+            self.main_content_focus.focus(window, cx);
+            if reverse {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            window.prevent_default();
+            cx.notify();
+            return;
+        }
+
+        if !wide_mode
+            && move_narrow_focus_for_tab(
+                &mut self.ui.roster,
+                reverse,
+                self.selected_index.is_some(),
+            )
+        {
+            self.focus_handle.focus(window, cx);
+            window.prevent_default();
+            cx.notify();
+            return;
+        }
+
+        if wide_mode && self.ui.roster.wide_focus_target != Some(WideFocusTarget::Detail) {
+            let target = step_wide_focus_target(
+                self.ui.roster.wide_focus_target,
+                reverse,
+                sidebar_is_visible(
+                    false,
+                    self.ui.roster.sidebar_overlay,
+                    self.ui.roster.wide_sidebar_visibility,
+                ),
+                !self.snapshot.seats.is_empty()
+                    && self.ui.roster.wide_sidebar_visibility == WideSidebarVisibility::Visible,
+            );
+            self.ui.roster.wide_focus_target = Some(target);
+            set_keyboard_navigation_active(&mut self.ui.roster, true);
+            self.focus_wide_target(target, reverse, window, cx);
+        } else if reverse {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        window.prevent_default();
+        cx.notify();
+    }
+
     fn handle_roster_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -1506,34 +1566,11 @@ impl AppShell {
                 }
             }
             "tab" if !wide_mode => {
-                if move_narrow_focus_for_tab(
-                    &mut self.ui.roster,
-                    event.keystroke.modifiers.shift,
-                    self.selected_index.is_some(),
-                ) {
-                    self.focus_handle.focus(window, cx);
-                    cx.notify();
-                }
+                self.handle_detail_tab(event.keystroke.modifiers.shift, false, window, cx);
             }
             "tab" if wide_mode => {
                 self.ui.roster.narrow_detail_focus_active = false;
-                let reverse = event.keystroke.modifiers.shift;
-                let target = step_wide_focus_target(
-                    self.ui.roster.wide_focus_target,
-                    reverse,
-                    sidebar_is_visible(
-                        false,
-                        self.ui.roster.sidebar_overlay,
-                        self.ui.roster.wide_sidebar_visibility,
-                    ),
-                    !self.snapshot.seats.is_empty()
-                        && self.ui.roster.wide_sidebar_visibility == WideSidebarVisibility::Visible,
-                );
-                self.ui.roster.wide_focus_target = Some(target);
-                set_keyboard_navigation_active(&mut self.ui.roster, true);
-                self.focus_wide_target(target, reverse, window, cx);
-                window.prevent_default();
-                cx.notify();
+                self.handle_detail_tab(event.keystroke.modifiers.shift, true, window, cx);
             }
             "enter" if !self.snapshot.seats.is_empty() => {
                 if wide_mode
@@ -1691,7 +1728,7 @@ impl Render for AppShell {
         let theme = Theme::for_appearance(appearance, self.ui.increase_contrast);
         theme.apply_to_kit(cx);
         let narrow = window.bounds().size.width < px(960.);
-        let (project_switcher, roster, detail) = focus_ring_visibility(&self.ui.roster, narrow);
+        let (project_switcher, roster, _detail) = focus_ring_visibility(&self.ui.roster, narrow);
         let sidebar_width = if narrow {
             SIDEBAR_RAIL_WIDTH
         } else {
@@ -1723,7 +1760,6 @@ impl Render for AppShell {
         let focus = FocusVisibility {
             project_switcher,
             roster,
-            detail,
         };
 
         let titlebar = render_titlebar(
@@ -2061,16 +2097,10 @@ impl AppShell {
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .child(content)
-                .when(focus.detail, |pane| {
-                    pane.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .border_1()
-                            .border_color(theme.focus),
-                    )
-                }),
+                .track_focus(&self.main_content_focus)
+                .tab_group()
+                .tab_stop(false)
+                .child(content),
         );
         if layout.narrow && self.ui.roster.sidebar_overlay {
             body = body.child(sidebar_overlay(
@@ -2129,6 +2159,21 @@ impl AppShell {
         .into_any_element()
     }
 
+    fn render_project_home_content(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        project_home_view(
+            self.project_home.as_ref(),
+            theme,
+            &cx.entity().downgrade(),
+            window,
+            cx,
+        )
+    }
+
     fn render_main_content(
         &mut self,
         theme: &Theme,
@@ -2150,7 +2195,7 @@ impl AppShell {
                 .into_any_element();
         }
         if self.destination == AppDestination::ProjectHome {
-            return project_home_view(self.project_home.as_ref(), theme, &cx.entity().downgrade());
+            return self.render_project_home_content(theme, window, cx);
         }
         if self.destination == AppDestination::Routines {
             return self.render_routines_content(theme);

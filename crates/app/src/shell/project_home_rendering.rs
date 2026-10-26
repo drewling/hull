@@ -1,9 +1,12 @@
 use super::*;
+use gpui_component::FocusableExt;
 
 pub(super) fn project_home_view(
     model: Option<&ProjectHomeModel>,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
 ) -> gpui::AnyElement {
     let project_name = model.map_or("Project", ProjectHomeModel::project_name);
     let mut content = div()
@@ -13,7 +16,7 @@ pub(super) fn project_home_view(
         .gap(px(PROJECT_HOME_SECTION_GAP))
         .child(project_home_header(project_name, model, theme, shell));
     if let Some(model) = model {
-        content = content.child(project_home_sections(model, theme, shell));
+        content = content.child(project_home_sections(model, theme, shell, window, cx));
     }
     div()
         .id("project-home-scroll")
@@ -205,6 +208,8 @@ fn project_home_sections(
     model: &ProjectHomeModel,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
     let mut sections = div()
         .flex()
@@ -246,19 +251,33 @@ fn project_home_sections(
                 let weak = shell.clone();
                 let weak_answer = shell.clone();
                 let weak_snooze = shell.clone();
+                let focus_handle = window
+                    .use_keyed_state(("project-home-needs-you", index), cx, |_, cx| {
+                        cx.focus_handle()
+                    })
+                    .read(cx)
+                    .clone();
                 rows = rows.child(
                     h_flex()
                         .group(group_id.clone())
+                        .track_focus(&focus_handle)
+                        .tab_stop(false)
                         .w_full()
                         .h(px(PROJECT_HOME_DECISION_ROW_HEIGHT))
                         .items_center()
                         .gap(px(spacing::XS))
                         .px(px(spacing::MD))
+                        .border_1()
+                        .border_color(theme.border)
                         .when(index > 0, |this| {
                             this.border_t_1().border_color(theme.border)
                         })
+                        .when(focus_handle.is_focused(window), |style| {
+                            style.border_color(theme.focus)
+                        })
                         .child(
                             Button::new(("project-home-needs-you", index))
+                                .focus_ring(false)
                                 .text()
                                 .h_full()
                                 .flex_1()
@@ -301,6 +320,7 @@ fn project_home_sections(
                             Button::new(("project-home-answer", index))
                                 .label("Answer")
                                 .ghost()
+                                .tab_stop(false)
                                 .h(px(24.))
                                 .opacity(0.)
                                 .group_hover(group_id.clone(), |style| style.opacity(1.))
@@ -315,6 +335,7 @@ fn project_home_sections(
                             Button::new(("project-home-snooze", index))
                                 .label("Snooze")
                                 .ghost()
+                                .tab_stop(false)
                                 .h(px(24.))
                                 .opacity(0.)
                                 .group_hover(group_id, |style| style.opacity(1.))

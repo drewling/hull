@@ -736,6 +736,86 @@ fn narrow_roster_tab_focuses_detail_and_shift_tab_returns_to_roster() {
     assert!(!move_narrow_focus_for_tab(&mut roster, false, false));
 }
 
+#[gpui::test]
+fn tab_walk_enters_main_pane_and_advances_to_the_next_control(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+    });
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.destination = super::AppDestination::ProjectHome;
+            let (first, _) = crate::decisions::tests::fixture();
+            let mut second = first.clone();
+            second.request.id = hull_core::DecisionId::new();
+            let selection = crate::shell::runtime_data::ProjectSelection::new(
+                hull_core::ProjectId::new(),
+                hull_core::CommandId::new(),
+            );
+            let mut home = crate::project_home::ProjectHomeModel::new(selection, "Focus test");
+            home.needs_you = crate::project_home::ProjectHomeSection::Ready(
+                crate::project_home::NeedsYouSection {
+                    rows: [first, second]
+                        .into_iter()
+                        .map(|decision| crate::project_home::NeedsYouRow {
+                            decision,
+                            requester_name: Some("Reviewer".to_owned()),
+                            waiting_seconds: 60,
+                        })
+                        .collect(),
+                    next: None,
+                },
+            );
+            shell.project_home = Some(home);
+            shell.main_content_focus.focus(window, cx);
+            cx.notify();
+        });
+    });
+
+    window.simulate_keystrokes("tab tab tab");
+
+    let first_row = window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(shell.main_content_focus.contains_focused(window, cx));
+        window.focused(cx).expect("first decision row has focus")
+    });
+
+    window.simulate_keystrokes("tab");
+    let second_row = window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(
+            shell.main_content_focus.contains_focused(window, cx),
+            "Tab must keep focus inside the main pane"
+        );
+        window.focused(cx).expect("second decision row has focus")
+    });
+    assert_ne!(
+        first_row, second_row,
+        "Tab advances to the next decision row"
+    );
+
+    window.simulate_keystrokes("shift-tab");
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(shell.main_content_focus.contains_focused(window, cx));
+        assert_eq!(window.focused(cx), Some(first_row));
+    });
+}
+
 #[test]
 fn narrow_return_focus_enables_detail_shortcuts_without_revealing_stale_wide_ring() {
     let mut roster = RosterUiState::default();
