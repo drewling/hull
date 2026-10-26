@@ -33,6 +33,24 @@ scripts/ui-capture/capture.sh target/shots/proposal-accepted light 1280x900 scri
 
 `--capture-decision UUID` is a capture-only app option that opens that Runtime-backed Inbox item directly. The fixture uses an in-process fake provider and never accesses credentials. Keep screenshot output under `target/shots`, which is ignored by Git, and close each capture app automatically when the script finishes.
 
+For a seat Undo capture, seed disposable projects with completed Runtime mutation snapshots. The conflict fixture leaves one long path changed after the recorded seat write, so a real undo restores the clean file and reports that path without overwriting it:
+
+```sh
+SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
+mkdir -p "$SCRATCH_ROOT"
+UNDO_SUCCESS=$(mktemp -d "$SCRATCH_ROOT/undo-success.XXXXXX")
+UNDO_CONFLICT=$(mktemp -d "$SCRATCH_ROOT/undo-conflict.XXXXXX")
+UNDO_RUNNING=$(mktemp -d "$SCRATCH_ROOT/undo-running.XXXXXX")
+scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --undo-success-fixture "$UNDO_SUCCESS"
+scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --undo-conflict-fixture "$UNDO_CONFLICT"
+scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- "$UNDO_RUNNING"
+CARGO_INCREMENTAL=0 CARGO_BUILD_RUSTC_WRAPPER= scripts/cargo-gate cargo build --release -p hull-app
+HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-shot-light" light 1280x900 scripts/ui-capture/undo.scn -- --data-dir "$UNDO_SUCCESS"
+HULL_CAPTURE_ORIGIN=40,80 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/undo-running-light" light 1280x900 scripts/ui-capture/undo-running.scn -- --data-dir "$UNDO_RUNNING"
+```
+
+The `undo.scn` flow selects a seat, captures the available toolbar action, then invokes it from the keyboard palette and captures the inline confirmation. Use a fresh fixture directory for each run because confirming Undo changes its Store data. The capture seed writes only to its requested scratch directory and uses the normal Store snapshot APIs. Never point it at the user's Hull data directory.
+
 Limits:
 
 - The screen must be unlocked, because macOS does not composite window buffers while locked.

@@ -1,0 +1,7 @@
+# Select the seeded active seat to show why file Undo is unavailable while it runs.
+shot base
+down
+down
+enter
+sleep:800
+shot undo-running-disabled
