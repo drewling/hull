@@ -714,7 +714,7 @@ async fn public_runtime_tries_more_than_four_valid_fallback_routes() {
         .await
         .unwrap();
 
-    for provider in providers.iter() {
+    for provider in &providers {
         assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
     }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
