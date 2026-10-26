@@ -1,6 +1,6 @@
 # Seat view
 
-User job: "Watch a seat, take over, hand back." The seat view is one chat with the seat, like the OpenCode desktop chat or Claude Code. The chat is the agent: there are no Transcript or Terminal tabs and no separate terminal view (Tayo, 2026-10-26). Reference: Zed's agent panel thread ([seat-view-zed.webp](../ia/seat-view-zed.webp), from zed.dev/agentic). Graded against main 8397d4a. The annotated comparison is attached to the PR that added this page.
+User job: "Watch a seat, take over, hand back." The seat view is one chat with the seat, like the OpenCode desktop chat or Claude Code. The chat is the agent: there are no Transcript or Terminal tabs and no separate terminal view (Tayo, 2026-10-26). Reference: Zed's agent panel thread, cropped from the review poster on zed.dev/agentic and annotated ([seat-view-zed.webp](../ia/seat-view-zed.webp)). Graded against main 8397d4a. [seat-view-before.webp](../ia/seat-view-before.webp) puts that screen beside Zed, and its numbered marks match the list below.
 
 ## What is wrong today
 
