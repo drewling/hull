@@ -6,6 +6,7 @@ pub(crate) mod new_work;
 mod project_home;
 #[path = "routines.rs"]
 pub(crate) mod routines;
+mod runtime_host;
 #[path = "seat_control.rs"]
 mod seat_control;
 #[path = "todo.rs"]
@@ -16,6 +17,7 @@ mod transcript;
 pub(crate) mod user_model;
 pub(crate) use decisions::{AnswerSubmissionError, InboxCountOutcome, ProposalTransitionError};
 pub(crate) use project_home::{ProjectHomeLoadOutcome, ProjectHomeTodo};
+pub use runtime_host::RuntimeHost;
 pub(crate) use seat_control::SeatControlRequest;
 pub(crate) use todo::TodoPlanLoadState;
 
@@ -32,18 +34,15 @@ use hull_runtime::{
 };
 use hull_runtime::{CreateWorkInput, StoreError};
 use std::{
-    fs,
     future::Future,
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, Weak, mpsc},
-    thread,
+    path::PathBuf,
+    sync::{Arc, Mutex, mpsc},
 };
 use tokio::{
     runtime::Handle,
     sync::{Notify, broadcast, oneshot},
     task::{JoinError, JoinSet},
 };
-use uuid::Uuid;
 
 pub const PROJECT_SEAT_LIMIT: usize = 500;
 pub const MAX_ACTIVE_READS: usize = 4;
@@ -1234,235 +1233,6 @@ fn has_matching_admission(
 
 fn map_join_error(error: JoinError) -> ProjectLoadError {
     ProjectLoadError::TaskFailed(Arc::new(error))
-}
-
-pub struct RuntimeHost {
-    data: RuntimeProjectData,
-    root: PathBuf,
-    stop: Option<oneshot::Sender<()>>,
-    driver: Option<thread::JoinHandle<()>>,
-}
-
-static SHARED_RUNTIME_HOST: OnceLock<Mutex<Weak<RuntimeHost>>> = OnceLock::new();
-
-impl RuntimeHost {
-    pub fn shared() -> Result<Arc<Self>, String> {
-        Self::shared_at(app_data_dir()?)
-    }
-
-    pub fn shared_at(root: PathBuf) -> Result<Arc<Self>, String> {
-        let shared = SHARED_RUNTIME_HOST.get_or_init(|| Mutex::new(Weak::new()));
-        let mut shared_host = shared
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(host) = shared_host.upgrade() {
-            return if host.root == root {
-                Ok(host)
-            } else {
-                Err("Runtime is already initialized with a different data directory".to_owned())
-            };
-        }
-        let host = Arc::new(Self::start_at(root)?);
-        *shared_host = Arc::downgrade(&host);
-        Ok(host)
-    }
-
-    fn start_at(root: PathBuf) -> Result<Self, String> {
-        let host_root = root.clone();
-        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
-        let (stop_tx, stop_rx) = oneshot::channel();
-        let driver = thread::Builder::new()
-            .name("hull-runtime".to_owned())
-            .spawn(move || {
-                let Ok(tokio) = tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(2)
-                    .enable_all()
-                    .thread_name("hull-tokio")
-                    .build()
-                else {
-                    let _ = ready_tx.send(Err("Runtime executor could not start".to_owned()));
-                    return;
-                };
-                let (runtime, route_settings, project, project_name) =
-                    match initialize_runtime(&tokio, &root) {
-                        Ok(initialized) => initialized,
-                        Err(error) => {
-                            let _ = ready_tx.send(Err(error));
-                            return;
-                        }
-                    };
-                let tracker = Arc::new(ReadTracker {
-                    reads: Mutex::new(Reads {
-                        accepting: true,
-                        active: 0,
-                        foreground: 0,
-                    }),
-                    changed: Notify::new(),
-                });
-                let data = RuntimeProjectData {
-                    runtime: runtime.clone(),
-                    executor: tokio.handle().clone(),
-                    tracker: tracker.clone(),
-                    #[cfg(test)]
-                    event_page_wait_started: Arc::new(Mutex::new(None)),
-                    #[cfg(test)]
-                    event_subscribed_cursor: Arc::new(Mutex::new(None)),
-                    #[cfg(test)]
-                    fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                    #[cfg(test)]
-                    event_projection_barrier: Arc::new(Mutex::new(None)),
-                    #[cfg(test)]
-                    event_apply_result: Arc::new(Mutex::new(None)),
-                    route_settings,
-                    project,
-                    project_name,
-                };
-                if ready_tx.send(Ok(data)).is_err() {
-                    let _ = tokio.block_on(runtime.shutdown(ShutdownMode::Drain));
-                    return;
-                }
-                tokio.block_on(async move {
-                    let _ = stop_rx.await;
-                    tracker.close_and_drain().await;
-                    let _ = runtime.shutdown(ShutdownMode::Drain).await;
-                });
-            })
-            .map_err(|_| "Runtime driver thread could not start".to_owned())?;
-        let data = ready_rx
-            .recv()
-            .map_err(|_| "Runtime driver stopped during startup".to_owned())??;
-        Ok(Self {
-            data,
-            root: host_root,
-            stop: Some(stop_tx),
-            driver: Some(driver),
-        })
-    }
-
-    pub fn data(&self) -> RuntimeProjectData {
-        self.data.clone()
-    }
-
-    #[cfg(test)]
-    fn shutdown_and_join(&mut self) {
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
-        }
-        if let Some(driver) = self.driver.take() {
-            let _ = driver.join();
-        }
-    }
-}
-
-impl Drop for RuntimeHost {
-    fn drop(&mut self) {
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
-        }
-        if let Some(driver) = self.driver.take() {
-            let _ = thread::Builder::new()
-                .name("hull-runtime-reaper".to_owned())
-                .spawn(move || {
-                    let _ = driver.join();
-                });
-        }
-    }
-}
-
-fn initialize_runtime(
-    tokio: &tokio::runtime::Runtime,
-    root: &Path,
-) -> Result<(Runtime, HostProviderRouteSettings, ProjectId, String), String> {
-    fs::create_dir_all(root).map_err(|_| "App data directory is unavailable".to_owned())?;
-    let project = load_or_create_project_id(root)?;
-    let project_root =
-        std::env::current_dir().map_err(|_| "Project directory is unavailable".to_owned())?;
-    let opened = tokio
-        .block_on(open_host_runtime(root, project, &project_root))
-        .map_err(|error| {
-            match error {
-                hull_runtime::OpenHostRuntimeError::Store(_) => "Hull database could not be opened",
-                hull_runtime::OpenHostRuntimeError::ProviderConfig(_) => {
-                    "Provider route configuration could not be loaded"
-                }
-                hull_runtime::OpenHostRuntimeError::McpConfig(_) => {
-                    "Project MCP configuration could not be loaded"
-                }
-                hull_runtime::OpenHostRuntimeError::ProjectRoot(_) => {
-                    "Project directory could not be opened"
-                }
-                hull_runtime::OpenHostRuntimeError::Runtime(
-                    hull_runtime::RuntimeError::McpSetup,
-                ) => "A configured project MCP server could not connect",
-                hull_runtime::OpenHostRuntimeError::Runtime(_) => "Hull Runtime could not start",
-            }
-            .to_owned()
-        })?;
-    let runtime = opened.runtime;
-    let route_settings = opened.route_settings;
-    let project_name = tokio
-        .block_on(async {
-            match runtime.project_roster(project, 1).await {
-                Ok(roster) => Ok(roster.project.name),
-                Err(RuntimeError::Store(StoreError::ProjectNotFound)) => {
-                    let name = root
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .filter(|name| !name.trim().is_empty())
-                        .unwrap_or("Hull")
-                        .to_owned();
-                    runtime
-                        .submit(RuntimeCommand::CreateProject {
-                            command_id: CommandId::new(),
-                            project,
-                            name: name.clone(),
-                            root: None,
-                        })
-                        .await
-                        .map(|_| name)
-                }
-                Err(error) => Err(error),
-            }
-        })
-        .map_err(|_| "Hull workspace could not be loaded".to_owned())?;
-    tokio
-        .block_on(async { runtime.start_routine_scheduler() })
-        .map_err(|_| "Hull routine scheduler could not start".to_owned())?;
-    Ok((runtime, route_settings, project, project_name))
-}
-
-fn app_data_dir() -> Result<PathBuf, String> {
-    #[cfg(target_os = "macos")]
-    {
-        let home =
-            std::env::var_os("HOME").ok_or_else(|| "Home directory is unavailable".to_owned())?;
-        Ok(PathBuf::from(home).join("Library/Application Support/Hull"))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        if let Some(data) = std::env::var_os("XDG_DATA_HOME") {
-            return Ok(PathBuf::from(data).join("hull"));
-        }
-        let home =
-            std::env::var_os("HOME").ok_or_else(|| "Home directory is unavailable".to_owned())?;
-        Ok(PathBuf::from(home).join(".local/share/hull"))
-    }
-}
-
-fn load_or_create_project_id(root: &Path) -> Result<ProjectId, String> {
-    let path = root.join("project-id");
-    match fs::read_to_string(&path) {
-        Ok(value) => Uuid::parse_str(value.trim())
-            .map(ProjectId::from_uuid)
-            .map_err(|_| "Saved workspace identity is invalid".to_owned()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let project = ProjectId::new();
-            fs::write(path, project.as_uuid().to_string())
-                .map_err(|_| "Workspace identity could not be saved".to_owned())?;
-            Ok(project)
-        }
-        Err(_) => Err("Saved workspace identity could not be read".to_owned()),
-    }
 }
 
 #[cfg(test)]
