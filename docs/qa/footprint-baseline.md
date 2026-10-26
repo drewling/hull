@@ -44,6 +44,19 @@ Reproduce with `scripts/cargo-gate cargo run -p hull-runtime --example f6_footpr
 | Active | 2 | 1.858 | 19840 | 19760 | 0.050 |
 | Active | 3 | 1.462 | 19888 | 19808 | 0.000 |
 
+Three-sample medians and ranges, included as descriptive statistics only:
+
+| State | Metric | Median | Range |
+| --- | --- | ---: | ---: |
+| Idle | Startup ms | 1.999 | 1.677-5.129 |
+| Idle | RSS start KiB | 17376 | 17072-17424 |
+| Idle | RSS end KiB | 17312 | 17088-17360 |
+| Idle | CPU % | 0.000 | 0.000-0.000 |
+| Active | Startup ms | 1.858 | 1.462-1.936 |
+| Active | RSS start KiB | 19840 | 19168-19888 |
+| Active | RSS end KiB | 19760 | 19088-19808 |
+| Active | CPU % | 0.000 | 0.000-0.050 |
+
 This small fixture run is not comparable to the required five-sample production matrix. It has no desktop app or launcher, no controlled host-load record, no MCP server or lifecycle measurements, no process-tree aggregation, no file-descriptor counts, and no grow/shrink or isolation exercise. Treat the values as an initial Runtime-process reference, not a footprint acceptance result or threshold pass.
 
 ## Regression proposal
