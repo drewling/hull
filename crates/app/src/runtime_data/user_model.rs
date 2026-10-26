@@ -82,7 +82,7 @@ impl RuntimeProjectData {
         let result = executor
             .spawn(async move {
                 let _guard = guard;
-                execute_user_model_update(runtime, request).await
+                Box::pin(execute_user_model_update(runtime, request)).await
             })
             .await
             .map_err(|_| "The Runtime stopped before the model update finished.".to_owned())
