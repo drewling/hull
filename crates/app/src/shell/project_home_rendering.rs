@@ -63,7 +63,7 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
                             .tooltip(move |window, cx| {
                                 Tooltip::new(tooltip_path.clone()).build(window, cx)
                             })
-                            .child(Icon::new(IconName::Folder).size(px(14.)))
+                            .child(Icon::new(IconName::Folder).size(px(ICON_SIZE)))
                             .child(folder_name),
                     );
                 }
@@ -92,7 +92,7 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
             metadata = metadata.child(
                 h_flex()
                     .gap(px(spacing::XXXS))
-                    .child(Icon::new(IconName::ChartPie).size(px(14.)))
+                    .child(Icon::new(IconName::ChartPie).size(px(ICON_SIZE)))
                     .child(project_cost_label(model)),
             );
         }
@@ -139,7 +139,7 @@ fn project_home_header(
                                 .small()
                                 .ghost()
                                 .tab_stop(true)
-                                .h(px(28.))
+                                .h(px(CONTROL_HEIGHT))
                                 .rounded(px(CONTROL_RADIUS))
                                 .on_click({
                                     let weak = weak.clone();
@@ -155,7 +155,7 @@ fn project_home_header(
                                 .label("New work")
                                 .small()
                                 .primary()
-                                .h(px(28.))
+                                .h(px(CONTROL_HEIGHT))
                                 .rounded(px(CONTROL_RADIUS))
                                 .child(Kbd::new(Keystroke::parse("cmd-n").expect("valid shortcut")))
                                 .on_click(move |_, window, cx| {
@@ -178,7 +178,7 @@ fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoEl
         .items_center()
         .child(
             h_flex()
-                .gap(px(6.))
+                .gap(px(spacing::ICON_GAP))
                 .items_center()
                 .child(status_dot(AppSeatStatus::Running, theme))
                 .child(format!("{working} working")),
@@ -186,7 +186,7 @@ fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoEl
         .child("·")
         .child(
             h_flex()
-                .gap(px(6.))
+                .gap(px(spacing::ICON_GAP))
                 .items_center()
                 .child(status_dot(AppSeatStatus::Idle, theme))
                 .child(format!("{idle} idle")),
@@ -325,7 +325,7 @@ fn project_home_sections(
                                 .label("Answer")
                                 .ghost()
                                 .tab_stop(false)
-                                .h(px(24.))
+                                .h(px(CONTROL_HEIGHT_SM))
                                 .opacity(0.)
                                 .group_hover(group_id.clone(), |style| style.opacity(1.))
                                 .focus(|style| style.opacity(1.))
@@ -340,7 +340,7 @@ fn project_home_sections(
                                 .label("Snooze")
                                 .ghost()
                                 .tab_stop(false)
-                                .h(px(24.))
+                                .h(px(CONTROL_HEIGHT_SM))
                                 .opacity(0.)
                                 .group_hover(group_id, |style| style.opacity(1.))
                                 .focus(|style| style.opacity(1.))
@@ -521,7 +521,7 @@ fn project_home_sections(
                                 Button::new(("project-home-message", index))
                                     .label("Message")
                                     .ghost()
-                                    .h(px(24.))
+                                    .h(px(CONTROL_HEIGHT_SM))
                                     .opacity(0.)
                                     .group_hover(group_id, |style| style.opacity(1.))
                                     .focus(|style| style.opacity(1.))
@@ -754,7 +754,7 @@ fn project_home_section_heading(
     theme: &Theme,
 ) -> impl IntoElement {
     h_flex()
-        .gap(px(8.))
+        .gap(px(spacing::XS))
         .text_size(px(META_SIZE))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.text_muted)
@@ -765,7 +765,7 @@ fn project_home_loading_section(title: &'static str, theme: &Theme) -> impl Into
     project_home_section(
         title,
         div()
-            .h(px(36.))
+            .h(px(PROJECT_HOME_ROW_HEIGHT))
             .w(px(180.))
             .rounded(px(CONTROL_RADIUS))
             .bg(theme.hover),
@@ -783,7 +783,7 @@ fn project_home_error_section(
     project_home_section(
         title,
         h_flex()
-            .gap(px(10.))
+            .gap(px(spacing::XS))
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
             .child(project_load_error_label(error))
