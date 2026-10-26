@@ -29,7 +29,7 @@ use hull_runtime::{
     ProviderUsageSnapshot, ProvisionalOutput, Runtime, RuntimeCommand, RuntimeError, ShutdownMode,
     open_host_runtime,
 };
-use hull_store::{CreateWorkInput, StoreError};
+use hull_runtime::{CreateWorkInput, StoreError};
 use std::{
     fs,
     path::{Path, PathBuf},

@@ -3,8 +3,8 @@
 
 use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
 use hull_core::{ProjectId, SeatViewSnapshot, Timestamp, TodoPlan, ViewAvailability};
+use hull_runtime::ProjectRoster;
 use hull_runtime::{DecisionInboxFilter, DecisionInboxPage, DecisionReadContext, Runtime};
-use hull_store::ProjectRoster;
 
 pub(crate) struct ProjectHomeLoadOutcome {
     pub selection: super::ProjectSelection,
