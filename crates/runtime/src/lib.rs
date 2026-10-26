@@ -9,6 +9,7 @@ pub mod auth;
 mod auto_seat;
 pub mod cli;
 pub mod commands;
+pub mod diagnostics;
 mod generation_payload;
 mod hooks;
 pub mod host_config;
@@ -2836,6 +2837,18 @@ impl Runtime {
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    #[tracing::instrument(
+        name = "runtime.run",
+        skip_all,
+        fields(
+            run_id = %run,
+            attempt_id = %attempt,
+            task_id = %task,
+            project_id = %scope.project(),
+            seat_id = %owner,
+            route_id = %route_id.as_str(),
+        )
+    )]
     async fn generate_inner(
         &self,
         command_id: CommandId,
@@ -4180,6 +4193,18 @@ impl Runtime {
         clippy::too_many_lines,
         reason = "Provider event ordering, correlation checks and partial-usage preservation are one stream protocol state machine."
     )]
+    #[tracing::instrument(
+        name = "runtime.provider_call",
+        skip_all,
+        fields(
+            run_id = %run,
+            attempt_id = %attempt,
+            route_id = %route.id.as_str(),
+            provider_id = %route.provider.as_str(),
+            model = %route.model,
+            max_output_tokens,
+        )
+    )]
     async fn run_provider(
         &self,
         run: RunId,
@@ -4201,7 +4226,10 @@ impl Runtime {
             () = wait_for_route_deadline(route_deadline) => return Err((RuntimeError::Provider(ProviderError::Transient), Box::new(empty_turn()))),
             result = adapter.stream(request, cancellation.clone()) => match result {
                 Ok(stream) => stream,
-                Err(error) => return Err((RuntimeError::Provider(error), Box::new(empty_turn()))),
+                Err(error) => {
+                    tracing::warn!(failure_class = provider_error_class(&error), "provider call failed to start");
+                    return Err((RuntimeError::Provider(error), Box::new(empty_turn())));
+                }
             }
         };
         let mut stream = stream;
@@ -4335,7 +4363,13 @@ impl Runtime {
                         Box::new(turn),
                     ));
                 }
-                Some(Err(error)) => return Err((RuntimeError::Provider(error), Box::new(turn))),
+                Some(Err(error)) => {
+                    tracing::warn!(
+                        failure_class = provider_error_class(&error),
+                        "provider stream failed"
+                    );
+                    return Err((RuntimeError::Provider(error), Box::new(turn)));
+                }
                 Some(Ok(_)) => {
                     return Err((
                         RuntimeError::Provider(ProviderError::UnsupportedCapability),
@@ -4367,6 +4401,16 @@ impl Runtime {
     #[allow(
         clippy::too_many_lines,
         reason = "The intent, dispatch marker, execution and settlement sequence must remain auditable in one broker path."
+    )]
+    #[tracing::instrument(
+        name = "runtime.tool",
+        skip_all,
+        fields(
+            run_id = %context.run,
+            attempt_id = %attempt,
+            tool_call_id = %call.id(),
+            tool_round,
+        )
     )]
     async fn dispatch_tool(
         &self,
@@ -4666,6 +4710,10 @@ impl Runtime {
                 },
             }
         };
+        tracing::info!(
+            outcome = tool_outcome_class(&outcome),
+            "tool execution finished"
+        );
         let effect_for_settlement = effect;
         let recorded_dispatch_fence = fence;
         let outcome_for_settlement = outcome.clone();
@@ -5574,6 +5622,17 @@ impl Runtime {
         Ok(())
     }
 
+    #[tracing::instrument(
+        name = "runtime.hook",
+        skip_all,
+        fields(
+            run_id = %spec.context.run,
+            attempt_id = %spec.attempt,
+            hook_event = %spec.handler.event.as_str(),
+            hook_source = %spec.handler.source.label(),
+            hook_order = spec.handler.order,
+        )
+    )]
     async fn execute_hook_handler(
         &self,
         spec: HookExecutionSpec<'_>,
@@ -5608,6 +5667,10 @@ impl Runtime {
         )
         .await;
         let outcome = hooks::redact_hook_outcome(outcome);
+        tracing::info!(
+            outcome = tool_outcome_class(&outcome),
+            "hook handler finished"
+        );
         let settled = outcome.clone();
         let effect_id = invocation.effect_id;
         let fence = context.owner;
@@ -6616,6 +6679,32 @@ fn shell_task_outcome(
         Err(shell::ShellTaskAccessError::Unavailable) => ToolOutcome::Unknown {
             reason: "background task state could not be read".into(),
         },
+    }
+}
+
+fn provider_error_class(error: &ProviderError) -> &'static str {
+    match error {
+        ProviderError::Authentication => "authentication",
+        ProviderError::CredentialStateUnavailable => "credential_state_unavailable",
+        ProviderError::RateLimited { .. } => "rate_limited",
+        ProviderError::Transient => "transient",
+        ProviderError::InvalidRequest => "invalid_request",
+        ProviderError::UnsupportedCapability => "unsupported_capability",
+        ProviderError::Cancelled => "cancelled",
+        ProviderError::MaxTokens => "max_tokens",
+        ProviderError::Protocol | ProviderError::ProtocolDiagnostic { .. } => "protocol",
+        ProviderError::HttpResponse { .. } => "http_response",
+        _ => "other",
+    }
+}
+
+const fn tool_outcome_class(outcome: &ToolOutcome) -> &'static str {
+    match outcome {
+        ToolOutcome::Success { .. } => "success",
+        ToolOutcome::Error { .. } => "error",
+        ToolOutcome::Denied { .. } => "denied",
+        ToolOutcome::Unknown { .. } => "unknown",
+        ToolOutcome::Cancelled => "cancelled",
     }
 }
 
