@@ -400,8 +400,7 @@ impl RenderOnce for ComposerPill {
         let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
         let schedule_shortcut = cx
             .try_global::<KeymapState>()
-            .and_then(|keymap| keymap::display_state_chord(ActionId::ScheduleWork, keymap))
-            .map(|shortcut| shortcut.to_string());
+            .and_then(|keymap| keymap::display_state_chord(ActionId::ScheduleWork, keymap));
         let toolbar = self.toolbar(&theme, &presentation, schedule_shortcut);
 
         let mut pill = div()

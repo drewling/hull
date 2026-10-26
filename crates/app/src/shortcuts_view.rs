@@ -212,9 +212,7 @@ impl ShortcutsView {
         keymap::ACTION_BINDINGS
             .iter()
             .filter(|binding| {
-                let display = keymap::display_state_chord(binding.id, &keymap)
-                    .map(|stroke| stroke.to_string())
-                    .unwrap_or_default();
+                let display = keymap::display_state_chord(binding.id, &keymap).unwrap_or_default();
                 let raw = keymap
                     .chord(binding.id)
                     .unwrap_or_default()
@@ -256,7 +254,7 @@ fn reveal_keymap_file(path: &std::path::Path) -> Result<(), String> {
 }
 
 fn display_chord(keystroke: &Keystroke) -> String {
-    gpui::KeybindingKeystroke::from_keystroke(keystroke.clone()).to_string()
+    keymap::format_keystroke(keystroke)
 }
 
 fn window_focus_filter(
@@ -293,7 +291,7 @@ impl Render for ShortcutsView {
                 current_section = binding.section;
             }
             let display = keymap::display_state_chord(binding.id, &keymap)
-                .map_or_else(|| "Add shortcut".to_owned(), |stroke| stroke.to_string());
+                .unwrap_or_else(|| "Add shortcut".to_owned());
             let matching_conflict = conflicts
                 .iter()
                 .find(|(first, second)| *first == binding.id || *second == binding.id)

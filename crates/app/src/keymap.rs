@@ -1,4 +1,5 @@
 use gpui::{KeyDownEvent, KeybindingKeystroke, Keystroke, Modifiers};
+use gpui_component::kbd::Kbd;
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -343,13 +344,18 @@ fn matches_chord(event: &KeyDownEvent, chord: Option<&str>) -> bool {
         .is_some_and(|target| event.keystroke.should_match(&target))
 }
 
-pub(crate) fn display_state_chord(
-    id: ActionId,
-    state: &KeymapState,
-) -> Option<KeybindingKeystroke> {
-    Keystroke::parse(state.chord(id)?)
+pub(crate) fn display_state_chord(id: ActionId, state: &KeymapState) -> Option<String> {
+    format_chord(state.chord(id)?)
+}
+
+pub(crate) fn format_chord(chord: &str) -> Option<String> {
+    Keystroke::parse(chord)
         .ok()
-        .map(KeybindingKeystroke::from_keystroke)
+        .map(|stroke| Kbd::format(&stroke))
+}
+
+pub(crate) fn format_keystroke(stroke: &Keystroke) -> String {
+    Kbd::format(stroke)
 }
 
 pub(crate) fn matches_parts_state(
@@ -381,6 +387,12 @@ fn matches_target(key: &str, platform: bool, shift: bool, target: &Keystroke) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formatted_chords_use_the_same_platform_glyphs_as_palette_keys() {
+        assert_eq!(format_chord("secondary-enter").as_deref(), Some("⌘⏎"));
+        assert_eq!(format_chord("secondary-shift-s").as_deref(), Some("⇧⌘S"));
+    }
 
     #[test]
     fn defaults_parse_and_have_no_conflicts() {

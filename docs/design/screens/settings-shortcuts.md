@@ -51,7 +51,7 @@ Hull has about 20 named actions, so use Zeron's grouped list, not Zed's six-colu
 
 ## One table, one display format
 
-- Every place that shows a key reads it from the shared action table: palette, menus, tooltips, button hints and this page. The display format is always macOS glyphs: `⌘⇧T`, `⌘↩`, `⌘K`.
+- Every place that shows a key reads it from the shared action table: palette, menus, tooltips, button hints and this page. The display format is always macOS glyphs: `⇧⌘T`, `⌘⏎`, `⌘K`.
 - Hard-coded checks like `modifiers.platform && key == "k"` in `shell.rs` and the views go through named actions, so a rebind actually changes dispatch. Acceptance: rebind Command palette in this page, press the new key and the palette opens, press the old key and nothing happens.
 - Not listed, because they're not rebindable: `⌘Q` (system), plain text-field editing keys, Tab and Shift-Tab focus movement.
 
