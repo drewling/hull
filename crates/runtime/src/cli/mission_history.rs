@@ -22,12 +22,13 @@ pub(super) async fn mission_list(
 }
 
 fn mission_list_from_snapshot(snapshot: ProjectMissionSnapshot) -> Value {
-    let mission_count = snapshot.missions.len();
-    let slice_count = snapshot.missions.iter().fold(0_usize, |count, mission| {
+    let mut mission_rows = snapshot.missions;
+    mission_rows.sort_by_key(|mission| mission.id.to_string());
+    let mission_count = mission_rows.len();
+    let slice_count = mission_rows.iter().fold(0_usize, |count, mission| {
         count.saturating_add(mission.slices.len())
     });
-    let missions = snapshot
-        .missions
+    let missions = mission_rows
         .into_iter()
         .map(|mission| {
             json!({
@@ -118,6 +119,50 @@ mod tests {
         assert_eq!(result["has_more"], false);
         assert_eq!(result["complete"], true);
         assert_eq!(result["omitted_scope"], Value::Null);
+    }
+
+    #[test]
+    fn mission_list_sorts_missions_by_id_and_preserves_slice_order() {
+        let project = ProjectId::new();
+        let later_id = MissionId::from_uuid(uuid::Uuid::from_u128(2));
+        let earlier_id = MissionId::from_uuid(uuid::Uuid::from_u128(1));
+        let snapshot = ProjectMissionSnapshot {
+            project,
+            cursor: EventCursor::new(5),
+            missions: vec![
+                ProjectMission {
+                    id: later_id,
+                    name: "Inserted first".into(),
+                    needs_you_count: 0,
+                    slices: vec![
+                        ProjectSlice {
+                            id: hull_core::SliceId::from_uuid(uuid::Uuid::from_u128(4)),
+                            name: "First inserted slice".into(),
+                            needs_you_count: 0,
+                        },
+                        ProjectSlice {
+                            id: hull_core::SliceId::from_uuid(uuid::Uuid::from_u128(3)),
+                            name: "Second inserted slice".into(),
+                            needs_you_count: 0,
+                        },
+                    ],
+                },
+                ProjectMission {
+                    id: earlier_id,
+                    name: "Inserted second".into(),
+                    needs_you_count: 0,
+                    slices: Vec::new(),
+                },
+            ],
+        };
+
+        let result = mission_list_from_snapshot(snapshot);
+        let missions = result["missions"].as_array().unwrap();
+
+        assert_eq!(missions[0]["id"], earlier_id.to_string());
+        assert_eq!(missions[1]["id"], later_id.to_string());
+        assert_eq!(missions[1]["slices"][0]["name"], "First inserted slice");
+        assert_eq!(missions[1]["slices"][1]["name"], "Second inserted slice");
     }
 
     #[tokio::test]
