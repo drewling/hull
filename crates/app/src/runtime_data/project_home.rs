@@ -5,6 +5,7 @@ use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
 use hull_core::{ProjectId, SeatViewSnapshot, Timestamp, TodoPlan, ViewAvailability};
 use hull_runtime::ProjectRoster;
 use hull_runtime::{DecisionInboxFilter, DecisionInboxPage, DecisionReadContext, Runtime};
+use std::sync::Arc;
 
 pub(crate) struct ProjectHomeLoadOutcome {
     pub selection: super::ProjectSelection,
@@ -40,8 +41,9 @@ impl RuntimeProjectData {
             let _guard = guard;
             load_project_home_sources(runtime, selection, project).await
         });
-        task.await
-            .unwrap_or_else(|_| ProjectHomeLoadOutcome::stopped(selection))
+        task.await.unwrap_or_else(|error| {
+            ProjectHomeLoadOutcome::task_failed(selection, std::sync::Arc::new(error))
+        })
     }
 }
 
@@ -59,17 +61,23 @@ async fn load_project_home_sources(
             .await
     };
     let (roster, seat_view, needs_you) = tokio::join!(roster, seat_view, needs_you);
+    let roster = roster.map_err(Arc::new);
+    let seat_view = seat_view.map_err(Arc::new);
+    let needs_you = needs_you.map_err(Arc::new);
     let todo_plans = match &seat_view {
         Ok(snapshot) if snapshot.availability == ViewAvailability::Available(()) => {
             load_todo_plans(runtime, project, &snapshot.seats).await
         }
-        Ok(_) | Err(_) => Err(ProjectLoadError::Runtime),
+        Ok(_) => Err(ProjectLoadError::from(
+            hull_runtime::RuntimeError::InvalidProjectCommand,
+        )),
+        Err(error) => Err(ProjectLoadError::Runtime(Arc::clone(error))),
     };
     ProjectHomeLoadOutcome {
         selection,
-        roster: roster.map_err(ProjectLoadError::from),
-        seat_view: seat_view.map_err(ProjectLoadError::from),
-        needs_you: needs_you.map_err(ProjectLoadError::from),
+        roster: roster.map_err(ProjectLoadError::Runtime),
+        seat_view: seat_view.map_err(ProjectLoadError::Runtime),
+        needs_you: needs_you.map_err(ProjectLoadError::Runtime),
         todo_plans,
         observed_at: Timestamp::now(),
     }
@@ -108,7 +116,7 @@ async fn load_todo_plans(
         }
         let mut results = Vec::with_capacity(batch.len());
         while let Some(result) = tasks.join_next().await {
-            results.push(result.map_err(|_| ProjectLoadError::ExecutorStopped)?);
+            results.push(result.map_err(super::map_join_error)?);
         }
         results.sort_by_key(|(index, _)| *index);
         todos.extend(results.into_iter().map(|(_, todo)| todo));
@@ -135,6 +143,17 @@ impl ProjectHomeLoadOutcome {
             seat_view: Err(ProjectLoadError::ExecutorStopped),
             needs_you: Err(ProjectLoadError::ExecutorStopped),
             todo_plans: Err(ProjectLoadError::ExecutorStopped),
+            observed_at: Timestamp::now(),
+        }
+    }
+
+    fn task_failed(selection: super::ProjectSelection, error: Arc<tokio::task::JoinError>) -> Self {
+        Self {
+            selection,
+            roster: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
+            seat_view: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
+            needs_you: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
+            todo_plans: Err(ProjectLoadError::TaskFailed(error)),
             observed_at: Timestamp::now(),
         }
     }

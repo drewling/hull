@@ -1884,9 +1884,10 @@ fn next_run_tooltip(
         Err(crate::shell::runtime_data::ProjectLoadError::Busy) => {
             "The routine preview is busy. It will be retried shortly."
         }
-        Err(crate::shell::runtime_data::ProjectLoadError::Runtime) => {
-            "Hull could not load a schedule preview. Try refreshing the project."
-        }
+        Err(
+            crate::shell::runtime_data::ProjectLoadError::Runtime(_)
+            | crate::shell::runtime_data::ProjectLoadError::TaskFailed(_),
+        ) => "Hull could not load a schedule preview. Try refreshing the project.",
         Err(crate::shell::runtime_data::ProjectLoadError::ExecutorStopped) => {
             "The schedule preview stopped before it could finish."
         }

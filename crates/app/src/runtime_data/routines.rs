@@ -458,7 +458,9 @@ mod tests {
             selection: old_selection,
             request,
             offset: 0,
-            result: Err(ProjectLoadError::Runtime),
+            result: Err(ProjectLoadError::from(
+                hull_runtime::RuntimeError::ShuttingDown,
+            )),
         };
 
         assert!(!state.apply(outcome));
