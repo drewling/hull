@@ -278,7 +278,40 @@ mod tests {
         observed_outcomes: Arc<std::sync::Mutex<Vec<ToolOutcome>>>,
         observed_messages: ObservedRequests,
         items: Vec<TodoItem>,
+        finish_after_nudge: bool,
         block_second_call: Option<Arc<tokio::sync::Notify>>,
+    }
+
+    fn todo_replace_response(
+        call_id: &str,
+        expected_revision: u64,
+        items: &[TodoItem],
+    ) -> ProviderStream {
+        let provider_call_id = hull_core::ProviderCallId::new(call_id).unwrap();
+        let arguments = json!({
+            "action": "replace",
+            "expected_revision": expected_revision,
+            "items": items
+        });
+        let events = vec![
+            Ok(ProviderEvent::ToolCallStarted {
+                index: 0,
+                provider_call_id: provider_call_id.clone(),
+                name: TOOL_NAME.to_owned(),
+            }),
+            Ok(ProviderEvent::ToolCallArgumentsDelta {
+                index: 0,
+                fragment: serde_json::to_string(&arguments).unwrap(),
+            }),
+            Ok(ProviderEvent::ToolCallComplete {
+                index: 0,
+                provider_call_id,
+                name: TOOL_NAME.to_owned(),
+                arguments,
+            }),
+            Ok(ProviderEvent::Completed),
+        ];
+        Box::pin(stream::iter(events)) as ProviderStream
     }
 
     impl Provider for TodoToolProvider {
@@ -313,33 +346,19 @@ mod tests {
             if call_number == 0 {
                 assert!(request.tools().iter().any(|tool| tool.name == TOOL_NAME));
                 let items = self.items.clone();
-                Box::pin(async move {
-                    let provider_call_id = hull_core::ProviderCallId::new("todo-call").unwrap();
-                    let arguments = json!({
-                        "action": "replace",
-                        "expected_revision": 0,
-                        "items": items
-                    });
-                    let events = vec![
-                        Ok(ProviderEvent::ToolCallStarted {
-                            index: 0,
-                            provider_call_id: provider_call_id.clone(),
-                            name: TOOL_NAME.to_owned(),
-                        }),
-                        Ok(ProviderEvent::ToolCallArgumentsDelta {
-                            index: 0,
-                            fragment: serde_json::to_string(&arguments).unwrap(),
-                        }),
-                        Ok(ProviderEvent::ToolCallComplete {
-                            index: 0,
-                            provider_call_id,
-                            name: TOOL_NAME.to_owned(),
-                            arguments,
-                        }),
-                        Ok(ProviderEvent::Completed),
-                    ];
-                    Ok(Box::pin(stream::iter(events)) as ProviderStream)
-                })
+                Box::pin(async move { Ok(todo_replace_response("todo-call", 0, &items)) })
+            } else if call_number == 1 && self.finish_after_nudge {
+                let items = self
+                    .items
+                    .iter()
+                    .cloned()
+                    .map(|mut item| {
+                        item.status = TodoStatus::Completed;
+                        item.blocked_reason = None;
+                        item
+                    })
+                    .collect::<Vec<_>>();
+                Box::pin(async move { Ok(todo_replace_response("todo-finish-call", 1, &items)) })
             } else {
                 let observed_outcomes = self.observed_outcomes.clone();
                 if let Some(started) = self.block_second_call.clone() {
@@ -441,6 +460,7 @@ mod tests {
             observed_outcomes,
             observed_messages,
             items,
+            finish_after_nudge: false,
             block_second_call,
         })
     }
@@ -622,6 +642,20 @@ mod tests {
         TodoItem,
         TodoItem,
     ) {
+        run_plan_fixture(false).await
+    }
+
+    async fn run_plan_fixture(
+        finish_after_nudge: bool,
+    ) -> (
+        tempfile::TempDir,
+        Runtime,
+        ProjectId,
+        SeatId,
+        Arc<TodoToolProvider>,
+        TodoItem,
+        TodoItem,
+    ) {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path().join("store.sqlite")).unwrap();
         let project = ProjectId::new();
@@ -652,12 +686,15 @@ mod tests {
                 available: BTreeSet::from([Capability::Streaming, Capability::ToolCalls]).into(),
             },
         );
-        let provider = todo_provider(
+        let mut provider = todo_provider(
             vec![active_item.clone(), pending_item.clone()],
             Arc::new(std::sync::Mutex::new(Vec::new())),
             Arc::new(std::sync::Mutex::new(Vec::new())),
             None,
         );
+        Arc::get_mut(&mut provider)
+            .expect("the new provider has no other owners")
+            .finish_after_nudge = finish_after_nudge;
         let runtime = Runtime::new(
             store,
             root.path().join("artifacts"),
@@ -749,6 +786,70 @@ mod tests {
 
         let messages = provider.observed_messages.lock().unwrap().clone();
         assert_unfinished_plan_nudge(&messages, &active_item.title, &pending_item.title);
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn nudged_plan_finishes_and_cli_transcript_shows_saved_progress() {
+        let (root, runtime, project, seat, provider, active_item, pending_item) =
+            run_plan_fixture(true).await;
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 3);
+
+        let requests = provider.observed_messages.lock().unwrap().clone();
+        let nudge_count = |request: &[(Role, Vec<String>)]| {
+            request
+                .iter()
+                .filter(|(role, blocks)| {
+                    *role == Role::System
+                        && blocks.iter().any(|text| {
+                            text.contains(&active_item.title)
+                                && text.contains(&pending_item.title)
+                                && text.to_ascii_lowercase().contains("continue")
+                                && text.to_ascii_lowercase().contains("blocker")
+                        })
+                })
+                .count()
+        };
+        assert_eq!(
+            nudge_count(&requests[0]),
+            0,
+            "the plan is created on the first call"
+        );
+        assert_eq!(nudge_count(&requests[1]), 1, "the open plan gets one nudge");
+        assert_eq!(
+            nudge_count(&requests[2]),
+            1,
+            "the earlier nudge stays in conversation history but is not added again after completion"
+        );
+
+        let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+        let plan = runtime
+            .seat_todo_plan_for_user(&context, project, seat)
+            .await
+            .unwrap();
+        assert_eq!(plan.revision, 2);
+        assert!(
+            plan.items
+                .iter()
+                .all(|item| item.status == TodoStatus::Completed)
+        );
+
+        let transcript = crate::cli::execute(
+            &runtime,
+            project,
+            root.path(),
+            &crate::cli::CliCommand::SeatTranscript {
+                seat: seat.to_string(),
+            },
+        )
+        .await
+        .unwrap();
+        let transcript = serde_json::to_string(&transcript).unwrap();
+        assert!(transcript.contains(&active_item.title));
+        assert!(transcript.contains(&pending_item.title));
+        assert!(transcript.contains("completed"));
+        assert!(transcript.contains("todo saved"));
+
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 
