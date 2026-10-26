@@ -372,7 +372,10 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One historical migration fixture verifies schema-13 event rows and sequence conversion into scoped rows."
+)]
 fn schema_thirteen_migrates_event_rows_and_sequence_into_nullable_scope_schema() {
     let (directory, store, project, requester, task, item, fence) = setup();
     let path = directory.path().join("decision.sqlite3");

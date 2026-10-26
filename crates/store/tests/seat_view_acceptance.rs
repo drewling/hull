@@ -199,7 +199,10 @@ fn durable_pause_blocks_generate_admission_without_partial_run_or_event() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One end-to-end test verifies pause state, atomic receipt, and exact replay through the public Store API."
+)]
 fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
