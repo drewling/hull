@@ -868,7 +868,8 @@ mod tests {
         HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason, Message, MessageId,
         ProjectRelativePath, QueueItemId, Role, Scope, SourceRevision, ViewAvailability,
     };
-    use hull_providers::{
+    use hull_runtime::Store;
+    use hull_runtime::{
         Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
         ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
         RouteCapabilities, RouteId,
@@ -877,7 +878,6 @@ mod tests {
         DeliverSeatMessageInput, ProviderRegistration, Runtime, RuntimeCommand,
         SeatMessageDelivery, SeatMessageExecution, ShutdownMode, SubmitHeldDeliveryInput,
     };
-    use hull_store::Store;
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -1206,7 +1206,7 @@ mod tests {
         assert!(matches!(
             tokio_runtime.block_on(runtime.submit_held_delivery(submit.clone())),
             Err(hull_runtime::RuntimeError::Store(
-                hull_store::StoreError::ControlBlocked
+                hull_runtime::StoreError::ControlBlocked
             ))
         ));
         assert_eq!(provider_calls.load(Ordering::SeqCst), 1);

@@ -25,7 +25,7 @@ use hull_core::{
     WakeId, format_local_timestamp,
 };
 use hull_runtime::RoutineNextRunPreview;
-use hull_store::{
+use hull_runtime::{
     CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RunRoutineNowInput,
     SetRoutinePausedInput,
 };
@@ -267,12 +267,12 @@ impl RoutinesView {
             (
                 "Review overnight support tickets",
                 "Builder",
-                Some(hull_store::RoutineLastRunState::Ok),
+                Some(hull_runtime::RoutineLastRunState::Ok),
             ),
             (
                 "Summarize customer feedback",
                 "Reviewer",
-                Some(hull_store::RoutineLastRunState::Failed),
+                Some(hull_runtime::RoutineLastRunState::Failed),
             ),
             (
                 "Check new product signals",
@@ -337,7 +337,7 @@ impl RoutinesView {
             });
             self.state.last_runs.insert(
                 id,
-                last_run.map(|state| hull_store::RoutineLastRun { state, at: now }),
+                last_run.map(|state| hull_runtime::RoutineLastRun { state, at: now }),
             );
             let preview = next_due.map_or(RoutineNextRunPreview::Unavailable, |due| {
                 RoutineNextRunPreview::Stored {
@@ -939,7 +939,7 @@ impl RoutinesView {
     fn render_row(
         &self,
         routine: &RoutineDefinition,
-        last_run: Option<hull_store::RoutineLastRun>,
+        last_run: Option<hull_runtime::RoutineLastRun>,
         has_bottom_border: bool,
         compact: bool,
         theme: &Theme,
@@ -1927,7 +1927,7 @@ fn editor_key_action(key: &str, shift: bool, other_modifiers: bool) -> EditorKey
 }
 
 fn last_run_display<Tz: chrono::TimeZone>(
-    last_run: Option<hull_store::RoutineLastRun>,
+    last_run: Option<hull_runtime::RoutineLastRun>,
     now: Timestamp,
     timezone: &Tz,
 ) -> (String, Option<String>)
@@ -1938,8 +1938,8 @@ where
         return ("Not run yet".to_owned(), None);
     };
     let state = match last_run.state {
-        hull_store::RoutineLastRunState::Ok => "Succeeded",
-        hull_store::RoutineLastRunState::Failed => "Failed",
+        hull_runtime::RoutineLastRunState::Ok => "Succeeded",
+        hull_runtime::RoutineLastRunState::Failed => "Failed",
     };
     let formatted = format_local_timestamp(last_run.at, now, timezone);
     (
@@ -1949,12 +1949,12 @@ where
 }
 
 fn render_last_run(
-    last_run: Option<hull_store::RoutineLastRun>,
+    last_run: Option<hull_runtime::RoutineLastRun>,
     routine_id: RoutineId,
     compact: bool,
     theme: &Theme,
 ) -> impl IntoElement {
-    let failed = last_run.is_some_and(|run| run.state == hull_store::RoutineLastRunState::Failed);
+    let failed = last_run.is_some_and(|run| run.state == hull_runtime::RoutineLastRunState::Failed);
     let (label, full_tooltip) = last_run_display(last_run, Timestamp::now(), &chrono::Local);
     div()
         .id(format!("routine-last-run-{routine_id}"))
@@ -2226,7 +2226,7 @@ mod tests {
 
     #[test]
     fn last_run_uses_local_day_and_keeps_full_timestamp_for_tooltip() {
-        use hull_store::{RoutineLastRun, RoutineLastRunState};
+        use hull_runtime::{RoutineLastRun, RoutineLastRunState};
 
         let time_zone = FixedOffset::east_opt(2 * 60 * 60).expect("valid offset");
         let now = Timestamp::from_utc(

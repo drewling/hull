@@ -2,15 +2,10 @@ use super::{CredentialSource, EnvCredentialSource, OpenAiSiwcSessionManager};
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
     ProviderId, ProviderRateLimitWindow, ProviderRequest, ProviderStream, RateLimitWindowKind,
-    SseDecoder,
 };
-use futures_util::{
-    StreamExt,
-    future::{Either, select},
-    pin_mut,
-};
+use futures_util::StreamExt;
 use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolOutcome, ToolSchema};
-use reqwest::{Client, Response, StatusCode};
+use reqwest::{Client, Response};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -215,23 +210,13 @@ impl Provider for OpenAiAdapter {
                     .map_err(|_| ProviderError::Authentication)?,
                 OpenAiCredentials::Siwc(_) => return conservative_input_token_estimate(&body),
             };
-            let send = client
+            let request = client
                 .post(url)
                 .bearer_auth(secret.expose())
                 .header("content-type", "application/json")
-                .json(&body)
-                .send();
-            pin_mut!(send);
-            let cancellation_wait = cancellation.clone();
-            let cancelled = cancellation_wait.cancelled();
-            pin_mut!(cancelled);
-            let response = match select(cancelled, send).await {
-                Either::Left(_) => return Err(ProviderError::Cancelled),
-                Either::Right((response, _)) => {
-                    response.map_err(|error| map_transport_error(&error))?
-                }
-            };
-            let response = checked_response(response).await?;
+                .json(&body);
+            let response = super::shared::send_cancellable(request, &cancellation).await?;
+            let response = super::shared::checked_response(response, |_, error, _| error).await?;
             if response
                 .content_length()
                 .is_some_and(|length| length > 4096)
@@ -244,7 +229,7 @@ impl Provider for OpenAiAdapter {
                 if cancellation.is_cancelled() {
                     return Err(ProviderError::Cancelled);
                 }
-                let chunk = chunk.map_err(|error| map_transport_error(&error))?;
+                let chunk = chunk.map_err(|error| super::shared::map_transport_error(&error))?;
                 if bytes.len().saturating_add(chunk.len()) > 4096 {
                     return Err(ProviderError::Protocol);
                 }
@@ -306,24 +291,14 @@ impl Provider for OpenAiAdapter {
             let mut body = request_body(&request, siwc)?;
             body["store"] = json!(if siwc { false } else { store });
             let response = {
-                let send = client
+                let request = client
                     .post(url)
                     .bearer_auth(secret.expose())
                     .header("content-type", "application/json")
                     .json(&body);
-                let send = send.send();
-                pin_mut!(send);
-                let cancellation_wait = cancellation.clone();
-                let cancelled = cancellation_wait.cancelled();
-                pin_mut!(cancelled);
-                match select(cancelled, send).await {
-                    Either::Left(_) => return Err(ProviderError::Cancelled),
-                    Either::Right((response, _)) => {
-                        response.map_err(|error| map_transport_error(&error))?
-                    }
-                }
+                super::shared::send_cancellable(request, &cancellation).await?
             };
-            let response = checked_response(response).await?;
+            let response = super::shared::checked_response(response, |_, error, _| error).await?;
             let rate_limits = if siwc {
                 crate::rate_limit::openai_windows(response.headers(), SystemTime::now())
             } else {
@@ -508,43 +483,6 @@ fn tool_result_text(outcome: &ToolOutcome) -> String {
     }
 }
 
-async fn checked_response(response: Response) -> Result<Response, ProviderError> {
-    let status = response.status();
-    if status.is_success() {
-        return Ok(response);
-    }
-    if status.is_redirection() {
-        return Err(ProviderError::Protocol);
-    }
-    let retry_after = response
-        .headers()
-        .get("retry-after")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| crate::parse_retry_after(value, SystemTime::now()));
-    let mut response = response;
-    let _ = super::consume_error_body_prefix(&mut response).await;
-    Err(match status {
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::Authentication,
-        StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited { retry_after },
-        StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND | StatusCode::UNPROCESSABLE_ENTITY => {
-            ProviderError::InvalidRequest
-        }
-        StatusCode::REQUEST_TIMEOUT | StatusCode::CONFLICT | StatusCode::SERVICE_UNAVAILABLE => {
-            ProviderError::Transient
-        }
-        status if status.is_server_error() => ProviderError::Transient,
-        _ => ProviderError::Protocol,
-    })
-}
-
-fn map_transport_error(error: &reqwest::Error) -> ProviderError {
-    if error.is_timeout() || error.is_connect() || error.is_body() {
-        ProviderError::Transient
-    } else {
-        ProviderError::Protocol
-    }
-}
-
 struct ActiveTool {
     call_id: ProviderCallId,
     name: String,
@@ -552,9 +490,8 @@ struct ActiveTool {
 }
 
 struct OpenAiStreamState {
-    body: futures_util::stream::BoxStream<'static, Result<Vec<u8>, reqwest::Error>>,
+    events: super::shared::SseResponseStream,
     cancellation: CancellationToken,
-    decoder: SseDecoder,
     pending: VecDeque<Result<ProviderEvent, ProviderError>>,
     tools: BTreeMap<u32, ActiveTool>,
     tool_names: BTreeMap<String, String>,
@@ -576,12 +513,8 @@ impl OpenAiStreamState {
             .map(|window| Ok(ProviderEvent::RateLimitWindow(window)))
             .collect();
         Self {
-            body: response
-                .bytes_stream()
-                .map(|result| result.map(|bytes| bytes.to_vec()))
-                .boxed(),
+            events: super::shared::SseResponseStream::new(response, cancellation.clone()),
             cancellation,
-            decoder: SseDecoder::default(),
             pending,
             tools: BTreeMap::new(),
             tool_names,
@@ -609,47 +542,22 @@ impl OpenAiStreamState {
                 return None;
             }
 
-            let outcome = {
-                let next = self.body.next();
-                pin_mut!(next);
-                let cancellation_wait = self.cancellation.clone();
-                let cancelled = cancellation_wait.cancelled();
-                pin_mut!(cancelled);
-                match select(cancelled, next).await {
-                    Either::Left(_) => None,
-                    Either::Right((chunk, _)) => Some(chunk),
-                }
-            };
-            let Some(chunk) = outcome else {
-                self.done = true;
-                self.pending.clear();
-                return Some((Err(ProviderError::Cancelled), self));
-            };
-
-            match chunk {
-                Some(Ok(chunk)) => {
-                    if let Ok(events) = self.decoder.push(&chunk) {
-                        for event in events {
-                            if let Err(error) = self.consume_event(&event) {
-                                self.done = true;
-                                self.pending.push_back(Err(error));
-                                break;
-                            }
-                        }
-                    } else {
+            match self.events.next_data().await {
+                Ok(Some(event)) => {
+                    if let Err(error) = self.consume_event(&event) {
                         self.done = true;
+                        self.pending.push_back(Err(error));
+                    }
+                }
+                Ok(None) => {
+                    self.done = true;
+                    if !self.completed || !self.tools.is_empty() {
                         self.pending.push_back(Err(ProviderError::Protocol));
                     }
                 }
-                Some(Err(error)) => {
+                Err(error) => {
                     self.done = true;
-                    self.pending.push_back(Err(map_transport_error(&error)));
-                }
-                None => {
-                    self.done = true;
-                    if self.decoder.finish().is_err() || !self.completed || !self.tools.is_empty() {
-                        self.pending.push_back(Err(ProviderError::Protocol));
-                    }
+                    self.pending.push_back(Err(error));
                 }
             }
         }
