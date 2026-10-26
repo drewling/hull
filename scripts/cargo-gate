@@ -1,13 +1,84 @@
 #!/usr/bin/env python3
-"""Run one command while holding Hull's process-shared Cargo flock."""
+"""Run one command under the shared lock and standardize Hull Cargo builds."""
 
 from __future__ import annotations
 
 import fcntl
 import os
+from pathlib import Path
 import sys
 
+from prune_cargo_deps import prune_cargo_deps
+
 DEFAULT_LOCK_PATH = "/tmp/hull-cargo.lock"
+BUILD_SUBCOMMANDS = {
+    "bench",
+    "build",
+    "check",
+    "clippy",
+    "doc",
+    "fix",
+    "install",
+    "run",
+    "rustc",
+    "test",
+}
+CARGO_GLOBAL_VALUE_FLAGS = {"--color", "--config", "--manifest-path", "--target", "-Z"}
+
+
+def cargo_subcommand(args: list[str]) -> str | None:
+    skip_next = False
+    for argument in args:
+        if skip_next:
+            skip_next = False
+            continue
+        if argument in CARGO_GLOBAL_VALUE_FLAGS:
+            skip_next = True
+            continue
+        if argument.startswith(("+", "-")):
+            continue
+        return argument
+    return None
+
+
+def cargo_target_dir() -> Path:
+    configured = os.environ.get("CARGO_TARGET_DIR")
+    if configured:
+        return Path(configured).expanduser()
+
+    workspace = Path(__file__).resolve().parent.parent
+    config_path = workspace / ".cargo" / "config.toml"
+    try:
+        import tomllib
+
+        config = tomllib.loads(config_path.read_text(encoding="utf-8"))
+        target_dir = config.get("build", {}).get("target-dir")
+    except (ImportError, OSError, ValueError):
+        target_dir = None
+        in_build_section = False
+        try:
+            for line in config_path.read_text(encoding="utf-8").splitlines():
+                line = line.partition("#")[0].strip()
+                if line.startswith("[") and line.endswith("]"):
+                    in_build_section = line[1:-1].strip() == "build"
+                elif in_build_section and line.startswith("target-dir") and "=" in line:
+                    target_dir = line.split("=", 1)[1].strip().strip('"\'')
+                    break
+        except OSError:
+            pass
+
+    if not target_dir:
+        return workspace / "target"
+    target = Path(target_dir).expanduser()
+    return target if target.is_absolute() else workspace / target
+
+
+def standardize_cargo_environment() -> None:
+    os.environ["CARGO_INCREMENTAL"] = "0"
+    for profile in ("DEV", "TEST"):
+        os.environ[f"CARGO_PROFILE_{profile}_DEBUG"] = "line-tables-only"
+        os.environ[f"CARGO_PROFILE_{profile}_SPLIT_DEBUGINFO"] = "unpacked"
+        os.environ[f"CARGO_PROFILE_{profile}_INCREMENTAL"] = "false"
 
 
 def main() -> int:
@@ -32,6 +103,20 @@ def main() -> int:
     with lock_file:
         fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
         try:
+            is_cargo = Path(sys.argv[1]).name == "cargo"
+            if is_cargo:
+                standardize_cargo_environment()
+                if cargo_subcommand(sys.argv[2:]) in BUILD_SUBCOMMANDS:
+                    # Pruning is safe here because this process owns the same
+                    # lock for the full Cargo command, so no gated build is active.
+                    result = prune_cargo_deps(cargo_target_dir() / "debug" / "deps")
+                    if result.removed_files:
+                        print(
+                            "cargo-gate: pruned "
+                            f"{result.removed_files} stale deps files "
+                            f"({result.removed_bytes / (1024**3):.2f} GiB)",
+                            file=sys.stderr,
+                        )
             # Replace the wrapper so the kernel lock lives for the command's
             # entire lifetime, including termination of the wrapper process.
             os.set_inheritable(lock_file.fileno(), True)
