@@ -3,6 +3,8 @@
 use std::time::Duration;
 
 use gpui::{Context, Entity, FocusHandle, Render, Task, Window, div, prelude::*, px};
+use gpui_component::tooltip::Tooltip;
+use gpui_component::{Icon, IconName};
 use hull_core::{
     CommandId, ControlHolderId, SeatAttention, SeatLifecycleState, SeatUsage,
     SeatView as RuntimeSeatView, UsageCoverage, ViewAvailability,
@@ -11,7 +13,7 @@ use hull_runtime::{ControlLease, SeatTurnLimit};
 
 use crate::{
     shell::runtime_data::{ProjectSelection, RuntimeProjectData},
-    theme::{CONTROL_RADIUS, Theme, focus_ring},
+    theme::{BODY_SIZE, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, Theme, spacing},
 };
 
 const CONTROL_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
@@ -725,6 +727,13 @@ impl SeatView {
                 cx.listener(|this, _, _, cx| {
                     this.set_tab(SeatViewTab::Transcript, cx);
                 }),
+                cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    if keyboard_button_activation(event) {
+                        this.set_tab(SeatViewTab::Transcript, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }),
             ))
             .child(tab_button(
                 "Terminal",
@@ -735,6 +744,13 @@ impl SeatView {
                 window,
                 cx.listener(|this, _, _, cx| {
                     this.set_tab(SeatViewTab::Terminal, cx);
+                }),
+                cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    if keyboard_button_activation(event) {
+                        this.set_tab(SeatViewTab::Terminal, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
                 }),
             ))
     }
@@ -879,86 +895,148 @@ impl SeatView {
             None if self.turn_limit_error.is_some() => "Unavailable".to_owned(),
             None => "20 rounds by default".to_owned(),
         };
-        let can_adjust = !busy && !matches!(self.turn_limit, Some(SeatTurnLimit::Unlimited));
+        let default_rounds = match self.turn_limit {
+            Some(SeatTurnLimit::Limited(rounds)) => rounds,
+            Some(SeatTurnLimit::Unlimited) => 20,
+            None => 20,
+        };
+        let unlimited = matches!(self.turn_limit, Some(SeatTurnLimit::Unlimited));
+        let known_default = self.turn_limit_loaded && self.turn_limit.is_none();
         let mut row = div()
             .w_full()
             .flex()
             .items_center()
-            .gap(px(6.))
-            .text_size(px(11.))
+            .gap(px(spacing::XS))
+            .text_size(px(LABEL_SIZE))
             .text_color(theme.text_muted)
             .child("Unattended tool rounds")
-            .child(div().px(px(4.)).child(current));
+            .child(
+                div()
+                    .min_w(px(112.))
+                    .px(px(spacing::XXXS))
+                    .text_size(px(BODY_SIZE))
+                    .text_color(theme.text)
+                    .child(current),
+            );
         row = row.child(seat_setting_button(
-            "Decrease",
             "turn-limit-decrease",
-            !can_adjust,
+            "Decrease unattended tool rounds",
+            Some(IconName::Minus),
+            busy || unlimited || default_rounds <= 1,
             &self.turn_limit_decrease_focus,
             window,
             &theme,
             cx.listener(|this, _, _, cx| this.adjust_turn_limit(false, cx)),
+            cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if keyboard_button_activation(event) {
+                    this.adjust_turn_limit(false, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }),
         ));
         row = row.child(seat_setting_button(
-            "Increase",
             "turn-limit-increase",
-            !can_adjust,
+            "Increase unattended tool rounds",
+            Some(IconName::Plus),
+            busy || unlimited || default_rounds == usize::MAX,
             &self.turn_limit_increase_focus,
             window,
             &theme,
             cx.listener(|this, _, _, cx| this.adjust_turn_limit(true, cx)),
+            cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if keyboard_button_activation(event) {
+                    this.adjust_turn_limit(true, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }),
         ));
         row = row.child(seat_setting_button(
-            "Unlimited",
             "turn-limit-unlimited",
-            busy,
+            "Set unattended tool rounds to unlimited",
+            None,
+            busy || unlimited,
             &self.turn_limit_unlimited_focus,
             window,
             &theme,
             cx.listener(|this, _, _, cx| {
                 this.update_turn_limit(Some(SeatTurnLimit::Unlimited), cx);
             }),
+            cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if keyboard_button_activation(event) {
+                    this.update_turn_limit(Some(SeatTurnLimit::Unlimited), cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }),
         ));
         row = row.child(seat_setting_button(
-            "Default",
             "turn-limit-default",
-            busy,
+            "Use the default unattended tool round limit",
+            None,
+            busy || known_default,
             &self.turn_limit_default_focus,
             window,
             &theme,
             cx.listener(|this, _, _, cx| this.update_turn_limit(None, cx)),
+            cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if keyboard_button_activation(event) {
+                    this.update_turn_limit(None, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }),
         ));
         let note = if let Some(error) = &self.turn_limit_error {
             div()
-                .text_size(px(10.))
+                .text_size(px(META_SIZE))
                 .text_color(theme.status_error)
                 .child(format!("Turn limit unavailable: {error}"))
         } else {
             div()
-                .text_size(px(10.))
+                .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
                 .child("Unattended work only. Interactive messages remain uncapped.")
         };
-        div().flex().flex_col().gap(px(2.)).child(row).child(note)
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XXXS))
+            .child(row)
+            .child(note)
     }
 }
 
 fn seat_setting_button(
-    label: &'static str,
     id: &'static str,
+    label: &'static str,
+    icon: Option<IconName>,
     disabled: bool,
     focus: &FocusHandle,
     window: &Window,
     theme: &Theme,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    on_key_activate: impl Fn(&gpui::KeyDownEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> gpui::AnyElement {
     let button = div()
         .id(id)
-        .px(px(7.))
-        .py(px(3.))
+        .track_focus(focus)
+        .tab_stop(!disabled)
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .h(px(28.))
+        .when(icon.is_none(), |element| element.px(px(spacing::XS)))
+        .when(icon.is_some(), |element| element.w(px(30.)))
+        .flex()
+        .items_center()
+        .justify_center()
         .rounded(px(CONTROL_RADIUS))
         .border_1()
         .border_color(if disabled {
             theme.disabled_border
+        } else if focus.is_focused(window) {
+            theme.focus
         } else {
             theme.border
         })
@@ -979,12 +1057,27 @@ fn seat_setting_button(
                 theme.hover
             })
         })
-        .child(label);
+        .child(if let Some(icon) = icon {
+            Icon::new(icon).size(px(META_SIZE)).into_any_element()
+        } else {
+            div()
+                .text_size(px(LABEL_SIZE))
+                .child(label)
+                .into_any_element()
+        });
+    let button = button.tooltip(move |window, cx| Tooltip::new(label).build(window, cx));
     if disabled {
         button.into_any_element()
     } else {
-        crate::theme::focus_ring(button.on_click(on_click), focus, window, theme).into_any_element()
+        button
+            .on_click(on_click)
+            .on_key_down(on_key_activate)
+            .into_any_element()
     }
+}
+
+fn keyboard_button_activation(event: &gpui::KeyDownEvent) -> bool {
+    !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space")
 }
 
 fn tab_button(
@@ -995,28 +1088,33 @@ fn tab_button(
     focus: &FocusHandle,
     window: &Window,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    on_key_activate: impl Fn(&gpui::KeyDownEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
-    focus_ring(
-        div()
-            .id(label)
-            .h(px(28.))
-            .px(px(11.))
-            .flex()
-            .items_center()
-            .rounded(px(CONTROL_RADIUS))
-            .text_size(px(12.))
-            .text_color(if tab == active {
-                theme.text
-            } else {
-                theme.text_muted
-            })
-            .when(tab == active, |element| element.bg(theme.selected))
-            .on_click(on_click)
-            .child(label),
-        focus,
-        window,
-        theme,
-    )
+    div()
+        .id(label)
+        .track_focus(focus)
+        .tab_stop(true)
+        .h(px(28.))
+        .px(px(11.))
+        .flex()
+        .items_center()
+        .rounded(px(CONTROL_RADIUS))
+        .text_size(px(META_SIZE))
+        .text_color(if tab == active {
+            theme.text
+        } else {
+            theme.text_muted
+        })
+        .when(tab == active, |element| element.bg(theme.selected))
+        .border_1()
+        .border_color(if focus.is_focused(window) {
+            theme.focus
+        } else {
+            gpui::rgba(0x0000_0000)
+        })
+        .on_click(on_click)
+        .on_key_down(on_key_activate)
+        .child(label)
 }
 
 #[cfg(test)]
@@ -1046,6 +1144,96 @@ mod tests {
     use tempfile::TempDir;
     use tokio::sync::Notify;
     use tokio_util::sync::CancellationToken;
+
+    struct KeyboardButtonHarness {
+        stepper_focus: FocusHandle,
+        tab_focus: FocusHandle,
+        activations: Arc<AtomicUsize>,
+        theme: Theme,
+    }
+
+    impl Render for KeyboardButtonHarness {
+        fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let stepper_activations = self.activations.clone();
+            let tab_activations = self.activations.clone();
+            div()
+                .child(seat_setting_button(
+                    "keyboard-stepper-test",
+                    "Increase unattended tool rounds",
+                    Some(IconName::Plus),
+                    false,
+                    &self.stepper_focus,
+                    window,
+                    &self.theme,
+                    move |_, _, _| {
+                        stepper_activations.fetch_add(1, Ordering::SeqCst);
+                    },
+                    {
+                        let activations = self.activations.clone();
+                        move |event, window, cx| {
+                            if keyboard_button_activation(event) {
+                                activations.fetch_add(1, Ordering::SeqCst);
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            }
+                        }
+                    },
+                ))
+                .child(tab_button(
+                    "Keyboard tab",
+                    SeatViewTab::Transcript,
+                    SeatViewTab::Transcript,
+                    &self.theme,
+                    &self.tab_focus,
+                    window,
+                    move |_, _, _| {
+                        tab_activations.fetch_add(1, Ordering::SeqCst);
+                    },
+                    {
+                        let activations = self.activations.clone();
+                        move |event, window, cx| {
+                            if keyboard_button_activation(event) {
+                                activations.fetch_add(1, Ordering::SeqCst);
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            }
+                        }
+                    },
+                ))
+        }
+    }
+
+    #[gpui::test]
+    fn turn_limit_and_tab_buttons_activate_on_enter_when_focused(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        let activations = Arc::new(AtomicUsize::new(0));
+        let (harness, window) = test_cx.add_window_view(|_, cx| KeyboardButtonHarness {
+            stepper_focus: cx.focus_handle(),
+            tab_focus: cx.focus_handle(),
+            activations: activations.clone(),
+            theme: Theme::for_appearance(gpui::WindowAppearance::Light, false),
+        });
+
+        window.update(|window, cx| {
+            let focus = harness.read(cx).stepper_focus.clone();
+            focus.focus(window, cx);
+        });
+        window.simulate_keystrokes("enter");
+        window.simulate_keystrokes("space");
+        window.run_until_parked();
+        assert_eq!(activations.load(Ordering::SeqCst), 2);
+
+        window.update(|window, cx| {
+            let focus = harness.read(cx).tab_focus.clone();
+            focus.focus(window, cx);
+        });
+        window.simulate_keystrokes("enter");
+        window.simulate_keystrokes("space");
+        window.run_until_parked();
+        assert_eq!(activations.load(Ordering::SeqCst), 4);
+    }
 
     struct GatedSeatProvider {
         started: Arc<Notify>,
