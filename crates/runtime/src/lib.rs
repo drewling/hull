@@ -3521,6 +3521,7 @@ impl Runtime {
             let mut provider_error = None;
             let mut committed_turn = false;
             let mut stop_continuation_used = false;
+            let mut stopped_for_takeover = false;
             let mut todo_nudge_sent = false;
             let generation_result: Result<(), RuntimeError> = async {
                 conversation.insert(0, default_system_message.clone());
@@ -3630,6 +3631,29 @@ impl Runtime {
                                 )
                                 .await?
                         {
+                            let control_project = project;
+                            let control_seat = owner;
+                            let generation = lease.fence.generation;
+                            let now = Timestamp::from_utc(chrono::Utc::now());
+                            let human_has_control = self
+                                .store_call(move |store| {
+                                    store
+                                        .human_control_lease(
+                                            control_project,
+                                            control_seat,
+                                            now,
+                                        )
+                                        .map(|lease| {
+                                            lease.is_some_and(|lease| {
+                                                lease.generation == generation
+                                            })
+                                        })
+                                })
+                                .await?;
+                            if human_has_control {
+                                stopped_for_takeover = true;
+                                break;
+                            }
                             if !stop_continuation_used
                                 && turn_loop.can_reserve_continuation_round()
                                 && !cancellation.is_cancelled()
@@ -3645,7 +3669,7 @@ impl Runtime {
                                     }],
                                 );
                                 transcript_sequence = transcript_sequence.saturating_add(1);
-                                self.persist_transcript(
+                                match self.persist_transcript(
                                     project,
                                     run,
                                     attempt,
@@ -3653,7 +3677,15 @@ impl Runtime {
                                     continuation.clone(),
                                     lease.fence,
                                 )
-                                .await?;
+                                .await
+                                {
+                                    Ok(_) => {}
+                                    Err(RuntimeError::Store(StoreError::HumanControlActive)) => {
+                                        stopped_for_takeover = true;
+                                        break;
+                                    }
+                                    Err(error) => return Err(error),
+                                }
                                 conversation.push(continuation);
                                 turn_loop.record_tool_round();
                                 stop_continuation_used = true;
@@ -3774,7 +3806,8 @@ impl Runtime {
             );
             let effect_uncertain =
                 matches!(provider_error, Some(RuntimeError::EffectOutcomeUncertain));
-            let was_cancelled = cancelled || provider_cancelled;
+            let takeover_finished = stopped_for_takeover && !cancelled && !provider_cancelled;
+            let was_cancelled = cancelled || provider_cancelled || stopped_for_takeover;
             let mut completed = provider_error.is_none();
             let mut finalization_error = None;
 
@@ -4078,7 +4111,7 @@ impl Runtime {
                 finalization_error.get_or_insert(error);
             }
 
-            if was_cancelled {
+            if was_cancelled && !takeover_finished {
                 return Err(RuntimeError::Provider(ProviderError::Cancelled));
             }
             if let Some(error) = finalization_error {
