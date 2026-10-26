@@ -19,7 +19,7 @@ Hull has about 20 named actions, so use Zeron's grouped list, not Zed's six-colu
 
 ## Layout, top to bottom
 
-1. **Header.** Title "Shortcuts". Muted line: "Click a shortcut, then press the new keys." On the right, the ghost button "Open keymap file" (reveals the file Hull reads).
+1. **Header.** Title "Shortcuts". Muted line: "Click a shortcut, then press the new keys." On the right, the ghost button "Open keymap file" (reveals the file Hull reads). It hides while the file error banner shows, so the action appears once, beside the problem.
 2. **Filter field.** Placeholder "Filter by action or key". It matches the action name and the displayed keys (typing "⌘K" or "cmd k" finds Command palette). `⌘F` focuses it. Next to it, a "N conflicts" toggle chip, shown only when N > 0, that filters to conflicting rows.
 3. **Groups**, in this order, each with a small section label like project home's: General (Command palette, Toggle sidebar, Settings), Work (New work, Start work, Schedule), Seat (Take control / Hand back), Inbox (Accept, Next, Previous, Snooze, Open Inbox), Navigation. The groups and labels come from the shared action table, never hand-listed in the view.
 4. **Footer.** The ghost button "Restore defaults", shown only when anything is customized. It applies at once, with an Undo toast and no confirm dialog.
