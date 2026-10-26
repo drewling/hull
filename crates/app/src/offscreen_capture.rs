@@ -10,9 +10,9 @@
 use std::{path::PathBuf, time::Duration};
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, KeyDownEvent, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Size,
-    Window, point, px, size,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, KeyDownEvent, KeyUpEvent, Keystroke,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
+    Point, Size, Window, point, px, size,
 };
 
 /// Time for the first frame and Runtime load before the first step, as `capture.sh` waits.
@@ -134,6 +134,14 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
     match step {
         Step::Key(keystroke) => {
             window.dispatch_keystroke(keystroke.clone(), cx);
+            // A real key press ends with a release, and gpui fires a focused element's
+            // keyboard click (Enter or Space on a button) on that release.
+            window.dispatch_event(
+                PlatformInput::KeyUp(KeyUpEvent {
+                    keystroke: keystroke.clone(),
+                }),
+                cx,
+            );
         }
         Step::EnterHold => {
             for is_held in [false, true, true, true, true, true, true] {
