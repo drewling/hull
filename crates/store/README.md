@@ -19,3 +19,5 @@ Recovery reads a coherent cursor with persisted runs, attempts and unsettled eff
 Transcript metadata is immutable by run and sequence: identical artifacts deduplicate, different artifacts conflict. Usage reports deduplicate by run, attempt and report key, upgrade monotonically, and retain pinned prices and explicit unknown cost. Consumers replace revisions rather than adding both reports as charges.
 
 The detailed filesystem and cursor rules live once in [durability-and-events.md](../../docs/architecture/durability-and-events.md). Never hold a SQLite transaction over network or filesystem work. Source signatures, not copied declarations in documentation, define command DTOs.
+
+Store errors keep their stable public context while retaining typed causes from failed database decoding, validation, and bounded conversions. Consumers can classify source-wrapped errors by their original Store error kind without discarding the source. Mutex poisoning remains a safe `Poisoned` error; the synchronous facade does not unwrap locks on production paths.

@@ -23,6 +23,11 @@ impl From<RuntimeError> for AnswerSubmissionError {
         // These answer_decision errors exit before transaction commit. Replay is checked first.
         // Everything else, including future Runtime errors, retains the original command.
         let rejection = match error {
+            RuntimeError::Store(error)
+                if error.is_kind(&hull_runtime::StoreError::InvalidDecision) =>
+            {
+                AnswerRejection::InvalidAnswer
+            }
             RuntimeError::Store(hull_runtime::StoreError::RevisionConflict) => {
                 AnswerRejection::QuestionChanged
             }
@@ -34,9 +39,6 @@ impl From<RuntimeError> for AnswerSubmissionError {
             }
             RuntimeError::Store(hull_runtime::StoreError::DecisionBlockerChanged) => {
                 AnswerRejection::BlockerChanged
-            }
-            RuntimeError::Store(hull_runtime::StoreError::InvalidDecision) => {
-                AnswerRejection::InvalidAnswer
             }
             _ => return Self::RetrySameCommand(ProjectLoadError::Runtime),
         };

@@ -242,14 +242,14 @@ fn tool_error(code: &str, message: &str) -> ToolOutcome {
 }
 
 fn store_error(error: &StoreError) -> ToolOutcome {
+    if error.is_kind(&StoreError::InvalidTodoPlan) {
+        return tool_error("invalid_todo_plan", "The resulting todo plan is invalid.");
+    }
     match error {
         StoreError::RevisionConflict => tool_error(
             "revision_conflict",
             "The todo plan changed. Read it again before replacing it.",
         ),
-        StoreError::InvalidTodoPlan => {
-            tool_error("invalid_todo_plan", "The resulting todo plan is invalid.")
-        }
         StoreError::TodoNotAuthorized => {
             tool_error("not_authorized", "This seat cannot update that todo plan.")
         }

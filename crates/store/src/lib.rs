@@ -194,6 +194,12 @@ pub enum StoreError {
     LimitExceeded,
     #[error("database result was malformed")]
     MalformedRecord,
+    #[error("{context}")]
+    Caused {
+        context: Box<StoreError>,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync + 'static>,
+    },
     #[error("run does not exist")]
     RunNotFound,
     #[error("attempt does not exist")]
@@ -278,6 +284,32 @@ pub enum StoreError {
     InvalidTodoPlan,
     #[error("todo plan access is not authorized for this actor")]
     TodoNotAuthorized,
+}
+
+impl StoreError {
+    /// Attaches the original typed failure while preserving the existing context text.
+    pub fn caused<E>(context: Self, source: E) -> Self
+    where
+        E: std::error::Error + Send + Sync + 'static,
+    {
+        Self::Caused {
+            context: Box::new(context),
+            source: Box::new(source),
+        }
+    }
+
+    /// Reports whether this error, including a source-wrapped error, has the requested category.
+    #[must_use]
+    pub fn is_kind(&self, expected: &Self) -> bool {
+        fn base(error: &StoreError) -> &StoreError {
+            match error {
+                StoreError::Caused { context, .. } => base(context),
+                error => error,
+            }
+        }
+
+        std::mem::discriminant(base(self)) == std::mem::discriminant(base(expected))
+    }
 }
 
 #[derive(Clone)]
@@ -675,7 +707,7 @@ fn start_attempt_in_transaction(
             attempt.to_string(),
             serde_json::to_string(route)?,
             fence.seat.to_string(),
-            i64::try_from(fence.generation.get()).map_err(|_| StoreError::MalformedRecord)?,
+            i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         ],
     )?;
     let cursor = append_event(
@@ -759,8 +791,8 @@ impl Store {
                     input.name
                 ],
             )?;
-            let scope =
-                Scope::new(input.project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let scope = Scope::new(input.project, None, None)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let cursor = append_event(
                 &transaction,
                 &scope,
@@ -983,7 +1015,8 @@ impl Store {
                 "INSERT INTO queue_items(id, task_id, owner, state) VALUES (?1, ?2, ?3, 'pending')",
                 params![queue_item.to_string(), task.to_string(), owner.to_string()],
             )?;
-            let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let scope = Scope::new(project, None, None)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let start = append_event(
                 &transaction,
                 &scope,
@@ -1067,7 +1100,7 @@ impl Store {
             if state != "pending" {
                 return Err(StoreError::QueueItemNotActive);
             }
-            let current_version = u64::try_from(version).map_err(|_| StoreError::MalformedRecord)?;
+            let current_version = u64::try_from(version).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             if current_version != expected_queue_version {
                 return Err(StoreError::RevisionConflict);
             }
@@ -1380,7 +1413,7 @@ impl Store {
                 "INSERT INTO work_acceptances(task_id,revision,actor_json,accepted_at,evidence_json) VALUES(?1,?2,?3,?4,?5)",
                 params![
                     task.to_string(),
-                    i64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+                    i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     serde_json::to_string(&actor)?,
                     timestamp_text(accepted_at),
                     serde_json::to_string(&evidence)?
@@ -1390,8 +1423,8 @@ impl Store {
                 "UPDATE work_intents SET revision=?2 WHERE task_id=?1 AND revision=?3",
                 params![
                     task.to_string(),
-                    i64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
-                    i64::try_from(expected_work_revision).map_err(|_| StoreError::MalformedRecord)?
+                    i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    i64::try_from(expected_work_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
                 ],
             )?;
             let aggregate_version = next_aggregate_version(&transaction, "task", &task.to_string())?;
@@ -1453,12 +1486,12 @@ impl Store {
             }
             let mission = mission_text.map(|value| parse_id::<MissionId>(&value)).transpose()?;
             let slice = slice_text.map(|value| parse_id::<SliceId>(&value)).transpose()?;
-            let scope = Scope::new(project, mission, slice).map_err(|_| StoreError::MalformedRecord)?;
+            let scope = Scope::new(project, mission, slice).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let mut statement = transaction.prepare(
                 "SELECT id,owner,state,version,predecessor,successor,blocked_reason FROM queue_items WHERE task_id=?1 ORDER BY rowid LIMIT ?2",
             )?;
             let obligations = statement
-                .query_map(params![task.to_string(), i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?], |row| {
+                .query_map(params![task.to_string(), i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?], |row| {
                     let state: String = row.get(2)?;
                     let version: i64 = row.get(3)?;
                     Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,state,version,row.get::<_,Option<String>>(4)?,row.get::<_,Option<String>>(5)?,row.get::<_,Option<String>>(6)?))
@@ -1484,7 +1517,7 @@ impl Store {
                 "SELECT item_id,artifact_json,actor_json,attached_at FROM work_evidence WHERE task_id=?1 ORDER BY rowid LIMIT ?2",
             )?;
             let evidence = evidence_statement
-                .query_map(params![task.to_string(), i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?], |row| {
+                .query_map(params![task.to_string(), i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?], |row| {
                     Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?))
                 })?
                 .map(|row| {
@@ -1512,7 +1545,7 @@ impl Store {
             let acceptance = acceptance
                 .map(|(revision, actor, accepted_at, evidence)| -> Result<_, StoreError> {
                     Ok(WorkAcceptanceRecord {
-                        revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+                        revision: u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                         actor: serde_json::from_str(&actor)?,
                         accepted_at: parse_timestamp(&accepted_at)?,
                         evidence: serde_json::from_str(&evidence)?,
@@ -1529,7 +1562,7 @@ impl Store {
             let execution_input = execution_input
                 .map(|(revision, artifact)| -> Result<_, StoreError> {
                     Ok(hull_core::WorkExecutionInputPin {
-                        revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+                        revision: u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                         artifact: serde_json::from_str(&artifact)?,
                     })
                 })
@@ -1542,7 +1575,7 @@ impl Store {
                 title,
                 outcome,
                 done_condition,
-                revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+                revision: u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 execution_input,
                 obligations,
                 evidence,
@@ -1609,7 +1642,7 @@ impl Store {
                 )
                 .optional()?;
             let current_revision = current
-                .map(|revision| u64::try_from(revision).map_err(|_| StoreError::MalformedRecord))
+                .map(|revision| u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source)))
                 .transpose()?
                 .unwrap_or(0);
             if current_revision != expected_revision {
@@ -1625,11 +1658,11 @@ impl Store {
                 params![
                     task.to_string(),
                     project.to_string(),
-                    i64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+                    i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     artifact_json,
                 ],
             )?;
-            let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let scope = Scope::new(project, None, None).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let cursor = append_event(
                 &transaction,
                 &scope,
@@ -2156,7 +2189,7 @@ impl Store {
                 let Some((revision, record_json)) = row else {
                     return Err(StoreError::HeldDeliveryNotFound);
                 };
-                if u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?
+                if u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
                     != held.expected_delivery_revision
                 {
                     return Err(StoreError::RevisionConflict);
@@ -2234,17 +2267,17 @@ impl Store {
                             record.project.to_string(),
                             record.seat.to_string(),
                             record.original_generation.map(|generation| {
-                                i64::try_from(generation.get()).map_err(|_| StoreError::MalformedRecord)
+                                i64::try_from(generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
                             }).transpose()?,
                             record.source.command.to_string(),
                             timestamp_text(created_at),
                             i64::try_from(record.control_revision)
-                                .map_err(|_| StoreError::MalformedRecord)?,
+                                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                             serde_json::to_string(&record)?,
                         ],
                     )?;
                     let held_scope = Scope::new(record.project, None, None)
-                        .map_err(|_| StoreError::MalformedRecord)?;
+                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
                     let cursor = append_event(
                         &transaction,
                         &held_scope,
@@ -2288,7 +2321,7 @@ impl Store {
                 if state != "pending"
                     || parse_id::<TaskId>(&wake_task)? != task
                     || parse_id::<SeatId>(&target)? != owner
-                    || u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?
+                    || u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
                         != wake.wake_revision
                 {
                     return Err(StoreError::WakeNotEligible);
@@ -2327,7 +2360,7 @@ impl Store {
                     return Err(StoreError::WorkExecutionInputNotFound);
                 };
                 let artifact: ArtifactRef = serde_json::from_str(&artifact_json)?;
-                if u64::try_from(pin_revision).map_err(|_| StoreError::MalformedRecord)?
+                if u64::try_from(pin_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
                     != wake.input_revision
                     || artifact != wake.input
                     || !sources.iter().any(|source| {
@@ -2378,10 +2411,10 @@ impl Store {
                     None => 1,
                 };
                 let generation_value =
-                    u64::try_from(generation).map_err(|_| StoreError::MalformedRecord)?;
+                    u64::try_from(generation).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
                 let fence = OwnerFence::new(
                     owner,
-                    Generation::new(generation_value).map_err(|_| StoreError::MalformedRecord)?,
+                    Generation::new(generation_value).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 );
                 transaction.execute(
                     "INSERT INTO owner_leases(seat_id,generation,holder,expires_at) VALUES(?1,?2,?3,?4) ON CONFLICT(seat_id) DO UPDATE SET generation=excluded.generation, holder=excluded.holder, expires_at=excluded.expires_at",
@@ -2404,7 +2437,7 @@ impl Store {
                     task.to_string(),
                     serde_json::to_string(&context)?,
                     owner.to_string(),
-                    i64::try_from(fence.generation.get()).map_err(|_| StoreError::MalformedRecord)?,
+                    i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ],
             )?;
             routine::occurrence_started(&transaction, scope.project(), task, run, Timestamp::now())?;
@@ -2415,7 +2448,7 @@ impl Store {
                     params![
                         wake.wake.to_string(),
                         scope.project().to_string(),
-                        i64::try_from(wake.wake_revision).map_err(|_| StoreError::MalformedRecord)?,
+                        i64::try_from(wake.wake_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     ],
                 )?;
                 if changed != 1 {
@@ -2452,21 +2485,21 @@ impl Store {
                      WHERE id=?1 AND project_id=?6 AND seat_id=?7 AND revision=?8 AND disposition='held'",
                     params![
                         held.delivery.to_string(),
-                        i64::try_from(next_revision).map_err(|_| StoreError::MalformedRecord)?,
+                        i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                         command_id.to_string(),
                         timestamp_text(at),
                         serde_json::to_string(&record)?,
                         held.project.to_string(),
                         held.seat.to_string(),
                         i64::try_from(held.expected_delivery_revision)
-                            .map_err(|_| StoreError::MalformedRecord)?,
+                            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     ],
                 )?;
                 if changed != 1 {
                     return Err(StoreError::RevisionConflict);
                 }
                 let held_scope = Scope::new(held.project, None, None)
-                    .map_err(|_| StoreError::MalformedRecord)?;
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
                 last_cursor = append_event(
                     &transaction,
                     &held_scope,
@@ -2698,15 +2731,15 @@ impl Store {
                     None => generation.checked_add(1).ok_or(StoreError::StaleFence)?,
                 };
                 set_owner_lease(&transaction, seat, holder, expires_at, next)?;
-                let generation = Generation::new(u64::try_from(next).map_err(|_| StoreError::MalformedRecord)?)
-                    .map_err(|_| StoreError::MalformedRecord)?;
+                let generation = Generation::new(u64::try_from(next).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
                 let lease = OwnerLease { fence: OwnerFence::new(seat, generation), expires_at };
                 transaction.execute(
                     "UPDATE wake_claims SET command_id=?3,holder=?4,generation=?5,expires_at=?6 WHERE project_id=?1 AND wake_id=?2",
                     params![project.to_string(), wake.to_string(), command_id.to_string(), holder, next, expires_at.as_utc().to_rfc3339()],
                 )?;
                 let claim = WakeClaim { lease, wake, newly_claimed: false };
-                let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+                let scope = Scope::new(project, None, None).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
                 let cursor = append_event(
                     &transaction,
                     &scope,
@@ -2747,14 +2780,14 @@ impl Store {
                 None => 1,
             };
             set_owner_lease(&transaction, seat, holder, expires_at, next)?;
-            let generation = Generation::new(u64::try_from(next).map_err(|_| StoreError::MalformedRecord)?)
-                .map_err(|_| StoreError::MalformedRecord)?;
+            let generation = Generation::new(u64::try_from(next).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let lease = OwnerLease { fence: OwnerFence::new(seat, generation), expires_at };
             transaction.execute(
                 "INSERT INTO wake_claims(project_id,wake_id,command_id,seat_id,holder,generation,expires_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
                 params![project.to_string(), wake.to_string(), command_id.to_string(), seat.to_string(), holder, next, expires_at.as_utc().to_rfc3339()],
             )?;
-            let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let scope = Scope::new(project, None, None).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let cursor = append_event(
                 &transaction,
                 &scope,
@@ -2834,8 +2867,8 @@ impl Store {
         }
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
-            let cursor_value = i64::try_from(cursor.get()).map_err(|_| StoreError::LimitExceeded)?;
-            let limit = i64::try_from(limit).map_err(|_| StoreError::LimitExceeded)?;
+            let cursor_value = i64::try_from(cursor.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+            let limit = i64::try_from(limit).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
             let events = {
                 let mut statement = transaction.prepare("SELECT payload FROM events WHERE project_id=?1 AND cursor>?2 ORDER BY cursor LIMIT ?3")?;
                 let rows = statement.query_map(params![project.to_string(), cursor_value, limit], |row| row.get::<_, String>(0))?;
@@ -2867,8 +2900,8 @@ impl Store {
                     task: parse_id(&task)?,
                     target: parse_id(&target)?,
                     state: parse_wake_state(&state)?,
-                    attempts: u32::try_from(attempts).map_err(|_| StoreError::MalformedRecord)?,
-                    revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+                    attempts: u32::try_from(attempts).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    revision: u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     next_attempt_at: next_attempt_at.map(|value| parse_timestamp(&value)).transpose()?,
                     last_failure: last_failure.map(|value| parse_wake_failure(&value)).transpose()?,
                     stop_reason: stop_reason.map(|value| parse_wake_stop_reason(&value)).transpose()?,
@@ -2897,7 +2930,7 @@ impl Store {
                  FROM wake_intents WHERE project_id=?1 ORDER BY rowid LIMIT ?2",
             )?;
             let rows = statement.query_map(
-                params![project.to_string(), i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?],
+                params![project.to_string(), i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?],
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,
@@ -2928,8 +2961,8 @@ impl Store {
                     task: parse_id(&task)?,
                     target: parse_id(&target)?,
                     state: if stop_reason.is_some() { WakeState::Stopped } else { parse_wake_state(&state)? },
-                    attempts: u32::try_from(attempts).map_err(|_| StoreError::MalformedRecord)?,
-                    revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+                    attempts: u32::try_from(attempts).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    revision: u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     next_attempt_at: next_attempt_at.map(|value| parse_timestamp(&value)).transpose()?,
                     last_failure: last_failure.map(|value| parse_wake_failure(&value)).transpose()?,
                     stop_reason,
@@ -2957,7 +2990,8 @@ impl Store {
         if max_records == 0 || max_records > 10_000 {
             return Err(StoreError::LimitExceeded);
         }
-        let query_limit = i64::try_from(max_records + 1).map_err(|_| StoreError::LimitExceeded)?;
+        let query_limit = i64::try_from(max_records + 1)
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             let cursor = current_cursor(&transaction)?;
@@ -3018,9 +3052,9 @@ impl Store {
                         owner: OwnerFence::new(
                             parse_id(&seat)?,
                             Generation::new(
-                                u64::try_from(generation).map_err(|_| StoreError::MalformedRecord)?,
+                                u64::try_from(generation).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                             )
-                            .map_err(|_| StoreError::MalformedRecord)?,
+                            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                         ),
                     });
                     if records.len() > max_records {
@@ -3115,9 +3149,9 @@ impl Store {
                         fence: OwnerFence::new(
                             parse_id(&seat)?,
                             Generation::new(
-                                u64::try_from(generation).map_err(|_| StoreError::MalformedRecord)?,
+                                u64::try_from(generation).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                             )
-                            .map_err(|_| StoreError::MalformedRecord)?,
+                            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                         ),
                         expires_at: parse_timestamp(&expiry)?,
                     });
@@ -3150,7 +3184,7 @@ impl Store {
                         state: parse_seat_lifecycle_state(&state)?,
                         last_activity_utc: parse_timestamp(&activity)?,
                         source_revision: serde_json::from_str(&source_revision)?,
-                        revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+                        revision: u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     });
                     if records.len() > max_records {
                         return Err(StoreError::LimitExceeded);
@@ -3182,13 +3216,13 @@ impl Store {
                         generation: generation
                             .map(|value| {
                                 Generation::new(
-                                    u64::try_from(value).map_err(|_| StoreError::MalformedRecord)?,
+                                    u64::try_from(value).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                                 )
-                                .map_err(|_| StoreError::MalformedRecord)
+                                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
                             })
                             .transpose()?,
                         control_revision: u64::try_from(control_revision)
-                            .map_err(|_| StoreError::MalformedRecord)?,
+                            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                         expires_at,
                         revoked,
                     });
@@ -3367,7 +3401,7 @@ impl Store {
                 )
                 .optional()?;
             let stored_revision = stored_revision
-                .map(|revision| u64::try_from(revision).map_err(|_| StoreError::MalformedRecord))
+                .map(|revision| u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source)))
                 .transpose()?
                 .unwrap_or(0);
             if stored_revision != expected_revision {
@@ -3385,7 +3419,7 @@ impl Store {
                     )
                     .optional()?;
                 let control_revision = control_revision
-                    .map(|revision| u64::try_from(revision).map_err(|_| StoreError::MalformedRecord))
+                    .map(|revision| u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source)))
                     .transpose()?
                     .unwrap_or(0);
                 if control_revision != guard.expected_control_revision {
@@ -3413,10 +3447,10 @@ impl Store {
                     seat_lifecycle_state_text(state),
                     last_activity_utc.as_utc().to_rfc3339(),
                     source_revision,
-                    i64::try_from(next_revision).map_err(|_| StoreError::MalformedRecord)?,
+                    i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ],
             )?;
-            let scope = Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let scope = Scope::new(project, None, None).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let cursor = append_event(
                 &transaction,
                 &scope,
@@ -3476,7 +3510,7 @@ impl Store {
                 return Err(StoreError::WakeNotEligible);
             };
             let task = parse_id::<TaskId>(&task)?;
-            if u64::try_from(stored_revision).map_err(|_| StoreError::MalformedRecord)?
+            if u64::try_from(stored_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
                 != expected_revision
             {
                 return Err(StoreError::RevisionConflict);
@@ -3492,8 +3526,8 @@ impl Store {
                     project.to_string(),
                     next_attempt_at.as_utc().to_rfc3339(),
                     wake_failure_text(failure),
-                    i64::try_from(next_revision).map_err(|_| StoreError::MalformedRecord)?,
-                    i64::try_from(expected_revision).map_err(|_| StoreError::MalformedRecord)?,
+                    i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    i64::try_from(expected_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ],
             )?;
             if changed != 1 {
@@ -3542,7 +3576,7 @@ impl Store {
             let Some((task, stored_revision, state, stop_reason)) = row else {
                 return Err(StoreError::WakeNotEligible);
             };
-            if u64::try_from(stored_revision).map_err(|_| StoreError::MalformedRecord)? != expected_revision {
+            if u64::try_from(stored_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))? != expected_revision {
                 return Err(StoreError::RevisionConflict);
             }
             if state != "pending" || stop_reason.is_some() {
@@ -3556,8 +3590,8 @@ impl Store {
                     wake.to_string(),
                     project.to_string(),
                     wake_stop_reason_text(reason),
-                    i64::try_from(next_revision).map_err(|_| StoreError::MalformedRecord)?,
-                    i64::try_from(expected_revision).map_err(|_| StoreError::MalformedRecord)?,
+                    i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    i64::try_from(expected_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ],
             )?;
             if changed != 1 {
@@ -3600,7 +3634,7 @@ impl Store {
                 params![
                     project.to_string(),
                     now.as_utc().to_rfc3339(),
-                    i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?,
+                    i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                 ],
                 |row| {
                     Ok((
@@ -3629,8 +3663,8 @@ impl Store {
                     task: parse_id(&task)?,
                     target: parse_id(&target)?,
                     state: parse_wake_state(&state)?,
-                    attempts: u32::try_from(attempts).map_err(|_| StoreError::MalformedRecord)?,
-                    revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+                    attempts: u32::try_from(attempts).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    revision: u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     next_attempt_at: next_attempt_at.map(|value| parse_timestamp(&value)).transpose()?,
                     last_failure: last_failure.map(|value| parse_wake_failure(&value)).transpose()?,
                     stop_reason: stop_reason.map(|value| parse_wake_stop_reason(&value)).transpose()?,
@@ -3689,7 +3723,7 @@ impl Store {
                 .optional()?;
             let stored_revision = stored
                 .as_ref()
-                .map(|(_, revision, _)| u64::try_from(*revision).map_err(|_| StoreError::MalformedRecord))
+                .map(|(_, revision, _)| u64::try_from(*revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source)))
                 .transpose()?
                 .unwrap_or(0);
             if stored_revision != expected_revision {
@@ -3705,7 +3739,7 @@ impl Store {
                 .checked_add(1)
                 .ok_or(StoreError::MalformedRecord)?;
             let next_revision_sql =
-                i64::try_from(next_revision).map_err(|_| StoreError::MalformedRecord)?;
+                i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             if let Some(lease) = &lease {
                 if lease.control_revision != next_revision {
                     return Err(StoreError::RevisionConflict);
@@ -3722,14 +3756,14 @@ impl Store {
                     params![
                         project.to_string(),
                         seat.to_string(),
-                        i64::try_from(lease.generation.get()).map_err(|_| StoreError::MalformedRecord)?,
-                        i64::try_from(lease.control_revision).map_err(|_| StoreError::MalformedRecord)?,
+                        i64::try_from(lease.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                        i64::try_from(lease.control_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                         lease.expires_at.as_utc().to_rfc3339(),
                     ],
                 )?;
             } else {
                 let expected_revision_sql =
-                    i64::try_from(expected_revision).map_err(|_| StoreError::MalformedRecord)?;
+                    i64::try_from(expected_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
                 if stored.is_some() {
                     let changed = transaction.execute(
                         "UPDATE human_control_state SET control_revision=?3,expires_at=NULL
@@ -3791,11 +3825,13 @@ impl Store {
                 project,
                 seat,
                 generation: Generation::new(
-                    u64::try_from(generation).map_err(|_| StoreError::MalformedRecord)?,
+                    u64::try_from(generation).map_err(|source| {
+                        StoreError::caused(StoreError::MalformedRecord, source)
+                    })?,
                 )
-                .map_err(|_| StoreError::MalformedRecord)?,
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 control_revision: u64::try_from(control_revision)
-                    .map_err(|_| StoreError::MalformedRecord)?,
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 expires_at,
             }))
         })
@@ -3820,7 +3856,8 @@ impl Store {
                 return Err(StoreError::StaleFence);
             };
             let expires_at = parse_timestamp(&expires_at)?;
-            if u64::try_from(generation).map_err(|_| StoreError::MalformedRecord)?
+            if u64::try_from(generation)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
                 != fence.generation.get()
                 || expires_at.as_utc() <= now.as_utc()
             {
@@ -3972,7 +4009,7 @@ impl Store {
             if attempt_state != "running" { return Err(StoreError::InvalidTransition); }
             transaction.execute(
                 "UPDATE effects SET state='dispatched',dispatch_seat=?2,dispatch_generation=?3 WHERE effect_id=?1 AND state='intent'",
-                params![effect.to_string(), fence.seat.to_string(), i64::try_from(fence.generation.get()).map_err(|_| StoreError::MalformedRecord)?],
+                params![effect.to_string(), fence.seat.to_string(), i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?],
             )?;
             let receipt = CommitReceipt { command_id, first_cursor: None, last_cursor: None, task: None, queue_item: None };
             save_receipt(&transaction, &payload_hash, &receipt)?;
@@ -4019,9 +4056,9 @@ impl Store {
                     Ok(OwnerFence::new(
                         parse_id(&seat)?,
                         Generation::new(
-                            u64::try_from(generation).map_err(|_| StoreError::MalformedRecord)?,
+                            u64::try_from(generation).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                         )
-                        .map_err(|_| StoreError::MalformedRecord)?,
+                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     ))
                 })
                 .transpose()?
@@ -4100,9 +4137,9 @@ impl Store {
             let persisted_fence = OwnerFence {
                 seat: parse_id(&attempt_owner)?,
                 generation: Generation::new(
-                    u64::try_from(attempt_generation).map_err(|_| StoreError::MalformedRecord)?,
+                    u64::try_from(attempt_generation).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 )
-                .map_err(|_| StoreError::MalformedRecord)?,
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             };
             if attempt_fence != persisted_fence || usage.seat != persisted_fence.seat {
                 return Err(StoreError::WrongOwner);
@@ -4147,7 +4184,7 @@ impl Store {
                     return Err(StoreError::UsageConflict);
                 }
                 let revision = u32::try_from(prior_revision)
-                    .map_err(|_| StoreError::MalformedRecord)?
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
                     .checked_add(1)
                     .ok_or(StoreError::LimitExceeded)?;
                 transaction.execute(
@@ -4223,7 +4260,8 @@ impl Store {
                 return Ok(receipt);
             }
             validate_transcript_fence(&transaction, run, fence, &context)?;
-            let sequence_sql = i64::try_from(sequence).map_err(|_| StoreError::LimitExceeded)?;
+            let sequence_sql = i64::try_from(sequence)
+                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
             let existing: Option<String> = transaction
                 .query_row(
                     "SELECT artifact_json FROM transcripts WHERE run_id=?1 AND sequence=?2",
@@ -4296,7 +4334,10 @@ impl Store {
                 |row| row.get(0),
             )?;
             latest
-                .map(|sequence| u64::try_from(sequence).map_err(|_| StoreError::MalformedRecord))
+                .map(|sequence| {
+                    u64::try_from(sequence)
+                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+                })
                 .transpose()
         })
     }
@@ -4317,8 +4358,9 @@ impl Store {
                 })?
                 .map(|row| {
                     let (sequence, artifact) = row?;
-                    let sequence =
-                        u64::try_from(sequence).map_err(|_| StoreError::MalformedRecord)?;
+                    let sequence = u64::try_from(sequence).map_err(|source| {
+                        StoreError::caused(StoreError::MalformedRecord, source)
+                    })?;
                     Ok(TranscriptRecord {
                         run,
                         sequence,
@@ -4663,7 +4705,7 @@ impl Store {
                 "SELECT command_id FROM staged_writes WHERE project_id=?1 AND state='pending' ORDER BY rowid LIMIT ?2",
             )?;
             let rows = statement.query_map(
-                params![project.to_string(), i64::try_from(max_records + 1).map_err(|_| StoreError::LimitExceeded)?],
+                params![project.to_string(), i64::try_from(max_records + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?],
                 |row| row.get::<_, String>(0),
             )?;
             let mut commands = Vec::new();
@@ -4715,8 +4757,8 @@ impl Store {
                 |row| row.get(0),
             )?;
             let context: RunContext = serde_json::from_str(&context_json)?;
-            let path = ProjectRelativePath::new(path).map_err(|_| StoreError::MalformedRecord)?;
-            let new_hash = ContentHash::new(new).map_err(|_| StoreError::MalformedRecord)?;
+            let path = ProjectRelativePath::new(path).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            let new_hash = ContentHash::new(new).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let settled = if state == "settled" {
                 Some(staged_write_record(
                     command_id,
@@ -4726,7 +4768,7 @@ impl Store {
                     observed
                         .map(ContentHash::new)
                         .transpose()
-                        .map_err(|_| StoreError::MalformedRecord)?,
+                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     reason
                         .as_deref()
                         .map(parse_file_write_conflict_reason)
@@ -4746,7 +4788,7 @@ impl Store {
                 expected_hash: expected
                     .map(ContentHash::new)
                     .transpose()
-                    .map_err(|_| StoreError::MalformedRecord)?,
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 new_hash,
                 scope: context.scope,
                 owner_fence: context.owner,
@@ -4860,8 +4902,8 @@ fn load_unsettled_effects(
     run: RunId,
     limit: usize,
 ) -> Result<Vec<EffectRecord>, StoreError> {
-    let query_limit =
-        i64::try_from(limit.saturating_add(1)).map_err(|_| StoreError::LimitExceeded)?;
+    let query_limit = i64::try_from(limit.saturating_add(1))
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let mut statement = transaction.prepare(
         "SELECT attempt_id,effect_id,call_id,tool_name,arguments_hash,state,outcome_json,dispatch_seat,dispatch_generation FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown') ORDER BY rowid LIMIT ?2",
     )?;
@@ -4895,10 +4937,10 @@ fn load_unsettled_effects(
             .map(|(seat, generation)| -> Result<OwnerFence, StoreError> {
                 Ok(OwnerFence::new(
                     parse_id(&seat)?,
-                    Generation::new(
-                        u64::try_from(generation).map_err(|_| StoreError::MalformedRecord)?,
-                    )
-                    .map_err(|_| StoreError::MalformedRecord)?,
+                    Generation::new(u64::try_from(generation).map_err(|source| {
+                        StoreError::caused(StoreError::MalformedRecord, source)
+                    })?)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ))
             })
             .transpose()?;
@@ -4908,7 +4950,8 @@ fn load_unsettled_effects(
             effect: parse_id(&effect)?,
             call: parse_id(&call)?,
             tool_name: tool,
-            arguments_hash: ContentHash::new(hash).map_err(|_| StoreError::MalformedRecord)?,
+            arguments_hash: ContentHash::new(hash)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             state,
             outcome: outcome
                 .map(|json| serde_json::from_str(&json))
@@ -5547,7 +5590,7 @@ fn work_scope(transaction: &Transaction<'_>, task: TaskId) -> Result<Scope, Stor
         mission.map(|value| parse_id(&value)).transpose()?,
         slice.map(|value| parse_id(&value)).transpose()?,
     )
-    .map_err(|_| StoreError::MalformedRecord)
+    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
 fn task_event_scope(
@@ -5558,9 +5601,8 @@ fn task_event_scope(
     match work_scope(transaction, task) {
         Ok(scope) if scope.project() == project => Ok(scope),
         Ok(_) => Err(StoreError::ProjectNotFound),
-        Err(StoreError::WorkNotFound) => {
-            Scope::new(project, None, None).map_err(|_| StoreError::MalformedRecord)
-        }
+        Err(StoreError::WorkNotFound) => Scope::new(project, None, None)
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source)),
         Err(error) => Err(error),
     }
 }
@@ -5610,7 +5652,10 @@ fn validate_work_revision(
     if accepted {
         return Err(StoreError::WorkAlreadyAccepted);
     }
-    if u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)? != expected_revision {
+    if u64::try_from(revision)
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
+        != expected_revision
+    {
         return Err(StoreError::RevisionConflict);
     }
     Ok(())
@@ -5683,8 +5728,8 @@ fn increment_work_revision(
         "UPDATE work_intents SET revision=?2 WHERE task_id=?1 AND revision=?3 AND NOT EXISTS(SELECT 1 FROM work_acceptances WHERE task_id=?1)",
         params![
             task.to_string(),
-            i64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
-            i64::try_from(expected_revision).map_err(|_| StoreError::MalformedRecord)?
+            i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            i64::try_from(expected_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
         ],
     )?;
     if changed == 1 {
@@ -5730,7 +5775,7 @@ fn insert_work_evidence(
     )?;
     let updated = transaction.execute(
         "UPDATE work_evidence SET event_cursor=?4 WHERE task_id=?1 AND item_id=?2 AND artifact_json=?3 AND event_cursor IS NULL",
-        params![task.to_string(), item.to_string(), serde_json::to_string(artifact)?, i64::try_from(cursor.get()).map_err(|_| StoreError::LimitExceeded)?],
+        params![task.to_string(), item.to_string(), serde_json::to_string(artifact)?, i64::try_from(cursor.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?],
     )?;
     if updated != 1 {
         return Err(StoreError::MalformedRecord);
@@ -5953,7 +5998,7 @@ fn validate_transcript_fence(
         params![
             run.to_string(),
             fence.seat.to_string(),
-            i64::try_from(fence.generation.get()).map_err(|_| StoreError::MalformedRecord)?,
+            i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         ],
         |row| row.get(0),
     )?;
@@ -5999,7 +6044,7 @@ fn next_aggregate_version(
             .checked_add(1)
             .ok_or(StoreError::MalformedRecord)?,
     )
-    .map_err(|_| StoreError::MalformedRecord)
+    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
 fn run_state_text(state: RunState) -> &'static str {
@@ -6141,14 +6186,16 @@ fn append_event_envelope(
         ],
     )?;
     let cursor = EventCursor::new(
-        u64::try_from(transaction.last_insert_rowid()).map_err(|_| StoreError::MalformedRecord)?,
+        u64::try_from(transaction.last_insert_rowid())
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
     );
     let mut event = event.clone();
     event.cursor = cursor;
     transaction.execute(
         "UPDATE events SET payload=?2 WHERE cursor=?1",
         params![
-            i64::try_from(cursor.get()).map_err(|_| StoreError::MalformedRecord)?,
+            i64::try_from(cursor.get())
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             serde_json::to_string(&event)?
         ],
     )?;
@@ -6160,9 +6207,9 @@ fn current_cursor(transaction: &Transaction<'_>) -> Result<EventCursor, StoreErr
         transaction.query_row("SELECT COALESCE(MAX(cursor),0) FROM events", [], |row| {
             row.get(0)
         })?;
-    Ok(EventCursor::new(
-        u64::try_from(cursor).map_err(|_| StoreError::MalformedRecord)?,
-    ))
+    Ok(EventCursor::new(u64::try_from(cursor).map_err(
+        |source| StoreError::caused(StoreError::MalformedRecord, source),
+    )?))
 }
 
 fn validate_fence(transaction: &Transaction<'_>, fence: OwnerFence) -> Result<(), StoreError> {
@@ -6239,7 +6286,8 @@ fn has_lifecycle_blockers(
          WHERE seat_id=?1 AND generation=?2 AND expires_at>?3)",
         params![
             seat_text,
-            i64::try_from(fence.generation.get()).map_err(|_| StoreError::MalformedRecord)?,
+            i64::try_from(fence.generation.get())
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             now_text,
         ],
         |row| row.get(0),
@@ -6360,8 +6408,8 @@ fn seat_lifecycle_state_text(state: SeatLifecycleState) -> &'static str {
 }
 
 fn parse_timestamp(value: &str) -> Result<Timestamp, StoreError> {
-    let parsed =
-        chrono::DateTime::parse_from_rfc3339(value).map_err(|_| StoreError::MalformedRecord)?;
+    let parsed = chrono::DateTime::parse_from_rfc3339(value)
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
     Ok(Timestamp::from_utc(parsed.with_timezone(&chrono::Utc)))
 }
 
@@ -6371,8 +6419,8 @@ fn load_pending_wakes(
     due_before: Option<Timestamp>,
     limit: usize,
 ) -> Result<Vec<WakeIntent>, StoreError> {
-    let query_limit =
-        i64::try_from(limit.saturating_add(1)).map_err(|_| StoreError::LimitExceeded)?;
+    let query_limit = i64::try_from(limit.saturating_add(1))
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let deadline = due_before.map(|value| value.as_utc().to_rfc3339());
     let mut statement = transaction.prepare(
         "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason
@@ -6417,8 +6465,10 @@ fn load_pending_wakes(
             task: parse_id(&task)?,
             target: parse_id(&target)?,
             state: parse_wake_state(&state)?,
-            attempts: u32::try_from(attempts).map_err(|_| StoreError::MalformedRecord)?,
-            revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+            attempts: u32::try_from(attempts)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            revision: u64::try_from(revision)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             next_attempt_at: next_attempt_at
                 .map(|value| parse_timestamp(&value))
                 .transpose()?,
@@ -6438,8 +6488,8 @@ fn load_pending_staged_writes(
     project: ProjectId,
     limit: usize,
 ) -> Result<Vec<PendingStagedWrite>, StoreError> {
-    let query_limit =
-        i64::try_from(limit.saturating_add(1)).map_err(|_| StoreError::LimitExceeded)?;
+    let query_limit = i64::try_from(limit.saturating_add(1))
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let mut statement = transaction.prepare(
         "SELECT s.command_id,s.project_id,s.root_identity,s.run_id,s.path,s.expected_hash,s.new_hash,r.context_json
          FROM staged_writes s JOIN runs r ON r.id=s.run_id
@@ -6469,12 +6519,14 @@ fn load_pending_staged_writes(
             project: parse_id(&project)?,
             root_identity: root,
             run: parse_id(&run)?,
-            path: ProjectRelativePath::new(path).map_err(|_| StoreError::MalformedRecord)?,
+            path: ProjectRelativePath::new(path)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             expected_hash: expected
                 .map(ContentHash::new)
                 .transpose()
-                .map_err(|_| StoreError::MalformedRecord)?,
-            new_hash: ContentHash::new(new_hash).map_err(|_| StoreError::MalformedRecord)?,
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            new_hash: ContentHash::new(new_hash)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             owner_fence: context.owner,
         });
     }
@@ -6485,6 +6537,37 @@ fn parse_id<T: for<'de> Deserialize<'de>>(value: &str) -> Result<T, StoreError> 
     Ok(serde_json::from_value(serde_json::Value::String(
         value.to_owned(),
     ))?)
+}
+
+#[cfg(test)]
+mod store_error_tests {
+    use super::StoreError;
+    use hull_core::{TodoItem, TodoItemId, TodoPlanContent, TodoPlanError, TodoStatus};
+    use std::error::Error as _;
+
+    #[test]
+    fn contextual_errors_keep_the_validation_source_and_existing_display() {
+        let source = TodoPlanContent {
+            items: vec![TodoItem {
+                id: TodoItemId::new(),
+                title: "  ".to_owned(),
+                status: TodoStatus::Pending,
+                blocked_reason: None,
+            }],
+        }
+        .validate()
+        .expect_err("blank titles must fail validation");
+        let error = StoreError::caused(StoreError::InvalidTodoPlan, source);
+
+        assert_eq!(error.to_string(), "todo plan is invalid");
+        assert!(error.is_kind(&StoreError::InvalidTodoPlan));
+        assert_eq!(
+            error
+                .source()
+                .and_then(|source| source.downcast_ref::<TodoPlanError>()),
+            Some(&TodoPlanError::InvalidTitle)
+        );
+    }
 }
 
 #[cfg(test)]
