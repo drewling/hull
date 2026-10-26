@@ -332,60 +332,18 @@ impl RuntimeProjectData {
             return Err("Write a message for the selected seat.".to_owned());
         }
         if !matches!(&seat.current_task, ViewAvailability::Available(Some(_))) {
-            self.resolve_start_route()?;
-            let task = TaskId::new();
-            let scope = Scope::new(self.project, None, None)
-                .map_err(|_| "The project scope could not be prepared for this seat.".to_owned())?;
-            let authored_message = Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text { text: text.clone() }],
-            );
-            return self
-                .start_work_with_progress(
-                    WorkStartPlan {
-                        create: CreateWorkInput {
-                            command_id: CommandId::new(),
-                            task,
-                            scope,
-                            title: text
-                                .lines()
-                                .next()
-                                .unwrap_or(&text)
-                                .chars()
-                                .take(96)
-                                .collect(),
-                            outcome: text,
-                            done_condition: "The requested work is complete and verified."
-                                .to_owned(),
-                            first_obligation: QueueItemId::new(),
-                            owner: seat.seat,
-                            source_revision: None,
-                        },
-                        seat_request_id: CommandId::new(),
-                        explicit_seat: Some(seat.seat),
-                        authored_message,
-                        pin_command: CommandId::new(),
-                        run: RunId::new(),
-                        attempt: AttemptId::new(),
-                        generate_command: CommandId::new(),
-                    },
-                    None,
-                )
-                .await
-                .map(SeatMessageResult::Started);
+            return self.start_seat_work(seat, text).await;
         }
 
         let ViewAvailability::Available(Some(task)) = seat.current_task else {
             return Err("This seat has no current task. Try again after it reloads.".to_owned());
         };
-        let generation = match seat.generation {
-            ViewAvailability::Available(generation) => generation,
-            _ => return Err("Seat generation is unavailable. Refresh and try again.".to_owned()),
+        let ViewAvailability::Available(generation) = seat.generation else {
+            return Err("Seat generation is unavailable. Refresh and try again.".to_owned());
         };
-        let expected_control_revision = match seat.delivery.control_revision {
-            ViewAvailability::Available(revision) => revision,
-            _ => return Err("Seat control state is unavailable. Refresh and try again.".to_owned()),
+        let ViewAvailability::Available(expected_control_revision) = seat.delivery.control_revision
+        else {
+            return Err("Seat control state is unavailable. Refresh and try again.".to_owned());
         };
         let route = self.resolve_start_route()?;
         let runtime = self.runtime.clone();
@@ -452,6 +410,53 @@ impl RuntimeProjectData {
             completion,
             finished,
         }))
+    }
+
+    async fn start_seat_work(
+        &self,
+        seat: RuntimeSeatView,
+        text: String,
+    ) -> Result<SeatMessageResult, String> {
+        self.resolve_start_route()?;
+        let task = TaskId::new();
+        let scope = Scope::new(self.project, None, None)
+            .map_err(|_| "The project scope could not be prepared for this seat.".to_owned())?;
+        let authored_message = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text { text: text.clone() }],
+        );
+        self.start_work_with_progress(
+            WorkStartPlan {
+                create: CreateWorkInput {
+                    command_id: CommandId::new(),
+                    task,
+                    scope,
+                    title: text
+                        .lines()
+                        .next()
+                        .unwrap_or(&text)
+                        .chars()
+                        .take(96)
+                        .collect(),
+                    outcome: text,
+                    done_condition: "The requested work is complete and verified.".to_owned(),
+                    first_obligation: QueueItemId::new(),
+                    owner: seat.seat,
+                    source_revision: None,
+                },
+                seat_request_id: CommandId::new(),
+                explicit_seat: Some(seat.seat),
+                authored_message,
+                pin_command: CommandId::new(),
+                run: RunId::new(),
+                attempt: AttemptId::new(),
+                generate_command: CommandId::new(),
+            },
+            None,
+        )
+        .await
+        .map(SeatMessageResult::Started)
     }
 
     pub(crate) async fn discover_commands(

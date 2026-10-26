@@ -32,7 +32,7 @@ Hull is for people who already hand real work to AI agents and want to run sever
 
 Every agent in a project is a seat. Open one chat to follow its conversation and status as it works. Type in the composer to request control, then send messages in the same view.
 
-<img src="assets/readme/seat.webp" width="100%" alt="The Builder seat in dark mode, showing its chat, work plan, message composer, seat status and control action">
+<img src="assets/readme/seat.webp" width="100%" alt="Hull's dark-mode seat chat with status, work plan, empty conversation and a pinned message composer">
 
 ### One inbox for every question
 

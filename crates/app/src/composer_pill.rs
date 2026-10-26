@@ -306,35 +306,10 @@ impl ComposerPill {
                     theme,
                 ))
             })
-            .when(self.voice_enabled, |this| {
-                let (icon, label, tooltip) = if self.voice_draft {
-                    (
-                        IconName::Close,
-                        "Discard sample voice draft",
-                        "Discard sample voice draft",
-                    )
-                } else {
-                    (
-                        IconName::Mic,
-                        "Preview sample voice draft (sample, not speech)",
-                        "Preview sample voice draft (sample, not speech)",
-                    )
-                };
-                this.child(
-                    Button::new(id("voice-preview"))
-                        .accessibility_id(id("voice-preview"))
-                        .accessibility_label(label)
-                        .icon(icon)
-                        .size(px(COMPOSER_ACTION_SIZE))
-                        .ghost()
-                        .rounded_full()
-                        .tooltip(tooltip)
-                        .disabled(self.handlers.voice_action.is_none())
-                        .when_some(self.handlers.voice_action.clone(), |button, handler| {
-                            button.on_click(move |event, window, cx| handler(event, window, cx))
-                        }),
-                )
-            })
+            .when_some(
+                self.voice_preview_button(id("voice-preview")),
+                gpui::ParentElement::child,
+            )
             .child(
                 Button::new(id("send"))
                     .accessibility_id(id("send"))
@@ -354,6 +329,35 @@ impl ComposerPill {
                     }),
             )
             .into_any_element()
+    }
+
+    fn voice_preview_button(&self, id: String) -> Option<gpui::AnyElement> {
+        if !self.voice_enabled {
+            return None;
+        }
+        let (icon, label) = if self.voice_draft {
+            (IconName::Close, "Discard sample voice draft")
+        } else {
+            (
+                IconName::Mic,
+                "Preview sample voice draft (sample, not speech)",
+            )
+        };
+        Some(
+            Button::new(id.clone())
+                .accessibility_id(id)
+                .accessibility_label(label)
+                .icon(icon)
+                .size(px(COMPOSER_ACTION_SIZE))
+                .ghost()
+                .rounded_full()
+                .tooltip(label)
+                .disabled(self.handlers.voice_action.is_none())
+                .when_some(self.handlers.voice_action.clone(), |button, handler| {
+                    button.on_click(move |event, window, cx| handler(event, window, cx))
+                })
+                .into_any_element(),
+        )
     }
 }
 

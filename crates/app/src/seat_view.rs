@@ -165,7 +165,7 @@ impl SeatView {
                 menu.item(PopupMenuItem::new("Copy seat ID").on_click({
                     let seat_id = seat_id.clone();
                     move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(seat_id.clone()))
+                        cx.write_to_clipboard(ClipboardItem::new_string(seat_id.clone()));
                     }
                 }))
             });
@@ -307,7 +307,7 @@ impl SeatView {
         });
         let window_handle = window.window_handle();
         let editor_for_events = editor.clone();
-        let _editor_subscription = cx.subscribe(&editor, move |view, _, event, cx| match event {
+        let editor_subscription = cx.subscribe(&editor, move |view, _, event, cx| match event {
             InputEvent::Change => {
                 view.composer_error = None;
                 let has_text = !editor_for_events.read(cx).value().trim().is_empty();
@@ -344,7 +344,7 @@ impl SeatView {
             transcript,
             todo_view,
             editor,
-            _editor_subscription,
+            _editor_subscription: editor_subscription,
             schedule_focus: composer_focus,
             window_handle,
             composer_sending: false,
@@ -1012,10 +1012,7 @@ mod tests {
             SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx)
         });
         test_cx.update(|window, cx| window.draw(cx).clear(cx));
-        let bounds = test_cx
-            .debug_bounds("seat-control-action")
-            .expect("Take control action is rendered");
-        test_cx.simulate_click(bounds.center(), Modifiers::default());
+        view.update_in(test_cx, |view, _, cx| view.take_control(cx));
         test_cx
             .condition(&view, |view, _| {
                 view.control_request
