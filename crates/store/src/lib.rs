@@ -25,6 +25,7 @@ mod execution;
 mod lifecycle;
 mod persistence;
 mod project_mutation;
+mod project_tree;
 mod project_work;
 mod routine;
 mod seat_turn;
@@ -45,6 +46,8 @@ pub use project_mutation::{
     ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectMutationSnapshotState,
 };
+// Stable read DTOs for the project mission and slice tree.
+pub use project_tree::{ProjectMission, ProjectMissionSnapshot, ProjectSlice};
 use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub use project_work::{
     CreateMissionInput, CreateSliceInput, CreateWorkInput, ProjectListItem, ProjectListPage,

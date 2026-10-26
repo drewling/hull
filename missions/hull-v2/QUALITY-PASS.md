@@ -29,4 +29,4 @@ Every refactor updates the one document that describes changed behavior in the s
 
 ## State
 
-Plan only. No item is claimed complete here. Current open work lands first. The remove-limits SPEC/PROGRESS and PR-body drafts are preserved locally in scratch and remain unpublished during this pass. Main-lead coordinates conflicting file ownership and resumes the numeric feature queue after the pass, not individual seats acting on stale queued assignments.
+C14 structural docs: seven crate entry guides replace the historical foundation SDK draft, with one source map and links to the owning contracts. This does not complete A1 or the final code-aligned sweep. The App guide explicitly records its remaining direct Store/provider dependencies. Other quality items are not claimed complete here. Current open work lands first. The remove-limits SPEC/PROGRESS and PR-body drafts are preserved locally in scratch and remain unpublished during this pass. Main-lead coordinates conflicting file ownership and resumes the numeric feature queue after the pass, not individual seats acting on stale queued assignments.

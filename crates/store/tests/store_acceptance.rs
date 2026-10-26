@@ -6,6 +6,8 @@ mod briefing_authorization;
 mod decisions;
 #[path = "project_roster.rs"]
 mod project_roster;
+#[path = "project_tree.rs"]
+mod project_tree;
 #[path = "restart_recovery.rs"]
 mod restart_recovery;
 #[path = "seat_lifecycle.rs"]

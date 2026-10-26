@@ -1,6 +1,6 @@
 # Hull architecture
 
-One Rust app: a headless runtime plus a GPUI viewport, in process. Six crates.
+One Rust app: a headless runtime plus a GPUI viewport, in process. Seven workspace crates. Each crate README maps its source entry points and ownership.
 
 A separate headless `hull` process may run the one operator for staffing, repairs and app restart on the same SQLite store, using the same harness, commands, events and ownership fences, not a second harness or service.
 
@@ -12,10 +12,15 @@ A separate headless `hull` process may run the one operator for staffing, repair
 | `hull-mcp` | MCP sessions, negotiation, transports, tool descriptors | core | Execution approval, inbox policy |
 | `hull-runtime` | Seat and run supervisor, harness loop, cancellation, tool effects, PTY, command and query facade | core, store, providers, mcp | GPUI, treating UI focus as authority |
 | `hull-app` | macOS app, GPUI views, palette, projections, OS integration | core, runtime | SQL writes, provider sessions, its own queue |
+| `hull-voice` | Local speech engine and microphone capture behind core's `Transcriber` seam | core | Agent execution, model downloads |
 
 `hull-app` must use `hull-runtime` for Store- or provider-backed operations and their request/result types. Its direct dependencies remain `hull-core` and `hull-runtime`; it must not depend on `hull-store`, `hull-providers`, or `hull-mcp`, including for test fixtures when an equivalent Runtime-owned type is available. Runtime public exports are the app boundary, not permission for views to own persistence or provider sessions.
 
 `crates/voice` holds the local speech engine adapter behind the core `Transcriber` seam.
+
+Source guides: [core](../../crates/core/README.md), [store](../../crates/store/README.md), [providers](../../crates/providers/README.md), [mcp](../../crates/mcp/README.md), [runtime](../../crates/runtime/README.md), [app](../../crates/app/README.md), [voice](../../crates/voice/README.md).
+
+The dependency table describes intended boundaries. App's direct Store and provider test dependencies remain an explicit A1 cleanup in the [quality pass](../../missions/hull-v2/QUALITY-PASS.md), not a completed refactor.
 
 ## Contracts
 
@@ -41,4 +46,5 @@ flowchart TB
     Store --> Core
     Providers --> Core
     MCP --> Core
+    Voice[hull-voice] --> Core
 ```
