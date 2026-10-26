@@ -183,7 +183,7 @@ pub enum ProviderEvent {
 }
 
 /// Safe, provider-neutral failure classes for routing and retry decisions.
-#[derive(Clone, Debug, thiserror::Error)]
+#[derive(Clone, thiserror::Error)]
 #[non_exhaustive]
 pub enum ProviderError {
     #[error("provider authentication failed")]
@@ -204,21 +204,11 @@ pub enum ProviderError {
     MaxTokens,
     #[error("provider returned an invalid response")]
     Protocol,
-    #[error(
-        "provider response protocol error at http_status={http_status:?}, error_type={error_type:?}, event={event_type}, block={block_type:?}, delta={delta_type:?}, events={event_types:?}, open_tool_blocks={open_tool_blocks}, stop_reason={stop_reason:?}, stop_seen={stop_seen}"
-    )]
+    #[error("{diagnostic}")]
     ProtocolDiagnostic {
-        http_status: Option<u16>,
-        error_type: Option<&'static str>,
-        event_type: &'static str,
-        block_type: Option<&'static str>,
-        delta_type: Option<&'static str>,
-        event_types: Box<[&'static str]>,
-        open_tool_blocks: usize,
-        stop_reason: Option<&'static str>,
-        stop_seen: bool,
+        diagnostic: Box<ProviderProtocolDiagnostic>,
         #[source]
-        source: Option<ProviderErrorSource>,
+        source: Option<Box<ProviderErrorSource>>,
     },
     #[error("provider returned HTTP {status} ({error_type})")]
     HttpResponse {
@@ -231,8 +221,57 @@ pub enum ProviderError {
     Caused {
         class: ProviderErrorClass,
         #[source]
-        source: ProviderErrorSource,
+        source: Box<ProviderErrorSource>,
     },
+}
+
+/// Bounded, safe protocol details retained for diagnostics.
+#[derive(Clone)]
+pub struct ProviderProtocolDiagnostic {
+    pub http_status: Option<u16>,
+    pub error_type: Option<&'static str>,
+    pub event_type: &'static str,
+    pub block_type: Option<&'static str>,
+    pub delta_type: Option<&'static str>,
+    pub event_types: Box<[&'static str]>,
+    pub open_tool_blocks: usize,
+    pub stop_reason: Option<&'static str>,
+    pub stop_seen: bool,
+}
+
+impl fmt::Display for ProviderProtocolDiagnostic {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "provider response protocol error at http_status={:?}, error_type={:?}, event={}, block={:?}, delta={:?}, events={:?}, open_tool_blocks={}, stop_reason={:?}, stop_seen={}",
+            self.http_status,
+            self.error_type,
+            self.event_type,
+            self.block_type,
+            self.delta_type,
+            self.event_types,
+            self.open_tool_blocks,
+            self.stop_reason,
+            self.stop_seen
+        )
+    }
+}
+
+impl fmt::Debug for ProviderProtocolDiagnostic {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ProviderProtocolDiagnostic")
+            .field("http_status", &self.http_status)
+            .field("error_type", &self.error_type)
+            .field("event_type", &self.event_type)
+            .field("block_type", &self.block_type)
+            .field("delta_type", &self.delta_type)
+            .field("event_types", &self.event_types)
+            .field("open_tool_blocks", &self.open_tool_blocks)
+            .field("stop_reason", &self.stop_reason)
+            .field("stop_seen", &self.stop_seen)
+            .finish()
+    }
 }
 
 /// Safe classification for a provider failure that also retains its typed source.
@@ -303,7 +342,7 @@ impl ProviderError {
     {
         Self::Caused {
             class,
-            source: ProviderErrorSource::new(source),
+            source: Box::new(ProviderErrorSource::new(source)),
         }
     }
 
@@ -311,28 +350,9 @@ impl ProviderError {
     #[must_use]
     pub(crate) fn with_protocol_diagnostic_source(self, source: ProviderErrorSource) -> Self {
         match self {
-            Self::ProtocolDiagnostic {
-                http_status,
-                error_type,
-                event_type,
-                block_type,
-                delta_type,
-                event_types,
-                open_tool_blocks,
-                stop_reason,
-                stop_seen,
-                ..
-            } => Self::ProtocolDiagnostic {
-                http_status,
-                error_type,
-                event_type,
-                block_type,
-                delta_type,
-                event_types,
-                open_tool_blocks,
-                stop_reason,
-                stop_seen,
-                source: Some(source),
+            Self::ProtocolDiagnostic { diagnostic, .. } => Self::ProtocolDiagnostic {
+                diagnostic,
+                source: Some(Box::new(source)),
             },
             other => other,
         }
@@ -372,40 +392,20 @@ impl PartialEq for ProviderError {
                 retry_after == other
             }
             (
+                Self::ProtocolDiagnostic { diagnostic, .. },
                 Self::ProtocolDiagnostic {
-                    http_status,
-                    error_type,
-                    event_type,
-                    block_type,
-                    delta_type,
-                    event_types,
-                    open_tool_blocks,
-                    stop_reason,
-                    stop_seen,
-                    ..
-                },
-                Self::ProtocolDiagnostic {
-                    http_status: other_status,
-                    error_type: other_error,
-                    event_type: other_event,
-                    block_type: other_block,
-                    delta_type: other_delta,
-                    event_types: other_events,
-                    open_tool_blocks: other_open,
-                    stop_reason: other_reason,
-                    stop_seen: other_seen,
-                    ..
+                    diagnostic: other, ..
                 },
             ) => {
-                http_status == other_status
-                    && error_type == other_error
-                    && event_type == other_event
-                    && block_type == other_block
-                    && delta_type == other_delta
-                    && event_types == other_events
-                    && open_tool_blocks == other_open
-                    && stop_reason == other_reason
-                    && stop_seen == other_seen
+                diagnostic.http_status == other.http_status
+                    && diagnostic.error_type == other.error_type
+                    && diagnostic.event_type == other.event_type
+                    && diagnostic.block_type == other.block_type
+                    && diagnostic.delta_type == other.delta_type
+                    && diagnostic.event_types == other.event_types
+                    && diagnostic.open_tool_blocks == other.open_tool_blocks
+                    && diagnostic.stop_reason == other.stop_reason
+                    && diagnostic.stop_seen == other.stop_seen
             }
             (
                 Self::HttpResponse {
@@ -425,6 +425,55 @@ impl PartialEq for ProviderError {
 }
 
 impl Eq for ProviderError {}
+
+impl fmt::Debug for ProviderError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Authentication => formatter.write_str("Authentication"),
+            Self::CredentialStateUnavailable => formatter.write_str("CredentialStateUnavailable"),
+            Self::RateLimited { retry_after } => formatter
+                .debug_struct("RateLimited")
+                .field("retry_after", retry_after)
+                .finish(),
+            Self::Transient => formatter.write_str("Transient"),
+            Self::InvalidRequest => formatter.write_str("InvalidRequest"),
+            Self::UnsupportedCapability => formatter.write_str("UnsupportedCapability"),
+            Self::Cancelled => formatter.write_str("Cancelled"),
+            Self::MaxTokens => formatter.write_str("MaxTokens"),
+            Self::Protocol => formatter.write_str("Protocol"),
+            Self::ProtocolDiagnostic {
+                diagnostic, source, ..
+            } => formatter
+                .debug_struct("ProtocolDiagnostic")
+                .field("http_status", &diagnostic.http_status)
+                .field("error_type", &diagnostic.error_type)
+                .field("event_type", &diagnostic.event_type)
+                .field("block_type", &diagnostic.block_type)
+                .field("delta_type", &diagnostic.delta_type)
+                .field("event_types", &diagnostic.event_types)
+                .field("open_tool_blocks", &diagnostic.open_tool_blocks)
+                .field("stop_reason", &diagnostic.stop_reason)
+                .field("stop_seen", &diagnostic.stop_seen)
+                .field("source", source)
+                .finish(),
+            Self::HttpResponse {
+                status,
+                error_type,
+                source,
+            } => formatter
+                .debug_struct("HttpResponse")
+                .field("status", status)
+                .field("error_type", error_type)
+                .field("source", source)
+                .finish(),
+            Self::Caused { class, source } => formatter
+                .debug_struct("Caused")
+                .field("class", class)
+                .field("source", source)
+                .finish(),
+        }
+    }
+}
 
 /// Provider adapter boundary. Implementations are immutable and may be shared across routes.
 ///
@@ -590,6 +639,42 @@ mod tests {
             Some(Ok(ProviderEvent::Completed))
         ));
         assert!(events.next().await.is_none());
+    }
+
+    #[test]
+    fn provider_error_remains_small_enough_for_result_hot_paths() {
+        assert!(
+            std::mem::size_of::<ProviderError>() < 96,
+            "ProviderError size is {} bytes",
+            std::mem::size_of::<ProviderError>()
+        );
+    }
+
+    #[test]
+    fn boxed_protocol_diagnostic_keeps_its_display_and_debug_text() {
+        let error = ProviderError::ProtocolDiagnostic {
+            diagnostic: Box::new(ProviderProtocolDiagnostic {
+                http_status: Some(200),
+                error_type: None,
+                event_type: "message_stop",
+                block_type: Some("tool_use"),
+                delta_type: None,
+                event_types: vec!["message_start", "message_stop"].into_boxed_slice(),
+                open_tool_blocks: 1,
+                stop_reason: Some("tool_use"),
+                stop_seen: true,
+            }),
+            source: None,
+        };
+
+        assert_eq!(
+            error.to_string(),
+            "provider response protocol error at http_status=Some(200), error_type=None, event=message_stop, block=Some(\"tool_use\"), delta=None, events=[\"message_start\", \"message_stop\"], open_tool_blocks=1, stop_reason=Some(\"tool_use\"), stop_seen=true"
+        );
+        assert_eq!(
+            format!("{error:?}"),
+            "ProtocolDiagnostic { http_status: Some(200), error_type: None, event_type: \"message_stop\", block_type: Some(\"tool_use\"), delta_type: None, event_types: [\"message_start\", \"message_stop\"], open_tool_blocks: 1, stop_reason: Some(\"tool_use\"), stop_seen: true, source: None }"
+        );
     }
 
     #[test]
