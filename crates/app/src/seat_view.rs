@@ -2,10 +2,15 @@
 
 use std::time::Duration;
 
-use gpui::{Context, Entity, Render, Task, Window, div, prelude::*, px};
+use gpui::{
+    ClipboardItem, Context, Entity, FocusHandle, Focusable, Render, Subscription, Task, Window,
+    div, prelude::*, px,
+};
 use gpui_component::{
-    Disableable, Sizable,
+    Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
+    input::{InputEvent, TextareaState},
+    menu::{DropdownMenu, PopupMenuItem},
 };
 use hull_core::{
     CommandId, ControlHolderId, SeatUsage, SeatView as RuntimeSeatView, UsageCoverage,
@@ -14,11 +19,13 @@ use hull_core::{
 use hull_runtime::ControlLease;
 
 use crate::{
+    composer_pill::{ComposerPill, ComposerPillHandlers, ComposerPillProps},
     shell::runtime_data::{ProjectSelection, RuntimeProjectData},
     theme::{META_SIZE, TITLE_SIZE, Theme, spacing},
 };
 
 const CONTROL_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
+const CONTROL_CHIP_WIDTH: f32 = 132.;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SeatViewTarget {
@@ -62,8 +69,15 @@ pub(crate) struct SeatView {
     control_lease: Option<ControlLease>,
     handback_command: Option<CommandId>,
     control_task: Option<Task<()>>,
+    message_task: Option<Task<()>>,
     transcript: Entity<crate::transcript::TranscriptView>,
     todo_view: Entity<crate::seat_todo_view::SeatTodoView>,
+    editor: Entity<TextareaState>,
+    _editor_subscription: Subscription,
+    schedule_focus: FocusHandle,
+    window_handle: gpui::AnyWindowHandle,
+    composer_sending: bool,
+    composer_error: Option<String>,
     theme: Theme,
 }
 
@@ -106,15 +120,6 @@ impl SeatView {
                     .primary()
                     .disabled(true),
             ),
-            ControlPresentation::Observing if self.control_request_input().is_some() => Some(
-                Button::new("seat-control-action")
-                    .accessibility_id("seat-control-action")
-                    .debug_selector(|| "seat-control-action".into())
-                    .label("Take control")
-                    .small()
-                    .primary()
-                    .on_click(cx.listener(|this, _, _, cx| this.take_control(cx))),
-            ),
             ControlPresentation::Observing | ControlPresentation::TakingControl => None,
         }
     }
@@ -122,6 +127,7 @@ impl SeatView {
     fn render_header(&self, cx: &Context<Self>) -> impl IntoElement {
         let title = self.task_title().to_owned();
         let metadata = [
+            Some(self.seat.display_name.clone()),
             Some(self.data.project_name().to_owned()),
             self.model_label().map(str::to_owned),
             self.cost_label(),
@@ -131,19 +137,38 @@ impl SeatView {
         .collect::<Vec<_>>()
         .join(" · ");
         let status = match self.control {
-            ControlPresentation::Observing => crate::components::status_chip(
-                crate::fixtures::app_seat_status_for_view(&self.seat),
-                format!("seat-view-status-{}", self.target.seat),
-                &self.theme,
-            )
-            .into_any_element(),
+            ControlPresentation::Observing | ControlPresentation::ControlReady => div()
+                .w(px(CONTROL_CHIP_WIDTH))
+                .flex()
+                .justify_center()
+                .child(crate::components::status_chip(
+                    crate::fixtures::app_seat_status_for_view(&self.seat),
+                    format!("seat-view-status-{}", self.target.seat),
+                    &self.theme,
+                ))
+                .into_any_element(),
             ControlPresentation::TakingControl => self.control_status("Taking control"),
-            ControlPresentation::ControlReady => self.control_status("Ready to take control"),
             ControlPresentation::YouHaveControl => self.control_status("You have control"),
             ControlPresentation::HandingBack => self.control_status("Handing back"),
             ControlPresentation::Blocked => self.control_status("Control protected"),
         };
         let action = self.control_action(cx);
+        let seat_id = self.target.seat.to_string();
+        let overflow = Button::new("seat-overflow")
+            .accessibility_id("seat-overflow")
+            .accessibility_label("Seat actions")
+            .icon(IconName::Ellipsis)
+            .small()
+            .ghost()
+            .tooltip("Seat actions")
+            .dropdown_menu(move |menu, _, _| {
+                menu.item(PopupMenuItem::new("Copy seat ID").on_click({
+                    let seat_id = seat_id.clone();
+                    move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(seat_id.clone()))
+                    }
+                }))
+            });
 
         div()
             .w_full()
@@ -172,7 +197,8 @@ impl SeatView {
                             .child(title),
                     )
                     .child(status)
-                    .when_some(action, gpui::ParentElement::child),
+                    .when_some(action, gpui::ParentElement::child)
+                    .child(overflow),
             )
             .child(
                 div()
@@ -186,10 +212,25 @@ impl SeatView {
     }
 
     fn control_status(&self, label: &'static str) -> gpui::AnyElement {
+        let mark_color = self.theme.status_mark_color(
+            if self.control == ControlPresentation::YouHaveControl {
+                crate::fixtures::AppSeatStatus::Human
+            } else if matches!(self.control, ControlPresentation::Blocked) {
+                crate::fixtures::AppSeatStatus::Waiting
+            } else {
+                crate::fixtures::AppSeatStatus::Unknown
+            },
+            self.theme.increase_contrast,
+        );
         div()
+            .w(px(CONTROL_CHIP_WIDTH))
             .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(spacing::XS))
+            .h(px(20.))
             .px(px(spacing::SM))
-            .py(px(spacing::XS))
             .rounded_full()
             .bg(self.theme.surface)
             .text_size(px(META_SIZE))
@@ -198,6 +239,7 @@ impl SeatView {
             } else {
                 self.theme.text_muted
             })
+            .child(div().size(px(6.)).flex_none().rounded_full().bg(mark_color))
             .child(label)
             .into_any_element()
     }
@@ -249,6 +291,35 @@ impl SeatView {
         });
         let todo_view =
             cx.new(|cx| crate::seat_todo_view::SeatTodoView::new(data.clone(), target, theme, cx));
+        let editor = cx.new(|cx| {
+            TextareaState::new(window, cx).placeholder(format!("Message {}…", seat.display_name))
+        });
+        let window_handle = window.window_handle();
+        let editor_for_events = editor.clone();
+        let _editor_subscription = cx.subscribe(&editor, move |view, _, event, cx| match event {
+            InputEvent::Change => {
+                view.composer_error = None;
+                let has_text = !editor_for_events.read(cx).value().trim().is_empty();
+                if has_text
+                    && view.control == ControlPresentation::Observing
+                    && matches!(
+                        &view.seat.current_task,
+                        ViewAvailability::Available(Some(_))
+                    )
+                {
+                    view.take_control(cx);
+                }
+                cx.notify();
+            }
+            InputEvent::PressEnter {
+                secondary: false, ..
+            } => {
+                view.send_message(cx);
+            }
+            _ => {}
+        });
+        let composer_focus = editor.read(cx).focus_handle(cx);
+        composer_focus.focus(window, cx);
         Self {
             data,
             target,
@@ -258,8 +329,15 @@ impl SeatView {
             control_lease: None,
             handback_command: None,
             control_task: None,
+            message_task: None,
             transcript,
             todo_view,
+            editor,
+            _editor_subscription,
+            schedule_focus: composer_focus,
+            window_handle,
+            composer_sending: false,
+            composer_error: None,
             theme: *theme,
         }
     }
@@ -287,6 +365,11 @@ impl SeatView {
             self.control_lease = None;
             self.handback_command = None;
             self.control_task = None;
+            self.message_task = None;
+            self.editor.update(cx, |editor, editor_cx| {
+                editor.set_value(String::new(), window, editor_cx);
+            });
+            self.composer_error = None;
         }
         self.data = data;
         self.seat = seat;
@@ -537,33 +620,57 @@ impl SeatView {
     fn cost_label(&self) -> Option<String> {
         cost_label(&self.seat.usage)
     }
-}
 
-#[cfg(test)]
-fn status_label(seat: &RuntimeSeatView) -> Option<&'static str> {
-    match seat.attention {
-        hull_core::SeatAttention::NeedsAttention { reason } => match reason {
-            hull_core::AttentionReason::Waiting => Some("Waiting"),
-            hull_core::AttentionReason::Failed => Some("Failed"),
-            hull_core::AttentionReason::Stale => Some("Stale"),
-            hull_core::AttentionReason::Blocked => Some("Blocked"),
-        },
-        hull_core::SeatAttention::Unknown => None,
-        hull_core::SeatAttention::None => match seat.current_run {
-            ViewAvailability::Available(Some(_)) => Some("Running"),
-            _ => match &seat.lifecycle {
-                ViewAvailability::Available(hull_core::SeatLifecycleState::Awake) => {
-                    Some("Running")
+    fn send_message(&mut self, cx: &mut Context<Self>) {
+        let message = self.editor.read(cx).value().trim().to_owned();
+        if message.is_empty() || self.composer_sending {
+            return;
+        }
+        if matches!(self.seat.current_task, ViewAvailability::Available(Some(_)))
+            && self.control != ControlPresentation::YouHaveControl
+        {
+            return;
+        }
+        self.composer_sending = true;
+        self.composer_error = None;
+        let data = self.data.clone();
+        let seat = self.seat.clone();
+        let target = self.target;
+        self.message_task = Some(cx.spawn(async move |this, cx| {
+            let result = data.send_seat_message(seat, message).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.target != target {
+                    return;
                 }
-                ViewAvailability::Available(hull_core::SeatLifecycleState::IdlePending) => {
-                    Some("Idle pending")
+                this.composer_sending = false;
+                match result {
+                    Ok(crate::shell::runtime_data::SeatMessageResult::Started(started)) => {
+                        let editor = this.editor.clone();
+                        let window_handle = this.window_handle;
+                        let _ = window_handle.update(cx, |_, window, cx| {
+                            editor.update(cx, |editor, editor_cx| {
+                                editor.set_value(String::new(), window, editor_cx);
+                            });
+                        });
+                        this.attach_started_run(started, cx);
+                    }
+                    Ok(crate::shell::runtime_data::SeatMessageResult::Held) => {
+                        let editor = this.editor.clone();
+                        let window_handle = this.window_handle;
+                        let _ = window_handle.update(cx, |_, window, cx| {
+                            editor.update(cx, |editor, editor_cx| {
+                                editor.set_value(String::new(), window, editor_cx);
+                            });
+                        });
+                        this.composer_error =
+                            Some("Message saved and waiting for delivery to resume.".to_owned());
+                    }
+                    Err(error) => this.composer_error = Some(error),
                 }
-                ViewAvailability::Available(hull_core::SeatLifecycleState::Dormant) => {
-                    Some("Dormant")
-                }
-                _ => None,
-            },
-        },
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 }
 
@@ -603,6 +710,47 @@ fn cost_label(availability: &ViewAvailability<SeatUsage>) -> Option<String> {
 
 impl Render for SeatView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_active_task = matches!(
+            &self.seat.current_task,
+            ViewAvailability::Available(Some(_))
+        );
+        let disabled_reason = (is_active_task
+            && self.control != ControlPresentation::YouHaveControl)
+            .then(|| match self.control {
+                ControlPresentation::TakingControl => "Wait for control to be granted".to_owned(),
+                ControlPresentation::Blocked => "Control is protected".to_owned(),
+                _ => "Type a message to request control".to_owned(),
+            });
+        let composer = ComposerPill::new(ComposerPillProps {
+            id_prefix: "seat-chat".to_owned(),
+            editor: self.editor.clone(),
+            input_label: format!("Message {}", self.seat.display_name),
+            send_label: "Send message".to_owned(),
+            empty_send_label: "Send message unavailable: Write a message".to_owned(),
+            max_width: 720.,
+            show_schedule: false,
+            project: self.data.project_name().to_owned(),
+            seat: self.seat.display_name.clone(),
+            model: self.model_label().unwrap_or("Model unavailable").to_owned(),
+            error: self.composer_error.clone(),
+            send_disabled_reason: disabled_reason,
+            progress: None,
+            sending: self.composer_sending,
+            model_picker_enabled: false,
+            theme: self.theme,
+            schedule_focus: self.schedule_focus.clone(),
+        })
+        .handlers(ComposerPillHandlers {
+            send: Some(std::rc::Rc::new(cx.listener(|this, _, window, cx| {
+                let _ = window;
+                this.send_message(cx);
+            }))),
+            ..Default::default()
+        });
+        let held_count = match self.seat.delivery.held_delivery_count {
+            ViewAvailability::Available(count) if count > 0 => Some(count),
+            _ => None,
+        };
         div()
             .size_full()
             .flex()
@@ -611,6 +759,28 @@ impl Render for SeatView {
             .child(self.render_header(cx))
             .child(self.todo_view.clone())
             .child(self.transcript.clone())
+            .when_some(held_count, |this, count| {
+                this.child(
+                    div()
+                        .px(px(spacing::MD))
+                        .py(px(spacing::XS))
+                        .text_size(px(META_SIZE))
+                        .text_color(self.theme.text_muted)
+                        .child(format!(
+                            "Automatic messages wait while you have control · {count} {} waiting",
+                            if count == 1 { "message" } else { "messages" }
+                        )),
+                )
+            })
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .px(px(spacing::MD))
+                    .py(px(spacing::SM))
+                    .child(composer),
+            )
     }
 }
 
@@ -1020,16 +1190,6 @@ mod tests {
         drop(view);
         drop(runtime);
         drop(store);
-    }
-
-    #[test]
-    fn header_status_matches_active_run_and_omits_unknown_state() {
-        let mut seat = seat_view_with_route(ViewAvailability::Unknown);
-        seat.lifecycle = ViewAvailability::Unknown;
-        assert_eq!(status_label(&seat), None);
-
-        seat.current_run = ViewAvailability::Available(Some(hull_core::RunId::new()));
-        assert_eq!(status_label(&seat), Some("Running"));
     }
 
     #[test]

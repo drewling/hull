@@ -36,7 +36,7 @@ Typing in the composer is taking control. The first keystroke in an empty compos
 | Handing back | "Handing back" with a spinner | Disabled "Hand back" | Disabled with "Handing back" |
 | Blocked | "Control protected" (waiting colour) | Retry | Keeps your text. Send disabled, reason in the tooltip. |
 
-Hand back never sends the waiting messages on its own ([domain.md](../../architecture/domain.md), human takeover). After hand back, the notice lists them, and each one has Send or Discard. ⌘⇧T also takes control without typing (focuses the composer). Overflow menu in every state: Open task, Pause delivery, Undo file changes, Copy seat id.
+Hand back never sends the waiting messages on its own ([domain.md](../../architecture/domain.md), human takeover). After hand back, the notice lists them, and each one has Send or Discard. ⌘⇧T also takes control without typing (focuses the composer). The overflow menu is keyboard operable and includes only actions implemented for the selected seat; currently Copy seat id is the supported action.
 
 Labels are one or two words. Sentences go in the chip tooltip or the notice line, never on a button. Unattended turn limits are not in the app (Tayo, 2026-10-26). They are CLI only.
 

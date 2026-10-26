@@ -10,8 +10,8 @@ pub(crate) use bootstrap::new_work;
     reason = "Project and Routines screens consume these adapters in their UI steps"
 )]
 pub(crate) use bootstrap::{
-    InboxCountOutcome, ProjectCommandError, ProjectListLoadOutcome, SeatControlRequest, StartedRun,
-    WorkStartPlan, routines, user_model,
+    InboxCountOutcome, ProjectCommandError, ProjectListLoadOutcome, SeatControlRequest,
+    SeatMessageResult, StartedRun, WorkStartPlan, routines, user_model,
 };
 pub use bootstrap::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
