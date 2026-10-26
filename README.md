@@ -134,7 +134,7 @@ flowchart LR
     Model -->|suggested answers| Inbox
 ```
 
-Bigger work is planned as a mission split into slices, each with a written spec of what done means. The autonomy design, still being built, lets seats read, edit and run commands inside their project without asking. They stop and ask only before spending money, sending anything client-facing, or doing irreversible harm outside the project.
+Bigger work is planned as a mission split into slices, each with a written spec of what done means. The autonomy design, still being built, lets seats read, edit and run commands inside their project without asking. There is no ask-first list or per-action approval hold. Root checks, human takeover, cancellation and replay protection preserve the user's work.
 
 ## Why Hull
 

@@ -23,7 +23,7 @@ V1 retains its own unfinished tools, todos, Schedule mode, acceptance and polish
 | 02 | [Hooks](slices/02-hooks/SPEC.md) | Authored lifecycle automation runs once at the right event, with honest pre-action veto and post-action feedback. |
 | 03 | [Web search](slices/03-web-search/SPEC.md) | A seat searches, reads and cites pages, with explicit fallback and failures. |
 | 03b | [Model change at turn end](slices/03b-model-change/SPEC.md) | The existing picker queues a provider/model change without interrupting the admitted turn. |
-| 04 | [Agent-run team](slices/04-agent-run-team/SPEC.md) | The lead manages prompts, team structure and owned work, with seat cost caps and live reversible changes. |
+| 04 | [Agent-run team](slices/04-agent-run-team/SPEC.md) | The lead manages prompts, team structure and owned work, with live reversible changes and no seat-count or seat spend cap. |
 | 05 | [The operator](slices/05-operator/SPEC.md) | One headless operator staffs and repairs the team and restarts the app from the same store and harness. |
 
 Build and accept in this order, after V1 slice 12, slice 04 acceptance and Open nits in the [approved queue](../hull-v1/PROGRESS.md#after-slice-11). This is queued implementation, not a spec-only end state. Independent research does not activate later slices or stop current V1 work. Each slice's PROGRESS lists its next steps; mission YAML leaves all slices inactive until implementation is assigned. Use the same SOP and whole-capability PR sizes.
@@ -32,7 +32,7 @@ Build and accept in this order, after V1 slice 12, slice 04 acceptance and Open 
 
 1. App and CLI use the same underlying Runtime behavior and durable transcript. A restart does not silently replace loaded instructions, duplicate an effect or forget the reason work stopped.
 2. The user can see the selected source/configuration, what happened, what failed and what to do next. Invalid files, unavailable tools and empty discovery have designed states and a keyboard path where interactive.
-3. Keep the one autonomy switch, three ask-first limits, project-root checks and existing cancellation/control/turn limits. No imported skill, hook result or fetched page can grant authority. No hook reapproval system or second queue.
+3. Keep the one autonomy switch, no consequence-based approval holds, project-root checks and existing cancellation/control/turn limits. No imported skill, hook result or fetched page can grant authority. No hook reapproval system or second queue.
 4. Acceptance is demonstrated through the real app and CLI. Existing behavior tests and evidence are reused, with tiny real cheap-model calls for model paths under AGENTS.md. One reviewer and the normal designer pass for UI work apply, not a new testing or approval process.
 
 ## Not included
