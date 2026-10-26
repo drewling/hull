@@ -12,6 +12,7 @@ gpui-component = { version = "=0.8.0", default-features = false }
 gpui-kit = { version = "=0.8.0", default-features = false, features = ["component", "assets"] }
 chrono.workspace = true
 jiff.workspace = true
+serde_json.workspace = true
 hull-core = { path = "../core" }
 hull-runtime = { path = "../runtime" }
 tokio.workspace = true
@@ -20,7 +21,6 @@ uuid.workspace = true
 [dev-dependencies]
 futures-util.workspace = true
 gpui = { package = "gpui-pre", version = "=0.3.9", features = ["test-support"] }
-serde_json.workspace = true
 tempfile.workspace = true
 tokio-util.workspace = true
 

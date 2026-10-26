@@ -1,0 +1,60 @@
+# Settings > Shortcuts
+
+**Job:** "See which key does what, and change one in a few seconds."
+
+**Primary action:** click a shortcut (or press Enter on its row), then press the new keys. Changes apply immediately. There is no Save button (ia.md, Settings row).
+
+## Closest references
+
+- Zeron Settings > Shortcuts (MIT, `zeron/crates/ui/src/settings/shortcuts.rs`, adapt freely): grouped rows, click-to-record chip, "Press keys…", Escape cancels, a conflicting combo is refused at record time, per-row Reset, Restore defaults. Annotated crop: [shortcuts-ref.webp](../ia/shortcuts-ref.webp).
+- Zed keymap editor (GPL, learn only, `zed/crates/keymap_editor`): action-name filter, a Conflicts filter, unbound actions listed, edits written back to a keymap file the user can open.
+
+Hull has about 20 named actions, so use Zeron's grouped list, not Zed's six-column table. Take only Zed's filter field and conflict marking.
+
+## Where it lives
+
+- Settings is a main-area page: the sidebar footer settings entry, `⌘,`, and the palette ("Open settings", "Open shortcuts") all lead to it. Shortcuts is its first section.
+- Only list sections that are built. No placeholder nav items for Providers, Away and so on.
+- Content column: max width 720, centered, same side padding as project home. Check it at 900 and 1600 wide.
+
+## Layout, top to bottom
+
+1. **Header.** Title "Shortcuts". Muted line: "Click a shortcut, then press the new keys." On the right, the ghost button "Open keymap file" (reveals the file Hull reads).
+2. **Filter field.** Placeholder "Filter by action or key". It matches the action name and the displayed keys (typing "⌘K" or "cmd k" finds Command palette). `⌘F` focuses it. Next to it, a "N conflicts" toggle chip, shown only when N > 0, that filters to conflicting rows.
+3. **Groups**, in this order, each with a small section label like project home's: General (Command palette, Toggle sidebar, Settings), Work (New work, Start work, Schedule), Seat (Take control / Hand back), Inbox (Accept, Next, Previous, Snooze, Open Inbox), Navigation. The groups and labels come from the shared action table, never hand-listed in the view.
+4. **Footer.** The ghost button "Restore defaults", shown only when anything is customized. It applies at once, with an Undo toast and no confirm dialog.
+
+## Row
+
+- Square, full width, `ROW_HEIGHT`. Full-row hover, selected and focus states from `theme.rs`, same as sidebar rows.
+- Left: the action name (body size). Under it, an optional muted scope ("In the Inbox", "In a seat") when the binding only works there.
+- Right: the key chip, using the same kbd component the palette uses (one component, one look). Customized rows show a ghost "Reset" before the chip. Unbound actions show a muted "Add shortcut" chip instead.
+- Tooltip on the chip: "Change shortcut for <action>".
+
+## States
+
+| State | What shows |
+|---|---|
+| Default | Groups with chips. |
+| Recording | The chip inverts (text color on text-colored bg, like Zeron) and reads "Press keys…". A muted line under the list: "Press Escape to cancel." While recording, bound actions must not fire (intercept keystrokes first, as Zeron's `intercept_keystrokes` does). |
+| Refused | Recording ends and the old key stays. An inline notice under the row: "⌘K is already used by Command palette." Bare modifiers are ignored, and recording continues. |
+| Conflict from file | When a hand-edited keymap file has two actions on one key, both rows show a warning mark and the tooltip "Also bound to <other action>". The conflicts chip counts them. Dispatch follows the documented winner, and the row says which one wins. |
+| Customized | "Reset" visible. Restore defaults visible in the footer. |
+| No filter match | One muted line, "No shortcuts match <text>." plus a "Clear filter" link. |
+| File error | A banner above the list: "Your keymap file has an error on line N. Hull is using the default shortcuts." plus "Open keymap file". No silent fallback. |
+
+## Keyboard
+
+- Tab moves to Filter, then the list. Up and Down move between rows (shared list pattern from A4). Home and End go to the first and last row.
+- Enter or Space on a row starts recording. Escape cancels. Backspace or Delete on a row removes its binding (Undo toast).
+- `⌘,` opens the page from anywhere. Escape in the empty filter returns focus to the list.
+
+## One table, one display format
+
+- Every place that shows a key reads it from the shared action table: palette, menus, tooltips, button hints and this page. The display format is always macOS glyphs: `⇧⌘T`, `⌘⏎`, `⌘K`.
+- Hard-coded checks like `modifiers.platform && key == "k"` in `shell.rs` and the views go through named actions, so a rebind actually changes dispatch. Acceptance: rebind Command palette in this page, press the new key and the palette opens, press the old key and nothing happens.
+- Not listed, because they're not rebindable: `⌘Q` (system), plain text-field editing keys, Tab and Shift-Tab focus movement.
+
+## Evidence for the PR
+
+Window-only captures, light and dark, at 900 and 1600: default, recording, refused notice, a file conflict, no filter match, and file error. Include an AE-diffed before and after for a rebind made by keyboard only.
