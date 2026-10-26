@@ -201,8 +201,10 @@ impl Provider for OpenAiAdapter {
                 .credential
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
-            let siwc = matches!(&credentials, OpenAiCredentials::Siwc(_));
-            let mut body = request_body(&request, siwc)?;
+            let OpenAiCredentials::ApiKey(source) = credentials else {
+                return Err(ProviderError::UnsupportedCapability);
+            };
+            let mut body = request_body(&request, false)?;
             body.as_object_mut()
                 .ok_or(ProviderError::InvalidRequest)?
                 .remove("stream");
@@ -212,14 +214,9 @@ impl Provider for OpenAiAdapter {
             body.as_object_mut()
                 .ok_or(ProviderError::InvalidRequest)?
                 .remove("reasoning");
-            let secret = match credentials {
-                OpenAiCredentials::ApiKey(source) => {
-                    source.resolve(credential_ref).map_err(|source| {
-                        ProviderError::with_source(ProviderErrorClass::Authentication, source)
-                    })?
-                }
-                OpenAiCredentials::Siwc(_) => return conservative_input_token_estimate(&body),
-            };
+            let secret = source.resolve(credential_ref).map_err(|source| {
+                ProviderError::with_source(ProviderErrorClass::Authentication, source)
+            })?;
             let request = client
                 .post(url)
                 .bearer_auth(secret.expose())
@@ -330,15 +327,6 @@ impl Provider for OpenAiAdapter {
             Ok(Box::pin(stream) as ProviderStream)
         })
     }
-}
-
-fn conservative_input_token_estimate(body: &Value) -> Result<u32, ProviderError> {
-    const TOKEN_MARGIN: usize = 256;
-    let serialized = serde_json::to_vec(body)
-        .map_err(|source| ProviderError::with_source(ProviderErrorClass::InvalidRequest, source))?;
-    let estimate = serialized.len().div_ceil(3).saturating_add(TOKEN_MARGIN);
-    u32::try_from(estimate)
-        .map_err(|source| ProviderError::with_source(ProviderErrorClass::InvalidRequest, source))
 }
 
 fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Value, ProviderError> {
