@@ -8,7 +8,7 @@ Build specifications reconciled on 2026-10-25 against current main and the one-s
 
 ## Ordered next steps
 
-**Claude CLI provider adapter** is also authorized as nonoverlapping parallel work under main-lead's current dispatch: [SPEC](CLAUDE-CLI-SPEC.md). Its former first-after-pass placement no longer imposes a blanket wait. Use the official unmodified subprocess and Hull-owned MCP bridge; retain API-key and existing subscription paths until replacement proof. Actual implementation dependencies and file ownership still apply.
+Core-impl-3 continues [Slice 06 batch 2](slices/06-remove-work-blocking-limits/PROGRESS.md) CLI transcript traversal; the Claude CLI provider work in #666 is stopped. Hull retains its direct Anthropic subscription-OAuth and API-key adapters.
 
 1. **01 Skills and commands.** Discover and load existing skills, expand named commands visibly, then wire the same discovery and invocation into app/CLI.
 2. **02 Hooks.** Normalize the supported configuration, run the six event types through existing process ownership, then show their honest results and failures.
