@@ -146,18 +146,19 @@ fn tool_events(
 ) -> Vec<Result<ProviderEvent, ProviderError>> {
     let mut events = Vec::with_capacity(calls.len() * 3 + 1);
     for (index, (name, arguments)) in calls.into_iter().enumerate() {
+        let provider_index = u32::try_from(index).expect("fixture has a bounded tool-call list");
         let call_id = ProviderCallId::new(format!("app-flow-call-{turn}-{index}")).unwrap();
         events.push(Ok(ProviderEvent::ToolCallStarted {
-            index,
+            index: provider_index,
             provider_call_id: call_id.clone(),
             name: name.to_owned(),
         }));
         events.push(Ok(ProviderEvent::ToolCallArgumentsDelta {
-            index,
+            index: provider_index,
             fragment: serde_json::to_string(&arguments).unwrap(),
         }));
         events.push(Ok(ProviderEvent::ToolCallComplete {
-            index,
+            index: provider_index,
             provider_call_id: call_id,
             name: name.to_owned(),
             arguments,
