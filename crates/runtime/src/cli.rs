@@ -1204,10 +1204,18 @@ async fn send(
         let parent = destination
             .parent()
             .ok_or_else(|| CliError("held message path has no parent".into()))?;
-        fs::create_dir_all(parent)
+        let parent = parent.to_path_buf();
+        runtime
+            .blocking_call(move || Ok(fs::create_dir_all(parent)))
+            .await?
             .map_err(|error| CliError(format!("create held message directory: {error}")))?;
-        fs::write(&destination, &bytes)
-            .map_err(|error| CliError(format!("persist held message: {error}")))?;
+        let (bytes, write_result) = runtime
+            .blocking_call(move || {
+                let result = fs::write(destination, &bytes);
+                Ok((bytes, result))
+            })
+            .await?;
+        write_result.map_err(|error| CliError(format!("persist held message: {error}")))?;
         let payload = ArtifactRef {
             path: relative,
             content_hash: ContentHash::sha256(&bytes),
@@ -1235,12 +1243,14 @@ async fn send(
             json!({ "seat": seat_id, "held": true, "delivery": delivery, "reason": reason }),
         );
     }
-    let route_config = crate::load_host_provider_routes(
-        artifact_root
-            .parent()
-            .ok_or_else(|| CliError("artifact directory has no data directory".into()))?,
-    )
-    .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
+    let data_dir = artifact_root
+        .parent()
+        .ok_or_else(|| CliError("artifact directory has no data directory".into()))?
+        .to_path_buf();
+    let route_config = runtime
+        .blocking_call(move || Ok(crate::load_host_provider_routes(&data_dir)))
+        .await?
+        .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
     let route_id = route_id
         .map(str::to_owned)
         .or_else(|| {
@@ -1261,12 +1271,12 @@ async fn send(
     let effort = effort_override.or(defaults.effort);
     let max_output_tokens = max_output_tokens_override.or(defaults.max_output_tokens);
     let source_revision = if let Some(source_path) = source_path {
-        let source = fs::read(source_path).map_err(|error| {
-            CliError(format!(
-                "read route source {}: {error}",
-                source_path.display()
-            ))
-        })?;
+        let source_display = source_path.display().to_string();
+        let source_path_buf = source_path.to_path_buf();
+        let source = runtime
+            .blocking_call(move || Ok(fs::read(source_path_buf)))
+            .await?
+            .map_err(|error| CliError(format!("read route source {source_display}: {error}")))?;
         let source_relative = source_path
             .to_str()
             .ok_or_else(|| CliError("route source path must be UTF-8".into()))?;
@@ -1581,7 +1591,10 @@ pub async fn run_pipe_prompt(
     artifact_root: &Path,
     prompt: &str,
 ) -> Result<Value, CliError> {
-    let route_config = crate::load_host_provider_routes(data_dir)
+    let data_dir = data_dir.to_path_buf();
+    let route_config = runtime
+        .blocking_call(move || Ok(crate::load_host_provider_routes(&data_dir)))
+        .await?
         .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
     let default_route = route_config.default_route.as_ref().ok_or_else(|| {
         CliError("send needs a default route in provider-routes.json or --route ID".into())
@@ -2060,6 +2073,66 @@ mod tests {
             &message.content()[1],
             ContentBlock::Text { text } if text == "/review inspect logging"
         ));
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cli_held_send_persists_the_message_artifact_before_returning() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let (runtime, project) = open_runtime(data_dir.path()).await.unwrap();
+        let seat = SeatId::new();
+        runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "Builder".into(),
+                role: "implementer".into(),
+            })
+            .await
+            .unwrap();
+        runtime
+            .store_call(move |store| {
+                store.set_seat_delivery_policy(
+                    CommandId::new(),
+                    project,
+                    seat,
+                    None,
+                    0,
+                    DeliveryPolicy::Paused,
+                )
+            })
+            .await
+            .unwrap();
+
+        let artifact_root = data_dir.path().join("artifacts");
+        let result = send(
+            &runtime,
+            project,
+            &artifact_root,
+            &seat.to_string(),
+            "Keep this request until delivery resumes",
+            None,
+            None,
+            None,
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(result["held"], true);
+        let delivery = result["delivery"].as_str().unwrap();
+        let path = artifact_root
+            .join("cli/held")
+            .join(format!("{delivery}.json"));
+        let bytes = fs::read(path).unwrap();
+        let message: Message = serde_json::from_slice(&bytes).unwrap();
+        assert!(matches!(
+            message.content().first(),
+            Some(ContentBlock::Text { text }) if text == "Keep this request until delivery resumes"
+        ));
+
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
