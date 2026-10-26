@@ -100,6 +100,42 @@ fn dropping_project_event_wait_releases_runtime_read_admission() {
 }
 
 #[test]
+fn idle_project_event_wait_leaves_foreground_read_capacity_available() {
+    let fixture = ComposerStartFixture::new();
+    let subscription = fixture
+        .data
+        .subscribe_project_events(EventCursor::ZERO)
+        .unwrap();
+    let mut wait = Box::pin(fixture.data.next_project_event_page(subscription));
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(matches!(wait.as_mut().poll(&mut context), Poll::Pending));
+
+    let selection = ProjectSelection::new(fixture.project, CommandId::new());
+    let outcome = block_on_without_tokio(fixture.data.load_project_home(selection));
+    assert_eq!(outcome.selection, selection);
+    assert!(!matches!(outcome.seat_view, Err(ProjectLoadError::Busy)));
+
+    let guards: Vec<_> = (0..MAX_ACTIVE_READS)
+        .map(|_| match fixture.data.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            ReadAdmission::Busy => panic!("idle event wait must not consume loader capacity"),
+            ReadAdmission::Closed => panic!("fixture Runtime is accepting reads"),
+        })
+        .collect();
+    assert!(matches!(fixture.data.tracker.begin(), ReadAdmission::Busy));
+    drop(guards);
+    drop(wait);
+
+    fixture
+        .executor
+        .block_on(async { fixture.data.tracker.close_and_drain().await });
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[test]
 fn default_route_presentation_uses_configured_model_and_reports_missing_auth_metadata() {
     let mut fixture = ComposerStartFixture::new();
     let presentation = fixture.data.default_route_presentation();
@@ -509,6 +545,7 @@ fn shared_read_admission_is_bounded_under_concurrent_callers() {
         reads: std::sync::Mutex::new(Reads {
             accepting: true,
             active: 0,
+            foreground: 0,
         }),
         changed: tokio::sync::Notify::new(),
     });
@@ -588,6 +625,7 @@ fn capacity_waiter_wakes_and_shutdown_closes_before_drain() {
         reads: std::sync::Mutex::new(Reads {
             accepting: true,
             active: 0,
+            foreground: 0,
         }),
         changed: tokio::sync::Notify::new(),
     });

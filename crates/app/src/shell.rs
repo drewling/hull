@@ -166,6 +166,7 @@ pub struct AppShell {
     project_event_task: Option<Task<()>>,
     project_event_generation: u64,
     project_event_cursor: Option<hull_core::EventCursor>,
+    project_event_applied_cursor: Option<hull_core::EventCursor>,
     capacity_wait_task: Option<Task<()>>,
     _appearance_subscription: Subscription,
     _contrast_task: Task<()>,
@@ -549,6 +550,7 @@ impl AppShell {
             project_event_task: None,
             project_event_generation: 0,
             project_event_cursor: None,
+            project_event_applied_cursor: None,
             capacity_wait_task: None,
             _appearance_subscription: appearance_subscription,
             _contrast_task: contrast_task,
@@ -749,6 +751,7 @@ impl AppShell {
         self.project_event_generation = self.project_event_generation.wrapping_add(1);
         drop(self.project_event_task.take());
         self.project_event_cursor = None;
+        self.project_event_applied_cursor = None;
     }
 
     fn rename_project(&mut self, project: ProjectId, window: &mut Window, cx: &mut Context<Self>) {

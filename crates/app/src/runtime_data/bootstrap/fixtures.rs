@@ -146,6 +146,7 @@ impl ComposerStartFixture {
                 reads: std::sync::Mutex::new(Reads {
                     accepting: true,
                     active: 0,
+                    foreground: 0,
                 }),
                 changed: tokio::sync::Notify::new(),
             }),

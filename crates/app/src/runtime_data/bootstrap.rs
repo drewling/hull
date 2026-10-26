@@ -205,6 +205,7 @@ impl std::error::Error for ProjectCommandError {
 struct Reads {
     accepting: bool,
     active: usize,
+    foreground: usize,
 }
 
 enum ReadAdmission {
@@ -227,11 +228,15 @@ impl ReadTracker {
         if !reads.accepting {
             return ReadAdmission::Closed;
         }
-        if reads.active >= MAX_ACTIVE_READS {
+        if reads.foreground >= MAX_ACTIVE_READS {
             return ReadAdmission::Busy;
         }
         reads.active += 1;
-        ReadAdmission::Acquired(ReadGuard(self.clone()))
+        reads.foreground += 1;
+        ReadAdmission::Acquired(ReadGuard {
+            tracker: self.clone(),
+            foreground: true,
+        })
     }
 
     fn begin_operation(self: &Arc<Self>) -> Option<ReadGuard> {
@@ -243,7 +248,10 @@ impl ReadTracker {
             return None;
         }
         reads.active += 1;
-        Some(ReadGuard(self.clone()))
+        Some(ReadGuard {
+            tracker: self.clone(),
+            foreground: false,
+        })
     }
 
     async fn wait_for_capacity(&self) -> bool {
@@ -256,7 +264,7 @@ impl ReadTracker {
                     .reads
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                (reads.accepting, reads.active < MAX_ACTIVE_READS)
+                (reads.accepting, reads.foreground < MAX_ACTIVE_READS)
             };
             if !accepting {
                 return false;
@@ -296,17 +304,23 @@ impl ReadTracker {
     }
 }
 
-struct ReadGuard(Arc<ReadTracker>);
+struct ReadGuard {
+    tracker: Arc<ReadTracker>,
+    foreground: bool,
+}
 
 impl Drop for ReadGuard {
     fn drop(&mut self) {
         let mut reads = self
-            .0
+            .tracker
             .reads
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         reads.active -= 1;
-        self.0.changed.notify_one();
+        if self.foreground {
+            reads.foreground -= 1;
+        }
+        self.tracker.changed.notify_one();
     }
 }
 
@@ -351,6 +365,7 @@ impl RuntimeProjectData {
                 reads: Mutex::new(Reads {
                     accepting: true,
                     active: 0,
+                    foreground: 0,
                 }),
                 changed: Notify::new(),
             }),
@@ -1146,6 +1161,7 @@ impl RuntimeHost {
                     reads: Mutex::new(Reads {
                         accepting: true,
                         active: 0,
+                        foreground: 0,
                     }),
                     changed: Notify::new(),
                 });

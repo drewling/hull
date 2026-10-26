@@ -33,26 +33,42 @@ impl AppShell {
                     .as_ref()
                     .filter(|snapshot| snapshot.project == selection.project())
                     .map(|snapshot| snapshot.cursor);
-                if let Some(model) = shell.project_home.as_mut()
-                    && model.apply(outcome)
+                let selection_is_current = shell.project_event_generation == event_generation
+                    && shell
+                        .runtime_data
+                        .as_ref()
+                        .is_some_and(|data| data.project() == selection.project());
+                let apply_seat_snapshot = crate::project_home::home_seat_snapshot_is_current(
+                    snapshot_cursor,
+                    shell.project_event_applied_cursor,
+                );
+                if selection_is_current
+                    && let Some(model) = shell.project_home.as_mut()
+                    && model.apply_sections(outcome, apply_seat_snapshot)
                 {
-                    let selected_seat = shell
-                        .selected_index
-                        .and_then(|index| shell.snapshot.seats.get(index))
-                        .map(|seat| seat.id.clone());
-                    shell.snapshot = if let Some(snapshot) = seat_snapshot {
-                        shell.runtime_seats.clone_from(&snapshot.seats);
-                        AppSnapshot::from_runtime(project_name, snapshot)
-                    } else {
-                        shell.runtime_seats.clear();
-                        AppSnapshot::load_error(project_name)
-                    };
-                    shell.selected_index = selected_seat
-                        .and_then(|id| shell.snapshot.seats.iter().position(|seat| seat.id == id));
-                    shell.rail_index = shell
-                        .selected_index
-                        .unwrap_or(0)
-                        .min(shell.snapshot.seats.len().saturating_sub(1));
+                    if apply_seat_snapshot {
+                        let selected_seat = shell
+                            .selected_index
+                            .and_then(|index| shell.snapshot.seats.get(index))
+                            .map(|seat| seat.id.clone());
+                        shell.snapshot = if let Some(snapshot) = seat_snapshot {
+                            shell.runtime_seats.clone_from(&snapshot.seats);
+                            if let Some(cursor) = snapshot_cursor {
+                                shell.project_event_applied_cursor = Some(cursor);
+                            }
+                            AppSnapshot::from_runtime(project_name, snapshot)
+                        } else {
+                            shell.runtime_seats.clear();
+                            AppSnapshot::load_error(project_name)
+                        };
+                        shell.selected_index = selected_seat.and_then(|id| {
+                            shell.snapshot.seats.iter().position(|seat| seat.id == id)
+                        });
+                        shell.rail_index = shell
+                            .selected_index
+                            .unwrap_or(0)
+                            .min(shell.snapshot.seats.len().saturating_sub(1));
+                    }
                     drop(shell.project_home_task.take());
                     cx.notify();
                 }
@@ -80,6 +96,9 @@ impl AppShell {
         let project = data.project();
         let window_handle = self.window_handle;
         self.project_event_cursor = Some(cursor);
+        if self.project_event_applied_cursor.is_none() {
+            self.project_event_applied_cursor = Some(cursor);
+        }
         self.project_event_task = Some(cx.spawn(async move |this, cx| {
             let mut cursor = cursor;
             'consumer: loop {
@@ -184,6 +203,7 @@ impl AppShell {
         {
             return false;
         }
+        self.project_event_applied_cursor = Some(snapshot.cursor);
 
         let previously_selected = self
             .selected_index
