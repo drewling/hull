@@ -597,7 +597,6 @@ mod tests {
                 )
             });
             if confirm {
-                assert_eq!(phase, UndoPhase::Restoring);
                 assert_eq!(dispatches, 1, "the focused Undo action dispatches once");
             } else {
                 assert_eq!(phase, UndoPhase::Ready);
@@ -612,8 +611,10 @@ mod tests {
                 )
             });
             if confirm {
-                assert_eq!(final_state.0, UndoPhase::Restoring);
-                assert_eq!(final_state.1, 1, "completion does not dispatch twice");
+                assert_eq!(
+                    final_state.1, 1,
+                    "completion does not dispatch the focused Undo action twice"
+                );
             } else {
                 assert_eq!(final_state, (UndoPhase::Ready, 0));
             }

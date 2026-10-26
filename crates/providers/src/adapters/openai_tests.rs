@@ -1,4 +1,3 @@
-use super::OpenAiCredentials;
 use crate::{
     Capability, Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderId,
     ProviderRequest, Route, RouteCapabilities, RouteId,
@@ -66,6 +65,86 @@ fn responses_request_maps_effort_and_output_cap() {
 
     assert_eq!(body["reasoning"]["effort"], "low");
     assert_eq!(body["max_output_tokens"], 128);
+}
+
+#[test]
+fn only_explicit_context_length_code_maps_to_context_window_error() {
+    let nested_code = json!({
+        "response": {
+            "error": { "code": "context_length_exceeded" }
+        }
+    });
+    assert_eq!(
+        super::map_api_error(&nested_code),
+        ProviderError::ContextWindowExceeded
+    );
+
+    let top_level_code = json!({
+        "error": { "code": "context_length_exceeded" }
+    });
+    assert_eq!(
+        super::map_api_error(&top_level_code),
+        ProviderError::ContextWindowExceeded
+    );
+
+    let generic_invalid_request = json!({
+        "response": {
+            "error": {
+                "code": "invalid_request_error",
+                "message": "context length exceeded"
+            }
+        }
+    });
+    assert_eq!(
+        super::map_api_error(&generic_invalid_request),
+        ProviderError::InvalidRequest
+    );
+
+    let status_without_code = json!({
+        "response": {
+            "status": 413,
+            "error": { "message": "context length exceeded" }
+        }
+    });
+    assert_eq!(
+        super::map_api_error(&status_without_code),
+        ProviderError::Protocol
+    );
+}
+
+#[test]
+fn openai_response_integer_overflow_retains_source_without_changing_safe_diagnostic() {
+    assert_eq!(
+        super::parse_input_token_count(&json!({"input_tokens": 17})),
+        Ok(17)
+    );
+    assert_eq!(super::output_index(&json!({"output_index": 17})), Ok(17));
+
+    let overflow = u64::from(u32::MAX) + 1;
+    let assert_redacted_overflow = |error: ProviderError| {
+        assert_eq!(error, ProviderError::Protocol);
+        assert_eq!(error.to_string(), "provider returned an invalid response");
+        assert!(!format!("{error:?}").contains(&overflow.to_string()));
+
+        let redacted_source = std::error::Error::source(&error).expect("retained cause wrapper");
+        assert_eq!(
+            redacted_source.to_string(),
+            "provider error source ([REDACTED])"
+        );
+        assert!(
+            std::error::Error::source(redacted_source)
+                .expect("typed integer conversion cause")
+                .is::<std::num::TryFromIntError>()
+        );
+    };
+    assert_redacted_overflow(
+        super::parse_input_token_count(&json!({"input_tokens": overflow}))
+            .expect_err("oversized provider count must be rejected"),
+    );
+    assert_redacted_overflow(
+        super::output_index(&json!({"output_index": overflow}))
+            .expect_err("oversized output index must be rejected"),
+    );
 }
 
 fn text(role: Role, value: &str) -> Message {
@@ -246,12 +325,11 @@ async fn idle_read_timeout_maps_to_transient_error() {
     let (endpoint, finish, server) = stalled_stream_fixture(&sse(
         &json!({"type":"response.output_text.delta","delta":"before stall"}),
     ));
-    let adapter = OpenAiAdapter::with_timeouts(
+    let adapter = OpenAiAdapter::new_with_idle_timeout(
         ProviderId::from("openai"),
         endpoint.clone(),
-        OpenAiCredentials::ApiKey(Arc::new(FixtureCredentials)),
-        Duration::from_secs(2),
-        Duration::from_millis(50),
+        Arc::new(FixtureCredentials),
+        Some(Duration::from_millis(50)),
     );
     let mut stream = adapter
         .stream(
@@ -272,6 +350,41 @@ async fn idle_read_timeout_maps_to_transient_error() {
     assert!(
         matches!(timeout_event, Some(Err(error)) if error.failure_kind() == crate::FailureKind::Transient)
     );
+}
+
+#[tokio::test]
+async fn disabled_idle_timeout_still_obeys_explicit_cancellation() {
+    let (endpoint, finish, server) = stalled_stream_fixture(&sse(
+        &json!({"type":"response.output_text.delta","delta":"before stall"}),
+    ));
+    let adapter = OpenAiAdapter::new_with_idle_timeout(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+        None,
+    );
+    let cancellation = CancellationToken::new();
+    let mut stream = Box::pin(
+        adapter
+            .stream(
+                request(endpoint, "openai", vec![text(Role::User, "hi")]),
+                cancellation.clone(),
+            )
+            .await
+            .expect("fixture response accepted"),
+    );
+    assert!(matches!(
+        stream.next().await,
+        Some(Ok(ProviderEvent::TextDelta(ref text))) if text == "before stall"
+    ));
+    cancellation.cancel();
+    let cancelled = tokio::time::timeout(Duration::from_secs(1), stream.next())
+        .await
+        .expect("cancellation interrupts a quiet stream");
+    finish.send(()).expect("release stalled fixture");
+    server.join().expect("stalled fixture joins");
+
+    assert!(matches!(cancelled, Some(Err(ProviderError::Cancelled))));
 }
 
 #[tokio::test]
