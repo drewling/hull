@@ -11,6 +11,8 @@ mod focus_trap;
 mod hull_row;
 mod launch;
 mod notices;
+#[cfg(feature = "offscreen-capture")]
+mod offscreen_capture;
 mod palette;
 mod project_home;
 pub mod provider_usage;
@@ -49,7 +51,20 @@ fn main() {
     };
     // Fixture runs and scratch --data-dir runs (validated never to overlap owner data) are
     // capture runs, so HULL_APPEARANCE can grade dark mode on the release binary.
-    theme::set_capture_mode(launch.fixture.is_some() || launch.data_dir.is_some());
+    let capture_run = launch.fixture.is_some() || launch.data_dir.is_some();
+    theme::set_capture_mode(capture_run);
+    #[cfg(feature = "offscreen-capture")]
+    let mut offscreen = match offscreen_capture::OffscreenCapture::from_env() {
+        Ok(Some(_)) if !capture_run => {
+            eprintln!("offscreen capture needs --capture-fixture or a scratch --data-dir");
+            std::process::exit(2);
+        }
+        Ok(offscreen) => offscreen,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+    };
     gpui_kit::application()
         .with_assets(assets::AppAssets)
         .run(move |cx: &mut App| {
@@ -76,25 +91,41 @@ fn main() {
             })
             .detach();
 
-            let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+            #[cfg_attr(not(feature = "offscreen-capture"), allow(unused_mut))]
+            let mut window_size = size(px(1280.), px(800.));
+            #[cfg_attr(not(feature = "offscreen-capture"), allow(unused_mut))]
+            let mut show = true;
+            #[cfg(feature = "offscreen-capture")]
+            if let Some(offscreen) = &offscreen {
+                window_size = offscreen.size;
+                show = false;
+            }
+            let bounds = Bounds::centered(None, window_size, cx);
             let window_launch = launch.clone();
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("Hull".into()),
-                        appears_transparent: true,
-                        traffic_light_position: Some(point(
-                            px(TITLEBAR_LIGHT_POSITION),
-                            px(TITLEBAR_LIGHT_POSITION),
-                        )),
-                    }),
-                    window_min_size: Some(size(px(760.), px(480.))),
-                    ..Default::default()
-                },
-                move |window, cx| cx.new(|cx| AppShell::new(window, cx, window_launch)),
-            )
-            .expect("open Hull window");
+            let window = cx
+                .open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        titlebar: Some(TitlebarOptions {
+                            title: Some("Hull".into()),
+                            appears_transparent: true,
+                            traffic_light_position: Some(point(
+                                px(TITLEBAR_LIGHT_POSITION),
+                                px(TITLEBAR_LIGHT_POSITION),
+                            )),
+                        }),
+                        window_min_size: Some(size(px(760.), px(480.))),
+                        show,
+                        ..Default::default()
+                    },
+                    move |window, cx| cx.new(|cx| AppShell::new(window, cx, window_launch)),
+                )
+                .expect("open Hull window");
+            #[cfg(feature = "offscreen-capture")]
+            if let Some(offscreen) = offscreen.take() {
+                offscreen.run(window.into(), cx);
+            }
+            let _ = window;
         });
 }
 
