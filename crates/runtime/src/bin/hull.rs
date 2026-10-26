@@ -13,6 +13,7 @@ use serde_json::json;
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    hull_runtime::diagnostics::init();
     match Box::pin(run()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err((message, json_output)) => {

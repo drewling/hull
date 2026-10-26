@@ -76,6 +76,7 @@ struct ProcessSample {
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> Result<(), Box<dyn Error>> {
+    hull_runtime::diagnostics::init();
     if std::env::args().any(|arg| arg == "--plan") {
         println!("seat_count,state,sample,window_seconds");
         for seats in [0, 1, 5, 20] {
@@ -89,14 +90,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
     if std::env::args().any(|arg| arg == "--smoke") {
         for state in ["idle", "active"] {
-            let observation = measure_cell(1, state, 0).await?;
-            println!(
-                "smoke,1,{state},startup_ms={:.3},rss_start_kib={},rss_end_kib={},cpu_percent={:.3}",
-                observation.startup_ms,
-                observation.process.rss_start_kib,
-                observation.process.rss_end_kib,
-                observation.process.cpu_percent,
-            );
+            for sample in 1..=SAMPLES {
+                let observation = measure_cell(1, state, sample).await?;
+                println!(
+                    "smoke,1,{state},{sample},startup_ms={:.3},rss_start_kib={},rss_end_kib={},cpu_percent={:.3}",
+                    observation.startup_ms,
+                    observation.process.rss_start_kib,
+                    observation.process.rss_end_kib,
+                    observation.process.cpu_percent,
+                );
+            }
         }
         return Ok(());
     }

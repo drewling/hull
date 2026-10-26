@@ -1,6 +1,6 @@
 # Slice 03 GOAL 13 footprint baseline
 
-Status: measurement design only. No baseline values are available yet. Run after F5a3/F5b is integrated and the production Runtime facade and observability hooks exist.
+Status: preliminary Runtime-only samples may be recorded, but no accepted GOAL 13 baseline exists. Run the full matrix only after the production Runtime facade, idle/dormancy behavior, MCP lifecycle, and instrumentation/launch contract are integrated.
 
 ## Acceptance matrix
 
@@ -22,6 +22,12 @@ Also record a zero-seat coordinator reference. Use one coordinator, real SQLite,
 - For shared-process seats, report total RSS divided by seat count and incremental RSS relative to the zero-seat coordinator as amortized values. Do not invent a directly attributable per-seat process RSS. Count spawned MCP/tool processes separately and include them in the process-tree report.
 - Test matching-key MCP session reuse and distinct project/root/auth isolation. Include one grow-to-20 then shrink-to-1 cycle and verify process/session cleanup and reuse without loss of durable state.
 - Preserve raw samples and a machine-readable summary with the baseline report. The intended runner is a QA-owned test/script under `crates/runtime/tests/` or an explicitly assigned dev-tool path. Exact launch/provision/ready/teardown commands and instrumentation exports are pending F5, so do not add a guessed CLI wrapper that cannot yet execute against the real facade.
+
+## Runtime diagnostics
+
+The Runtime emits correlated `runtime.run`, `runtime.provider_call`, `runtime.tool`, and `runtime.hook` spans. The CLI, desktop app, and `f6_footprint` example install the shared stderr subscriber at startup. Set `RUST_LOG` to adjust filtering; the default enables Hull Runtime, provider, and MCP targets at info level. CLI diagnostics stay on stderr so JSON and JSONL responses on stdout remain machine-readable. Span fields are identifiers and bounded outcome classes only. Prompts, provider responses, tool arguments/results, hook commands, credentials, endpoints, and auth headers are not tracing fields.
+
+The current `f6_footprint --smoke` path is a preliminary one-seat Runtime/SQLite sample with a deterministic provider fixture. Its three idle and three active observations can establish an initial process RSS reference only. It does not measure the desktop app, launcher, process tree, MCP sessions/connections, or file descriptors, and it does not close any GOAL 13 acceptance row.
 
 ## Regression proposal
 
