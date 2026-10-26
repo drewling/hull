@@ -922,6 +922,7 @@ impl UserModelView {
                 .focus_handle(cx)
                 .is_focused(window)
             || self.why_input.read(cx).focus_handle(cx).is_focused(window)
+            || !self.list_focus.is_focused(window)
         {
             return;
         }
