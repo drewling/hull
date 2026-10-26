@@ -31,7 +31,7 @@ use crate::{
         AnswerSubmissionError, ProjectLoadError, ProjectSelection, ProposalTransitionError,
         RuntimeProjectData,
     },
-    theme::{CONTROL_RADIUS, Theme},
+    theme::{CONTROL_RADIUS, INBOX_DECISION_ROW_HEIGHT, Theme},
 };
 
 actions!(hull_inbox, [ShowInbox]);
@@ -1032,16 +1032,12 @@ impl DecisionsView {
             .selected(selected)
             .accessibility_label(request.question.clone())
             .w_full()
-            .h(px(if snapshot.model_proposal.is_some() {
-                68.
-            } else {
-                58.
-            }))
+            .h(px(INBOX_DECISION_ROW_HEIGHT))
             .px_3()
             .py_1()
             .flex()
             .flex_col()
-            .justify_center()
+            .justify_start()
             .overflow_hidden()
             .child(
                 div()
