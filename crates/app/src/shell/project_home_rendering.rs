@@ -386,6 +386,7 @@ fn project_home_sections(
                     _ => project_home_activity_label(seat.view.last_activity),
                 };
                 let seat_id = seat.view.seat.to_string();
+                let status_chip_id = format!("project-home-seat-status-{seat_id}");
                 let seat_id_value = seat.view.seat;
                 let status = home_seat_status(seat);
                 let live_age = if status == AppSeatStatus::Running {
@@ -441,7 +442,7 @@ fn project_home_sections(
                                         .w_full()
                                         .min_w_0()
                                         .gap(px(spacing::SM))
-                                        .child(status_chip(status, theme))
+                                        .child(status_chip(status, status_chip_id, theme))
                                         .child(
                                             div()
                                                 .max_w(px(160.))
@@ -599,6 +600,7 @@ fn project_home_seat_plan_row(
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     let seat_id = plan.seat.to_string();
+    let status_chip_id = format!("project-home-plan-status-{seat_id}");
     let weak = shell.clone();
     let status = seat.map_or(AppSeatStatus::Idle, home_seat_status);
     div()
@@ -623,7 +625,7 @@ fn project_home_seat_plan_row(
                         .min_w_0()
                         .items_center()
                         .gap(px(spacing::SM))
-                        .child(status_chip(status, theme))
+                        .child(status_chip(status, status_chip_id, theme))
                         .child(
                             div()
                                 .max_w(px(160.))

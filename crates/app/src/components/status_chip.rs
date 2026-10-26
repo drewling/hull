@@ -1,4 +1,4 @@
-use gpui::{IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
+use gpui::{ElementId, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
 use gpui_component::tooltip::Tooltip;
 
 use crate::{
@@ -7,7 +7,11 @@ use crate::{
 };
 
 /// Compact, non-interactive seat status for project and seat overview rows.
-pub(crate) fn status_chip(status: AppSeatStatus, theme: &Theme) -> impl IntoElement {
+pub(crate) fn status_chip(
+    status: AppSeatStatus,
+    id: impl Into<ElementId>,
+    theme: &Theme,
+) -> impl IntoElement {
     let mark_color = theme.status_mark_color(status, theme.increase_contrast);
     let description = match status {
         AppSeatStatus::Running => "Seat is working.",
@@ -19,6 +23,7 @@ pub(crate) fn status_chip(status: AppSeatStatus, theme: &Theme) -> impl IntoElem
         AppSeatStatus::Unknown => "Seat status is unavailable.",
     };
     div()
+        .id(id)
         .h(px(20.))
         .px(px(spacing::SM))
         .flex()
