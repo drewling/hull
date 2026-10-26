@@ -2867,8 +2867,6 @@ impl Runtime {
             tool_dispatch,
             rewrite_pin,
             seat_message,
-            route,
-            provider,
             has_tools,
             candidate_routes,
             admission_receipt,
