@@ -1,6 +1,8 @@
 use super::*;
 
-use crate::theme::{CONTROL_RADIUS, SURFACE_RADIUS};
+use crate::theme::{
+    CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, LABEL_SIZE, META_SIZE, SURFACE_RADIUS, spacing,
+};
 
 pub(super) fn render_model_proposal(
     this: &DecisionsView,
@@ -16,7 +18,7 @@ pub(super) fn render_model_proposal(
         return detail.child(proposal_note(
             format!("Hull didn’t suggest an answer: {reason}"),
             theme,
-            12.,
+            META_SIZE,
         ));
     }
     let ModelProposalContent::Suggested(answer) = &proposal.content else {
@@ -33,7 +35,7 @@ pub(super) fn render_model_proposal(
             |option| option.label.clone(),
         );
     if let Some(message) = terminal_message(&proposal.status, &option_label) {
-        return detail.child(proposal_note(message, theme, 11.));
+        return detail.child(proposal_note(message, theme, LABEL_SIZE));
     }
     let current = matches!(&proposal.status, ModelProposalStatus::Proposed)
         && proposal.request_revision == snapshot.request.revision;
@@ -50,7 +52,7 @@ pub(super) fn render_model_proposal(
     detail = detail
         .child(
             div()
-                .text_size(px(10.))
+                .text_size(px(LABEL_SIZE))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme.text_faint)
                 .child("HULL’S SUGGESTION"),
@@ -123,7 +125,7 @@ fn proposal_actions(
                 })
                 .small()
                 .primary()
-                .h(px(28.))
+                .h(px(CONTROL_HEIGHT))
                 .border_1()
                 .border_color(if actionable {
                     theme.accent
@@ -148,7 +150,7 @@ fn proposal_actions(
                 .label("Reject")
                 .small()
                 .ghost()
-                .h(px(28.))
+                .h(px(CONTROL_HEIGHT))
                 .border_1()
                 .border_color(if actionable {
                     theme.border_strong
@@ -183,7 +185,7 @@ fn proposal_actions(
                 } else {
                     theme.disabled_surface
                 })
-                .text_size(px(9.))
+                .text_size(px(LABEL_SIZE))
                 .text_color(if actionable {
                     theme.text_muted
                 } else {
@@ -222,7 +224,7 @@ fn render_proposal_card(
                 .left_0()
                 .top_0()
                 .bottom_0()
-                .w(px(2.))
+                .w(px(spacing::XXXS))
                 .bg(theme.accent),
         );
     }
@@ -230,7 +232,7 @@ fn render_proposal_card(
     if let Some(note) = stale_note {
         card = card.child(
             div()
-                .text_size(px(11.))
+                .text_size(px(LABEL_SIZE))
                 .text_color(theme.text_muted)
                 .child(note),
         );
@@ -243,7 +245,7 @@ fn render_proposal_card(
         .border_1()
         .border_color(theme.border)
         .bg(theme.surface)
-        .text_size(px(12.))
+        .text_size(px(META_SIZE))
         .child(option_label);
     card = card.child(if current {
         option
@@ -254,7 +256,7 @@ fn render_proposal_card(
         div()
             .w_full()
             .min_w_0()
-            .text_size(px(12.))
+            .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
             .child(answer.basis.clone()),
     );
@@ -274,21 +276,21 @@ fn proposal_heading(current: bool, theme: &Theme) -> gpui::Div {
         div()
             .flex_1()
             .min_w_0()
-            .text_size(px(11.))
+            .text_size(px(LABEL_SIZE))
             .font_weight(gpui::FontWeight::MEDIUM)
             .child(attribution),
     );
     if current {
         heading = heading.child(
             div()
-                .h(px(16.))
+                .h(px(ICON_SIZE))
                 .flex()
                 .items_center()
                 .px_1()
                 .rounded(px(CONTROL_RADIUS))
                 .border_1()
                 .border_color(theme.border)
-                .text_size(px(12.))
+                .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
                 .child("Unevaluated"),
         );
@@ -307,7 +309,7 @@ fn render_evidence(
         if evidence.is_empty() && !answer.evidence.is_empty() {
             return card.child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(px(LABEL_SIZE))
                     .text_color(theme.text_faint)
                     .child("Cited choices are no longer available"),
             );
@@ -332,23 +334,26 @@ fn render_evidence(
                         div()
                             .flex_1()
                             .truncate()
-                            .text_size(px(11.))
+                            .text_size(px(LABEL_SIZE))
                             .child(format!("{label} · {}", evidence_choice_label(episode))),
                     )
                     .child(
-                        div().text_size(px(10.)).text_color(theme.text_faint).child(
-                            when.as_utc()
-                                .with_timezone(&chrono::Local)
-                                .format("%b %e")
-                                .to_string(),
-                        ),
+                        div()
+                            .text_size(px(LABEL_SIZE))
+                            .text_color(theme.text_faint)
+                            .child(
+                                when.as_utc()
+                                    .with_timezone(&chrono::Local)
+                                    .format("%b %e")
+                                    .to_string(),
+                            ),
                     ),
             );
         }
         if answer.evidence.len() > 3 {
             card = card.child(
                 div()
-                    .text_size(px(10.))
+                    .text_size(px(LABEL_SIZE))
                     .text_color(theme.text_faint)
                     .child(format!("{} more", answer.evidence.len() - 3)),
             );
@@ -361,7 +366,7 @@ fn render_evidence(
         };
         card = card.child(
             div()
-                .text_size(px(11.))
+                .text_size(px(LABEL_SIZE))
                 .text_color(theme.text_faint)
                 .child(label),
         );
