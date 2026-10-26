@@ -108,6 +108,21 @@ mod tests {
     }
 
     #[test]
+    fn context_window_exceeded_does_not_trigger_automatic_fallback() {
+        let routes = [
+            route("openai-primary", "openai", Some("credential-a")),
+            route("anthropic-alt", "anthropic", Some("credential-b")),
+        ];
+        let attempts = [Attempt {
+            id: AttemptId::new(),
+            route: RouteId::from("openai-primary"),
+            failure: FailureKind::ContextWindowExceeded,
+        }];
+
+        assert!(FallbackPolicy::next_route(&routes, &attempts).is_none());
+    }
+
+    #[test]
     fn rate_limited_failure_allows_only_an_unattempted_approved_route() {
         let routes = [
             route("openai-primary", "openai", Some("credential-a")),
