@@ -191,7 +191,10 @@ impl Store {
     ///
     /// Returns an error for invalid request state, project/work scope, actor/fence, or persistence.
     // The command input is intentionally owned at this public boundary and borrowed by its transaction.
-    #[allow(clippy::needless_pass_by_value)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "The owned decision command is hashed and persisted as one immutable receipt input."
+    )]
     pub fn create_decision(&self, input: CreateDecisionInput) -> Result<CommitReceipt, StoreError> {
         let hash = crate::payload_hash(
             "create_decision",
@@ -354,7 +357,11 @@ impl Store {
     /// # Errors
     /// Returns an error when the request is stale, the proposal pins are invalid, the command
     /// conflicts with an existing receipt, or persistence fails.
-    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        clippy::too_many_lines,
+        reason = "One transaction records the model proposal, revision, event, receipt, and replay outcome from the owned command."
+    )]
     pub fn record_decision_model_proposal(
         &self,
         input: RecordDecisionModelProposalInput,
@@ -471,7 +478,10 @@ impl Store {
     /// # Errors
     /// Returns an error when the request is stale, the transition is invalid, the command
     /// conflicts with an existing receipt, or persistence fails.
-    #[allow(clippy::needless_pass_by_value)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "The owned proposal transition command supplies the exact immutable payload used for replay checks."
+    )]
     pub fn transition_decision_model_proposal(
         &self,
         input: TransitionDecisionModelProposalInput,
@@ -659,7 +669,11 @@ impl Store {
     ///
     /// Returns an error for stale state, unauthorized actors, invalid answers, or a changed blocker pin.
     // Keep answer, blocker update, wake intent, event, and receipt in one transaction boundary.
-    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        clippy::too_many_lines,
+        reason = "Answer authorization, decision state, event, wake, and receipt must settle in one transaction."
+    )]
     pub fn answer_decision(&self, input: AnswerDecisionInput) -> Result<CommitReceipt, StoreError> {
         let answer = &input.answer;
         let hash = crate::payload_hash(
@@ -915,7 +929,10 @@ impl Store {
     ///
     /// Returns an error for invalid context/cursors, unauthorized projects, or excessive limits.
     // Cursor values are owned page tokens at this Store boundary; the read transaction only borrows them.
-    #[allow(clippy::needless_pass_by_value)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "The paging command owns its actor and cursor values while validating and reading one snapshot."
+    )]
     pub fn decision_inbox_page(
         &self,
         actor: Actor,
@@ -1003,7 +1020,10 @@ impl Store {
     ///
     /// Returns an error for invalid context/cursors, an unauthorized project, or excessive limits.
     // Cursor values are owned page tokens at this Store boundary; the read transaction only borrows them.
-    #[allow(clippy::needless_pass_by_value)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "The paging command owns its actor and cursor values while validating and reading one snapshot."
+    )]
     pub fn decision_history_page(
         &self,
         actor: Actor,
@@ -1108,7 +1128,10 @@ impl Store {
     ///
     /// Returns an error for invalid context/cursors, unauthorized projects, or excessive limits.
     // Cursor values are owned page tokens at this Store boundary; the read transaction only borrows them.
-    #[allow(clippy::needless_pass_by_value)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "The paging command owns its actor and cursor values while validating and reading one snapshot."
+    )]
     pub fn decision_outbox_page(
         &self,
         actor: Actor,

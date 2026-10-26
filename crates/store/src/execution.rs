@@ -16,7 +16,10 @@ impl Store {
     ///
     /// Returns a typed store error if the command conflicts, the fence or task owner is invalid,
     /// the task/project is missing, or persistence fails.
-    #[allow(clippy::needless_pass_by_value)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "The owned run command is hashed and persisted as one immutable admission receipt input."
+    )]
     pub fn begin_run(
         &self,
         command_id: CommandId,
@@ -102,7 +105,11 @@ impl Store {
     ///
     /// Returns a typed store error if the run/fence is invalid, the route source is not pinned,
     /// the attempt already exists, or persistence fails.
-    #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        clippy::too_many_lines,
+        reason = "Attempt admission, ownership fence, event, receipt, and replay checks share one atomic transaction."
+    )]
     pub fn start_attempt(
         &self,
         command_id: CommandId,
@@ -379,7 +386,10 @@ impl Store {
     ///
     /// Returns [`StoreError::LimitExceeded`] if the snapshot exceeds the safety bound, or a
     /// database/serialization error if persisted data cannot be read.
-    #[allow(clippy::too_many_lines)]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "The recovery query decodes runs, attempts, and unsettled effects from one coherent snapshot."
+    )]
     pub fn recovery_snapshot(&self, project: ProjectId) -> Result<RecoverySnapshot, StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
