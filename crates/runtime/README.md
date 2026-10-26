@@ -14,6 +14,7 @@ One async facade and harness for the desktop app and headless `hull` CLI. Start 
 | Authored context and extensions | [skills.rs](src/skills.rs), [skill_tool.rs](src/skill_tool.rs), [commands.rs](src/commands.rs), [hooks.rs](src/hooks.rs) |
 | Runtime construction and initialization | [runtime_builder.rs](src/runtime_builder.rs) |
 | Runtime project read projections and event cursor pages | [runtime_read.rs](src/runtime_read.rs), public methods remain on `Runtime` |
+| Runtime admission, cancellation, and shutdown | [runtime_lifecycle.rs](src/runtime_lifecycle.rs), public methods remain on `Runtime` |
 | Human-control leases, owner fencing and idle reconciliation | [runtime_control.rs](src/runtime_control.rs) |
 | Startup snapshots, staged-write recovery and interrupted-run reconciliation | [startup_reconciliation.rs](src/startup_reconciliation.rs) |
 | Generation payload construction and replay-compatible encoding | [generation_payload.rs](src/generation_payload.rs) |
