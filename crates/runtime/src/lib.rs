@@ -5126,10 +5126,14 @@ impl Runtime {
             Err(RuntimeError::EffectOutcomeUncertain) => ToolOutcome::Unknown {
                 reason: "project write installation outcome requires reconciliation".into(),
             },
-            Err(RuntimeError::Store(StoreError::InvalidStagedWritePath)) => ToolOutcome::Error {
-                code: "invalid_path".into(),
-                message: "project-relative path or root is invalid".into(),
-            },
+            Err(RuntimeError::Store(error))
+                if error.is_kind(&StoreError::InvalidStagedWritePath) =>
+            {
+                ToolOutcome::Error {
+                    code: "invalid_path".into(),
+                    message: "project-relative path or root is invalid".into(),
+                }
+            }
             Err(_) => ToolOutcome::Error {
                 code: "write_prepare_failed".into(),
                 message: "project write could not be staged".into(),

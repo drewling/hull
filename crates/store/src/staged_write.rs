@@ -8,7 +8,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 pub(super) fn canonical_project_root(path: &Path) -> Result<PathBuf, StoreError> {
-    let root = fs::canonicalize(path).map_err(|_| StoreError::InvalidStagedWritePath)?;
+    let root = fs::canonicalize(path)
+        .map_err(|source| StoreError::caused(StoreError::InvalidStagedWritePath, source))?;
     if !root.is_dir() {
         return Err(StoreError::InvalidStagedWritePath);
     }
@@ -213,13 +214,15 @@ pub(super) fn load_staged_write_record(
     )?;
     Ok(staged_write_record(
         command_id,
-        ProjectRelativePath::new(path).map_err(|_| StoreError::MalformedRecord)?,
+        ProjectRelativePath::new(path)
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         parse_file_write_status(status.as_deref().ok_or(StoreError::MalformedRecord)?)?,
-        ContentHash::new(new_hash).map_err(|_| StoreError::MalformedRecord)?,
+        ContentHash::new(new_hash)
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         observed_hash
             .map(ContentHash::new)
             .transpose()
-            .map_err(|_| StoreError::MalformedRecord)?,
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         reason
             .as_deref()
             .map(parse_file_write_conflict_reason)

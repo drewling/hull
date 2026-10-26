@@ -61,7 +61,7 @@ impl Store {
                     context.task.to_string(),
                     serde_json::to_string(&context)?,
                     context.owner.seat.to_string(),
-                    i64::try_from(context.owner.generation.get()).map_err(|_| StoreError::MalformedRecord)?,
+                    i64::try_from(context.owner.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ],
             )?;
             super::routine::occurrence_started(
@@ -231,9 +231,9 @@ impl Store {
             let attempt_fence = OwnerFence::new(
                 parse_id(&owner_seat)?,
                 Generation::new(
-                    u64::try_from(owner_generation).map_err(|_| StoreError::MalformedRecord)?,
+                    u64::try_from(owner_generation).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 )
-                .map_err(|_| StoreError::MalformedRecord)?,
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             );
             if attempt_fence != fence || parse_attempt_state(&attempt_state)? != AttemptState::Running
             {
@@ -425,8 +425,8 @@ impl Store {
                             route: serde_json::from_str(&route)?,
                             owner: OwnerFence::new(
                                 parse_id(&seat)?,
-                                Generation::new(u64::try_from(generation).map_err(|_| StoreError::MalformedRecord)?)
-                                    .map_err(|_| StoreError::MalformedRecord)?,
+                                Generation::new(u64::try_from(generation).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?)
+                                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                             ),
                         });
                     }

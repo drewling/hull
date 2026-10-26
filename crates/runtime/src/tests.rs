@@ -18,6 +18,9 @@ use std::{
 };
 use tokio::sync::Notify;
 
+#[path = "tests/project_write_invalid_root.rs"]
+mod project_write_invalid_root;
+
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn user_seat_message_is_artifact_backed_and_held_replay_never_dispatches() {
