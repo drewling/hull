@@ -131,7 +131,7 @@ async fn public_bounded_process_deadline_covers_pipes_held_by_detached_descendan
     let project = ProjectId::new();
     let child_pid = root.path().join("detached-child.pid");
     let _child_cleanup = DetachedChildCleanup(child_pid.clone());
-    let script = "import os,sys,time\npid=os.fork()\nif pid==0:\n os.setsid()\n open(sys.argv[1],'w').write(str(os.getpid()))\n time.sleep(30)\n os._exit(0)\nos._exit(0)\n";
+    let script = "import os,sys,time\nready_read,ready_write=os.pipe()\npid=os.fork()\nif pid==0:\n os.close(ready_read)\n os.setsid()\n with open(sys.argv[1],'w') as pid_file: pid_file.write(str(os.getpid()))\n os.write(ready_write,b'1')\n os.close(ready_write)\n time.sleep(30)\n os._exit(0)\nos.close(ready_write)\nready=os.read(ready_read,1)\nos.close(ready_read)\nif ready!=b'1': os._exit(3)\nos._exit(0)\n";
     let registration = ToolRegistration::bounded_process(
         project,
         root.path(),

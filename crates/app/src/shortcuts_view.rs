@@ -346,7 +346,11 @@ impl Render for ShortcutsView {
                     .flex()
                     .flex_col()
                     .gap(px(spacing::MD))
-                    .child(render_shortcut_header(&theme, cx))
+                    .child(render_shortcut_header(
+                        keymap.file_error_line.is_none(),
+                        &theme,
+                        cx,
+                    ))
                     .when_some(keymap.file_error_line, |page, line| {
                         page.child(render_keymap_file_error(line, &theme, cx))
                     })
@@ -456,7 +460,13 @@ fn render_shortcut_groups(
     groups
 }
 
-fn render_shortcut_header(theme: &Theme, cx: &mut Context<ShortcutsView>) -> impl IntoElement {
+/// `show_open_file` is false while the keymap file is malformed, because the
+/// error banner below already offers the same action next to the problem.
+fn render_shortcut_header(
+    show_open_file: bool,
+    theme: &Theme,
+    cx: &mut Context<ShortcutsView>,
+) -> impl IntoElement {
     div()
         .flex()
         .items_start()
@@ -480,12 +490,14 @@ fn render_shortcut_header(theme: &Theme, cx: &mut Context<ShortcutsView>) -> imp
                         .child("Click a shortcut, then press the new keys."),
                 ),
         )
-        .child(
-            Button::new("open-keymap-file")
-                .label("Open keymap file")
-                .ghost()
-                .on_click(cx.listener(|this, _, _, cx| this.reveal_keymap_file(cx))),
-        )
+        .when(show_open_file, |header| {
+            header.child(
+                Button::new("open-keymap-file")
+                    .label("Open keymap file")
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| this.reveal_keymap_file(cx))),
+            )
+        })
 }
 
 fn render_keymap_file_error(

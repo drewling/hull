@@ -102,7 +102,6 @@ async fn oauth_usage_snapshot_never_reads_credentials_and_updates_observed_heade
             Vec::new(),
             None,
             None,
-            None,
             CancellationToken::new(),
         )
         .await;
