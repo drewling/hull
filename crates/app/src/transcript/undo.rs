@@ -5,7 +5,10 @@ use gpui_component::{
 };
 
 use super::UndoPhase;
-use crate::{theme::Theme, transcript::TranscriptView};
+use crate::{
+    theme::{BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, Theme, focus_ring},
+    transcript::TranscriptView,
+};
 
 impl TranscriptView {
     pub(crate) fn undo_menu_item_enabled(&self) -> bool {
@@ -29,7 +32,7 @@ impl TranscriptView {
         } else if self.undo_file_count.is_some_and(|count| count > 0) {
             self.undo_phase = UndoPhase::Confirming;
             self.undo_result = None;
-            let focus = self.undo_confirmation_focus.clone();
+            let focus = self.undo_confirm_focus.clone();
             cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
         } else {
             self.undo_result = Some(Err("No file changes to undo".to_owned()));
@@ -110,6 +113,7 @@ impl TranscriptView {
 
     pub(super) fn render_undo_feedback(
         &self,
+        window: &Window,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
@@ -123,7 +127,7 @@ impl TranscriptView {
             return Some(Self::render_undo_empty(theme));
         }
         if self.undo_phase == UndoPhase::Confirming {
-            return Some(self.render_undo_confirmation(theme, cx));
+            return Some(self.render_undo_confirmation(window, theme, cx));
         }
 
         let result = self.undo_result.as_ref()?;
@@ -165,14 +169,22 @@ impl TranscriptView {
             .py_2()
             .border_b_1()
             .border_color(theme.border)
-            .text_size(px(12.))
+            .text_size(px(BODY_SIZE))
             .text_color(theme.text_muted)
             .child("No file changes to undo.")
     }
 
-    fn render_undo_confirmation(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_undo_confirmation(
+        &self,
+        window: &Window,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let count = self.undo_file_count.unwrap_or_default();
+        let undo_focus = self.undo_confirm_focus.clone();
+        let cancel_focus = self.undo_cancel_focus.clone();
         div()
+            .key_context("TranscriptUndoConfirmation")
             .w_full()
             .flex()
             .items_center()
@@ -182,44 +194,63 @@ impl TranscriptView {
             .border_b_1()
             .border_color(theme.border)
             .bg(theme.surface)
-            .track_focus(&self.undo_confirmation_focus)
-            .tab_stop(true)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                match event.keystroke.key.as_str() {
-                    "enter" | "space" => this.confirm_undo_file_changes(cx),
-                    "escape" => {
+                match confirmation_key_action(
+                    event.keystroke.key.as_str(),
+                    this.undo_confirm_focus.is_focused(window),
+                    this.undo_cancel_focus.is_focused(window),
+                ) {
+                    ConfirmationAction::Close => {
                         this.undo_phase = UndoPhase::Ready;
                         let focus = this.undo_button_focus.clone();
                         cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
                         cx.notify();
+                        cx.stop_propagation();
                     }
-                    _ => return,
+                    ConfirmationAction::Focus(next) => {
+                        let focus = match next {
+                            ConfirmationFocus::Undo => this.undo_confirm_focus.clone(),
+                            ConfirmationFocus::Cancel => this.undo_cancel_focus.clone(),
+                        };
+                        focus.focus(window, cx);
+                        cx.stop_propagation();
+                    }
+                    ConfirmationAction::Ignore => {}
                 }
-                cx.stop_propagation();
             }))
             .child(div().flex_1().text_color(theme.text).child(format!(
                 "Restore {count} {}?",
                 plural(count, "file", "files")
             )))
-            .child(
-                Button::new("transcript-undo-confirm")
-                    .label("Undo")
-                    .small()
-                    .primary()
-                    .on_click(cx.listener(|this, _, _, cx| this.confirm_undo_file_changes(cx))),
-            )
-            .child(
-                Button::new("transcript-undo-cancel")
-                    .label("Cancel")
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.undo_phase = UndoPhase::Ready;
-                        let focus = this.undo_button_focus.clone();
-                        cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
-                        cx.notify();
-                    })),
-            )
+            .child(focus_ring(
+                div().child(
+                    Button::new("transcript-undo-confirm")
+                        .label("Undo")
+                        .small()
+                        .primary()
+                        .on_click(cx.listener(|this, _, _, cx| this.confirm_undo_file_changes(cx))),
+                ),
+                &undo_focus,
+                window,
+                theme,
+            ))
+            .child(focus_ring(
+                div().child(
+                    Button::new("transcript-undo-cancel")
+                        .label("Cancel")
+                        .small()
+                        .ghost()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.undo_phase = UndoPhase::Ready;
+                            let focus = this.undo_button_focus.clone();
+                            cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
+                            cx.notify();
+                        })),
+                ),
+                &cancel_focus,
+                window,
+                theme,
+            ))
     }
 
     fn render_undo_result(
@@ -260,11 +291,19 @@ impl TranscriptView {
             }
         }
         feedback.child(
-            Button::new("transcript-undo-dismiss")
-                .label("Dismiss")
-                .small()
-                .ghost()
-                .on_click(cx.listener(|this, _, _, cx| this.dismiss_undo_result(cx))),
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1())
+                .child(
+                    Button::new("transcript-undo-dismiss")
+                        .label("Dismiss")
+                        .small()
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_undo_result(cx))),
+                ),
         )
     }
 
@@ -293,7 +332,7 @@ impl TranscriptView {
         }
         feedback.child(
             div()
-                .text_size(px(12.))
+                .text_size(px(BODY_SIZE))
                 .text_color(theme.text_muted)
                 .child("Shell commands aren't undone."),
         )
@@ -306,7 +345,7 @@ impl TranscriptView {
     ) -> gpui::Div {
         let count = result.conflicts.len();
         feedback = feedback.child(div().text_color(theme.status_waiting).child(format!(
-            "{} changed since, left as is",
+            "{} changed after this undo was saved, left as is",
             plural_count(count, "file", "files")
         )));
         for conflict in &result.conflicts {
@@ -316,10 +355,10 @@ impl TranscriptView {
                     .w_full()
                     .flex()
                     .gap_2()
-                    .text_size(px(12.))
+                    .text_size(px(BODY_SIZE))
                     .child(
                         div()
-                            .max_w(px(420.))
+                            .max_w(px(CHAT_COLUMN_MAX_WIDTH))
                             .truncate()
                             .font_family("monospace")
                             .text_color(theme.text)
@@ -338,6 +377,51 @@ impl TranscriptView {
     }
 }
 
+pub(crate) fn undo_confirmation_tab_bindings() -> [gpui::KeyBinding; 2] {
+    [
+        gpui::KeyBinding::new("tab", gpui::NoAction, Some("TranscriptUndoConfirmation")),
+        gpui::KeyBinding::new(
+            "shift-tab",
+            gpui::NoAction,
+            Some("TranscriptUndoConfirmation"),
+        ),
+    ]
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ConfirmationFocus {
+    Undo,
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ConfirmationAction {
+    Close,
+    Focus(ConfirmationFocus),
+    Ignore,
+}
+
+fn confirmation_key_action(
+    key: &str,
+    undo_focused: bool,
+    cancel_focused: bool,
+) -> ConfirmationAction {
+    match key {
+        "escape" => ConfirmationAction::Close,
+        "tab" => ConfirmationAction::Focus(next_confirmation_focus(undo_focused, cancel_focused)),
+        _ => ConfirmationAction::Ignore,
+    }
+}
+
+fn next_confirmation_focus(undo_focused: bool, cancel_focused: bool) -> ConfirmationFocus {
+    if cancel_focused {
+        ConfirmationFocus::Undo
+    } else if undo_focused {
+        ConfirmationFocus::Cancel
+    } else {
+        ConfirmationFocus::Undo
+    }
+}
 fn plural(count: usize, singular: &'static str, plural_word: &'static str) -> &'static str {
     if count == 1 { singular } else { plural_word }
 }
@@ -363,7 +447,39 @@ fn middle_truncate(value: &str, max_chars: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::middle_truncate;
+    use super::{ConfirmationAction, ConfirmationFocus, confirmation_key_action, middle_truncate};
+
+    #[test]
+    fn undo_confirmation_escape_closes_and_tab_stays_on_its_actions() {
+        assert_eq!(
+            confirmation_key_action("escape", true, false),
+            ConfirmationAction::Close
+        );
+        assert_eq!(
+            confirmation_key_action("tab", true, false),
+            ConfirmationAction::Focus(ConfirmationFocus::Cancel)
+        );
+        assert_eq!(
+            confirmation_key_action("tab", false, true),
+            ConfirmationAction::Focus(ConfirmationFocus::Undo)
+        );
+        assert_eq!(
+            confirmation_key_action("tab", true, false),
+            ConfirmationAction::Focus(ConfirmationFocus::Cancel)
+        );
+        assert_eq!(
+            confirmation_key_action("tab", false, true),
+            ConfirmationAction::Focus(ConfirmationFocus::Undo)
+        );
+    }
+
+    #[test]
+    fn unrelated_keys_do_not_change_undo_confirmation_focus() {
+        assert_eq!(
+            confirmation_key_action("a", true, false),
+            ConfirmationAction::Ignore
+        );
+    }
 
     #[test]
     fn undo_conflict_paths_middle_truncate_without_splitting_unicode() {

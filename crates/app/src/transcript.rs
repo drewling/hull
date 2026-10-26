@@ -22,6 +22,10 @@ use crate::{
     theme::{CHAT_COLUMN_MAX_WIDTH, Theme},
 };
 
+pub(crate) fn undo_confirmation_tab_bindings() -> [gpui::KeyBinding; 2] {
+    undo::undo_confirmation_tab_bindings()
+}
+
 const LIST_OVERDRAW: f32 = 180.0;
 
 /// The centred chat column every transcript renders into.
@@ -53,7 +57,8 @@ pub(crate) struct TranscriptView {
     undo_generation: u64,
     undo_task: Option<Task<()>>,
     undo_button_focus: FocusHandle,
-    undo_confirmation_focus: FocusHandle,
+    undo_confirm_focus: FocusHandle,
+    undo_cancel_focus: FocusHandle,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -108,7 +113,8 @@ impl TranscriptView {
             undo_generation: 0,
             undo_task: None,
             undo_button_focus,
-            undo_confirmation_focus: cx.focus_handle().tab_stop(true),
+            undo_confirm_focus: cx.focus_handle().tab_stop(true),
+            undo_cancel_focus: cx.focus_handle().tab_stop(true),
         };
         view.list.set_follow_mode(FollowMode::Tail);
         view.load_next_page(cx);
@@ -550,7 +556,7 @@ impl Render for TranscriptView {
             .flex_col()
             .bg(theme.bg)
             .child(self.render_toolbar(&theme, cx))
-            .children(self.render_undo_feedback(&theme, cx))
+            .children(self.render_undo_feedback(window, &theme, cx))
             .child(self.render_content(&theme, cx))
     }
 }

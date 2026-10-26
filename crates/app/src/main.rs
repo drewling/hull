@@ -57,6 +57,7 @@ fn main() {
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
             cx.bind_keys(routines_view::editor_tab_bindings());
+            cx.bind_keys(transcript::undo_confirmation_tab_bindings());
             cx.on_action(show_about);
             cx.on_action(quit);
             cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
