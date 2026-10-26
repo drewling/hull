@@ -45,6 +45,35 @@ pub(crate) enum ControlPresentation {
     Blocked,
 }
 
+fn pending_control_send_message(seat_name: &str) -> String {
+    format!("{seat_name} is finishing its turn. Send again once you have control.")
+}
+
+struct ControlSendFeedback {
+    disabled_reason: Option<String>,
+    inline_notice: Option<String>,
+}
+
+fn control_send_feedback(
+    control: ControlPresentation,
+    is_active_task: bool,
+    seat_name: &str,
+) -> ControlSendFeedback {
+    let inline_notice = (control == ControlPresentation::TakingControl && is_active_task)
+        .then(|| pending_control_send_message(seat_name));
+    let disabled_reason =
+        (is_active_task && control != ControlPresentation::YouHaveControl).then(|| {
+            inline_notice.clone().unwrap_or_else(|| match control {
+                ControlPresentation::Blocked => "Control is protected".to_owned(),
+                _ => "Type a message to request control".to_owned(),
+            })
+        });
+    ControlSendFeedback {
+        disabled_reason,
+        inline_notice,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ControlActionState {
     pub presentation: ControlPresentation,
@@ -652,6 +681,7 @@ impl SeatView {
                     Ok(acquisition) => {
                         this.control_lease = acquisition.lease;
                         this.control = if this.control_lease.is_some() {
+                            this.composer_error = None;
                             ControlPresentation::YouHaveControl
                         } else {
                             if let Some(mut pending) = this.control_request {
@@ -776,13 +806,7 @@ impl Render for SeatView {
             &self.seat.current_task,
             ViewAvailability::Available(Some(_))
         );
-        let disabled_reason = (is_active_task
-            && self.control != ControlPresentation::YouHaveControl)
-            .then(|| match self.control {
-                ControlPresentation::TakingControl => "Wait for control to be granted".to_owned(),
-                ControlPresentation::Blocked => "Control is protected".to_owned(),
-                _ => "Type a message to request control".to_owned(),
-            });
+        let feedback = control_send_feedback(self.control, is_active_task, &self.seat.display_name);
         let composer = ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
             editor: self.editor.clone(),
@@ -794,8 +818,10 @@ impl Render for SeatView {
             project: self.data.project_name().to_owned(),
             seat: self.seat.display_name.clone(),
             model: self.model_label().unwrap_or("Model unavailable").to_owned(),
-            error: self.composer_error.clone(),
-            send_disabled_reason: disabled_reason,
+            error: feedback
+                .inline_notice
+                .or_else(|| self.composer_error.clone()),
+            send_disabled_reason: feedback.disabled_reason,
             progress: None,
             sending: self.composer_sending,
             model_picker_enabled: false,
@@ -873,6 +899,19 @@ mod tests {
     use tempfile::TempDir;
     use tokio::sync::Notify;
     use tokio_util::sync::CancellationToken;
+
+    #[test]
+    fn pending_control_feedback_shows_the_same_message_inline_and_on_send() {
+        let feedback = control_send_feedback(ControlPresentation::TakingControl, true, "Builder");
+        let expected = "Builder is finishing its turn. Send again once you have control.";
+        assert_eq!(feedback.inline_notice.as_deref(), Some(expected));
+        assert_eq!(feedback.disabled_reason.as_deref(), Some(expected));
+
+        let in_control =
+            control_send_feedback(ControlPresentation::YouHaveControl, true, "Builder");
+        assert!(in_control.inline_notice.is_none());
+        assert!(in_control.disabled_reason.is_none());
+    }
 
     struct GatedSeatProvider {
         started: Arc<Notify>,
@@ -1070,6 +1109,29 @@ mod tests {
                     .is_some_and(|request| request.request_id.is_some())
             })
             .await;
+
+        view.update_in(test_cx, |view, window, cx| {
+            view.editor.update(cx, |editor, editor_cx| {
+                editor.set_value("Keep this draft", window, editor_cx);
+            });
+        });
+        view.update_in(test_cx, |view, window, cx| {
+            view.editor.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        test_cx.simulate_keystrokes("enter");
+        test_cx.update(|_, cx| {
+            let draft = view.read(cx).editor.read(cx).value();
+            assert_eq!(
+                draft.trim(),
+                "Keep this draft",
+                "pending-control Enter keeps the draft content and newline semantics"
+            );
+            assert_eq!(
+                provider_calls.load(Ordering::SeqCst),
+                1,
+                "pending-control Enter does not submit another message"
+            );
+        });
 
         let protected = tokio_runtime
             .block_on(runtime.seat_view_snapshot(project, 10))

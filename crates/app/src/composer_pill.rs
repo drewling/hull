@@ -5,7 +5,7 @@ use gpui_component::spinner::Spinner;
 use gpui_component::{
     Disableable, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
-    input::{Textarea, TextareaState},
+    input::{Escape, IndentInline, OutdentInline, Textarea, TextareaState},
 };
 
 use crate::keymap::{self, ActionId, KeymapState};
@@ -48,6 +48,7 @@ fn progress_indicator(progress: String, theme: &Theme) -> impl IntoElement {
 
 pub(crate) type Listener = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub(crate) type KeyListener = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
+pub(crate) type ActionListener<A> = Rc<dyn Fn(&A, &mut Window, &mut App)>;
 
 /// Data and stable IDs for one reusable composer pill instance.
 #[derive(Clone)]
@@ -84,6 +85,9 @@ pub(crate) struct ComposerPillHandlers {
     pub voice_action: Option<Listener>,
     pub capture_key_down: Option<KeyListener>,
     pub key_down: Option<KeyListener>,
+    pub tab: Option<ActionListener<IndentInline>>,
+    pub reverse_tab: Option<ActionListener<OutdentInline>>,
+    pub escape: Option<ActionListener<Escape>>,
 }
 
 /// A single-surface, multiline composer. It owns no project, seat, or runtime state.
@@ -326,6 +330,12 @@ impl ComposerPill {
                 Button::new(id("send"))
                     .accessibility_id(id("send"))
                     .accessibility_label(presentation.send_accessibility_label.clone())
+                    .tooltip(
+                        self.props
+                            .send_disabled_reason
+                            .clone()
+                            .unwrap_or_else(|| presentation.send_accessibility_label.clone()),
+                    )
                     .icon(if self.props.sending {
                         IconName::LoaderCircle
                     } else {
@@ -341,6 +351,27 @@ impl ComposerPill {
                     }),
             )
             .into_any_element()
+    }
+
+    fn configure_send_accessibility_label(
+        &self,
+        ask: &str,
+        presentation: &mut ComposerPillPresentation,
+    ) {
+        if self.props.send_label == "Send work" {
+            return;
+        }
+        presentation.send_accessibility_label = if self.props.sending {
+            format!("Sending {}", self.props.send_label.to_lowercase())
+        } else if let Some(reason) = self.props.send_disabled_reason.as_deref() {
+            format!("{} unavailable: {reason}", self.props.send_label)
+        } else if ask.trim().is_empty() {
+            self.props.empty_send_label.clone()
+        } else if presentation.send_disabled {
+            format!("{} unavailable", self.props.send_label)
+        } else {
+            self.props.send_label.clone()
+        };
     }
 
     fn voice_preview_button(&self, id: String) -> Option<gpui::AnyElement> {
@@ -383,19 +414,7 @@ impl RenderOnce for ComposerPill {
             self.handlers.send.is_some(),
             self.props.send_disabled_reason.as_deref(),
         );
-        if self.props.send_label != "Send work" {
-            presentation.send_accessibility_label = if self.props.sending {
-                format!("Sending {}", self.props.send_label.to_lowercase())
-            } else if let Some(reason) = self.props.send_disabled_reason.as_deref() {
-                format!("{} unavailable: {reason}", self.props.send_label)
-            } else if ask.trim().is_empty() {
-                self.props.empty_send_label.clone()
-            } else if presentation.send_disabled {
-                format!("{} unavailable", self.props.send_label)
-            } else {
-                self.props.send_label.clone()
-            };
-        }
+        self.configure_send_accessibility_label(&ask, &mut presentation);
         let editor_height =
             px(std::iter::repeat_n(LINE_HEIGHT, presentation.lines).sum::<f32>() + 4.0);
         let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
@@ -420,8 +439,8 @@ impl RenderOnce for ComposerPill {
             .text_color(theme.text)
             .child(
                 Textarea::new(&self.props.editor)
-                    .appearance(false)
-                    .bordered(false)
+                    .appearance(true)
+                    .bordered(true)
                     .disabled(self.props.sending)
                     .bg(gpui::transparent_black())
                     .h(editor_height)
@@ -469,6 +488,21 @@ impl RenderOnce for ComposerPill {
 
         if let Some(handler) = self.handlers.capture_key_down {
             pill = pill.capture_key_down(move |event, window, cx| handler(event, window, cx));
+        }
+        if let Some(handler) = self.handlers.tab {
+            pill = pill.capture_action(move |action: &IndentInline, window, cx| {
+                handler(action, window, cx);
+            });
+        }
+        if let Some(handler) = self.handlers.reverse_tab {
+            pill = pill.capture_action(move |action: &OutdentInline, window, cx| {
+                handler(action, window, cx);
+            });
+        }
+        if let Some(handler) = self.handlers.escape {
+            pill = pill.capture_action(move |action: &Escape, window, cx| {
+                handler(action, window, cx);
+            });
         }
         if let Some(handler) = self.handlers.key_down {
             pill = pill.on_key_down(move |event, window, cx| handler(event, window, cx));

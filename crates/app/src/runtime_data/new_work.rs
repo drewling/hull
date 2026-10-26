@@ -1023,16 +1023,25 @@ impl NewWorkComposer {
         }
     }
 
-    fn handle_key_down(
+    fn handle_capture_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let starts_work = cx
+            .try_global::<KeymapState>()
+            .is_some_and(|state| keymap::matches_state(event, ActionId::StartWork, state));
+        if starts_work {
+            self.handle_start_work_key_down(event, window, cx);
+            return;
+        }
+
         let key = event.keystroke.key.as_str();
         if key.eq_ignore_ascii_case("escape") {
             self.close(window, cx);
             window.prevent_default();
+            cx.stop_propagation();
         } else if key.eq_ignore_ascii_case("tab") {
             if event.keystroke.modifiers.shift {
                 window.focus_prev(cx);
@@ -1040,7 +1049,17 @@ impl NewWorkComposer {
                 window.focus_next(cx);
             }
             window.prevent_default();
-        } else if !event.is_held
+            cx.stop_propagation();
+        }
+    }
+
+    fn handle_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !event.is_held
             && cx.try_global::<KeymapState>().is_some_and(|state| {
                 sample_voice_preview_enabled()
                     && keymap::matches_state(event, ActionId::PreviewSampleVoiceDraft, state)
@@ -1115,6 +1134,57 @@ impl NewWorkComposer {
         self.toggle_sample_voice_draft(window.window_handle(), window, cx);
     }
 
+    fn render_handlers(&mut self, cx: &mut Context<Self>) -> ComposerPillHandlers {
+        ComposerPillHandlers {
+            project: Some(Rc::new(
+                cx.listener(|this, _, window, cx| this.next_project(window, cx)),
+            )),
+            seat: Some(Rc::new(cx.listener(|this, _, _, cx| this.cycle_seat(cx)))),
+            model: None,
+            schedule: Some(Rc::new(
+                cx.listener(|this, _, window, cx| this.schedule(window, cx)),
+            )),
+            schedule_key: Some(Rc::new(cx.listener(
+                |this, event: &gpui::KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        this.schedule(window, cx);
+                    }
+                },
+            ))),
+            send: Some(Rc::new(cx.listener(|this, _, _, cx| this.begin_submit(cx)))),
+            retry: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                if let Some(input) = this.status.pending.clone() {
+                    this.submit(input, cx);
+                }
+            }))),
+            voice_action: (sample_voice_preview_enabled()
+                && self.sample_voice != SampleVoiceState::Preparing)
+                .then(|| {
+                    Rc::new(cx.listener(|this, _, window, cx| {
+                        this.toggle_sample_voice_draft(window.window_handle(), window, cx);
+                    })) as crate::composer_pill::Listener
+                }),
+            capture_key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
+                this.handle_capture_key_down(event, window, cx);
+            }))),
+            key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
+                this.handle_key_down(event, window, cx);
+            }))),
+            tab: Some(Rc::new(cx.listener(|_, _, window, cx| {
+                window.focus_next(cx);
+                cx.stop_propagation();
+            }))),
+            reverse_tab: Some(Rc::new(cx.listener(|_, _, window, cx| {
+                window.focus_prev(cx);
+                cx.stop_propagation();
+            }))),
+            escape: Some(Rc::new(cx.listener(|this, _, window, cx| {
+                this.close(window, cx);
+                cx.stop_propagation();
+            }))),
+        }
+    }
+
     fn discard_sample_voice_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sample_voice != SampleVoiceState::Draft {
             return;
@@ -1146,42 +1216,7 @@ impl Render for NewWorkComposer {
             false,
         );
         let presentation = self.presentation();
-        let handlers = ComposerPillHandlers {
-            project: Some(Rc::new(
-                cx.listener(|this, _, window, cx| this.next_project(window, cx)),
-            )),
-            seat: Some(Rc::new(cx.listener(|this, _, _, cx| this.cycle_seat(cx)))),
-            model: None,
-            schedule: Some(Rc::new(
-                cx.listener(|this, _, window, cx| this.schedule(window, cx)),
-            )),
-            schedule_key: Some(Rc::new(cx.listener(
-                |this, event: &gpui::KeyDownEvent, window, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                        this.schedule(window, cx);
-                    }
-                },
-            ))),
-            send: Some(Rc::new(cx.listener(|this, _, _, cx| this.begin_submit(cx)))),
-            retry: Some(Rc::new(cx.listener(|this, _, _, cx| {
-                if let Some(input) = this.status.pending.clone() {
-                    this.submit(input, cx);
-                }
-            }))),
-            voice_action: (sample_voice_preview_enabled()
-                && self.sample_voice != SampleVoiceState::Preparing)
-                .then(|| {
-                    Rc::new(cx.listener(|this, _, window, cx| {
-                        this.toggle_sample_voice_draft(window.window_handle(), window, cx);
-                    })) as crate::composer_pill::Listener
-                }),
-            capture_key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
-                this.handle_start_work_key_down(event, window, cx);
-            }))),
-            key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
-                this.handle_key_down(event, window, cx);
-            }))),
-        };
+        let handlers = self.render_handlers(cx);
         let pill = ComposerPill::new(ComposerPillProps {
             id_prefix: "new-work".to_owned(),
             editor: self.editor.clone(),
@@ -1335,6 +1370,88 @@ mod tests {
                     .focus_handle
                     .contains_focused(window, cx)
             );
+        });
+    }
+
+    #[gpui::test]
+    fn tab_traverses_composer_controls_and_escape_restores_shell_focus(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let editor_focus = window.update(|_, cx| {
+            harness
+                .read(cx)
+                .composer
+                .read(cx)
+                .editor
+                .read(cx)
+                .focus_handle(cx)
+        });
+
+        window.simulate_input("hi");
+        window.simulate_keystrokes("tab");
+        let project_focus =
+            window.update(|window, cx| window.focused(cx).expect("Tab focuses the project picker"));
+        assert_ne!(project_focus, editor_focus);
+
+        window.simulate_keystrokes("tab");
+        let seat_focus = window.update(|window, cx| {
+            window
+                .focused(cx)
+                .expect("the next Tab focuses the seat picker")
+        });
+        assert_ne!(seat_focus, project_focus);
+
+        window.simulate_keystrokes("shift-tab");
+        window.update(|window, cx| {
+            assert_eq!(
+                window.focused(cx).as_ref(),
+                Some(&project_focus),
+                "Shift+Tab returns to the previous visible control"
+            );
+        });
+
+        window.simulate_keystrokes("escape");
+        window.update(|window, cx| {
+            let harness = harness.read(cx);
+            assert!(!harness.composer.read(cx).is_open());
+            assert!(
+                harness
+                    .shell
+                    .read(cx)
+                    .focus_handle
+                    .contains_focused(window, cx)
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn shift_tab_from_the_textarea_leaves_the_composer(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let editor_focus = window.update(|_, cx| {
+            harness
+                .read(cx)
+                .composer
+                .read(cx)
+                .editor
+                .read(cx)
+                .focus_handle(cx)
+        });
+
+        window.simulate_keystrokes("shift-tab");
+
+        window.update(|window, cx| {
+            let focused = window.focused(cx).expect("reverse Tab leaves the textarea");
+            assert_ne!(focused, editor_focus);
+            assert!(!editor_focus.contains_focused(window, cx));
         });
     }
 
