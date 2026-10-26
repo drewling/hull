@@ -60,7 +60,7 @@ Provider text deltas may flow on a bounded **provisional** channel for responsiv
 
 On lag, coalesce provisional text by run and request a fresh projection. Never drop durable tool outcomes, usage, authority changes or terminal transitions to keep the screen fast. Wake delivery is an outbox-style intent tied to the transition transaction. A failed wake remains owed and retryable, without duplicating the underlying task/decision.
 
-Public command/query/event DTOs must avoid GPUI, SQL rows and raw provider/MCP SDK types. A future remote bridge can authenticate and filter that boundary, but no socket, remote credential service or plugin ABI is built now. Event visibility must be project-scoped and secret-redacted before it leaves the runtime, including local UI consumers and diagnostics.
+Public command/query/event DTOs must avoid GPUI, SQL rows and raw provider/MCP SDK types. A future remote bridge can authenticate and filter that boundary, but no socket, remote credential service or plugin ABI is built now. Event visibility must be project-scoped and secret-redacted before it leaves the runtime, including local UI consumers and diagnostics. Retained error source chains are sensitive diagnostic data and may include malformed configuration snippets: never dump them into the UI or ordinary logs, and keep public Display/Debug redacted.
 
 ## Idle, shutdown and wake
 
