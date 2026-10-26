@@ -62,5 +62,9 @@ path = "tests/runtime_restart_acceptance.rs"
 name = "live_provider_cli"
 path = "tests/live_provider_cli.rs"
 
+[[test]]
+name = "live_seat_work_flow"
+path = "tests/live_seat_work_flow.rs"
+
 [lints]
 workspace = true
