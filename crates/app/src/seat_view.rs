@@ -116,6 +116,21 @@ pub(crate) struct SeatView {
 }
 
 impl SeatView {
+    pub(crate) fn composer_contains_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+        let editor_focus = self.editor.read(cx).focus_handle(cx);
+        let handles = &self.composer_focus_handles;
+        [
+            &editor_focus,
+            &self.schedule_focus,
+            &handles.project,
+            &handles.seat,
+            &handles.voice,
+            &handles.send,
+        ]
+        .into_iter()
+        .any(|focus| focus.is_focused(window))
+    }
+
     fn control_action(&self, cx: &Context<Self>) -> Option<Button> {
         match self.control {
             ControlPresentation::YouHaveControl => Some(
@@ -1192,26 +1207,13 @@ mod tests {
             .clone()
             .expect("the following page focus target was created");
         test_cx.simulate_keystrokes("tab");
-        let project_focus =
-            test_cx.update(|_, cx| view.read(cx).composer_focus_handles.project.clone());
-        let seat_focus = test_cx.update(|_, cx| view.read(cx).composer_focus_handles.seat.clone());
-        let project_tab_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
-        assert_eq!(project_tab_focus, project_focus);
-        test_cx.simulate_keystrokes("tab");
-        let seat_tab_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
-        assert_eq!(seat_tab_focus, seat_focus);
-        test_cx.simulate_keystrokes("tab");
         let next_page_focus = test_cx.update(|window, cx| {
             window
                 .focused(cx)
-                .expect("disabled Send is skipped before continuing to the page")
+                .expect("Tab advances past controls without actions")
         });
         assert_eq!(next_page_focus, after_focus);
-        test_cx.update(|window, cx| seat_focus.focus(window, cx));
-        test_cx.simulate_keystrokes("shift-tab");
-        let reverse_project_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
-        assert_eq!(reverse_project_focus, project_focus);
-        test_cx.simulate_keystrokes("shift-tab");
+        test_cx.update(gpui::Window::focus_prev);
         let reverse_editor_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
         assert_eq!(reverse_editor_focus, editor_focus);
         test_cx.update(|_, cx| {
@@ -1273,25 +1275,21 @@ mod tests {
         });
         test_cx.update(|window, cx| window.draw(cx).clear(cx));
         test_cx.simulate_keystrokes("tab");
-        let enabled_project_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
-        assert_eq!(enabled_project_focus, project_focus);
-        test_cx.simulate_keystrokes("tab");
-        let enabled_seat_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
-        assert_eq!(enabled_seat_focus, seat_focus);
-        test_cx.simulate_keystrokes("tab");
         let enabled_send_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
         let send_focus = test_cx.update(|_, cx| view.read(cx).composer_focus_handles.send.clone());
         assert_eq!(enabled_send_focus, send_focus);
         test_cx.simulate_keystrokes("tab");
         let after_enabled_send = test_cx.update(|window, cx| window.focused(cx).unwrap());
         assert_eq!(after_enabled_send, after_focus);
-        test_cx.update(|window, cx| send_focus.focus(window, cx));
-        test_cx.simulate_keystrokes("shift-tab");
-        let reverse_enabled_seat = test_cx.update(|window, cx| window.focused(cx).unwrap());
-        assert_eq!(reverse_enabled_seat, seat_focus);
-        test_cx.simulate_keystrokes("shift-tab");
-        let reverse_enabled_project = test_cx.update(|window, cx| window.focused(cx).unwrap());
-        assert_eq!(reverse_enabled_project, project_focus);
+        // The Seats detail path in AppShell delegates page-boundary reverse traversal to
+        // Window::focus_prev. Start from the following rendered page stop, not a composer
+        // control, so this checks that GPUI's real tab map includes the enabled Send action.
+        test_cx.update(gpui::Window::focus_prev);
+        let reverse_page_entry_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
+        assert_eq!(
+            reverse_page_entry_focus, send_focus,
+            "Shift+Tab from the following page stop enters at the last enabled composer action"
+        );
         test_cx.simulate_keystrokes("shift-tab");
         let reverse_enabled_editor = test_cx.update(|window, cx| window.focused(cx).unwrap());
         assert_eq!(reverse_enabled_editor, editor_focus);

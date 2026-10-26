@@ -370,6 +370,10 @@ impl ComposerPill {
             .then(|| self.handlers.model.clone())
             .flatten();
         let focus_handles = &self.props.focus_handles;
+        let project_handler = self.handlers.project.clone();
+        let project_focus = project_handler.as_ref().map(|_| &focus_handles.project);
+        let seat_handler = self.handlers.seat.clone();
+        let seat_focus = seat_handler.as_ref().map(|_| &focus_handles.seat);
         let send_button = self.send_control(window, theme, presentation);
 
         div()
@@ -380,8 +384,8 @@ impl ComposerPill {
                 id("project"),
                 self.props.project.clone(),
                 IconName::Folder,
-                self.handlers.project.clone(),
-                Some(&focus_handles.project),
+                project_handler,
+                project_focus,
                 window,
                 theme,
             ))
@@ -389,8 +393,8 @@ impl ComposerPill {
                 id("seat"),
                 self.props.seat.clone(),
                 IconName::User,
-                self.handlers.seat.clone(),
-                Some(&focus_handles.seat),
+                seat_handler,
+                seat_focus,
                 window,
                 theme,
             ))
@@ -557,8 +561,12 @@ impl ComposerPill {
         if self.props.show_schedule && self.handlers.schedule.is_some() {
             order.push(self.props.schedule_focus.clone());
         }
-        order.push(self.props.focus_handles.project.clone());
-        order.push(self.props.focus_handles.seat.clone());
+        if self.handlers.project.is_some() {
+            order.push(self.props.focus_handles.project.clone());
+        }
+        if self.handlers.seat.is_some() {
+            order.push(self.props.focus_handles.seat.clone());
+        }
         if self.voice_enabled && self.handlers.voice_action.is_some() {
             order.push(self.props.focus_handles.voice.clone());
         }

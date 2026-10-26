@@ -1520,6 +1520,25 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.destination == AppDestination::Seats
+            && self
+                .seat_view
+                .as_ref()
+                .is_some_and(|view| view.read(cx).composer_contains_focus(window, cx))
+        {
+            if wide_mode {
+                self.ui.roster.wide_focus_target = Some(WideFocusTarget::Detail);
+            }
+            if reverse {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            window.prevent_default();
+            cx.notify();
+            return;
+        }
+
         if self.destination == AppDestination::ProjectHome {
             if !self.main_content_focus.contains_focused(window, cx) {
                 self.main_content_focus.focus(window, cx);
