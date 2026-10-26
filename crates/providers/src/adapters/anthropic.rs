@@ -5,15 +5,9 @@ use super::{
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
     ProviderId, ProviderRateLimitWindow, ProviderRequest, ProviderStream, RateLimitWindowKind,
-    SseDecoder,
-};
-use futures_util::{
-    StreamExt,
-    future::{Either, select},
-    pin_mut,
 };
 use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolOutcome, ToolSchema};
-use reqwest::{Client, Response, StatusCode};
+use reqwest::{Client, Response};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
@@ -267,19 +261,17 @@ impl Provider for AnthropicAdapter {
                 } else {
                     send.header("x-api-key", secret.expose())
                 };
-                let send = send.json(&body).send();
-                pin_mut!(send);
-                let cancellation_wait = cancellation.clone();
-                let cancelled = cancellation_wait.cancelled();
-                pin_mut!(cancelled);
-                match select(cancelled, send).await {
-                    Either::Left(_) => return Err(ProviderError::Cancelled),
-                    Either::Right((response, _)) => {
-                        response.map_err(|error| map_transport_error(&error))?
-                    }
-                }
+                let request = send.json(&body);
+                super::shared::send_cancellable(request, &cancellation).await?
             };
-            let response = checked_response(response).await?;
+            let response = super::shared::checked_response(response, |status, source, body| {
+                ProviderError::HttpResponse {
+                    status,
+                    error_type: anthropic_error_type(body),
+                    source: Box::new(source),
+                }
+            })
+            .await?;
             let http_status = response.status().as_u16();
             let rate_limits = if oauth {
                 crate::rate_limit::anthropic_windows(response.headers(), SystemTime::now())
@@ -448,40 +440,6 @@ fn tool_result_text(outcome: &ToolOutcome) -> String {
     }
 }
 
-async fn checked_response(response: Response) -> Result<Response, ProviderError> {
-    let status = response.status();
-    if status.is_success() {
-        return Ok(response);
-    }
-    if status.is_redirection() {
-        return Err(ProviderError::Protocol);
-    }
-    let retry_after = response
-        .headers()
-        .get("retry-after")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| crate::parse_retry_after(value, SystemTime::now()));
-    let mut response = response;
-    let body = super::consume_error_body_prefix(&mut response).await;
-    let source = match status {
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::Authentication,
-        StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited { retry_after },
-        StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND | StatusCode::UNPROCESSABLE_ENTITY => {
-            ProviderError::InvalidRequest
-        }
-        StatusCode::REQUEST_TIMEOUT | StatusCode::CONFLICT | StatusCode::SERVICE_UNAVAILABLE => {
-            ProviderError::Transient
-        }
-        status if status.is_server_error() => ProviderError::Transient,
-        _ => ProviderError::Protocol,
-    };
-    Err(ProviderError::HttpResponse {
-        status: status.as_u16(),
-        error_type: anthropic_error_type(&body),
-        source: Box::new(source),
-    })
-}
-
 fn anthropic_error_type(body: &[u8]) -> &'static str {
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
         return "unknown";
@@ -512,14 +470,6 @@ fn safe_anthropic_error_type(error_type: &str) -> &'static str {
     }
 }
 
-fn map_transport_error(error: &reqwest::Error) -> ProviderError {
-    if error.is_timeout() || error.is_connect() || error.is_body() {
-        ProviderError::Transient
-    } else {
-        ProviderError::Protocol
-    }
-}
-
 struct ActiveTool {
     id: ProviderCallId,
     name: String,
@@ -533,9 +483,8 @@ enum ToolUseState {
 }
 
 struct AnthropicStreamState {
-    body: futures_util::stream::BoxStream<'static, Result<Vec<u8>, reqwest::Error>>,
+    events: super::shared::SseResponseStream,
     cancellation: CancellationToken,
-    decoder: SseDecoder,
     pending: VecDeque<Result<ProviderEvent, ProviderError>>,
     tools: BTreeMap<u32, ActiveTool>,
     ignored_blocks: HashSet<u32>,
@@ -564,12 +513,8 @@ impl AnthropicStreamState {
             .map(|window| Ok(ProviderEvent::RateLimitWindow(window)))
             .collect();
         Self {
-            body: response
-                .bytes_stream()
-                .map(|result| result.map(|bytes| bytes.to_vec()))
-                .boxed(),
+            events: super::shared::SseResponseStream::new(response, cancellation.clone()),
             cancellation,
-            decoder: SseDecoder::default(),
             pending,
             tools: BTreeMap::new(),
             ignored_blocks: HashSet::new(),
@@ -603,46 +548,22 @@ impl AnthropicStreamState {
                 return None;
             }
 
-            let outcome = {
-                let next = self.body.next();
-                pin_mut!(next);
-                let cancellation_wait = self.cancellation.clone();
-                let cancelled = cancellation_wait.cancelled();
-                pin_mut!(cancelled);
-                match select(cancelled, next).await {
-                    Either::Left(_) => None,
-                    Either::Right((chunk, _)) => Some(chunk),
-                }
-            };
-            let Some(chunk) = outcome else {
-                self.done = true;
-                return Some((Err(ProviderError::Cancelled), self));
-            };
-
-            match chunk {
-                Some(Ok(chunk)) => {
-                    if let Ok(events) = self.decoder.push(&chunk) {
-                        for event in events {
-                            if let Err(error) = self.consume_event(&event) {
-                                self.done = true;
-                                self.pending.push_back(Err(error));
-                                break;
-                            }
-                        }
-                    } else {
+            match self.events.next_data().await {
+                Ok(Some(event)) => {
+                    if let Err(error) = self.consume_event(&event) {
                         self.done = true;
+                        self.pending.push_back(Err(error));
+                    }
+                }
+                Ok(None) => {
+                    self.done = true;
+                    if !self.stop_seen || !self.tools.is_empty() {
                         self.pending.push_back(Err(ProviderError::Protocol));
                     }
                 }
-                Some(Err(error)) => {
+                Err(error) => {
                     self.done = true;
-                    self.pending.push_back(Err(map_transport_error(&error)));
-                }
-                None => {
-                    self.done = true;
-                    if self.decoder.finish().is_err() || !self.stop_seen || !self.tools.is_empty() {
-                        self.pending.push_back(Err(ProviderError::Protocol));
-                    }
+                    self.pending.push_back(Err(error));
                 }
             }
         }

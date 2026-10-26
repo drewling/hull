@@ -5,85 +5,99 @@ use reqwest::header::HeaderMap;
 
 use crate::{ProviderRateLimitWindow, RateLimitWindowKind};
 
+#[derive(Clone, Copy)]
+struct WindowHeaders {
+    kind: RateLimitWindowKind,
+    limit: &'static str,
+    remaining: &'static str,
+    reset: &'static str,
+}
+
 pub(crate) fn openai_windows(headers: &HeaderMap, now: SystemTime) -> Vec<ProviderRateLimitWindow> {
-    [
-        (
-            RateLimitWindowKind::Requests,
-            "x-ratelimit-limit-requests",
-            "x-ratelimit-remaining-requests",
-            "x-ratelimit-reset-requests",
-        ),
-        (
-            RateLimitWindowKind::Tokens,
-            "x-ratelimit-limit-tokens",
-            "x-ratelimit-remaining-tokens",
-            "x-ratelimit-reset-tokens",
-        ),
-        (
-            RateLimitWindowKind::ProjectTokens,
-            "x-ratelimit-limit-project-tokens",
-            "x-ratelimit-remaining-project-tokens",
-            "x-ratelimit-reset-project-tokens",
-        ),
-    ]
-    .into_iter()
-    .map(|(kind, limit, remaining, reset)| {
-        window(
-            headers,
-            kind,
-            limit,
-            remaining,
-            reset,
-            now,
-            parse_openai_reset,
-        )
-    })
-    .collect()
+    windows(
+        headers,
+        now,
+        &[
+            WindowHeaders {
+                kind: RateLimitWindowKind::Requests,
+                limit: "x-ratelimit-limit-requests",
+                remaining: "x-ratelimit-remaining-requests",
+                reset: "x-ratelimit-reset-requests",
+            },
+            WindowHeaders {
+                kind: RateLimitWindowKind::Tokens,
+                limit: "x-ratelimit-limit-tokens",
+                remaining: "x-ratelimit-remaining-tokens",
+                reset: "x-ratelimit-reset-tokens",
+            },
+            WindowHeaders {
+                kind: RateLimitWindowKind::ProjectTokens,
+                limit: "x-ratelimit-limit-project-tokens",
+                remaining: "x-ratelimit-remaining-project-tokens",
+                reset: "x-ratelimit-reset-project-tokens",
+            },
+        ],
+        parse_openai_reset,
+    )
 }
 
 pub(crate) fn anthropic_windows(
     headers: &HeaderMap,
     now: SystemTime,
 ) -> Vec<ProviderRateLimitWindow> {
-    [
-        (
-            RateLimitWindowKind::Requests,
-            "anthropic-ratelimit-requests-limit",
-            "anthropic-ratelimit-requests-remaining",
-            "anthropic-ratelimit-requests-reset",
-        ),
-        (
-            RateLimitWindowKind::Tokens,
-            "anthropic-ratelimit-tokens-limit",
-            "anthropic-ratelimit-tokens-remaining",
-            "anthropic-ratelimit-tokens-reset",
-        ),
-        (
-            RateLimitWindowKind::InputTokens,
-            "anthropic-ratelimit-input-tokens-limit",
-            "anthropic-ratelimit-input-tokens-remaining",
-            "anthropic-ratelimit-input-tokens-reset",
-        ),
-        (
-            RateLimitWindowKind::OutputTokens,
-            "anthropic-ratelimit-output-tokens-limit",
-            "anthropic-ratelimit-output-tokens-remaining",
-            "anthropic-ratelimit-output-tokens-reset",
-        ),
-    ]
-    .into_iter()
-    .map(|(kind, limit, remaining, reset)| {
-        window(
-            headers,
-            kind,
-            limit,
-            remaining,
-            reset,
-            now,
-            parse_anthropic_reset,
-        )
-    })
-    .collect()
+    windows(
+        headers,
+        now,
+        &[
+            WindowHeaders {
+                kind: RateLimitWindowKind::Requests,
+                limit: "anthropic-ratelimit-requests-limit",
+                remaining: "anthropic-ratelimit-requests-remaining",
+                reset: "anthropic-ratelimit-requests-reset",
+            },
+            WindowHeaders {
+                kind: RateLimitWindowKind::Tokens,
+                limit: "anthropic-ratelimit-tokens-limit",
+                remaining: "anthropic-ratelimit-tokens-remaining",
+                reset: "anthropic-ratelimit-tokens-reset",
+            },
+            WindowHeaders {
+                kind: RateLimitWindowKind::InputTokens,
+                limit: "anthropic-ratelimit-input-tokens-limit",
+                remaining: "anthropic-ratelimit-input-tokens-remaining",
+                reset: "anthropic-ratelimit-input-tokens-reset",
+            },
+            WindowHeaders {
+                kind: RateLimitWindowKind::OutputTokens,
+                limit: "anthropic-ratelimit-output-tokens-limit",
+                remaining: "anthropic-ratelimit-output-tokens-remaining",
+                reset: "anthropic-ratelimit-output-tokens-reset",
+            },
+        ],
+        parse_anthropic_reset,
+    )
+}
+
+fn windows(
+    headers: &HeaderMap,
+    now: SystemTime,
+    specifications: &[WindowHeaders],
+    parse_reset: fn(&str, SystemTime) -> Option<u64>,
+) -> Vec<ProviderRateLimitWindow> {
+    specifications
+        .iter()
+        .map(|specification| {
+            window(
+                headers,
+                specification.kind,
+                specification.limit,
+                specification.remaining,
+                specification.reset,
+                now,
+                parse_reset,
+            )
+        })
+        .collect()
 }
 
 fn window(

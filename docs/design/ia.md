@@ -25,7 +25,7 @@ Use `CONTROL_RADIUS` (6 px) for controls and `SURFACE_RADIUS` (8 px) for grouped
 | New work | "Give work to a project without ceremony" | A composer sheet: the project (defaults to the current one), a plain-text ask, ad-hoc or mission (ad-hoc is the default), seat or auto, model, and a "Run now" or "Schedule" toggle | Cmd-N, Cmd-Enter to start | Codex New chat composer. Cursor new-agent prompt. Zed's + on the project header. |
 | Away briefing | "What happened while I was gone?" | When you're back: a short summary, decisions made for you and why (each one reviewable), what's still waiting, and what failed | Review a decision, undo where possible, open an item | The Linear Pulse digest. Codex's daily work brief. |
 | Routines | "Run this every morning, or once on Friday" | A list for each project: name, schedule, the seats, last run, next run, and where the result lands (the Inbox or the briefing) | New routine, Run now, Pause, Edit | The Codex automations list. Cursor's /loop. |
-| Settings | "Set providers, models, away rules" | Sections: Providers and fallback, Models per seat type, Away mode never-list, Idle shutdown, Appearance, Shortcuts | Edit in place, with no Save button | The Zed settings editor. |
+| Settings | "Set providers, models and autonomy" | Sections: Providers and fallback, Models per seat type, Away mode and return briefing, Idle shutdown, Appearance, Shortcuts | Edit in place, with no Save button | The Zed settings editor. |
 | Onboarding | "Get from nothing to a running team" | Add a project (folder picker), then connect a provider, then first work. Agents set up the seats the work needs. Each step can be skipped. | Add project, Skip | The Conductor add-repository flow. The Zed welcome screen. |
 | Palette and menus | "Do anything from the keyboard" | Cmd-K palette with every action, each with a reason when it can't run. Native menus mirror it: File (New project, New work), View (Inbox, sidebar), Seat (Take control, Hand back). | Cmd-K, the menu bar | Zed's command palette. The Linear Cmd-K. |
 
@@ -38,13 +38,13 @@ Single column, max width 880 px, centered in the main area, 24 px side padding. 
 3. **Active work.** One row per mission or ad-hoc thread: status mark, title, one-line state ("Running, seat Builder", "Blocked on you", "Failed: tests"), and on the right the seats working it. Up to 8 rows, then "Show all N".
 4. **Seats.** A compact strip of wrapping chips, each with a status dot, the current task title (truncated) and the role in muted text. Click opens the seat view. When the task is unknown it says "No current task". Shift-click or "Take over" in the chip menu takes control.
 5. **Recently done.** The last 5 finished items, each with its title, the outcome in words and when it finished ("Merged 2h ago", "Answered for you yesterday"). Collapsed under a header by default when Needs you is non-empty.
-6. **Routines.** Name, schedule in words, and next run. Hidden until slice 07 lands routines. No placeholder card.
+6. **Routines.** Name, schedule in words, and next run. Hidden when there are no routines. No placeholder card.
 
 Section headers use small-caps muted labels with a count, the same as the sidebar. 32 px between sections, 36 px rows, with the hover state from kit `ListItem`.
 
 States: loading shows skeleton rows in each section, with the header name real and the counts as skeletons. Error shows an inline "Couldn't load this project" with Retry, in place of the sections, and the header stays. A project with no seats and no work shows a single empty block, "Nothing running here yet", with New work. Agents add the seats the work needs. Partial data renders what is known and marks unknown counts as loading, never as 0.
 
-Data today: the header, Seats and cost come from `seat_view_snapshot` (once `current_task` is carried through). Needs you comes from the Inbox load filtered by project. Active work and Recently done need a mission and thread projection by project, which does not exist yet. Until it does, build the header, Needs you and Seats, and hide the other sections. Do not fake them.
+Data: the header, Seats and cost come from `seat_view_snapshot`. Needs you comes from the Inbox load filtered by project. Runtime's `project_mission_snapshot` projects the mission/slice tree and its needs-you counts; it is not an Active work or Recently done projection. Those sections still need task/thread state and outcomes. Hide unavailable sections rather than inventing their contents.
 
 Keyboard: J and K move across all rows in page order, Enter opens, Cmd-N opens New work for this project, Escape returns focus to the sidebar.
 
@@ -65,15 +65,12 @@ All are in-app screenshots, not docs pages. Mobbin shots are public curated capt
 - [sidebar.png](ia/sidebar.png): Linear. Teams expand like a dropdown into their contents. Hull projects copy this, with Needs you, Missions and Pods as the children.
 - [inbox.png](ia/inbox.png): Linear Inbox. Count in the sidebar, list and detail side by side, title plus a one-line reason plus age on each row.
 - [project-home.png](ia/project-home.png): Linear project overview. Header properties, latest update, progress and activity.
-- [seat-view-zed.webp](ia/seat-view-zed.webp): Zed agent panel, from zed.dev/agentic. A full-width thread, your message in a card, the reply as plain text, a compact edits bar and the composer at the bottom.
+- [seat-view-zed.webp](ia/seat-view-zed.webp): Zed agent panel thread, cropped from the review poster on zed.dev/agentic, with numbered notes. A one-row header, the reply as plain text, code in bordered blocks, a compact edits bar and the composer pinned to the bottom.
 - [new-work.png](ia/new-work.png): Cursor agents. The composer sits on top, then recent agents with status, model and repo. The sidebar has New Agent and Automations.
 
 ## Data gaps (from design.architect)
 
-These rows need adapter plumbing before ui-impl can show them.
-
-- Mission ancestry: `scope::TaskContext` holds it, but nothing projects it yet.
-- Counts by project: these need a project id on each item, plus loading and unknown states. An unresolved count shows as loading, never as 0.
+Runtime exposes a project mission/slice tree. Adapters must preserve those identities and project scope rather than reconstructing ancestry from labels. Active work and Recently done still need their own task/thread projection. An unresolved count shows as loading, never as 0.
 
 ## Build order
 

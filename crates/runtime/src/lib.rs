@@ -46,7 +46,11 @@ pub use hull_core::{
     LearningControls, ModelScope, ModelStateRevision, PresenceMode, SetPresenceInput, UserModelId,
     WorkExecutionInputPin, WorkExecutionInputV1,
 };
-pub use hull_providers::RouteId;
+pub use hull_providers::{
+    Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, Provider,
+    ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
+    Route, RouteCapabilities, RouteId,
+};
 pub use project_undo::{ProjectUndoConflict, ProjectUndoResult};
 pub use routine_scheduler_task::SchedulerClock;
 pub use routines::AuthoredRoutineInput;
@@ -69,19 +73,21 @@ pub use user_model::{
 };
 mod tools;
 pub use hull_store::{
-    AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, AdvanceDecisionRouteInput,
-    AnswerDecisionInput, CancelDecisionInput, CorrectUserModelEvidenceInput, CreateDecisionInput,
-    CreateMissionInput, CreateRoutineInput, CreateSliceInput, CreateWorkInput,
-    DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
-    DecisionInboxFilter, DecisionInboxPage, DecisionModelProposalReceipt, DecisionNotification,
-    DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
-    DecisionOutboxPage, DeleteRoutineInput, EditRoutineInput, EnsureNativeSeatReceipt,
-    EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput,
-    HeldDeliveryPage, ModelSourcePage, ModelSourcePageCursor, ProjectListItem, ProjectListPage,
-    ProposalTerminalTransition, RemoveModelSourceInput, RetireHeldDeliveryInput, RoutineLastRun,
+    AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, AdoptImportedEvidenceInput,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput,
+    CorrectUserModelEvidenceInput, CreateDecisionInput, CreateMissionInput, CreateRoutineInput,
+    CreateSliceInput, CreateWorkInput, DecisionHistoryCursor, DecisionHistoryPage,
+    DecisionInboxAfter, DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage,
+    DecisionModelProposalReceipt, DecisionNotification, DecisionNotificationEligibility,
+    DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput,
+    EditRoutineInput, EnsureNativeSeatReceipt, EvidenceEpisodePage, EvidencePageCursor,
+    HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage, ImportedEvidenceSource,
+    ModelSourcePage, ModelSourcePageCursor, ProjectListItem, ProjectListPage,
+    ProjectMissionSnapshot, ProjectRecord, ProjectRoster, ProposalTerminalTransition,
+    RemoveModelSourceInput, ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput, RoutineLastRun,
     RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
-    RunRoutineNowInput, RunRoutineNowOutcome, SeatTurnLimit, SetRoutinePausedInput,
-    UserModelSnapshot, WakeIntent, WorkSnapshot,
+    RunRoutineNowInput, RunRoutineNowOutcome, SeatTurnLimit, SetRoutinePausedInput, Store,
+    StoreError, UserModelSnapshot, WakeIntent, WorkSnapshot,
 };
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
@@ -97,14 +103,12 @@ use hull_core::{
 };
 use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::{
-    Capability, PRICE_CATALOG_REVISION, Provider, ProviderEffort, ProviderError, ProviderEvent,
-    ProviderId, ProviderRateLimitWindow, ProviderRequest, ProviderStream, Route,
-    calculate_usage_cost,
+    PRICE_CATALOG_REVISION, ProviderEffort, ProviderRateLimitWindow, calculate_usage_cost,
 };
 use hull_store::{
     CommitReceipt, EventPage, GeneratePayloadHashV1, HumanControlLease, LifecyclePreconditions,
-    OwnerLease, ProjectRoster, SeatLifecycleState, SnapshotWithCursor, StartupSnapshot, Store,
-    StoreError, WakeClaim, WakeFailure, WakeState, WakeStopReason,
+    OwnerLease, SeatLifecycleState, SnapshotWithCursor, StartupSnapshot, WakeClaim, WakeFailure,
+    WakeState, WakeStopReason,
 };
 use lifecycle::{IdleBlockers, IdleDecision, IdlePolicy, WakeBackoffPolicy, WakeRetryDecision};
 use project_mutation::ProjectMutationContext;
@@ -1841,6 +1845,21 @@ impl Runtime {
     pub async fn snapshot(&self, project: ProjectId) -> Result<SnapshotWithCursor, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.snapshot(project)).await
+    }
+
+    /// Returns the coherent mission and slice tree used by the project sidebar.
+    /// Counts include only open decisions routed to the user at the returned project cursor.
+    ///
+    /// # Errors
+    ///
+    /// Returns a runtime error if the project is missing or its persisted snapshot cannot be read.
+    pub async fn project_mission_snapshot(
+        &self,
+        project: ProjectId,
+    ) -> Result<ProjectMissionSnapshot, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.project_mission_snapshot(project))
+            .await
     }
 
     /// Returns documented rate-limit headers observed on OAuth responses, with Unknown windows
