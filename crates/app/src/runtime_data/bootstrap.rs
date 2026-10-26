@@ -324,6 +324,9 @@ impl Drop for ReadGuard {
     }
 }
 
+#[cfg(test)]
+type EventProjectionBarrier = Arc<Mutex<Option<(mpsc::Sender<()>, Arc<Notify>)>>>;
+
 #[derive(Clone)]
 pub struct RuntimeProjectData {
     runtime: Runtime,
@@ -331,6 +334,14 @@ pub struct RuntimeProjectData {
     tracker: Arc<ReadTracker>,
     #[cfg(test)]
     event_page_wait_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
+    #[cfg(test)]
+    event_subscribed_cursor: Arc<Mutex<Option<mpsc::Sender<EventCursor>>>>,
+    #[cfg(test)]
+    disconnect_after_applied_page: Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(test)]
+    event_projection_barrier: EventProjectionBarrier,
+    #[cfg(test)]
+    event_apply_result: Arc<Mutex<Option<mpsc::Sender<bool>>>>,
     route_settings: HostProviderRouteSettings,
     project: ProjectId,
     project_name: String,
@@ -365,6 +376,14 @@ impl RuntimeProjectData {
             route_settings: HostProviderRouteSettings::default(),
             #[cfg(test)]
             event_page_wait_started: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            event_subscribed_cursor: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            disconnect_after_applied_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            #[cfg(test)]
+            event_projection_barrier: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            event_apply_result: Arc::new(Mutex::new(None)),
             tracker: Arc::new(ReadTracker {
                 reads: Mutex::new(Reads {
                     accepting: true,
@@ -389,6 +408,15 @@ impl RuntimeProjectData {
         &self,
         cursor: EventCursor,
     ) -> Result<ProjectEventSubscription, ProjectLoadError> {
+        #[cfg(test)]
+        if let Some(observer) = self
+            .event_subscribed_cursor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+        {
+            let _ = observer.send(cursor);
+        }
         let _guard = self
             .tracker
             .begin_operation()
@@ -404,6 +432,71 @@ impl RuntimeProjectData {
             .event_page_wait_started
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn observe_event_subscriptions_for_test(&self, sender: mpsc::Sender<EventCursor>) {
+        *self
+            .event_subscribed_cursor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn disconnect_after_applied_page_for_test(&self) {
+        self.disconnect_after_applied_page
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_disconnect_after_applied_page_for_test(&self) -> bool {
+        self.disconnect_after_applied_page
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_event_projection_for_test(
+        &self,
+        started: mpsc::Sender<()>,
+        release: Arc<Notify>,
+    ) {
+        *self
+            .event_projection_barrier
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((started, release));
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn wait_event_projection_barrier_for_test(&self) {
+        let barrier = self
+            .event_projection_barrier
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some((started, release)) = barrier {
+            let _ = started.send(());
+            release.notified().await;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn observe_event_apply_for_test(&self, sender: mpsc::Sender<bool>) {
+        *self
+            .event_apply_result
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sender);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn report_event_apply_for_test(&self, applied: bool) {
+        if let Some(observer) = self
+            .event_apply_result
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+        {
+            let _ = observer.send(applied);
+        }
     }
 
     pub(crate) async fn next_project_event_page(
@@ -693,6 +786,14 @@ impl RuntimeProjectData {
             tracker: self.tracker.clone(),
             #[cfg(test)]
             event_page_wait_started: self.event_page_wait_started.clone(),
+            #[cfg(test)]
+            event_subscribed_cursor: self.event_subscribed_cursor.clone(),
+            #[cfg(test)]
+            disconnect_after_applied_page: self.disconnect_after_applied_page.clone(),
+            #[cfg(test)]
+            event_projection_barrier: self.event_projection_barrier.clone(),
+            #[cfg(test)]
+            event_apply_result: self.event_apply_result.clone(),
             route_settings: self.route_settings.clone(),
             project,
             project_name: project_name.into(),
@@ -1204,6 +1305,16 @@ impl RuntimeHost {
                     tracker: tracker.clone(),
                     #[cfg(test)]
                     event_page_wait_started: Arc::new(Mutex::new(None)),
+                    #[cfg(test)]
+                    event_subscribed_cursor: Arc::new(Mutex::new(None)),
+                    #[cfg(test)]
+                    disconnect_after_applied_page: Arc::new(std::sync::atomic::AtomicBool::new(
+                        false,
+                    )),
+                    #[cfg(test)]
+                    event_projection_barrier: Arc::new(Mutex::new(None)),
+                    #[cfg(test)]
+                    event_apply_result: Arc::new(Mutex::new(None)),
                     route_settings,
                     project,
                     project_name,
