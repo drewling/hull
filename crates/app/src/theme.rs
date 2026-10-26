@@ -260,8 +260,36 @@ pub const TODO_PLAN_SCROLL_MAX_HEIGHT: f32 = 300.0;
 pub const ROUTINE_SEAT_MAX_WIDTH: f32 = 120.0;
 pub const ROUTINE_NEXT_RUN_WIDTH: f32 = 156.0;
 
+/// Text typed into the composer. One step above `BODY_SIZE` so drafts read as input.
+pub const COMPOSER_INPUT_SIZE: f32 = 14.0;
+/// Every button and input. Matches gpui-component `Size::Medium`.
+pub const CONTROL_HEIGHT: f32 = 28.0;
+/// Compact chips and pickers inside a toolbar or row.
+pub const CONTROL_HEIGHT_SM: f32 = 24.0;
+/// Status chip pills.
+pub const CHIP_HEIGHT: f32 = 20.0;
+/// Single-line list rows (palette, menus, compact lists).
+pub const LIST_ROW_HEIGHT: f32 = 32.0;
+pub const ICON_SIZE: f32 = 16.0;
+pub const ICON_SIZE_SM: f32 = 12.0;
+/// The coloured status dot in chips and rows.
+pub const STATUS_DOT_SIZE: f32 = 6.0;
+/// The seat chat column (seat-view spec: centred, max 720).
+pub const CHAT_COLUMN_MAX_WIDTH: f32 = 720.0;
+/// The composer pill.
+pub const COMPOSER_MAX_WIDTH: f32 = 640.0;
+/// The command palette search field.
+pub const PALETTE_SEARCH_HEIGHT: f32 = 44.0;
+/// Confirm and small form dialogs.
+pub const DIALOG_WIDTH: f32 = 420.0;
+
+/// The spacing scale. Any raw padding, margin or gap snaps to one of these
+/// (see `docs/design/patterns.md`, Token scale).
 pub mod spacing {
     pub const XXXS: f32 = 2.0;
+    pub const XXS: f32 = 4.0;
+    /// Between an icon and its label, and the inner padding of compact chips.
+    pub const ICON_GAP: f32 = 6.0;
     pub const XS: f32 = 8.0;
     pub const SM: f32 = 12.0;
     pub const MD: f32 = 16.0;
