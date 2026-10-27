@@ -15,11 +15,15 @@ pub(crate) mod todo;
 mod transcript;
 #[path = "user_model.rs"]
 pub(crate) mod user_model;
+#[cfg(target_os = "macos")]
+mod voice;
 pub(crate) use decisions::{AnswerSubmissionError, InboxCountOutcome, ProposalTransitionError};
 pub(crate) use project_home::{ProjectHomeLoadOutcome, ProjectHomeTodo};
 pub use runtime_host::RuntimeHost;
 pub(crate) use seat_control::SeatControlRequest;
 pub(crate) use todo::TodoPlanLoadState;
+#[cfg(target_os = "macos")]
+pub(crate) use voice::VoiceTaskError;
 
 use hull_core::{
     Actor, AttemptId, CommandId, ContentBlock, EventCursor, HeldDeliveryId, Message, MessageId,

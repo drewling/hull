@@ -1,0 +1,379 @@
+use std::{
+    ops::Range,
+    time::{Duration, Instant},
+};
+
+use gpui::{AppContext, Context, Window};
+use hull_core::{VoiceSessionId, VoiceTarget, VoiceUpdate};
+
+use super::NewWorkComposer;
+use crate::{composer_pill::VoiceControlState, shell::runtime_data::bootstrap::VoiceTaskError};
+
+const MAX_RECORDING: Duration = Duration::from_secs(30);
+const MONITOR_INTERVAL: Duration = Duration::from_millis(250);
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum VoiceState {
+    Idle,
+    Starting,
+    Recording {
+        session: VoiceSessionId,
+        started: Instant,
+    },
+    Transcribing {
+        session: VoiceSessionId,
+    },
+    Draft,
+    Failed,
+}
+
+#[derive(Clone)]
+pub(super) struct VoiceContext {
+    attempt: u64,
+    target: VoiceTarget,
+    selection: Range<usize>,
+    previous_text: String,
+}
+
+impl NewWorkComposer {
+    pub(super) fn voice_control_presentation(&self) -> (VoiceControlState, Option<String>) {
+        let status = match self.voice_state {
+            VoiceState::Idle => (VoiceControlState::Ready, None),
+            VoiceState::Starting => (
+                VoiceControlState::Starting,
+                Some("Preparing local transcription and microphone…".to_owned()),
+            ),
+            VoiceState::Recording { started, .. } => {
+                let seconds = started.elapsed().as_secs().min(MAX_RECORDING.as_secs());
+                (
+                    VoiceControlState::Recording,
+                    Some(format!("Recording · {seconds:02}s")),
+                )
+            }
+            VoiceState::Transcribing { .. } => (
+                VoiceControlState::Transcribing,
+                Some("Transcribing locally…".to_owned()),
+            ),
+            VoiceState::Draft => (
+                VoiceControlState::Draft,
+                Some("Voice draft · editable. Run remains a separate action.".to_owned()),
+            ),
+            VoiceState::Failed => (VoiceControlState::Failed, self.status.error.clone()),
+        };
+        status
+    }
+
+    pub(super) fn begin_voice_capture(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.voice_state, VoiceState::Idle | VoiceState::Failed) {
+            return;
+        }
+        let Some(project) = self.status.selected_project else {
+            self.status.error = Some("Choose a project before recording.".to_owned());
+            self.voice_state = VoiceState::Failed;
+            cx.notify();
+            return;
+        };
+        let seat = self.drafts.get(&project).and_then(|draft| draft.seat);
+        self.voice_attempt = self.voice_attempt.checked_add(1).unwrap_or(1);
+        let attempt = self.voice_attempt;
+        let target = VoiceTarget::NewWork {
+            project,
+            seat,
+            target: self.voice_target_id,
+            draft_revision: self.draft_revision,
+        };
+        let previous_text = self.editor.read(cx).value().to_string();
+        let selection = self.editor.read(cx).selected_range();
+        self.voice_context = Some(VoiceContext {
+            attempt,
+            target: target.clone(),
+            selection,
+            previous_text,
+        });
+        self.voice_state = VoiceState::Starting;
+        self.status.error = None;
+        let data = self.data.clone();
+        let window = self.window_handle;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = data.begin_voice_capture(target).await;
+            match result {
+                Ok(session) => {
+                    let accepted = this
+                        .update(cx, |this, cx| {
+                            let current = this
+                                .voice_context
+                                .as_ref()
+                                .is_some_and(|context| context.attempt == attempt)
+                                && matches!(this.voice_state, VoiceState::Starting);
+                            if !current {
+                                return false;
+                            }
+                            this.voice_state = VoiceState::Recording {
+                                session,
+                                started: Instant::now(),
+                            };
+                            this.start_voice_monitor(attempt, session, window, cx);
+                            cx.notify();
+                            true
+                        })
+                        .unwrap_or(false);
+                    if !accepted {
+                        let _ = data.cancel_voice_capture(session).await;
+                    }
+                }
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| {
+                        let current = this
+                            .voice_context
+                            .as_ref()
+                            .is_some_and(|context| context.attempt == attempt)
+                            && matches!(this.voice_state, VoiceState::Starting);
+                        if !current {
+                            return;
+                        }
+                        this.voice_context = None;
+                        this.voice_state = VoiceState::Failed;
+                        this.status.error = Some(voice_error_message(error));
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn start_voice_monitor(
+        &mut self,
+        attempt: u64,
+        session: VoiceSessionId,
+        window: gpui::AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                tokio::time::sleep(MONITOR_INTERVAL).await;
+                let continue_monitoring = cx.update_window(window, |_, window, app| {
+                    this.update(app, |this, app| {
+                        let started = match this.voice_state {
+                            VoiceState::Recording {
+                                session: current,
+                                started,
+                            } if current == session
+                                && this
+                                    .voice_context
+                                    .as_ref()
+                                    .is_some_and(|context| context.attempt == attempt) =>
+                            {
+                                started
+                            }
+                            _ => return false,
+                        };
+                        if !window.is_window_active() {
+                            this.cancel_voice_after_focus_loss(session, app);
+                            return false;
+                        }
+                        if started.elapsed() >= MAX_RECORDING {
+                            this.stop_voice_capture(app);
+                            return false;
+                        }
+                        app.notify();
+                        true
+                    })
+                });
+                if !matches!(continue_monitoring, Ok(Ok(true))) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn stop_voice_capture(&mut self, cx: &mut Context<Self>) {
+        let VoiceState::Recording { session, .. } = self.voice_state else {
+            return;
+        };
+        self.voice_state = VoiceState::Transcribing { session };
+        let data = self.data.clone();
+        let window = self.window_handle;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = data.stop_voice_capture(session).await;
+            let _ = cx.update_window(window, |_, window, app| {
+                let _ = this.update(app, |this, app| {
+                    let Some(context) = this.voice_context.as_ref().cloned() else {
+                        return;
+                    };
+                    if !matches!(this.voice_state, VoiceState::Transcribing { session: active } if active == session)
+                        || Some(context.target.project()) != this.status.selected_project
+                        || context.target.seat()
+                            != this.status.selected_project.and_then(|project| {
+                                this.drafts.get(&project).and_then(|draft| draft.seat)
+                            })
+                        || context.target.draft_revision() != this.draft_revision
+                        || context.target.target_id() != this.voice_target_id
+                    {
+                        this.voice_context = None;
+                        this.voice_state = VoiceState::Failed;
+                        this.status.error = Some(
+                            "The composer changed during recording. The transcript was not inserted. Record again to keep it in the right place.".to_owned(),
+                        );
+                        app.notify();
+                        return;
+                    }
+                    match result {
+                        Ok(VoiceUpdate::Draft { target, text, .. }) if target == context.target => {
+                            let Some(context) = this.voice_context.take() else {
+                                return;
+                            };
+                            let mut replacement = context.previous_text.clone();
+                            if context.selection.start <= context.selection.end
+                                && context.selection.end <= replacement.len()
+                                && replacement.is_char_boundary(context.selection.start)
+                                && replacement.is_char_boundary(context.selection.end)
+                            {
+                                let insertion_at = context.selection.start + text.as_str().len();
+                                replacement.replace_range(
+                                    context.selection,
+                                    text.as_str(),
+                                );
+                                this.voice_previous_text = Some(context.previous_text);
+                                this.voice_state = VoiceState::Draft;
+                                this.status.error = None;
+                                this.editor.update(app, |editor, app| {
+                                    editor.replace_all(replacement, window, app);
+                                    editor.set_selected_range(insertion_at..insertion_at, app);
+                                });
+                            } else {
+                                this.voice_state = VoiceState::Failed;
+                                this.status.error = Some(
+                                    "The composer selection changed. The transcript was not inserted. Record again.".to_owned(),
+                                );
+                            }
+                        }
+                        Ok(_) => {
+                            this.voice_context = None;
+                            this.voice_state = VoiceState::Failed;
+                            this.status.error = Some("No transcript was produced. You can record again.".to_owned());
+                        }
+                        Err(error) => {
+                            this.voice_context = None;
+                            this.voice_state = VoiceState::Failed;
+                            this.status.error = Some(voice_error_message(error));
+                        }
+                    }
+                    app.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn cancel_voice_capture(&mut self, cx: &mut Context<Self>) {
+        let session = match self.voice_state {
+            VoiceState::Recording { session, .. } => Some(session),
+            VoiceState::Transcribing { session } => Some(session),
+            _ => None,
+        };
+        self.voice_attempt = self.voice_attempt.wrapping_add(1);
+        self.voice_state = VoiceState::Idle;
+        self.voice_context = None;
+        self.voice_previous_text = None;
+        self.status.error = None;
+        if let Some(session) = session {
+            let data = self.data.clone();
+            cx.spawn(async move |_, _| {
+                let _ = data.cancel_voice_capture(session).await;
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    fn cancel_voice_after_focus_loss(&mut self, session: VoiceSessionId, cx: &mut Context<Self>) {
+        self.voice_attempt = self.voice_attempt.wrapping_add(1);
+        self.voice_state = VoiceState::Failed;
+        self.voice_context = None;
+        self.status.error = Some("Recording was cancelled when Hull lost window focus.".to_owned());
+        let data = self.data.clone();
+        cx.spawn(async move |_, _| {
+            let _ = data.cancel_voice_capture(session).await;
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn discard_voice_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.voice_state, VoiceState::Draft) {
+            return;
+        }
+        let Some(previous_text) = self.voice_previous_text.take() else {
+            self.voice_state = VoiceState::Idle;
+            cx.notify();
+            return;
+        };
+        self.voice_state = VoiceState::Idle;
+        self.editor.update(cx, |editor, cx| {
+            editor.replace_all(previous_text, window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn invalidate_voice(&mut self, cx: &mut Context<Self>) {
+        let session = match self.voice_state {
+            VoiceState::Recording { session, .. } | VoiceState::Transcribing { session } => {
+                Some(session)
+            }
+            _ => None,
+        };
+        self.voice_attempt = self.voice_attempt.wrapping_add(1);
+        self.voice_state = VoiceState::Idle;
+        self.voice_context = None;
+        self.voice_previous_text = None;
+        if let Some(session) = session {
+            let data = self.data.clone();
+            cx.spawn(async move |_, _| {
+                let _ = data.cancel_voice_capture(session).await;
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn invalidate_voice_for_text_change(&mut self, cx: &mut Context<Self>) {
+        if matches!(
+            self.voice_state,
+            VoiceState::Starting | VoiceState::Recording { .. } | VoiceState::Transcribing { .. }
+        ) {
+            self.invalidate_voice(cx);
+            self.status.error = Some(
+                "Recording was cancelled because the composer text changed. Record again when ready.".to_owned(),
+            );
+        }
+    }
+}
+
+fn voice_error_message(error: VoiceTaskError) -> String {
+    match error {
+        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelMissing) => {
+            "The local voice model is not installed. Install it before recording.".to_owned()
+        }
+        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelUnavailable) => {
+            "The local voice model is unavailable. Check the installation and try again.".to_owned()
+        }
+        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::MicrophoneUnavailable) => {
+            "Microphone access or the input device is unavailable. Check system permission and try again.".to_owned()
+        }
+        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::Busy) => {
+            "Another voice session is already active. Cancel it before recording again.".to_owned()
+        }
+        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::RuntimeStopping)
+        | VoiceTaskError::ExecutorStopped => {
+            "Hull is shutting down. Reopen New Work to record again.".to_owned()
+        }
+        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::Cancelled) => {
+            "Recording was cancelled. Your typed text is unchanged.".to_owned()
+        }
+        _ => "Voice capture or local transcription failed. Your typed text is unchanged. Try again.".to_owned(),
+    }
+}

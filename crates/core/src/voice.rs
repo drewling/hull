@@ -66,6 +66,12 @@ impl DraftRevision {
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum VoiceTarget {
+    NewWork {
+        project: ProjectId,
+        seat: Option<SeatId>,
+        target: VoiceTargetId,
+        draft_revision: DraftRevision,
+    },
     Composer {
         project: ProjectId,
         seat: SeatId,
@@ -85,6 +91,21 @@ pub enum VoiceTarget {
 }
 
 impl VoiceTarget {
+    #[must_use]
+    pub const fn new_work(
+        project: ProjectId,
+        seat: Option<SeatId>,
+        target: VoiceTargetId,
+        draft_revision: DraftRevision,
+    ) -> Self {
+        Self::NewWork {
+            project,
+            seat,
+            target,
+            draft_revision,
+        }
+    }
+
     #[must_use]
     pub const fn composer(
         project: ProjectId,
@@ -126,30 +147,35 @@ impl VoiceTarget {
     #[must_use]
     pub const fn target_id(&self) -> VoiceTargetId {
         match self {
-            Self::Composer { target, .. } | Self::DecisionAnswer { target, .. } => *target,
+            Self::NewWork { target, .. }
+            | Self::Composer { target, .. }
+            | Self::DecisionAnswer { target, .. } => *target,
         }
     }
 
     #[must_use]
     pub const fn draft_revision(&self) -> DraftRevision {
         match self {
-            Self::Composer { draft_revision, .. } | Self::DecisionAnswer { draft_revision, .. } => {
-                *draft_revision
-            }
+            Self::NewWork { draft_revision, .. }
+            | Self::Composer { draft_revision, .. }
+            | Self::DecisionAnswer { draft_revision, .. } => *draft_revision,
         }
     }
 
     #[must_use]
     pub const fn project(&self) -> ProjectId {
         match self {
-            Self::Composer { project, .. } | Self::DecisionAnswer { project, .. } => *project,
+            Self::NewWork { project, .. }
+            | Self::Composer { project, .. }
+            | Self::DecisionAnswer { project, .. } => *project,
         }
     }
 
     #[must_use]
-    pub const fn seat(&self) -> SeatId {
+    pub const fn seat(&self) -> Option<SeatId> {
         match self {
-            Self::Composer { seat, .. } | Self::DecisionAnswer { seat, .. } => *seat,
+            Self::NewWork { seat, .. } => *seat,
+            Self::Composer { seat, .. } | Self::DecisionAnswer { seat, .. } => Some(*seat),
         }
     }
 
@@ -159,13 +185,14 @@ impl VoiceTarget {
             Self::Composer { generation, .. } | Self::DecisionAnswer { generation, .. } => {
                 *generation
             }
+            Self::NewWork { .. } => None,
         }
     }
 
     #[must_use]
     pub const fn decision(&self) -> Option<(DecisionId, DecisionRevision)> {
         match self {
-            Self::Composer { .. } => None,
+            Self::NewWork { .. } | Self::Composer { .. } => None,
             Self::DecisionAnswer {
                 decision,
                 request_revision,
@@ -613,6 +640,28 @@ mod tests {
 
         assert!(target.generation().is_none());
         assert!(target.decision().is_none());
+    }
+
+    #[test]
+    fn new_work_target_pins_project_auto_or_seat_mode_and_draft_revision() {
+        let project = ProjectId::new();
+        let target_id = VoiceTargetId::new();
+        let revision = DraftRevision::new(3);
+        let auto = VoiceTarget::new_work(project, None, target_id, revision);
+        let seat = SeatId::new();
+        let assigned = VoiceTarget::new_work(project, Some(seat), target_id, revision);
+
+        assert_eq!(auto.project(), project);
+        assert_eq!(auto.seat(), None);
+        assert_eq!(auto.target_id(), target_id);
+        assert_eq!(auto.draft_revision(), revision);
+        assert_eq!(auto.generation(), None);
+        assert_eq!(auto.decision(), None);
+        assert_ne!(auto, assigned);
+        assert_ne!(
+            auto,
+            VoiceTarget::new_work(project, None, target_id, DraftRevision::new(4))
+        );
     }
 
     #[test]

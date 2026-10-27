@@ -3524,6 +3524,7 @@ dependencies = [
  "hull-mcp",
  "hull-providers",
  "hull-store",
+ "hull-voice",
  "ignore",
  "jiff",
  "libc",

@@ -5,6 +5,9 @@ mod command;
 mod input;
 #[path = "new_work/read.rs"]
 mod read;
+#[cfg(target_os = "macos")]
+#[path = "new_work/voice.rs"]
+mod voice;
 #[cfg(test)]
 use crate::keymap::ActionId;
 #[cfg(test)]
@@ -12,8 +15,6 @@ use command::work_input;
 pub(crate) use command::{ScheduleTargetError, available_seat_ids, resolve_schedule_target};
 #[cfg(test)]
 use command::{start_owner, work_start_plan};
-#[cfg(test)]
-use input::is_sample_voice_shortcut;
 use input::matches_start_work_press_enter;
 
 use std::collections::BTreeMap;
@@ -27,6 +28,8 @@ use gpui::{
 use gpui_component::input::{InputEvent, TextareaState};
 #[cfg(test)]
 use hull_core::{AttemptId, ContentBlock, RunId, TaskId};
+#[cfg(target_os = "macos")]
+use hull_core::{DraftRevision, VoiceTargetId};
 use hull_core::{ProjectId, SeatId, ViewAvailability};
 use hull_runtime::ProjectListItem;
 
@@ -45,17 +48,6 @@ use crate::{
 
 const PROJECT_PAGE_SIZE: usize = 500;
 const MAX_TITLE_CHARS: usize = 96;
-
-pub(crate) fn sample_voice_preview_enabled() -> bool {
-    sample_voice_preview_enabled_for(
-        cfg!(debug_assertions),
-        std::env::var("HULL_VOICE_PREVIEW").ok().as_deref(),
-    )
-}
-
-fn sample_voice_preview_enabled_for(debug_build: bool, override_value: Option<&str>) -> bool {
-    debug_build || override_value == Some("1")
-}
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct WorkDraft {
@@ -133,14 +125,6 @@ struct ComposerPresentation {
     progress: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-enum SampleVoiceState {
-    #[default]
-    Idle,
-    Preparing,
-    Draft,
-}
-
 pub(crate) struct NewWorkComposer {
     data: RuntimeProjectData,
     shell: gpui::WeakEntity<AppShell>,
@@ -154,8 +138,18 @@ pub(crate) struct NewWorkComposer {
     submit_attempted: bool,
     drafts: BTreeMap<ProjectId, WorkDraft>,
     requested_seat: Option<SeatId>,
-    sample_voice: SampleVoiceState,
-    sample_voice_previous_text: Option<String>,
+    #[cfg(target_os = "macos")]
+    voice_state: voice::VoiceState,
+    #[cfg(target_os = "macos")]
+    voice_target_id: VoiceTargetId,
+    #[cfg(target_os = "macos")]
+    voice_attempt: u64,
+    #[cfg(target_os = "macos")]
+    draft_revision: DraftRevision,
+    #[cfg(target_os = "macos")]
+    voice_context: Option<voice::VoiceContext>,
+    #[cfg(target_os = "macos")]
+    voice_previous_text: Option<String>,
 }
 
 impl NewWorkComposer {
@@ -390,6 +384,16 @@ impl NewWorkComposer {
                     this.status.seat_ready_for_pending = false;
                     this.status.progress = None;
                     this.submit_attempted = false;
+                    #[cfg(target_os = "macos")]
+                    {
+                        if !matches!(this.voice_state, voice::VoiceState::Draft) {
+                            this.draft_revision = this.draft_revision.next().unwrap_or_else(|| {
+                                this.voice_target_id = VoiceTargetId::new();
+                                DraftRevision::default()
+                            });
+                        }
+                        this.invalidate_voice_for_text_change(cx);
+                    }
                     cx.notify();
                 }
                 InputEvent::Focus | InputEvent::Blur => {}
@@ -405,6 +409,9 @@ impl NewWorkComposer {
                 project: cx.focus_handle(),
                 seat: cx.focus_handle(),
                 voice: cx.focus_handle(),
+                voice_cancel: cx.focus_handle(),
+                voice_stop: cx.focus_handle(),
+                voice_discard: cx.focus_handle(),
                 send: cx.focus_handle(),
             },
             _editor_subscription: subscription,
@@ -413,8 +420,18 @@ impl NewWorkComposer {
             submit_attempted: false,
             drafts: BTreeMap::new(),
             requested_seat: None,
-            sample_voice: SampleVoiceState::Idle,
-            sample_voice_previous_text: None,
+            #[cfg(target_os = "macos")]
+            voice_state: voice::VoiceState::Idle,
+            #[cfg(target_os = "macos")]
+            voice_target_id: VoiceTargetId::new(),
+            #[cfg(target_os = "macos")]
+            voice_attempt: 0,
+            #[cfg(target_os = "macos")]
+            draft_revision: DraftRevision::default(),
+            #[cfg(target_os = "macos")]
+            voice_context: None,
+            #[cfg(target_os = "macos")]
+            voice_previous_text: None,
         };
         if load_projects {
             composer.select_project(
@@ -477,6 +494,8 @@ impl NewWorkComposer {
     }
 
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        self.invalidate_voice(cx);
         self.open = false;
         self.status.error = None;
         let _ = self.shell.update(cx, |shell, cx| {
@@ -512,19 +531,34 @@ impl NewWorkComposer {
                     this.submit(input, cx);
                 }
             }))),
-            voice_action: (sample_voice_preview_enabled()
-                && self.sample_voice != SampleVoiceState::Preparing)
-                .then(|| {
-                    Rc::new(cx.listener(|this, _, window, cx| {
-                        this.toggle_sample_voice_draft(window.window_handle(), window, cx);
-                    })) as crate::composer_pill::Listener
-                }),
+            #[cfg(target_os = "macos")]
+            voice_record: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.begin_voice_capture(cx);
+            }))),
+            #[cfg(target_os = "macos")]
+            voice_stop: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.stop_voice_capture(cx);
+            }))),
+            #[cfg(target_os = "macos")]
+            voice_cancel: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.cancel_voice_capture(cx);
+            }))),
+            #[cfg(target_os = "macos")]
+            voice_discard: Some(Rc::new(cx.listener(|this, _, window, cx| {
+                this.discard_voice_draft(window, cx);
+            }))),
+            #[cfg(not(target_os = "macos"))]
+            voice_record: None,
+            #[cfg(not(target_os = "macos"))]
+            voice_stop: None,
+            #[cfg(not(target_os = "macos"))]
+            voice_cancel: None,
+            #[cfg(not(target_os = "macos"))]
+            voice_discard: None,
             capture_key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
                 this.handle_capture_key_down(event, window, cx);
             }))),
-            key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
-                this.handle_key_down(event, window, cx);
-            }))),
+            key_down: None,
         }
     }
 }
@@ -561,13 +595,12 @@ impl Render for NewWorkComposer {
             focus_handles: self.focus_handles.clone(),
             focus_mode: ComposerFocusMode::Modal,
         })
-        .handlers(handlers)
-        .voice_preview(
-            sample_voice_preview_enabled(),
-            self.sample_voice == SampleVoiceState::Draft,
-            (self.sample_voice == SampleVoiceState::Draft)
-                .then(|| "Sample only, not speech. Edit or discard before sending.".to_owned()),
-        );
+        .handlers(handlers);
+        #[cfg(target_os = "macos")]
+        let pill = {
+            let (state, status) = self.voice_control_presentation();
+            pill.voice_controls(state, status)
+        };
         div()
             .absolute()
             .top(px(0.))
@@ -972,15 +1005,6 @@ mod tests {
     }
 
     #[test]
-    fn sample_voice_preview_is_hidden_in_release_unless_explicitly_enabled() {
-        assert!(!sample_voice_preview_enabled_for(false, None));
-        assert!(!sample_voice_preview_enabled_for(false, Some("0")));
-        assert!(!sample_voice_preview_enabled_for(false, Some("true")));
-        assert!(sample_voice_preview_enabled_for(false, Some("1")));
-        assert!(sample_voice_preview_enabled_for(true, None));
-    }
-
-    #[test]
     fn composer_requires_a_project_and_nonempty_work_description() {
         let mut draft = WorkDraft::default();
         assert_eq!(
@@ -1123,14 +1147,5 @@ mod tests {
                 Some("Choose a project before starting work.")
             );
         });
-    }
-
-    #[test]
-    fn cmd_shift_v_is_the_sample_voice_shortcut() {
-        assert!(is_sample_voice_shortcut(true, true, "v"));
-        assert!(is_sample_voice_shortcut(true, true, "V"));
-        assert!(!is_sample_voice_shortcut(true, false, "v"));
-        assert!(!is_sample_voice_shortcut(false, true, "v"));
-        assert!(!is_sample_voice_shortcut(true, true, "x"));
     }
 }

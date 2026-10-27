@@ -56,6 +56,8 @@ mod tool_schema;
 mod transcript_artifacts;
 mod turn_loop;
 mod user_model;
+#[cfg(target_os = "macos")]
+mod voice;
 mod web_fetch;
 mod web_search;
 mod workflows;
@@ -101,6 +103,8 @@ pub use user_model::{
     RewriteUserModelOutcome, TransitionDecisionProposalInput, extract_behavior_pairs,
     is_decision_proposal, parse_import_bytes, preview_selected_files, read_selected_file,
 };
+#[cfg(target_os = "macos")]
+pub use voice::VoiceOperationError;
 mod tools;
 mod wake_runtime;
 pub use hull_store::{
@@ -863,6 +867,8 @@ struct RuntimeInner {
     shell_tasks: Arc<shell::ShellTasks>,
     terminal_input_gate: AsyncMutex<()>,
     terminal_input_queue: Semaphore,
+    #[cfg(target_os = "macos")]
+    voice: voice::VoiceRuntime,
     #[cfg(test)]
     checkpoint_after_write_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
