@@ -1123,6 +1123,7 @@ mod tests {
         AdmitContextCheckpointInput, InvalidateContextCheckpointInput, Store, StoreError,
         checkpoint_frontier_advances,
     };
+    use crate::ProjectOperationPermit;
     use hull_core::{
         Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
         CheckpointInvalidationReason, CommandId, ContentHash, DomainEvent, EventCursor, OwnerFence,
@@ -1133,6 +1134,7 @@ mod tests {
 
     struct RunningRun {
         _directory: TempDir,
+        operation: ProjectOperationPermit,
         store: Store,
         project: ProjectId,
         seat: SeatId,
@@ -1163,11 +1165,14 @@ mod tests {
                 seat,
             )
             .unwrap();
+        let operation = store.begin_project_operation(project).unwrap();
+        let operation_ref = operation.as_ref();
         let fence = store
             .acquire_owner(
                 seat,
                 "checkpoint-admission-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+                &operation_ref,
             )
             .unwrap()
             .fence;
@@ -1186,6 +1191,7 @@ mod tests {
                     fence,
                     vec![source_revision.clone()],
                 ),
+                &operation_ref,
             )
             .unwrap();
         let attempt = AttemptId::new();
@@ -1202,10 +1208,12 @@ mod tests {
                     credential_ref: None,
                 },
                 fence,
+                &operation_ref,
             )
             .unwrap();
         RunningRun {
             _directory: directory,
+            operation,
             store,
             project,
             seat,
@@ -1379,6 +1387,8 @@ mod tests {
         attempt_state: AttemptState,
         run_state: RunState,
     ) -> (RunId, AttemptId) {
+        let source_operation = running.store.begin_project_operation(project).unwrap();
+        let source_operation_ref = source_operation.as_ref();
         let task = TaskId::new();
         running
             .store
@@ -1400,6 +1410,7 @@ mod tests {
                     seat,
                     "checkpoint-source-test",
                     Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+                    &source_operation_ref,
                 )
                 .unwrap()
                 .fence
@@ -1420,6 +1431,7 @@ mod tests {
                     source_fence,
                     vec![revision.clone()],
                 ),
+                &source_operation_ref,
             )
             .unwrap();
         let attempt = AttemptId::new();
@@ -1437,16 +1449,38 @@ mod tests {
                     credential_ref: None,
                 },
                 source_fence,
+                &source_operation_ref,
+            )
+            .unwrap();
+        source_operation.bind_generation(run, attempt).unwrap();
+        running
+            .store
+            .transition_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                attempt_state,
+                source_fence,
+                &source_operation_ref,
             )
             .unwrap();
         running
             .store
-            .transition_attempt(CommandId::new(), run, attempt, attempt_state, source_fence)
+            .transition_run(
+                CommandId::new(),
+                run,
+                run_state,
+                source_fence,
+                &source_operation_ref,
+            )
             .unwrap();
-        running
-            .store
-            .transition_run(CommandId::new(), run, run_state, source_fence)
-            .unwrap();
+        if run_state == RunState::Uncertain {
+            drop(source_operation);
+        } else {
+            source_operation
+                .complete_generation(&running.store)
+                .unwrap();
+        }
         (run, attempt)
     }
 
@@ -1469,6 +1503,7 @@ mod tests {
                 },
                 1,
                 running.fence,
+                &running.operation.as_ref(),
             )
             .unwrap();
 
@@ -1830,6 +1865,7 @@ mod tests {
                 running.run,
                 running.attempt,
                 running.fence,
+                &running.operation.as_ref(),
             )
             .unwrap();
 
@@ -1856,13 +1892,22 @@ mod tests {
                 )
                 .unwrap();
         }
+        let replacement_operation = running
+            .store
+            .begin_project_operation(running.project)
+            .unwrap();
+        let replacement_operation_ref = replacement_operation.as_ref();
         running
             .store
             .acquire_owner(
                 running.seat,
                 "replacement-owner",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+                &replacement_operation_ref,
             )
+            .unwrap();
+        replacement_operation
+            .complete_without_generation(&running.store)
             .unwrap();
 
         assert!(matches!(

@@ -1917,9 +1917,9 @@ fn stale_owner_generation_cannot_handoff_and_replacement_gets_new_generation() {
         project,
         owner,
         "old-holder",
-        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::milliseconds(1)),
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::milliseconds(500)),
     );
-    std::thread::sleep(Duration::from_millis(5));
+    std::thread::sleep(Duration::from_millis(550));
     let new_lease = acquire_owner(
         &store,
         project,
