@@ -248,6 +248,8 @@ impl Runtime {
                 terminal_input_queue: Semaphore::new(16),
                 #[cfg(test)]
                 checkpoint_after_write_hook: Mutex::new(None),
+                #[cfg(test)]
+                checkpoint_after_verify_hook: Mutex::new(None),
             }),
         })
     }

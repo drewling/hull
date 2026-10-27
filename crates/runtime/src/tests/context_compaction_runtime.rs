@@ -205,6 +205,38 @@ fn compaction_runtime_with_tool(
     (runtime, tool_calls)
 }
 
+async fn generate_with_compaction_fixture(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+) -> Result<CommandReceipt, RuntimeError> {
+    runtime
+        .submit(RuntimeCommand::Generate {
+            command_id: CommandId::new(),
+            run: RunId::new(),
+            attempt: AttemptId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            owner: seat,
+            route: RouteId::from("scripted-route"),
+            route_source: SourceRevision::new(
+                ProjectRelativePath::new("route.toml").unwrap(),
+                ContentHash::sha256(b"route"),
+            ),
+            messages: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "inspect the large output and finish".into(),
+                }],
+            )],
+            effort: None,
+            max_output_tokens: Some(1024),
+        })
+        .await
+}
+
 async fn seed_interrupted_compaction_run(
     runtime: &Runtime,
     project: ProjectId,
@@ -805,4 +837,71 @@ async fn public_generation_does_not_admit_checkpoint_after_published_path_is_swa
     assert!(recovered.candidate.is_none());
     assert_eq!(recovered.revision, 0);
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn post_verify_path_swap_commits_unreachable_admission_and_loader_fails_closed() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed_requests = Arc::new(Mutex::new(Vec::new()));
+    let (runtime, tool_calls) = compaction_runtime_with_tool(
+        root.path(),
+        calls.clone(),
+        observed_requests,
+        None,
+        None,
+        false,
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "Builder".into(),
+            role: "assistant".into(),
+        })
+        .await
+        .unwrap();
+
+    let artifact_root = root.path().join("artifacts");
+    let continuity = artifact_root.join(format!("seats/{project}/{seat}/continuity"));
+    let moved = outside.path().join("continuity");
+    *runtime.inner.checkpoint_after_verify_hook.lock().unwrap() = Some(Box::new(move || {
+        std::fs::rename(&continuity, &moved).expect("move verified checkpoint outside root");
+        symlink(&moved, &continuity).expect("replace verified path with symlink");
+    }));
+
+    assert!(
+        generate_with_compaction_fixture(&runtime, project, seat, task)
+            .await
+            .is_ok()
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 3, "proposal, summary, answer");
+    assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
+
+    let admissions = runtime
+        .store_call(move |store| store.context_checkpoint_admissions(project, seat))
+        .await
+        .unwrap();
+    assert_eq!(
+        admissions.len(),
+        1,
+        "Store admission committed after the swap"
+    );
+    assert!(
+        runtime
+            .load_summary_candidate(project, seat, &[])
+            .await
+            .is_err(),
+        "loader must fail closed for the unreachable admitted artifact"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

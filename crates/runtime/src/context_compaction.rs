@@ -612,6 +612,8 @@ impl Runtime {
         let verify_root = self.inner.artifact_root.clone();
         let verify_relative = checkpoint_relative_path(&checkpoint, &content_hash)?;
         let verify_hash = content_hash.clone();
+        #[cfg(test)]
+        let verify_inner = self.inner.clone();
         self.store_call_with_runtime_error(move |store| {
             crate::verify_private_artifact_beneath(
                 &verify_root,
@@ -619,6 +621,15 @@ impl Runtime {
                 &verify_hash,
                 identity,
             )?;
+            #[cfg(test)]
+            if let Some(hook) = verify_inner
+                .checkpoint_after_verify_hook
+                .lock()
+                .expect("checkpoint test hook lock")
+                .take()
+            {
+                hook();
+            }
             store
                 .admit_context_checkpoint(admission_input)
                 .map_err(RuntimeError::Store)
