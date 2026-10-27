@@ -1161,6 +1161,46 @@ mod hooks_acceptance;
 mod stop_human_takeover;
 
 #[tokio::test]
+async fn two_runtimes_concurrent_startup_checks_preserve_live_project_admission() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Concurrent recovery check")
+        .unwrap();
+    let first_operation = store.begin_project_operation(project).unwrap();
+    let first = Runtime::new(
+        store.clone(),
+        root.path().join("first-artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let second = Runtime::new(
+        store.clone(),
+        root.path().join("second-artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+
+    let (first_recovery, second_recovery) = tokio::join!(
+        first.reconcile_startup(project, 32),
+        second.reconcile_startup(project, 32),
+    );
+    first_recovery.unwrap();
+    second_recovery.unwrap();
+    let concurrent_operation = store
+        .begin_project_operation(project)
+        .expect("startup checks must not close healthy live admissions");
+
+    drop(concurrent_operation);
+    drop(first_operation);
+    first.shutdown(ShutdownMode::Drain).await.unwrap();
+    second.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn architect_recovery_allows_new_generation_without_stale_recovery_lease() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());
@@ -1514,8 +1554,16 @@ async fn startup_reconciles_staged_file_before_blocking_paged_unresolved_effect_
     let project_root_for_store = project_root.clone();
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), context)?;
-            store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)?;
+            let operation = store.begin_project_operation(project)?;
+            store.begin_run(CommandId::new(), context, &operation.as_ref())?;
+            store.start_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                route_snapshot,
+                lease.fence,
+                &operation.as_ref(),
+            )?;
             for _ in 0..effect_count {
                 let effect = EffectId::new();
                 store.record_effect_intent(
@@ -1527,8 +1575,14 @@ async fn startup_reconciles_staged_file_before_blocking_paged_unresolved_effect_
                     "project.write_file",
                     ContentHash::sha256(b"write arguments"),
                     lease.fence,
+                    &operation.as_ref(),
                 )?;
-                store.mark_effect_dispatched(CommandId::new(), effect, lease.fence)?;
+                store.mark_effect_dispatched(
+                    CommandId::new(),
+                    effect,
+                    lease.fence,
+                    &operation.as_ref(),
+                )?;
             }
             store.prepare_staged_write(
                 CommandId::new(),

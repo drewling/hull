@@ -332,6 +332,27 @@ mod tests {
         QueueItemId, Scope, SeatId, TaskId, Timestamp,
     };
 
+    fn acquire_test_owner(
+        store: &Store,
+        project: ProjectId,
+        seat: SeatId,
+        holder: &str,
+    ) -> OwnerFence {
+        let snapshot = store.seat_view_snapshot(project, 500).unwrap();
+        if !snapshot.seats.iter().any(|record| record.seat == seat) {
+            store
+                .create_seat(CommandId::new(), project, seat, "Briefing seat", "Worker")
+                .unwrap();
+        }
+        let operation = store.begin_project_operation(project).unwrap();
+        let expiry = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5));
+        let lease = store
+            .acquire_owner(seat, holder, expiry, &operation.as_ref())
+            .unwrap();
+        operation.complete_without_generation(store).unwrap();
+        lease.fence
+    }
+
     #[test]
     fn public_store_cursor_survives_return_and_reopen_without_widening() {
         let directory = tempfile::tempdir().unwrap();
@@ -347,14 +368,7 @@ mod tests {
             .unwrap();
 
         let owner = SeatId::new();
-        let fence = store
-            .acquire_owner(
-                owner,
-                "briefing-test",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            )
-            .unwrap()
-            .fence;
+        let fence = acquire_test_owner(&store, first_project, owner, "briefing-test");
         let first = create_work(&store, first_project, owner);
         let second = create_work(&store, first_project, owner);
         let irrelevant = create_work(&store, second_project, owner);
@@ -437,14 +451,7 @@ mod tests {
         store
             .create_project(CommandId::new(), project, "briefing limit")
             .unwrap();
-        let fence = store
-            .acquire_owner(
-                owner,
-                "briefing-limit-test",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            )
-            .unwrap()
-            .fence;
+        let fence = acquire_test_owner(&store, project, owner, "briefing-limit-test");
         let interval = AwayIntervalId::new();
         store
             .set_presence(hull_core::SetPresenceInput {
@@ -535,14 +542,7 @@ mod tests {
                 source_revision: None,
             })
             .unwrap();
-        let fence = store
-            .acquire_owner(
-                requester,
-                "decision-briefing-test",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            )
-            .unwrap()
-            .fence;
+        let fence = acquire_test_owner(&store, project, requester, "decision-briefing-test");
         let interval = AwayIntervalId::new();
         store
             .set_presence(hull_core::SetPresenceInput {
@@ -797,14 +797,7 @@ mod tests {
         store
             .create_seat(CommandId::new(), project, owner, "owner", "worker")
             .unwrap();
-        let fence = store
-            .acquire_owner(
-                owner,
-                "briefing-evidence-test",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            )
-            .unwrap()
-            .fence;
+        let fence = acquire_test_owner(&store, project, owner, "briefing-evidence-test");
         let task = TaskId::new();
         let item = QueueItemId::new();
         store
@@ -1059,14 +1052,7 @@ mod tests {
         store
             .create_seat(CommandId::new(), project, owner, "owner", "worker")
             .unwrap();
-        let fence = store
-            .acquire_owner(
-                owner,
-                "briefing-waiting-test",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            )
-            .unwrap()
-            .fence;
+        let fence = acquire_test_owner(&store, project, owner, "briefing-waiting-test");
         let task = TaskId::new();
         let item = QueueItemId::new();
         store
@@ -1175,14 +1161,7 @@ mod tests {
         store
             .create_seat(CommandId::new(), project, owner, "owner", "worker")
             .unwrap();
-        let fence = store
-            .acquire_owner(
-                owner,
-                "briefing-evidence-limit-test",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            )
-            .unwrap()
-            .fence;
+        let fence = acquire_test_owner(&store, project, owner, "briefing-evidence-limit-test");
         let task = TaskId::new();
         let item = QueueItemId::new();
         store

@@ -4,7 +4,7 @@ use hull_core::{
     CommandId, ContentHash, ProjectId, ProjectRelativePath, QueueItemId, SeatId, SourceRevision,
     TaskId, Timestamp,
 };
-use hull_store::{SeatLifecycleState, Store, StoreError};
+use hull_store::{OwnerLease, RecoveryStart, SeatLifecycleState, Store, StoreError};
 use serde::de::DeserializeOwned;
 use std::{
     env,
@@ -41,6 +41,30 @@ fn expiry() -> Timestamp {
     Timestamp::from_utc(Utc::now() + ChronoDuration::hours(1))
 }
 
+fn ensure_project_ready(store: &Store, project: ProjectId) {
+    match store.begin_project_recovery(project).unwrap() {
+        RecoveryStart::AlreadyReady => {}
+        RecoveryStart::Lease(lease) => store.finish_project_recovery(lease).unwrap(),
+    }
+}
+
+fn acquire_owner(store: &Store, project: ProjectId, seat: SeatId, holder: &str) -> OwnerLease {
+    let operation = store.begin_project_operation(project).unwrap();
+    let lease = store
+        .acquire_owner(seat, holder, expiry(), &operation.as_ref())
+        .unwrap();
+    operation.complete_without_generation(store).unwrap();
+    lease
+}
+
+fn release_owner(store: &Store, project: ProjectId, fence: hull_core::OwnerFence, holder: &str) {
+    let operation = store.begin_project_operation(project).unwrap();
+    store
+        .release_owner(fence, holder, &operation.as_ref())
+        .unwrap();
+    operation.complete_without_generation(store).unwrap();
+}
+
 fn open_store(directory: &TempDir) -> Store {
     Store::open(directory.path().join("coordinator-concurrency.sqlite3")).unwrap()
 }
@@ -69,7 +93,8 @@ fn set_lifecycle(
     state: SeatLifecycleState,
     fence: hull_core::OwnerFence,
 ) -> Result<hull_store::CommitReceipt, StoreError> {
-    store.set_seat_lifecycle(
+    let operation = store.begin_project_operation(project)?;
+    let result = store.set_seat_lifecycle(
         CommandId::new(),
         project,
         seat,
@@ -78,7 +103,10 @@ fn set_lifecycle(
         Timestamp::now(),
         source_revision(),
         fence,
-    )
+        &operation.as_ref(),
+    );
+    operation.complete_without_generation(store)?;
+    result
 }
 
 fn seed_project_with_seat(store: &Store) -> (ProjectId, SeatId, TaskId) {
@@ -87,6 +115,9 @@ fn seed_project_with_seat(store: &Store) -> (ProjectId, SeatId, TaskId) {
     let task = TaskId::new();
     store
         .create_project(CommandId::new(), project, "Store coordinator")
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, seat, "Coordinator", "Worker")
         .unwrap();
     store
         .create_task(
@@ -110,6 +141,9 @@ fn seed_project_with_two_owned_seats(store: &Store) -> TwoSeatFixture {
     let second_seat = SeatId::new();
     for seat in [first_seat, second_seat] {
         store
+            .create_seat(CommandId::new(), project, seat, "Coordinator", "Worker")
+            .unwrap();
+        store
             .create_task(
                 CommandId::new(),
                 project,
@@ -120,14 +154,8 @@ fn seed_project_with_two_owned_seats(store: &Store) -> TwoSeatFixture {
             )
             .unwrap();
     }
-    let first_fence = store
-        .acquire_owner(first_seat, "coordinator-clone-a", expiry())
-        .unwrap()
-        .fence;
-    let second_fence = store
-        .acquire_owner(second_seat, "coordinator-clone-b", expiry())
-        .unwrap()
-        .fence;
+    let first_fence = acquire_owner(store, project, first_seat, "coordinator-clone-a").fence;
+    let second_fence = acquire_owner(store, project, second_seat, "coordinator-clone-b").fence;
     TwoSeatFixture {
         project,
         first_seat,
@@ -184,10 +212,8 @@ fn coordinator_child() {
             let project: ProjectId = deserialize_env(PROJECT);
             let seat: SeatId = deserialize_env(SEAT);
             let store = Store::open(database).expect("child opens after parent releases Store");
-            let fence = store
-                .acquire_owner(seat, "coordinator-sequential-child", expiry())
-                .expect("child acquires a fresh owner fence")
-                .fence;
+            ensure_project_ready(&store, project);
+            let fence = acquire_owner(&store, project, seat, "coordinator-sequential-child").fence;
             let before = store.startup_snapshot(project, 100).unwrap();
             assert_eq!(before.seats.len(), 1);
             assert_eq!(before.seats[0].revision, 1);
@@ -387,25 +413,17 @@ fn sequential_second_process_rejects_stale_cas_then_preserves_both_commits() {
     let database = directory.path().join("coordinator-concurrency.sqlite3");
     let store = Store::open(&database).unwrap();
     let (project, seat, _task) = seed_project_with_seat(&store);
-    let initial_fence = store
-        .acquire_owner(seat, "coordinator-parent", expiry())
-        .unwrap()
-        .fence;
-    store
-        .set_seat_lifecycle(
-            CommandId::new(),
-            project,
-            seat,
-            0,
-            SeatLifecycleState::IdlePending,
-            Timestamp::now(),
-            source_revision(),
-            initial_fence,
-        )
-        .unwrap();
-    store
-        .release_owner(initial_fence, "coordinator-parent")
-        .unwrap();
+    let initial_fence = acquire_owner(&store, project, seat, "coordinator-parent").fence;
+    set_lifecycle(
+        &store,
+        project,
+        seat,
+        0,
+        SeatLifecycleState::IdlePending,
+        initial_fence,
+    )
+    .unwrap();
+    release_owner(&store, project, initial_fence, "coordinator-parent");
     let first_cursor = store.snapshot(project).unwrap().cursor;
     drop(store);
 

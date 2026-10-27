@@ -104,14 +104,15 @@ fn create_slice_decisions(
             source_revision: None,
         })
         .unwrap();
-    let fence = store
-        .acquire_owner(
-            seat,
-            "project-tree-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
+    let fence = super::test_acquire_owner(
+        store,
+        project,
+        seat,
+        "project-tree-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence;
     let request = decision_request(scope.clone(), seat, task, item, fence.generation);
     let decision = request.id;
     let option = request.response_options[0].id;

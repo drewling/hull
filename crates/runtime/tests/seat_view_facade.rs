@@ -126,6 +126,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         .unwrap()
         .fence;
     let run = RunId::new();
+    let operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -139,6 +140,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
                     ContentHash::sha256(b"runtime transcript instructions"),
                 )],
             ),
+            &operation.as_ref(),
         )
         .unwrap();
     let artifact = |sequence| {
@@ -162,7 +164,14 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
     };
     for sequence in 0..2 {
         store
-            .commit_transcript(CommandId::new(), run, artifact(sequence), sequence, fence)
+            .commit_transcript(
+                CommandId::new(),
+                run,
+                artifact(sequence),
+                sequence,
+                fence,
+                &operation.as_ref(),
+            )
             .unwrap();
     }
     let events_before_read = runtime
@@ -197,7 +206,14 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         [ContentBlock::Text { text }] if text == "transcript message 0"
     ));
     store
-        .commit_transcript(CommandId::new(), run, artifact(2), 2, fence)
+        .commit_transcript(
+            CommandId::new(),
+            run,
+            artifact(2),
+            2,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
 
     let second = runtime

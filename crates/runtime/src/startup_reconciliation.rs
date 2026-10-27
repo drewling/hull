@@ -1,5 +1,6 @@
 use super::{OWNER_LEASE_SECONDS, Runtime, RuntimeError, StartupSnapshot, ToolBackend};
 use hull_core::{AttemptState, CommandId, ProjectId, RunState, Timestamp};
+use hull_store::RecoveryStart;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -22,13 +23,16 @@ impl Runtime {
             .await
     }
 
-    /// Reconciles staged writes and verifies that no prior run/effect remains unsafe before
-    /// allowing new provider dispatch for this project. Generate calls this gate automatically;
-    /// supervisors may call it explicitly during startup to surface recovery blockers early.
+    /// Reconciles staged writes and verifies that the bounded Store snapshot has no unresolved
+    /// state before this Runtime attempts new provider dispatch. Generate calls this check
+    /// automatically; supervisors may call it explicitly to surface Store recovery blockers early.
     ///
     /// Pending or uncertain non-file effects are never replayed automatically. If Store state
     /// cannot be reconciled safely, this returns [`RuntimeError::StartupReconciliationRequired`]
-    /// and keeps the project dispatch gate closed for this Runtime instance.
+    /// and keeps the shared StoreInner admission gate closed. This process-local gate coordinates
+    /// only Runtime instances sharing that StoreInner. It does not fence independently opened
+    /// Store handles or other processes, and cannot prove quiescence of external descendants that
+    /// outlive Runtime shutdown or a process crash.
     ///
     /// # Errors
     ///
@@ -52,9 +56,17 @@ impl Runtime {
         max_records: usize,
     ) -> Result<(), RuntimeError> {
         let mut reconciled = self.inner.startup_reconciled.lock().await;
-        if reconciled.contains(&project) {
-            return Ok(());
-        }
+        let recovery = self
+            .store_call(move |store| store.begin_project_recovery(project))
+            .await?;
+        let recovery = match recovery {
+            RecoveryStart::AlreadyReady => {
+                reconciled.insert(project);
+                return Ok(());
+            }
+            RecoveryStart::Lease(recovery) => recovery,
+        };
+        let recovery_ref = recovery.as_ref();
 
         let snapshot = self
             .store_call(move |store| {
@@ -65,8 +77,9 @@ impl Runtime {
             let Some(root) = self.project_write_root(project)? else {
                 return Err(RuntimeError::StartupReconciliationRequired);
             };
+            let recovery_ref = recovery_ref.clone();
             self.store_call(move |store| {
-                store.reconcile_staged_writes_for_project(root, project, max_records)
+                store.reconcile_staged_writes_for_project(root, project, max_records, &recovery_ref)
             })
             .await?;
         }
@@ -92,10 +105,9 @@ impl Runtime {
                 continue;
             }
 
-            // This Runtime's Store-open lock excludes a separately opened Store, but Store::clone
-            // can still let another Runtime share the connection. The per-Runtime recovery lock
-            // does not establish that a persisted worker in that other Runtime is no longer live.
-            // This bounded snapshot does not close that separate concurrency gap.
+            // The gate coordinates Runtime instances only when they share this StoreInner. It does
+            // not exclude independently opened Stores or prove that a persisted external worker in
+            // another process is no longer live. Those remain separate recovery limitations.
             let owner_seat = run.context.owner.seat;
             let (fence, holder) = if let Some(owner) = snapshot
                 .owners
@@ -115,10 +127,19 @@ impl Runtime {
                 let expires_at =
                     Timestamp::from_utc(now + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
                 let holder = format!("hull-runtime:interrupted-recovery:{run_id}");
+                let recovery_ref = recovery_ref.clone();
                 let lease = self
                     .store_call({
                         let holder = holder.clone();
-                        move |store| store.acquire_owner(owner_seat, &holder, expires_at)
+                        move |store| {
+                            store.acquire_owner_during_recovery(
+                                project,
+                                owner_seat,
+                                &holder,
+                                expires_at,
+                                &recovery_ref,
+                            )
+                        }
                     })
                     .await?;
                 (lease.fence, holder)
@@ -130,20 +151,31 @@ impl Runtime {
                 .filter(|attempt| attempt.run == run_id && attempt.state == AttemptState::Running)
             {
                 let attempt_id = attempt.attempt;
+                let recovery_ref = recovery_ref.clone();
                 self.store_call(move |store| {
-                    store.transition_attempt(
+                    store.transition_attempt_during_recovery(
                         CommandId::new(),
+                        project,
                         run_id,
                         attempt_id,
                         AttemptState::Interrupted,
                         fence,
+                        &recovery_ref,
                     )
                 })
                 .await?;
             }
+            let recovery_ref = recovery_ref.clone();
             self.store_call(move |store| {
-                store.transition_run(CommandId::new(), run_id, RunState::Interrupted, fence)?;
-                store.release_owner(fence, &holder)
+                store.transition_run_during_recovery(
+                    CommandId::new(),
+                    project,
+                    run_id,
+                    RunState::Interrupted,
+                    fence,
+                    &recovery_ref,
+                )?;
+                store.release_owner_during_recovery(project, fence, &holder, &recovery_ref)
             })
             .await?;
         }
@@ -161,10 +193,16 @@ impl Runtime {
             .attempts
             .iter()
             .any(|attempt| attempt.state == AttemptState::Running);
-        if has_running_run || has_running_attempt || !snapshot.unsettled_effect_runs.is_empty() {
+        if has_running_run
+            || has_running_attempt
+            || !snapshot.unsettled_effect_runs.is_empty()
+            || !snapshot.staged_writes.is_empty()
+        {
             return Err(RuntimeError::StartupReconciliationRequired);
         }
 
+        self.store_call(move |store| recovery.finish(&store))
+            .await?;
         reconciled.insert(project);
         Ok(())
     }
