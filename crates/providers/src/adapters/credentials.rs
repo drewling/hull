@@ -68,7 +68,7 @@ impl AuthError {
 
     pub(crate) fn into_provider_error(self) -> ProviderError {
         let class = if self.is_keychain_access_denied() {
-            ProviderErrorClass::CredentialStateUnavailable
+            ProviderErrorClass::KeychainAccessDenied
         } else {
             ProviderErrorClass::Authentication
         };

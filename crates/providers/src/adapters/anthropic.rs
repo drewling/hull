@@ -1,5 +1,6 @@
 use super::{
-    AnthropicOAuthSessionManager, AuthError, CredentialSource, EnvCredentialSource,
+    AnthropicOAuthError, AnthropicOAuthSessionManager, AuthError, CredentialSource,
+    EnvCredentialSource,
     anthropic_oauth::{API_BASE_URL, HULL_USER_AGENT},
 };
 use crate::{
@@ -256,12 +257,7 @@ impl Provider for AnthropicAdapter {
             sessions
                 .session_expires_at(&credential_ref)
                 .await
-                .map_err(|source| {
-                    ProviderError::with_source(
-                        ProviderErrorClass::CredentialStateUnavailable,
-                        source,
-                    )
-                })
+                .map_err(map_anthropic_session_expiry_error)
         }))
     }
 
@@ -304,7 +300,7 @@ impl Provider for AnthropicAdapter {
                         .await
                         .map_err(|source| {
                             let class = if source.is_keychain_denied() {
-                                ProviderErrorClass::CredentialStateUnavailable
+                                ProviderErrorClass::KeychainAccessDenied
                             } else {
                                 ProviderErrorClass::Authentication
                             };
@@ -367,6 +363,15 @@ impl Provider for AnthropicAdapter {
             Ok(Box::pin(stream) as ProviderStream)
         })
     }
+}
+
+pub(super) fn map_anthropic_session_expiry_error(source: AnthropicOAuthError) -> ProviderError {
+    let class = if source.is_keychain_denied() {
+        ProviderErrorClass::KeychainAccessDenied
+    } else {
+        ProviderErrorClass::CredentialStateUnavailable
+    };
+    ProviderError::with_source(class, source)
 }
 
 pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
