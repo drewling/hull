@@ -1,7 +1,7 @@
 use super::{
     Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, ProjectId, Scope, SeatId, Store,
     StoreError, Timestamp, append_event, next_aggregate_version, payload_hash, project_receipt,
-    replay_receipt, save_receipt,
+    replay_receipt, save_receipt, validate_seat_membership,
 };
 use hull_core::PodId;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -16,7 +16,7 @@ pub struct CreatePodInput {
     pub actor: Actor,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SetSeatPodInput {
     pub command_id: CommandId,
     pub project: ProjectId,
@@ -27,6 +27,11 @@ pub struct SetSeatPodInput {
 
 impl Store {
     /// Creates a named pod in one project and records its event and command receipt atomically.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid or duplicate pod name/ID, a missing project, conflicting
+    /// command replay, or persistence failure.
     pub fn create_pod(&self, input: CreatePodInput) -> Result<CommitReceipt, StoreError> {
         let hash = payload_hash(
             "create_pod.v1",
@@ -38,6 +43,9 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
                 return Ok(receipt);
+            }
+            if let Actor::Seat(actor_seat) = input.actor {
+                validate_seat_membership(&transaction, input.project, actor_seat)?;
             }
             if !valid_pod_name(&input.name) {
                 return Err(StoreError::InvalidPodName);
@@ -97,6 +105,11 @@ impl Store {
     }
 
     /// Assigns or moves a seat to a project-local pod; None places it in Ungrouped.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the seat or pod is outside the project, the command replay conflicts,
+    /// or persistence fails.
     pub fn set_seat_pod(&self, input: SetSeatPodInput) -> Result<CommitReceipt, StoreError> {
         let hash = payload_hash(
             "set_seat_pod.v1",
@@ -107,6 +120,9 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
                 return Ok(receipt);
+            }
+            if let Actor::Seat(actor_seat) = input.actor {
+                validate_seat_membership(&transaction, input.project, actor_seat)?;
             }
             let project_id = input.project.to_string();
             let seat_project: Option<String> = transaction
@@ -210,6 +226,10 @@ mod tests {
     use super::*;
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "One Store lifecycle test protects command replay, membership transitions, scope rejection, and reopen persistence as a connected contract."
+    )]
     fn pod_membership_commands_replay_and_persist_project_local_assignments() {
         let directory = tempfile::tempdir().unwrap();
         let database = directory.path().join("team-composition.sqlite3");
@@ -249,6 +269,16 @@ mod tests {
         };
         let first_receipt = store.create_pod(create_first.clone()).unwrap();
         assert_eq!(store.create_pod(create_first).unwrap(), first_receipt);
+        assert!(matches!(
+            store.create_pod(CreatePodInput {
+                command_id: CommandId::new(),
+                project,
+                pod: PodId::new(),
+                name: "Foreign actor attempt".to_owned(),
+                actor: Actor::Seat(other_seat),
+            }),
+            Err(StoreError::SeatNotFound)
+        ));
         store
             .create_pod(CreatePodInput {
                 command_id: CommandId::new(),
@@ -276,7 +306,7 @@ mod tests {
             pod: Some(first_pod),
             actor: Actor::Seat(seat),
         };
-        let assignment_receipt = store.set_seat_pod(assignment.clone()).unwrap();
+        let assignment_receipt = store.set_seat_pod(assignment).unwrap();
         assert_eq!(store.set_seat_pod(assignment).unwrap(), assignment_receipt);
         assert!(matches!(
             store.set_seat_pod(SetSeatPodInput {
@@ -329,6 +359,16 @@ mod tests {
                 command_id: CommandId::new(),
                 project,
                 seat: other_seat,
+                pod: Some(first_pod),
+                actor: Actor::Seat(other_seat),
+            }),
+            Err(StoreError::SeatNotFound)
+        ));
+        assert!(matches!(
+            store.set_seat_pod(SetSeatPodInput {
+                command_id: CommandId::new(),
+                project,
+                seat,
                 pod: Some(first_pod),
                 actor: Actor::Seat(other_seat),
             }),
