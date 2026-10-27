@@ -78,6 +78,9 @@ fn home_projection_covers_page(
             .mission_tree
             .as_ref()
             .is_ok_and(|snapshot| snapshot.project == project && snapshot.cursor >= page_cursor)
+        && outcome.active_work.as_ref().is_ok_and(|snapshot| {
+            snapshot.project == project && snapshot.work_cursor >= page_cursor
+        })
         && outcome.todo_plans.is_ok()
         && outcome
             .needs_you
@@ -289,10 +292,10 @@ impl AppShell {
         let projection_is_current = self
             .project_event_progress
             .try_apply_projection(snapshot.cursor);
+        if let Some(home) = self.project_home.as_mut() {
+            home.apply_event_sections(projection.home, projection_is_current);
+        }
         if projection_is_current {
-            if let Some(home) = self.project_home.as_mut() {
-                home.apply_event_sections(projection.home);
-            }
             self.apply_project_event_seat_snapshot(snapshot);
         }
 
@@ -608,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_mission_tree_does_not_cover_a_newer_event_page() {
+    fn stale_project_home_projection_does_not_cover_a_newer_event_page() {
         let root = tempfile::tempdir().expect("test data directory");
         let (executor, runtime) = runtime_and_executor(root.path());
         let (project, _) = open_test_project(&executor, &runtime, root.path(), "Mission cursor");
@@ -636,6 +639,14 @@ mod tests {
         assert!(home_projection_covers_page(&outcome, project, page_cursor));
 
         outcome.mission_tree = Ok(stale_mission_tree);
+        assert!(!home_projection_covers_page(&outcome, project, page_cursor));
+
+        outcome = executor.block_on(data.load_project_home(selection));
+        outcome
+            .active_work
+            .as_mut()
+            .expect("active-work projection loads")
+            .work_cursor = EventCursor::ZERO;
         assert!(!home_projection_covers_page(&outcome, project, page_cursor));
 
         executor

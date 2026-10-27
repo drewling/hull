@@ -7,6 +7,7 @@ use hull_core::{
     CostAmount, DecisionSnapshot, PodId, ProjectId, SeatId, SeatView, SeatViewSnapshot,
     UsageCoverage, ViewAvailability,
 };
+use hull_runtime::ProjectActiveWorkSnapshot;
 use hull_runtime::{PodRecord, ProjectMissionSnapshot, ProjectRecord};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -123,6 +124,7 @@ pub(crate) struct ProjectHomeModel {
     pub metadata: ProjectHomeSection<ProjectRecord>,
     pub pods: ProjectHomeSection<Vec<PodRecord>>,
     pub mission_tree: ProjectHomeSection<ProjectMissionSnapshot>,
+    pub active_work: ProjectHomeSection<ProjectActiveWorkSnapshot>,
     pub seats: ProjectHomeSection<Vec<ProjectHomeSeat>>,
     pub todo_plans: ProjectHomeSection<Vec<ProjectHomeTodo>>,
     pub needs_you: ProjectHomeSection<NeedsYouSection>,
@@ -130,6 +132,7 @@ pub(crate) struct ProjectHomeModel {
     pub snoozed: HashSet<hull_core::DecisionId>,
     metadata_cursor: Option<hull_core::EventCursor>,
     mission_tree_cursor: Option<hull_core::EventCursor>,
+    active_work_cursor: Option<hull_core::EventCursor>,
     todo_plans_cursor: Option<hull_core::EventCursor>,
     needs_you_cursor: Option<hull_core::EventCursor>,
 }
@@ -191,6 +194,7 @@ impl ProjectHomeModel {
             metadata: ProjectHomeSection::Loading,
             pods: ProjectHomeSection::Loading,
             mission_tree: ProjectHomeSection::Loading,
+            active_work: ProjectHomeSection::Loading,
             seats: ProjectHomeSection::Loading,
             todo_plans: ProjectHomeSection::Loading,
             needs_you: ProjectHomeSection::Loading,
@@ -198,6 +202,7 @@ impl ProjectHomeModel {
             snoozed: HashSet::new(),
             metadata_cursor: None,
             mission_tree_cursor: None,
+            active_work_cursor: None,
             todo_plans_cursor: None,
             needs_you_cursor: None,
         }
@@ -239,9 +244,13 @@ impl ProjectHomeModel {
         self.apply_section_data(outcome, apply_seat_view, metadata_cursor, snapshot_cursor)
     }
 
-    /// Applies a selected-project event projection. The shell has already checked the project,
-    /// selection generation, and cursor, so the home model only needs to reject another project.
-    pub(crate) fn apply_event_sections(&mut self, outcome: &ProjectHomeLoadOutcome) -> bool {
+    /// Applies selected-project event sections with their own cursors. The caller separately
+    /// decides whether the seat snapshot is current enough to replace the seat projection.
+    pub(crate) fn apply_event_sections(
+        &mut self,
+        outcome: &ProjectHomeLoadOutcome,
+        apply_seat_view: bool,
+    ) -> bool {
         if outcome.selection.project() != self.project {
             return false;
         }
@@ -254,7 +263,12 @@ impl ProjectHomeModel {
             .filter(|roster| roster.project.id == outcome.selection.project())
             .map(|roster| roster.cursor)
             .or(snapshot_cursor);
-        self.apply_section_data(outcome.clone(), true, metadata_cursor, snapshot_cursor)
+        self.apply_section_data(
+            outcome.clone(),
+            apply_seat_view,
+            metadata_cursor,
+            snapshot_cursor,
+        )
     }
 
     fn apply_section_data(
@@ -268,6 +282,7 @@ impl ProjectHomeModel {
             roster,
             seat_view,
             mission_tree,
+            active_work,
             needs_you,
             todo_plans,
             observed_at,
@@ -283,6 +298,13 @@ impl ProjectHomeModel {
             Ok(_) => true,
             Err(_) => self.mission_tree_cursor.is_none(),
         };
+        let apply_active_work = match &active_work {
+            Ok(snapshot) if snapshot.project == self.project => {
+                projection_cursor_is_current(snapshot.work_cursor, self.active_work_cursor)
+            }
+            Ok(_) => self.active_work_cursor.is_none(),
+            Err(_) => self.active_work_cursor.is_none(),
+        };
         let mut roster_context =
             self.apply_roster_projection(roster, apply_metadata, metadata_cursor);
         if apply_seat_view {
@@ -293,6 +315,17 @@ impl ProjectHomeModel {
             self.mission_tree = match mission_tree {
                 Ok(snapshot) if snapshot.project == self.project => {
                     self.mission_tree_cursor = Some(snapshot.cursor);
+                    ProjectHomeSection::Ready(snapshot)
+                }
+                Ok(_) => ProjectHomeSection::Failed(ProjectLoadError::Busy),
+                Err(error) => ProjectHomeSection::Failed(error),
+            };
+        }
+
+        if apply_active_work {
+            self.active_work = match active_work {
+                Ok(snapshot) if snapshot.project == self.project => {
+                    self.active_work_cursor = Some(snapshot.work_cursor);
                     ProjectHomeSection::Ready(snapshot)
                 }
                 Ok(_) => ProjectHomeSection::Failed(ProjectLoadError::Busy),
@@ -766,8 +799,8 @@ mod tests {
         });
 
         let mut home = ProjectHomeModel::new(selection, "Project");
-        assert!(home.apply_event_sections(&newer));
-        assert!(home.apply_event_sections(&older));
+        assert!(home.apply_event_sections(&newer, true));
+        assert!(home.apply_event_sections(&older, true));
         assert!(matches!(
             &home.mission_tree,
             ProjectHomeSection::Ready(snapshot) if snapshot.cursor == hull_core::EventCursor::new(11)
@@ -815,8 +848,8 @@ mod tests {
         });
 
         let mut home = ProjectHomeModel::new(selection, "Fallback");
-        assert!(home.apply_event_sections(&newer));
-        assert!(home.apply_event_sections(&older));
+        assert!(home.apply_event_sections(&newer, true));
+        assert!(home.apply_event_sections(&older, true));
 
         assert_eq!(home.project_name(), "Renamed project");
         assert!(matches!(home.needs_you, ProjectHomeSection::Ready(_)));
@@ -824,6 +857,37 @@ mod tests {
             &home.todo_plans,
             ProjectHomeSection::Ready(plans)
                 if plans.len() == 1 && plans[0].plan.as_ref().is_ok_and(|plan| plan.revision == 2)
+        ));
+    }
+
+    #[test]
+    fn older_work_projection_cannot_regress_active_work_independent_of_seat_cursor() {
+        let project = ProjectId::new();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let mut newer = home_outcome(
+            selection,
+            snapshot(project, hull_core::EventCursor::new(30), Vec::new()),
+            Ok(Vec::new()),
+        );
+        newer.active_work = Ok(empty_active_work(project, hull_core::EventCursor::new(12)));
+        let mut older = home_outcome(
+            selection,
+            snapshot(project, hull_core::EventCursor::new(31), Vec::new()),
+            Ok(Vec::new()),
+        );
+        older.active_work = Ok(empty_active_work(project, hull_core::EventCursor::new(11)));
+
+        let mut home = ProjectHomeModel::new(selection, "Project");
+        assert!(home.apply_event_sections(&newer, true));
+        assert!(home.apply_event_sections(&older, true));
+
+        assert_eq!(
+            home.active_work_cursor,
+            Some(hull_core::EventCursor::new(12))
+        );
+        assert!(matches!(
+            &home.active_work,
+            ProjectHomeSection::Ready(snapshot) if snapshot.work_cursor == hull_core::EventCursor::new(12)
         ));
     }
 
@@ -867,7 +931,7 @@ mod tests {
             view.seats[0].seat = seat;
         }
 
-        assert!(home.apply_event_sections(&mixed));
+        assert!(home.apply_event_sections(&mixed, true));
         assert_eq!(home.project_name(), "Project");
         let ProjectHomeSection::Ready(seats) = &home.seats else {
             panic!("the newer seat projection remains available");
@@ -902,9 +966,26 @@ mod tests {
             roster: Err(ProjectLoadError::Busy),
             seat_view: Ok(seat_view),
             mission_tree: Err(ProjectLoadError::Busy),
+            active_work: Ok(empty_active_work(
+                selection.project(),
+                hull_core::EventCursor::ZERO,
+            )),
             needs_you: Err(ProjectLoadError::Busy),
             todo_plans,
             observed_at: hull_core::Timestamp::now(),
+        }
+    }
+
+    fn empty_active_work(
+        project: ProjectId,
+        work_cursor: hull_core::EventCursor,
+    ) -> ProjectActiveWorkSnapshot {
+        ProjectActiveWorkSnapshot {
+            project,
+            items: Vec::new(),
+            has_more: false,
+            work_cursor,
+            seat_snapshot: ViewAvailability::Unknown,
         }
     }
 }
