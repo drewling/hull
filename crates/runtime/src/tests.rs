@@ -36,6 +36,8 @@ mod process_policy;
 mod project_file_tools;
 #[path = "tests/project_write_invalid_root.rs"]
 mod project_write_invalid_root;
+#[path = "tests/team_composition.rs"]
+mod team_composition;
 #[path = "tests/tool_effects.rs"]
 mod tool_effects;
 #[path = "tests/usage.rs"]

@@ -214,6 +214,8 @@ pub fn host_tool_registrations(
         tools.push(ToolRegistration::skill(PathBuf::from(user_root)));
     }
     tools.push(crate::web_fetch::registration());
+    tools.push(ToolRegistration::project_create_pod(project));
+    tools.push(ToolRegistration::project_set_seat_pod(project));
     tools
 }
 

@@ -4,6 +4,7 @@ use super::{
     MAX_PROJECT_FILE_BYTES, PreToolUseSpec, Runtime, RuntimeError, StoreError,
     ToolExecutionContext, ToolFailure, tool_outcome_class,
 };
+use crate::team_composition;
 use crate::{
     project_edit, project_list_dir,
     project_mutation::{self, ProjectMutationContext},
@@ -265,6 +266,24 @@ impl Runtime {
                 self.blocking_call(move || {
                     Ok(skill_tool::load(project_root.as_deref(), &user_root, &name))
                 }),
+            )
+            .await
+        } else if let ToolBackend::ProjectCreatePod { project } = &registration.backend {
+            team_composition::create_pod(
+                self,
+                *project,
+                context.owner.seat,
+                &call,
+                cancellation.clone(),
+            )
+            .await
+        } else if let ToolBackend::ProjectSetSeatPod { project } = &registration.backend {
+            team_composition::set_seat_pod(
+                self,
+                *project,
+                context.owner.seat,
+                &call,
+                cancellation.clone(),
             )
             .await
         } else if matches!(&registration.backend, ToolBackend::ProjectShell) {
@@ -648,6 +667,15 @@ fn validate_tool_backend(
             Err(RuntimeError::InvalidToolArguments)
         };
     }
+    if let ToolBackend::ProjectCreatePod { project } | ToolBackend::ProjectSetSeatPod { project } =
+        backend
+    {
+        return if context.scope.project() == *project {
+            Ok(())
+        } else {
+            Err(RuntimeError::InvalidToolArguments)
+        };
+    }
     if matches!(backend, ToolBackend::ProjectShell) {
         return validate_project_shell_arguments(call.arguments());
     }
@@ -681,7 +709,10 @@ fn validate_tool_backend(
         ToolBackend::ProjectGrep { .. }
         | ToolBackend::ProjectGlob { .. }
         | ToolBackend::ProjectListDir { .. } => unreachable!("handled above"),
-        ToolBackend::ProjectApplyPatch { .. } | ToolBackend::BoundedProcess { .. } => {
+        ToolBackend::ProjectApplyPatch { .. }
+        | ToolBackend::ProjectCreatePod { .. }
+        | ToolBackend::ProjectSetSeatPod { .. }
+        | ToolBackend::BoundedProcess { .. } => {
             unreachable!("handled above")
         }
     };

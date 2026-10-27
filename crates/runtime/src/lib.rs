@@ -47,6 +47,7 @@ mod shell;
 mod skill_tool;
 pub mod skills;
 mod startup_reconciliation;
+mod team_composition;
 pub mod terminal;
 mod todo;
 mod tool_dispatch;
@@ -67,8 +68,8 @@ pub use host_config::{
 };
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, CommandId,
-    LearningControls, ModelScope, ModelStateRevision, PresenceMode, SetPresenceInput, UserModelId,
-    WorkExecutionInputPin, WorkExecutionInputV1,
+    LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode, SetPresenceInput,
+    UserModelId, WorkExecutionInputPin, WorkExecutionInputV1,
 };
 pub use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, Provider,
@@ -104,19 +105,20 @@ mod wake_runtime;
 pub use hull_store::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, AdoptImportedEvidenceInput,
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CommitReceipt,
-    CorrectUserModelEvidenceInput, CreateDecisionInput, CreateMissionInput, CreateRoutineInput,
-    CreateSliceInput, CreateWorkInput, DecisionHistoryCursor, DecisionHistoryPage,
-    DecisionInboxAfter, DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage,
-    DecisionModelProposalReceipt, DecisionNotification, DecisionNotificationEligibility,
-    DecisionNotificationKind, DecisionOutboxCursor, DecisionOutboxPage, DeleteRoutineInput,
-    EditRoutineInput, EnsureNativeSeatReceipt, EventPage, EvidenceEpisodePage, EvidencePageCursor,
-    HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage, ImportedEvidenceSource,
-    ModelSourcePage, ModelSourcePageCursor, ProjectListItem, ProjectListPage,
-    ProjectMissionSnapshot, ProjectRecord, ProjectRoster, ProposalTerminalTransition,
-    RemoveModelSourceInput, ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput, RoutineLastRun,
-    RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
-    RunRoutineNowInput, RunRoutineNowOutcome, SeatTurnLimit, SetRoutinePausedInput, Store,
-    StoreError, UserModelSnapshot, WakeIntent, WorkSnapshot,
+    CorrectUserModelEvidenceInput, CreateDecisionInput, CreateMissionInput, CreatePodInput,
+    CreateRoutineInput, CreateSliceInput, CreateWorkInput, DecisionHistoryCursor,
+    DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor, DecisionInboxFilter,
+    DecisionInboxPage, DecisionModelProposalReceipt, DecisionNotification,
+    DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
+    DecisionOutboxPage, DeleteRoutineInput, EditRoutineInput, EnsureNativeSeatReceipt, EventPage,
+    EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput,
+    HeldDeliveryPage, ImportedEvidenceSource, ModelSourcePage, ModelSourcePageCursor, PodRecord,
+    ProjectListItem, ProjectListPage, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
+    ProposalTerminalTransition, RemoveModelSourceInput, ReplaceSeatTodoPlanInput,
+    RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
+    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatRecord, SeatTurnLimit,
+    SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeIntent,
+    WorkSnapshot,
 };
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
@@ -573,6 +575,8 @@ pub enum RuntimeCommand {
         name: String,
         role: String,
     },
+    CreatePod(CreatePodInput),
+    SetSeatPod(SetSeatPodInput),
     CreateTask {
         command_id: CommandId,
         project: ProjectId,
@@ -978,6 +982,8 @@ impl Runtime {
             | RuntimeCommand::ArchiveProject { .. }
             | RuntimeCommand::ReorderProject { .. }
             | RuntimeCommand::CreateSeat { .. }
+            | RuntimeCommand::CreatePod(_)
+            | RuntimeCommand::SetSeatPod(_)
             | RuntimeCommand::CreateTask { .. }
             | RuntimeCommand::SetWorkExecutionInput { .. }
             | RuntimeCommand::CreateDecision(_)
