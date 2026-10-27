@@ -192,6 +192,22 @@ fn write_private_artifact_beneath_with(
 }
 
 #[cfg(test)]
+fn write_private_artifact_beneath_after_publish(
+    artifact_root: &Path,
+    relative_path: &hull_core::ProjectRelativePath,
+    bytes: &[u8],
+    after_publish: impl FnOnce(),
+) -> Result<PrivateArtifactIdentity, RuntimeError> {
+    write_private_artifact_beneath_with_hooks(
+        artifact_root,
+        relative_path,
+        bytes,
+        || {},
+        || {},
+        after_publish,
+    )
+}
+#[cfg(test)]
 fn write_private_artifact_beneath_before_publish(
     artifact_root: &Path,
     relative_path: &hull_core::ProjectRelativePath,
@@ -250,7 +266,10 @@ mod checkpoint_artifact {
         io::{Read, Write},
         os::{
             fd::{AsRawFd, FromRawFd},
-            unix::{ffi::OsStrExt, fs::{MetadataExt, OpenOptionsExt}},
+            unix::{
+                ffi::OsStrExt,
+                fs::{MetadataExt, OpenOptionsExt},
+            },
         },
         path::{Component, Path},
     };
@@ -498,7 +517,8 @@ mod checkpoint_artifact {
             return Err(RuntimeError::ArtifactWrite);
         }
         let mut actual = Vec::new();
-        file.read_to_end(&mut actual).map_err(artifact_write_cause)?;
+        file.read_to_end(&mut actual)
+            .map_err(artifact_write_cause)?;
         if &hull_core::ContentHash::sha256(&actual) != expected_hash {
             return Err(RuntimeError::ArtifactWrite);
         }
@@ -541,7 +561,11 @@ mod checkpoint_artifact {
     ) -> Result<PrivateArtifactIdentity, RuntimeError> {
         let (directory_names, file_name) = checkpoint_components(relative_path)?;
         let (_root_path, root) = open_artifact_root(artifact_root)?;
-        let directory = open_directory_chain(root.try_clone().map_err(artifact_write_cause)?, &directory_names, true)?;
+        let directory = open_directory_chain(
+            root.try_clone().map_err(artifact_write_cause)?,
+            &directory_names,
+            true,
+        )?;
         check_private_directory(&directory)?;
         let file_name = c_name(&file_name)?;
         after_parent_open();
@@ -549,7 +573,12 @@ mod checkpoint_artifact {
             // Do not write into a directory which has already been detached from its configured root.
             let root_identity = inode(&root.metadata().map_err(artifact_write_cause)?);
             let parent_identity = inode(&directory.metadata().map_err(artifact_write_cause)?);
-            verify_directory_reachable(artifact_root, &directory_names, root_identity, parent_identity)?;
+            verify_directory_reachable(
+                artifact_root,
+                &directory_names,
+                root_identity,
+                parent_identity,
+            )?;
             let file_identity = publish_file(&directory, &file_name, bytes, before_publish)?;
             after_publish();
             let identity = private_identity_for_ids(root_identity, parent_identity, file_identity);
@@ -566,7 +595,11 @@ mod checkpoint_artifact {
         // Existing content-addressed files are reusable only if the normal path still reaches
         // the same root, parent and file. The check is repeated by Runtime immediately before
         // the SQLite admission transaction.
-        let identity = private_identity(&root, &directory, &open_private_file(&directory, &file_name)?)?;
+        let identity = private_identity(
+            &root,
+            &directory,
+            &open_private_file(&directory, &file_name)?,
+        )?;
         if (identity.file_device, identity.file_inode) != existing_identity {
             return Err(RuntimeError::ArtifactWrite);
         }
@@ -642,24 +675,38 @@ mod checkpoint_artifact {
     ) -> Result<Option<Vec<u8>>, RuntimeError> {
         let (directory_names, file_name) = checkpoint_components(relative_path)?;
         let (_, root) = open_artifact_root(artifact_root).map_err(checkpoint_read_cause)?;
-        let root_identity = inode(&root.metadata().map_err(checkpoint_read_cause)?);
-        let directory = match open_directory_chain(root.try_clone().map_err(checkpoint_read_cause)?, &directory_names, false) {
+        let directory = match open_directory_chain(
+            root.try_clone().map_err(checkpoint_read_cause)?,
+            &directory_names,
+            false,
+        ) {
             Ok(directory) => directory,
             Err(RuntimeError::ArtifactWriteCause(source))
-                if source.downcast_ref::<std::io::Error>().is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) => return Ok(None),
+                if source
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                return Ok(None);
+            }
             Err(error) => return Err(checkpoint_read_cause(error)),
         };
         let file_name = c_name(&file_name).map_err(checkpoint_read_cause)?;
         let mut file = match open_private_file(&directory, &file_name) {
             Ok(file) => file,
             Err(RuntimeError::ArtifactWriteCause(source))
-                if source.downcast_ref::<std::io::Error>().is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) => return Ok(None),
+                if source
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                return Ok(None);
+            }
             Err(error) => return Err(checkpoint_read_cause(error)),
         };
         let identity = private_identity(&root, &directory, &file).map_err(checkpoint_read_cause)?;
         after_open();
         let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).map_err(checkpoint_read_cause)?;
+        file.read_to_end(&mut bytes)
+            .map_err(checkpoint_read_cause)?;
         verify_reachable(
             artifact_root,
             &directory_names,
@@ -667,7 +714,7 @@ mod checkpoint_artifact {
             &hull_core::ContentHash::sha256(&bytes),
             identity,
         )
-            .map_err(checkpoint_read_cause)?;
+        .map_err(checkpoint_read_cause)?;
         Ok(Some(bytes))
     }
 
@@ -716,6 +763,7 @@ fn write_artifact_unrestricted(final_path: &Path, bytes: &[u8]) -> Result<(), Ru
 mod tests {
     use super::{
         read_private_artifact_beneath_with, read_transcript, write_artifact,
+        write_private_artifact_beneath_after_publish,
         write_private_artifact_beneath_before_publish, write_private_artifact_beneath_with,
     };
     use crate::RuntimeError;
@@ -834,7 +882,7 @@ mod tests {
             .join(format!("seats/{project}/{seat}/continuity"));
         let moved = continuity.with_file_name("continuity-opened");
 
-        let result = write_private_artifact_beneath_with(
+        let result = write_private_artifact_beneath_after_publish(
             artifact_root.path(),
             &relative,
             b"sensitive summary",
@@ -845,7 +893,7 @@ mod tests {
         );
 
         assert!(matches!(result, Err(RuntimeError::ArtifactWriteCause(_))));
-        assert_eq!(fs::read_dir(moved).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(moved).unwrap().count(), 1);
         assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
     }
 
@@ -858,10 +906,9 @@ mod tests {
         let outside = tempfile::tempdir().expect("outside directory");
         let project = hull_core::ProjectId::new();
         let seat = hull_core::SeatId::new();
-        let relative = ProjectRelativePath::new(format!(
-            "seats/{project}/{seat}/continuity/checkpoint.json"
-        ))
-        .expect("valid checkpoint path");
+        let relative =
+            ProjectRelativePath::new(format!("seats/{project}/{seat}/continuity/checkpoint.json"))
+                .expect("valid checkpoint path");
         let continuity = artifact_root
             .path()
             .join(format!("seats/{project}/{seat}/continuity"));
@@ -885,18 +932,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn checkpoint_publication_never_replaces_a_competing_hash_path() {
-        use std::{
-            fs::OpenOptions,
-            os::unix::fs::OpenOptionsExt,
-        };
+        use std::{fs::OpenOptions, io::Write, os::unix::fs::OpenOptionsExt};
 
         let artifact_root = tempfile::tempdir().expect("artifact root");
         let project = hull_core::ProjectId::new();
         let seat = hull_core::SeatId::new();
-        let relative = ProjectRelativePath::new(format!(
-            "seats/{project}/{seat}/continuity/checkpoint.json"
-        ))
-        .expect("valid checkpoint path");
+        let relative =
+            ProjectRelativePath::new(format!("seats/{project}/{seat}/continuity/checkpoint.json"))
+                .expect("valid checkpoint path");
         let destination = artifact_root.path().join(relative.as_str());
 
         let result = write_private_artifact_beneath_before_publish(
