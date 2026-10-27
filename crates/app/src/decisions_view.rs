@@ -55,6 +55,37 @@ enum InboxKeyAction {
     Unhandled,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InboxTabTarget {
+    Row,
+    Choices,
+    Editor,
+    Unhandled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InboxFocusStop {
+    Row,
+    Choices,
+    Editor,
+    Other,
+}
+
+fn inbox_tab_target(reverse: bool, current: InboxFocusStop, has_choices: bool) -> InboxTabTarget {
+    match (reverse, current, has_choices) {
+        (true, InboxFocusStop::Editor, true) | (false, InboxFocusStop::Row, true) => {
+            InboxTabTarget::Choices
+        }
+        (true, InboxFocusStop::Editor, false) | (true, InboxFocusStop::Choices, _) => {
+            InboxTabTarget::Row
+        }
+        (false, InboxFocusStop::Row, false) | (false, InboxFocusStop::Choices, _) => {
+            InboxTabTarget::Editor
+        }
+        _ => InboxTabTarget::Unhandled,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum InboxActionAvailability {
     #[default]
@@ -512,37 +543,22 @@ impl DecisionsView {
         let has_choices = self.state.selected().is_some_and(|snapshot| {
             !detail::answer_choices(&snapshot.request, &self.state.draft).is_empty()
         });
-        let target = if event.keystroke.modifiers.shift {
-            if editor_focused {
-                has_choices
-                    .then_some(&self.choice_focus_handle)
-                    .or(Some(&self.row_focus_handle))
-            } else if choice_focused {
-                Some(&self.row_focus_handle)
-            } else {
-                None
-            }
-        } else if row_focused {
-            if has_choices {
-                Some(&self.choice_focus_handle)
-            } else {
-                self.editor.read(cx).focus_handle(cx).focus(window, cx);
-                window.prevent_default();
-                cx.notify();
-                return true;
-            }
+        let current = if editor_focused {
+            InboxFocusStop::Editor
         } else if choice_focused {
-            self.editor.read(cx).focus_handle(cx).focus(window, cx);
-            window.prevent_default();
-            cx.notify();
-            return true;
+            InboxFocusStop::Choices
+        } else if row_focused {
+            InboxFocusStop::Row
         } else {
-            None
+            InboxFocusStop::Other
         };
-        let Some(target) = target else {
-            return false;
-        };
-        target.focus(window, cx);
+        let target = inbox_tab_target(event.keystroke.modifiers.shift, current, has_choices);
+        match target {
+            InboxTabTarget::Row => self.row_focus_handle.focus(window, cx),
+            InboxTabTarget::Choices => self.choice_focus_handle.focus(window, cx),
+            InboxTabTarget::Editor => self.editor.read(cx).focus_handle(cx).focus(window, cx),
+            InboxTabTarget::Unhandled => return false,
+        }
         window.prevent_default();
         cx.notify();
         true
@@ -1511,6 +1527,34 @@ mod tests {
         assert_eq!(
             state.selected().map(|row| row.request.question.as_str()),
             Some("Selected question")
+        );
+    }
+
+    #[test]
+    fn inbox_tab_moves_between_selected_row_choices_and_answer_editor() {
+        assert_eq!(
+            inbox_tab_target(false, InboxFocusStop::Row, true),
+            InboxTabTarget::Choices
+        );
+        assert_eq!(
+            inbox_tab_target(false, InboxFocusStop::Choices, true),
+            InboxTabTarget::Editor
+        );
+        assert_eq!(
+            inbox_tab_target(true, InboxFocusStop::Editor, true),
+            InboxTabTarget::Choices
+        );
+        assert_eq!(
+            inbox_tab_target(true, InboxFocusStop::Choices, true),
+            InboxTabTarget::Row
+        );
+        assert_eq!(
+            inbox_tab_target(false, InboxFocusStop::Row, false),
+            InboxTabTarget::Editor
+        );
+        assert_eq!(
+            inbox_tab_target(false, InboxFocusStop::Other, true),
+            InboxTabTarget::Unhandled
         );
     }
 

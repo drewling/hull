@@ -513,7 +513,7 @@ mod tests {
         );
         assert_eq!(state.chord(ActionId::AnswerInbox), Some("j"));
         assert_eq!(state.chord(ActionId::NextInbox), Some("secondary-enter"));
-        assert!(state.conflicts().is_empty());
+        assert_eq!(state.conflicts(), Vec::new());
 
         state.restore_defaults().expect("restore keymap defaults");
         state
@@ -537,7 +537,7 @@ mod tests {
                 .set(ActionId::AnswerInbox, Some("secondary-enter".to_owned()))
                 .is_ok()
         );
-        assert!(state.conflicts().is_empty());
+        assert_eq!(state.conflicts(), Vec::new());
         assert!(matches_state(
             &KeyDownEvent {
                 keystroke: Keystroke::parse("secondary-enter").expect("Cmd+Enter parses"),
