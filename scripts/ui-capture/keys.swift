@@ -19,7 +19,7 @@ let codes: [String: CGKeyCode] = [
   "j": 38, "k": 40, "l": 37, "m": 46, "n": 45, "o": 31, "p": 35, "q": 12,
   "r": 15, "s": 1, "t": 17, "u": 32, "v": 9, "w": 13, "x": 7, "y": 16, "z": 6,
   "0": 29, "1": 18, "2": 19, "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28, "9": 25,
-  "down": 125, "up": 126, "enter": 36, "esc": 53, "bs": 51, "pgdn": 121, "pgup": 116,
+  "down": 125, "up": 126, "left": 123, "right": 124, "enter": 36, "esc": 53, "bs": 51, "pgdn": 121, "pgup": 116,
   "\\": 42, "tab": 48,
 ]
 func post(_ code: CGKeyCode, _ flags: CGEventFlags = [], text: String? = nil) {

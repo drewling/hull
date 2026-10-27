@@ -516,6 +516,31 @@ impl AppShell {
         }
     }
 
+    pub(super) fn open_project_scope(&mut self, scope: hull_core::Scope, cx: &mut Context<Self>) {
+        let scope_is_present = self.project_home.as_ref().is_some_and(|home| {
+            home.project == scope.project()
+                && matches!(
+                    &home.mission_tree,
+                    crate::project_home::ProjectHomeSection::Ready(snapshot)
+                        if crate::project_home::scope_is_in_mission_snapshot(scope, snapshot)
+                )
+        });
+        if !scope_is_present
+            || self
+                .runtime_data
+                .as_ref()
+                .is_none_or(|data| data.project() != scope.project())
+        {
+            return;
+        }
+        self.destination = AppDestination::ProjectScope(scope);
+        self.selected_index = None;
+        self.started_seat_to_select = None;
+        self.seat_view_target = None;
+        self.request_project_home_load(cx);
+        cx.notify();
+    }
+
     fn set_appearance_override(
         &mut self,
         appearance: Option<WindowAppearance>,

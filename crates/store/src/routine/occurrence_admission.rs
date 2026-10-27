@@ -77,7 +77,7 @@ impl Store {
             if record.definition.revision != input.expected_revision {
                 return Err(StoreError::RevisionConflict);
             }
-            let scope = record.definition.scope.clone();
+            let scope = record.definition.scope;
             validate_scope_parents(&transaction, &scope)?;
             validate_seat_membership(&transaction, project, record.definition.target)?;
 

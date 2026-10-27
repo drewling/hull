@@ -401,7 +401,7 @@ impl Store {
             );
             request.revision = next_revision;
             let snapshot = record;
-            let scope = snapshot.request.scope.clone();
+            let scope = snapshot.request.scope;
             let cursor = crate::append_event(
                 &transaction,
                 &scope,
@@ -544,7 +544,7 @@ impl Store {
                 }
             }
             snapshot.request.revision = next_revision;
-            let scope = snapshot.request.scope.clone();
+            let scope = snapshot.request.scope;
             let decision_cursor = crate::append_event(
                 &transaction,
                 &scope,

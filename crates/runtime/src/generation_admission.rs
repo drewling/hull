@@ -316,7 +316,7 @@ async fn prepare_first_admission(
         run: input.run,
         attempt: input.attempt,
         task: input.task,
-        scope: input.scope.clone(),
+        scope: input.scope,
         route_source: input.route_source.clone(),
         owner: input.owner,
         holder: routes.admission_holder.clone(),
