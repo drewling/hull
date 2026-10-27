@@ -40,6 +40,7 @@ mod seat_turn;
 mod seat_view;
 mod staged_write;
 mod startup_snapshot;
+mod team_composition;
 mod todo;
 mod transcript;
 mod usage;
@@ -97,9 +98,9 @@ pub(crate) use work_validation::{
 pub use project_tree::{ProjectMission, ProjectMissionSnapshot, ProjectSlice};
 use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub use project_work::{
-    CreateMissionInput, CreateSliceInput, CreateWorkInput, ProjectListItem, ProjectListPage,
-    ProjectRecord, ProjectRoster, QueueItemState, SeatRecord, WorkAcceptanceRecord,
-    WorkEvidenceRecord, WorkObligationRecord, WorkSnapshot,
+    CreateMissionInput, CreateSliceInput, CreateWorkInput, PodRecord, ProjectListItem,
+    ProjectListPage, ProjectRecord, ProjectRoster, QueueItemState, SeatRecord,
+    WorkAcceptanceRecord, WorkEvidenceRecord, WorkObligationRecord, WorkSnapshot,
 };
 pub use routine::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
@@ -119,6 +120,7 @@ use seat_view::{
     current_control_revision, seat_message_hold_reason, timestamp_text,
     validate_expected_generation, validate_project_seat,
 };
+pub use team_composition::{CreatePodInput, SetSeatPodInput};
 pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
 pub use user_model::{
     AdoptImportedEvidenceInput, CorrectUserModelEvidenceInput, EvidenceEpisodePage,
@@ -130,7 +132,7 @@ pub use user_model::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 28;
+pub const CURRENT_SCHEMA_VERSION: i64 = 29;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -185,6 +187,16 @@ pub enum StoreError {
     InvalidSeatRole,
     #[error("seat does not belong to the requested project")]
     SeatNotFound,
+    #[error("pod does not belong to the requested project")]
+    PodNotFound,
+    #[error("pod ID already exists")]
+    PodAlreadyExists,
+    #[error("pod name already exists in the project")]
+    PodNameAlreadyExists,
+    #[error(
+        "pod name must be non-empty, contain no control characters, and be at most 128 characters"
+    )]
+    InvalidPodName,
     #[error("seat turn limit must be greater than zero")]
     InvalidSeatTurnLimit,
     #[error("mission does not belong to the requested project")]
