@@ -2611,11 +2611,6 @@ impl Runtime {
         Some(SkillRegistry::discover(project_root, Some(user_root)).model_index())
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "Scope validation, durable dispatch admission, and uncertain-result mapping form one broker state machine."
-    )]
     async fn cleanup_failed_attempt_admission(
         &self,
         project: ProjectId,
