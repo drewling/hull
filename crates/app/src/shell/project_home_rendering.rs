@@ -52,6 +52,95 @@ pub(super) fn project_home_view(
         .into_any_element()
 }
 
+pub(super) fn project_scope_view(
+    model: Option<&ProjectHomeModel>,
+    scope: hull_core::Scope,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> gpui::AnyElement {
+    let resolved = model
+        .filter(|model| model.project == scope.project())
+        .and_then(|model| match &model.mission_tree {
+            ProjectHomeSection::Ready(snapshot) if snapshot.project == scope.project() => {
+                let mission_id = scope.mission()?;
+                let mission = snapshot
+                    .missions
+                    .iter()
+                    .find(|item| item.id == mission_id)?;
+                if let Some(slice_id) = scope.slice() {
+                    let slice = mission.slices.iter().find(|item| item.id == slice_id)?;
+                    Some((slice.name.as_str(), slice.needs_you_count))
+                } else {
+                    Some((mission.name.as_str(), mission.needs_you_count))
+                }
+            }
+            _ => None,
+        });
+    let unresolved_message = match model {
+        None => "Loading mission details…",
+        Some(model) => match &model.mission_tree {
+            ProjectHomeSection::Loading => "Loading mission details…",
+            ProjectHomeSection::Failed(_) => "Mission details unavailable",
+            ProjectHomeSection::Ready(_) => "This mission or slice is no longer available.",
+        },
+    };
+    let weak = shell.clone();
+    let mut content = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .gap(px(PROJECT_HOME_SECTION_GAP))
+        .child(
+            Button::new("project-scope-back")
+                .label("Back to project")
+                .small()
+                .ghost()
+                .on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, AppShell::show_project_home);
+                }),
+        );
+    content = if let Some((name, needs_you_count)) = resolved {
+        content
+            .child(
+                div()
+                    .text_size(px(PAGE_TITLE_SIZE))
+                    .line_height(px(PAGE_TITLE_LINE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name.to_owned()),
+            )
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(format!("{needs_you_count} waiting on you")),
+            )
+    } else {
+        content.child(
+            div()
+                .text_size(px(BODY_SIZE))
+                .text_color(theme.text_muted)
+                .child(unresolved_message),
+        )
+    };
+    div()
+        .id("project-scope-scroll")
+        .flex_1()
+        .h_full()
+        .overflow_y_scroll()
+        .bg(theme.bg)
+        .child(
+            div().w_full().flex().justify_center().child(
+                div()
+                    .w_full()
+                    .max_w(px(PROJECT_HOME_MAX_WIDTH))
+                    .px(px(spacing::LG))
+                    .py(px(spacing::XL))
+                    .child(content),
+            ),
+        )
+        .into_any_element()
+}
+
 fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> impl IntoElement {
     let mut metadata = h_flex()
         .gap(px(spacing::MD))

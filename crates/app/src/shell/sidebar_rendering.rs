@@ -418,7 +418,7 @@ fn project_sidebar_tree(
         .flex()
         .flex_col()
         .child(needs_you_sidebar_section(home, theme, shell))
-        .child(mission_sidebar_section(home, theme))
+        .child(mission_sidebar_section(home, theme, shell))
         .child(seats_sidebar_section(
             home,
             seats,
@@ -478,6 +478,7 @@ fn needs_you_sidebar_section(
 fn mission_sidebar_section(
     home: &crate::project_home::ProjectHomeModel,
     theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     use crate::project_home::ProjectHomeSection;
 
@@ -495,38 +496,68 @@ fn mission_sidebar_section(
                 Some(snapshot.missions.len()),
                 theme,
             ));
-            for mission in snapshot.missions.iter().take(5) {
-                section = section.child(
-                    div()
-                        .w_full()
-                        .h(px(SEAT_ROW_HEIGHT))
-                        .pl(px(36.))
-                        .pr(px(12.))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text)
-                        .child(mission.name.clone())
-                        .when(mission.needs_you_count > 0, |this| {
-                            this.child(sidebar_tree_count(mission.needs_you_count, theme))
-                        }),
-                );
-                for slice in mission.slices.iter().take(5) {
-                    section = section.child(
-                        div()
+            for mission in &snapshot.missions {
+                let mission_scope =
+                    hull_core::Scope::new(home.project, Some(mission.id), None).ok();
+                let weak = shell.clone();
+                let mission_row = Button::new(format!("sidebar-mission-{}", mission.id))
+                    .ghost()
+                    .w_full()
+                    .h(px(SEAT_ROW_HEIGHT))
+                    .min_w_0()
+                    .pl(px(36.))
+                    .pr(px(12.))
+                    .justify_start()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text)
+                    .child(
+                        h_flex()
                             .w_full()
-                            .h(px(SEAT_ROW_HEIGHT - 2.))
-                            .pl(px(52.))
-                            .pr(px(12.))
-                            .flex()
                             .items_center()
                             .justify_between()
+                            .child(div().min_w_0().truncate().child(mission.name.clone()))
+                            .when(mission.needs_you_count > 0, |this| {
+                                this.child(sidebar_tree_count(mission.needs_you_count, theme))
+                            }),
+                    )
+                    .when_some(mission_scope, |button, scope| {
+                        button.on_click(move |_, _, cx| {
+                            let _ =
+                                weak.update(cx, |shell, cx| shell.open_project_scope(scope, cx));
+                        })
+                    });
+                section = section.child(mission_row);
+                for slice in &mission.slices {
+                    let slice_scope =
+                        hull_core::Scope::new(home.project, Some(mission.id), Some(slice.id)).ok();
+                    let weak = shell.clone();
+                    section = section.child(
+                        Button::new(format!("sidebar-slice-{}", slice.id))
+                            .ghost()
+                            .w_full()
+                            .h(px(SEAT_ROW_HEIGHT - 2.))
+                            .min_w_0()
+                            .pl(px(52.))
+                            .pr(px(12.))
+                            .justify_start()
                             .text_size(px(LABEL_SIZE))
                             .text_color(theme.text_muted)
-                            .child(slice.name.clone())
-                            .when(slice.needs_you_count > 0, |this| {
-                                this.child(sidebar_tree_count(slice.needs_you_count, theme))
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(div().min_w_0().truncate().child(slice.name.clone()))
+                                    .when(slice.needs_you_count > 0, |this| {
+                                        this.child(sidebar_tree_count(slice.needs_you_count, theme))
+                                    }),
+                            )
+                            .when_some(slice_scope, |button, scope| {
+                                button.on_click(move |_, _, cx| {
+                                    let _ = weak.update(cx, |shell, cx| {
+                                        shell.open_project_scope(scope, cx);
+                                    });
+                                })
                             }),
                     );
                 }

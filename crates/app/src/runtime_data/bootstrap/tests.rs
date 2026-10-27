@@ -6,7 +6,7 @@ use super::{
 use hull_core::{
     Actor, CommandId, ContentBlock, ContentHash, EventCursor, EvidenceEpisode, EvidenceEpisodeId,
     EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelScope, ModelSource, ModelSourceId,
-    ModelStateRevision, ProjectId, ProjectRelativePath, SourcePermissions, SourceRevision,
+    ModelStateRevision, ProjectId, ProjectRelativePath, Scope, SourcePermissions, SourceRevision,
     SourceStatus, TaskId, Timestamp, UserModelId, ViewAvailability,
 };
 use hull_runtime::{AdoptImportedEvidenceInput, ImportedEvidenceSource};
@@ -25,6 +25,28 @@ use uuid::Uuid;
 mod fixtures;
 
 pub(crate) use self::fixtures::block_on_without_tokio;
+
+#[test]
+fn project_home_selection_identity_includes_mission_and_slice_scope() {
+    let project = ProjectId::new();
+    let mission = hull_core::MissionId::new();
+    let slice = hull_core::SliceId::new();
+    let request_id = CommandId::new();
+    let project_selection = ProjectSelection::new(project, request_id);
+    let mission_selection = ProjectSelection::new_with_scope(
+        project,
+        Some(Scope::new(project, Some(mission), None).unwrap()),
+        request_id,
+    );
+    let slice_selection = ProjectSelection::new_with_scope(
+        project,
+        Some(Scope::new(project, Some(mission), Some(slice)).unwrap()),
+        request_id,
+    );
+
+    assert_ne!(project_selection, mission_selection);
+    assert_ne!(mission_selection, slice_selection);
+}
 
 #[test]
 fn project_event_executor_bridge_waits_and_retries_without_tokio_context() {
