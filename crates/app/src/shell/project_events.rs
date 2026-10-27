@@ -86,7 +86,11 @@ impl AppShell {
         let Some(data) = self.runtime_data.clone() else {
             return;
         };
-        let selection = ProjectSelection::new(data.project(), CommandId::new());
+        let scope = self
+            .destination
+            .scope()
+            .filter(|scope| scope.project() == data.project());
+        let selection = ProjectSelection::new_with_scope(data.project(), scope, CommandId::new());
         let snoozed = self
             .project_home
             .as_ref()
@@ -109,7 +113,11 @@ impl AppShell {
                     && shell
                         .runtime_data
                         .as_ref()
-                        .is_some_and(|data| data.project() == selection.project());
+                        .is_some_and(|data| data.project() == selection.project())
+                    && shell
+                        .project_home
+                        .as_ref()
+                        .is_some_and(|model| model.selection == selection);
                 let apply_home_projection = crate::project_home::home_seat_snapshot_is_current(
                     snapshot_cursor,
                     shell.project_event_progress.applied_cursor(),

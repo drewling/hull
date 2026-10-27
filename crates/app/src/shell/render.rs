@@ -1,5 +1,5 @@
 use super::palette_rendering::app_shell_palette_overlay;
-use super::project_home_rendering::project_home_view;
+use super::project_home_rendering::{project_home_view, project_scope_view};
 use super::seat_control_feedback;
 use super::widgets::{
     detail_header, disconnected_banner, disconnected_banner_visible, displayed_inbox_count,
@@ -421,6 +421,14 @@ impl AppShell {
         }
         if self.destination == AppDestination::ProjectHome {
             return self.render_project_home_content(theme, window, cx);
+        }
+        if let AppDestination::ProjectScope(scope) = self.destination {
+            return project_scope_view(
+                self.project_home.as_ref(),
+                scope,
+                theme,
+                &cx.entity().downgrade(),
+            );
         }
         if self.destination == AppDestination::Routines {
             return self.render_routines_content(theme);

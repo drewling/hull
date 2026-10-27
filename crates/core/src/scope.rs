@@ -1,7 +1,7 @@
 use crate::{MissionId, ProjectId, SliceId, TaskId};
 use serde::{Deserialize, Deserializer, Serialize};
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct Scope {
     project: ProjectId,
     mission: Option<MissionId>,

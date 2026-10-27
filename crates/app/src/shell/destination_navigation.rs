@@ -1,4 +1,5 @@
 use gpui::{AppContext, Context, Window};
+use hull_core::Scope;
 
 use crate::launch::AppLaunch;
 use crate::routines_view::RoutinesView;
@@ -11,9 +12,19 @@ pub(in crate::shell) enum AppDestination {
     Seats,
     Inbox,
     ProjectHome,
+    ProjectScope(Scope),
     Routines,
     UserModel,
     Settings,
+}
+
+impl AppDestination {
+    pub(super) const fn scope(self) -> Option<Scope> {
+        match self {
+            Self::ProjectScope(scope) => Some(scope),
+            _ => None,
+        }
+    }
 }
 
 pub(super) fn initial_destination(launch: &AppLaunch) -> AppDestination {
