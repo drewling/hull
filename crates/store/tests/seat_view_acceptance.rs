@@ -960,6 +960,7 @@ fn schema_ten_migrates_additively_without_changing_roster_or_event_cursor() {
              DROP TABLE user_model_episodes;
              DROP TABLE user_model_sources;
              DROP TABLE user_model_aggregates;
+             DROP TABLE context_compaction_checkpoints;
              DROP INDEX projects_by_archive_order;
              ALTER TABLE projects DROP COLUMN archived_at;
              ALTER TABLE projects DROP COLUMN sort_order;
