@@ -1,5 +1,6 @@
 use super::palette_rendering::app_shell_palette_overlay;
 use super::project_home_rendering::project_home_view;
+use super::seat_control_feedback;
 use super::widgets::{
     detail_header, disconnected_banner, disconnected_banner_visible, displayed_inbox_count,
     empty_state, fixture_appearance, main_region, new_work_started_notice, project_rename_overlay,
@@ -144,6 +145,14 @@ impl Render for AppShell {
         }
         if let Some(notice) = &self.new_work_notice {
             root = root.child(new_work_started_notice(notice, &theme));
+        }
+        if let Some(notice) = &self.seat_control_notice {
+            root = root.child(seat_control_feedback::render_notice(
+                notice,
+                &theme,
+                window.bounds().size.width,
+                cx.entity().downgrade(),
+            ));
         }
         if self.rename_project.is_some() {
             root = root.child(project_rename_overlay(
@@ -483,6 +492,14 @@ impl AppShell {
                     seat: runtime_seat.seat,
                     epoch: self.seat_view_epoch,
                 };
+                if target_changed
+                    && self
+                        .seat_control_notice
+                        .as_ref()
+                        .is_some_and(|notice| !notice.belongs_to(target))
+                {
+                    self.seat_control_notice = None;
+                }
                 self.seat_view_target = Some(target);
                 let dto_changed = self.seat_view_dto.as_ref() != Some(&runtime_seat);
                 let theme_key = (theme.dark, theme.increase_contrast);
@@ -497,9 +514,13 @@ impl AppShell {
                         view.update(cx, |view, cx| view.set_theme(theme, cx));
                     }
                 } else {
-                    self.seat_view = Some(cx.new(|cx| {
+                    let view = cx.new(|cx| {
                         SeatViewEntity::new(data, target, runtime_seat.clone(), theme, window, cx)
-                    }));
+                    });
+                    let _ = self
+                        .seat_control_subscription
+                        .replace(seat_control_feedback::observe_seat_view(&view, cx));
+                    self.seat_view = Some(view);
                 }
                 if self
                     .pending_run_stream
