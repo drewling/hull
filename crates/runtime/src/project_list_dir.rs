@@ -125,12 +125,19 @@ fn list_dir_sync_with_scan_limit(
         &mut lines,
     );
     let heading = selected.unwrap_or(".");
+    if truncated > 0 {
+        if walk_cutoff {
+            lines.push(format!(
+                "[{truncated} known entries omitted by display limit; unchecked entries may remain.]"
+            ));
+        } else {
+            lines.push(format!("[{truncated} entries omitted]"));
+        }
+    }
     if walk_cutoff {
         lines.push(format!(
             "[Directory listing incomplete under {heading:?}: traversal stopped at its scan limit; additional entries were not checked.]"
         ));
-    } else if truncated > 0 {
-        lines.push(format!("[{truncated} entries omitted]"));
     }
     Ok(if lines.is_empty() {
         format!("{heading}/ (empty)")
@@ -299,6 +306,20 @@ mod tests {
         assert!(output.contains("a.txt"));
         assert!(output.contains("[1 entries omitted]"));
         assert!(!output.contains("b.txt"));
+    }
+
+    #[test]
+    fn directory_listing_discloses_known_and_unchecked_entries_at_both_limits() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            fs::write(temp.path().join(name), name).unwrap();
+        }
+
+        let output = super::list_dir_sync_with_scan_limit(temp.path(), None, 2, 1, 2).unwrap();
+
+        assert!(output.contains("known entries omitted by display limit"));
+        assert!(output.contains("Directory listing incomplete under \".\""));
+        assert!(output.contains("additional entries were not checked"));
     }
 
     #[test]
