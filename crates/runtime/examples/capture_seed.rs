@@ -421,6 +421,7 @@ async fn seed_resolve_block_fixture(
     let owner_name = "capture-seed-resolve-block".to_owned();
     let owner = runtime
         .acquire_owner(
+            project,
             seat,
             owner_name.clone(),
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
@@ -457,7 +458,9 @@ async fn seed_resolve_block_fixture(
             },
         ))
         .await?;
-    runtime.release_owner(owner.fence, owner_name).await?;
+    runtime
+        .release_owner(project, owner.fence, owner_name)
+        .await?;
     Ok(())
 }
 
