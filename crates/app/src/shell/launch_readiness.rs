@@ -1,23 +1,50 @@
 use super::{ActionId, AppDestination, AppShell, Context, KeymapState, ProjectHomeModel, Window};
 
+#[derive(Default)]
+pub(super) struct UsableShellReadySignpost {
+    scheduled: bool,
+    emitted: bool,
+}
+
+impl UsableShellReadySignpost {
+    fn schedule(&mut self, ready: bool) -> bool {
+        if !ready || self.scheduled || self.emitted {
+            return false;
+        }
+        self.scheduled = true;
+        true
+    }
+
+    fn finish_scheduled_frame(&mut self, ready: bool) -> bool {
+        if !self.scheduled {
+            return false;
+        }
+        self.scheduled = false;
+        if !ready || self.emitted {
+            return false;
+        }
+        self.emitted = true;
+        true
+    }
+}
+
 impl AppShell {
     pub(super) fn schedule_usable_shell_ready_signpost(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.usable_shell_ready_signpost_scheduled
-            || self.usable_shell_ready_signpost_emitted
-            || !self.usable_shell_ready(cx)
-        {
+        let ready = self.usable_shell_ready(cx);
+        if !self.usable_shell_ready_signpost.schedule(ready) {
             return;
         }
 
-        self.usable_shell_ready_signpost_scheduled = true;
         cx.on_next_frame(window, |shell, _window, cx| {
-            shell.usable_shell_ready_signpost_scheduled = false;
-            if shell.usable_shell_ready(cx) && !shell.usable_shell_ready_signpost_emitted {
-                shell.usable_shell_ready_signpost_emitted = true;
+            let ready = shell.usable_shell_ready(cx);
+            if shell
+                .usable_shell_ready_signpost
+                .finish_scheduled_frame(ready)
+            {
                 emit_usable_shell_ready();
             }
         });
@@ -80,6 +107,22 @@ mod tests {
     use crate::project_home::{ProjectHomeSeat, ProjectHomeSection};
     use hull_core::{ProjectId, ViewAvailability};
     use hull_runtime::ProjectRecord;
+
+    #[test]
+    fn readiness_signpost_retries_if_readiness_changes_and_emits_only_once() {
+        let mut signpost = UsableShellReadySignpost::default();
+
+        assert!(!signpost.finish_scheduled_frame(true));
+        assert!(!signpost.schedule(false));
+        assert!(signpost.schedule(true));
+        assert!(!signpost.schedule(true));
+        assert!(!signpost.finish_scheduled_frame(false));
+
+        assert!(signpost.schedule(true));
+        assert!(signpost.finish_scheduled_frame(true));
+        assert!(!signpost.schedule(true));
+        assert!(!signpost.finish_scheduled_frame(true));
+    }
 
     #[test]
     fn readiness_requires_selected_runtime_project_and_enabled_cmd_k() {
