@@ -1131,6 +1131,28 @@ async fn create_project_and_task(
         .unwrap();
 }
 
+async fn seed_completed_recovery_history(
+    runtime: &Runtime,
+    project: ProjectId,
+    task: TaskId,
+    owner: OwnerFence,
+    count: usize,
+) {
+    let scope = Scope::new(project, None, None).unwrap();
+    runtime
+        .store_call(move |store| {
+            for _ in 0..count {
+                let run = RunId::new();
+                let context = RunContext::new(run, task, scope.clone(), owner, Vec::new());
+                store.begin_run(CommandId::new(), context)?;
+                store.transition_run(CommandId::new(), run, RunState::Completed, owner)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
 #[path = "tests/hooks_acceptance.rs"]
 mod hooks_acceptance;
 #[path = "tests/stop_human_takeover.rs"]
@@ -1239,6 +1261,105 @@ async fn architect_recovery_allows_new_generation_without_stale_recovery_lease()
 }
 
 #[tokio::test]
+async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let queue_item = QueueItemId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "interrupted-recovery".into(),
+            root: Some(std::env::temp_dir()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "interrupted recovery".into(),
+            queue_item,
+            owner: seat,
+        })
+        .await
+        .unwrap();
+
+    let now = Timestamp::from_utc(chrono::Utc::now());
+    let holder = format!("hull-runtime:{run}");
+    let lease = runtime
+        .acquire_owner(
+            seat,
+            holder,
+            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
+        )
+        .await
+        .unwrap();
+    seed_completed_recovery_history(&runtime, project, task, lease.fence, 10_001).await;
+    let route_source = SourceRevision::new(
+        ProjectRelativePath::new("route.toml").unwrap(),
+        ContentHash::sha256(b"fixture route"),
+    );
+    let context = RunContext::new(
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        lease.fence,
+        vec![route_source.clone()],
+    );
+    let route_snapshot = AttemptRouteSnapshot {
+        provider: "fixture".into(),
+        route: "fixture-route".into(),
+        model: "test-model".into(),
+        source_revision: route_source,
+        credential_ref: None,
+    };
+    runtime
+        .store_call(move |store| {
+            store.begin_run(CommandId::new(), context)?;
+            store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    runtime.reconcile_startup(project, 100).await.unwrap();
+    let snapshot = runtime
+        .store_call(move |store| store.recovery_snapshot(project))
+        .await
+        .unwrap();
+    let recovered_run = snapshot
+        .runs
+        .iter()
+        .find(|record| record.context.run == run)
+        .unwrap();
+    assert_eq!(recovered_run.state, RunState::Interrupted);
+    let recovered_attempt = snapshot
+        .attempts
+        .iter()
+        .find(|record| record.run == run && record.attempt == attempt)
+        .unwrap();
+    assert_eq!(recovered_attempt.state, AttemptState::Interrupted);
+    runtime
+        .acquire_owner(
+            seat,
+            "after-large-history-recovery".into(),
+            Timestamp::from_utc(
+                chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
+            ),
+        )
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn latest_run_for_seat_uses_insertion_order_not_run_id_order() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());
@@ -1317,7 +1438,7 @@ async fn runtime_holds_exclusive_store_coordinator_while_open() {
     clippy::too_many_lines,
     reason = "This public Runtime and real SQLite crash-window test verifies staged-file reconciliation and the no-redispatch gate together."
 )]
-async fn startup_reconciles_staged_file_before_blocking_unresolved_effect_dispatch() {
+async fn startup_reconciles_staged_file_before_blocking_paged_unresolved_effect_dispatch() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -1325,8 +1446,7 @@ async fn startup_reconciles_staged_file_before_blocking_unresolved_effect_dispat
     let queue_item = QueueItemId::new();
     let run = RunId::new();
     let attempt = AttemptId::new();
-    let effect = EffectId::new();
-    let tool_call = ToolCallId::new();
+    let effect_count = 101;
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -1394,17 +1514,20 @@ async fn startup_reconciles_staged_file_before_blocking_unresolved_effect_dispat
         .store_call(move |store| {
             store.begin_run(CommandId::new(), context)?;
             store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)?;
-            store.record_effect_intent(
-                CommandId::new(),
-                run,
-                attempt,
-                effect,
-                tool_call,
-                "project.write_file",
-                ContentHash::sha256(b"write arguments"),
-                lease.fence,
-            )?;
-            store.mark_effect_dispatched(CommandId::new(), effect, lease.fence)?;
+            for _ in 0..effect_count {
+                let effect = EffectId::new();
+                store.record_effect_intent(
+                    CommandId::new(),
+                    run,
+                    attempt,
+                    effect,
+                    ToolCallId::new(),
+                    "project.write_file",
+                    ContentHash::sha256(b"write arguments"),
+                    lease.fence,
+                )?;
+                store.mark_effect_dispatched(CommandId::new(), effect, lease.fence)?;
+            }
             store.prepare_staged_write(
                 CommandId::new(),
                 project_root_for_store,
@@ -1420,6 +1543,12 @@ async fn startup_reconciles_staged_file_before_blocking_unresolved_effect_dispat
         })
         .await
         .unwrap();
+
+    let reconciliation = runtime.reconcile_startup(project, 17).await;
+    assert!(matches!(
+        reconciliation,
+        Err(RuntimeError::StartupReconciliationRequired)
+    ));
 
     let result = runtime
         .submit(generate_command(
@@ -1439,6 +1568,35 @@ async fn startup_reconciles_staged_file_before_blocking_unresolved_effect_dispat
         Err(RuntimeError::StartupReconciliationRequired)
     ));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let recovery = runtime
+        .store_call(move |store| store.recovery_snapshot(project))
+        .await
+        .unwrap();
+    assert_eq!(recovery.effects.len(), effect_count);
+    assert!(
+        recovery
+            .effects
+            .iter()
+            .all(|effect| effect.state == hull_store::EffectState::Unknown)
+    );
+    assert_eq!(
+        recovery
+            .runs
+            .iter()
+            .find(|record| record.context.run == run)
+            .unwrap()
+            .state,
+        RunState::Running
+    );
+    assert_eq!(
+        recovery
+            .attempts
+            .iter()
+            .find(|record| record.run == run && record.attempt == attempt)
+            .unwrap()
+            .state,
+        AttemptState::Running
+    );
     assert_eq!(
         fs::read(project_root.join("recovered.txt")).unwrap(),
         b"recovered durable write"
