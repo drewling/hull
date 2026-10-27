@@ -62,6 +62,16 @@ fn list_dir_sync(
     depth: usize,
     limit: usize,
 ) -> Result<String, ()> {
+    list_dir_sync_with_scan_limit(root, selected, depth, limit, MAX_VISITED_ENTRIES)
+}
+
+fn list_dir_sync_with_scan_limit(
+    root: &Path,
+    selected: Option<&str>,
+    depth: usize,
+    limit: usize,
+    scan_limit: usize,
+) -> Result<String, ()> {
     let (canonical_root, base) = resolve_base(root, selected)?;
     let mut tree = Node {
         directory: true,
@@ -84,7 +94,7 @@ fn list_dir_sync(
             continue;
         }
         entries_seen += 1;
-        if entries_seen > MAX_VISITED_ENTRIES {
+        if entries_seen > scan_limit {
             walk_cutoff = true;
             break;
         }
@@ -114,19 +124,14 @@ fn list_dir_sync(
         &mut truncated,
         &mut lines,
     );
-    if truncated > 0 || walk_cutoff {
-        let omitted = truncated.max(usize::from(walk_cutoff));
-        lines.push(format!(
-            "[{} entries omitted{}]",
-            omitted,
-            if walk_cutoff {
-                "; scan limit reached"
-            } else {
-                ""
-            }
-        ));
-    }
     let heading = selected.unwrap_or(".");
+    if walk_cutoff {
+        lines.push(format!(
+            "[Directory listing incomplete under {heading:?}: traversal stopped at its scan limit; additional entries were not checked.]"
+        ));
+    } else if truncated > 0 {
+        lines.push(format!("[{truncated} entries omitted]"));
+    }
     Ok(if lines.is_empty() {
         format!("{heading}/ (empty)")
     } else {
@@ -294,5 +299,18 @@ mod tests {
         assert!(output.contains("a.txt"));
         assert!(output.contains("[1 entries omitted]"));
         assert!(!output.contains("b.txt"));
+    }
+
+    #[test]
+    fn directory_listing_discloses_scan_cutoff_without_inventing_omitted_count() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("a.txt"), "a").unwrap();
+        fs::write(temp.path().join("b.txt"), "b").unwrap();
+
+        let output = super::list_dir_sync_with_scan_limit(temp.path(), None, 2, 500, 1).unwrap();
+
+        assert!(output.contains("Directory listing incomplete under \".\""));
+        assert!(output.contains("additional entries were not checked"));
+        assert!(!output.contains("entries omitted"));
     }
 }
