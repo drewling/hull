@@ -21,13 +21,13 @@ Hull has about 20 named actions, so use Zeron's grouped list, not Zed's six-colu
 
 1. **Header.** Title "Shortcuts". Muted line: "Click a shortcut, then press the new keys." On the right, the ghost button "Open keymap file" (reveals the file Hull reads). It hides while the file error banner shows, so the action appears once, beside the problem.
 2. **Filter field.** Placeholder "Filter by action or key". It matches the action name and the displayed keys (typing "⌘K" or "cmd k" finds Command palette). `⌘F` focuses it. Next to it, a "N conflicts" toggle chip, shown only when N > 0, that filters to conflicting rows.
-3. **Groups**, in this order, each with a small section label like project home's: General (Command palette, Toggle sidebar, Settings), Work (New work, Start work, Schedule), Seat (Take control / Hand back), Inbox (Accept, Next, Previous, Snooze, Open Inbox), Navigation. The groups and labels come from the shared action table, never hand-listed in the view.
+3. **Groups**, in this order, each with a small section label like project home's: General (Command palette, Toggle sidebar, Settings), Work (New work, Start work, Schedule), Seat (Take control / Hand back), Inbox (Accept, Reject proposal, Retry, Next, Previous, Snooze, Open Inbox), Navigation. The groups and labels come from the shared action table, never hand-listed in the view.
 4. **Footer.** The ghost button "Restore defaults", shown only when anything is customized. It applies immediately, with Undo beside the footer action and no confirm dialog.
 
 ## Row
 
 - Square, full width, `ROW_HEIGHT`. Full-row hover, selected and focus states from `theme.rs`, same as sidebar rows.
-- Left: the action name (body size). Under it, an optional muted scope ("In the Inbox", "In a seat") when the binding only works there.
+- Left: the action name (body size). Under it, an optional muted scope ("In the Inbox", "In the Inbox when a proposal can be rejected", "In the Inbox when retry is available", "In a seat") when the binding only works there.
 - Right: the key chip, using the same kbd component the palette uses (one component, one look). Customized rows show a ghost "Reset" before the chip. A changed row shows "Undo" beside its key chip. Unbound actions show a muted "Add shortcut" chip instead.
 - Tooltip on the chip: "Change shortcut for <action>".
 
@@ -53,7 +53,7 @@ Hull has about 20 named actions, so use Zeron's grouped list, not Zed's six-colu
 
 - Every place that shows a key reads it from the shared action table: palette, menus, tooltips, button hints and this page. The display format is always macOS glyphs: `⇧⌘T`, `⌘⏎`, `⌘K`.
 - Hard-coded checks like `modifiers.platform && key == "k"` in `shell.rs` and the views go through named actions, so a rebind actually changes dispatch. Acceptance: rebind Command palette in this page, press the new key and the palette opens, press the old key and nothing happens.
-- Not listed, because they're not rebindable: `⌘Q` (system), plain text-field editing keys, Tab and Shift-Tab focus movement.
+- Not listed, because they're not rebindable: `⌘Q` (system), plain text-field editing keys, palette-local navigation aliases such as Ctrl-P and Ctrl-N, Tab and Shift-Tab focus movement.
 
 ## Evidence for the PR
 

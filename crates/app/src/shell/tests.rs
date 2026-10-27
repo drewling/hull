@@ -376,6 +376,61 @@ fn rebinding_command_palette_moves_the_shortcut_to_the_new_key(test_cx: &mut gpu
 }
 
 #[gpui::test]
+fn command_palette_control_n_and_control_p_move_between_results(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::Populated)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        }),
+    });
+
+    window.simulate_keystrokes("cmd-k");
+    let initial_selection = window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        let shell = shell.read(cx);
+        assert!(shell.palette.is_open());
+        shell
+            .palette
+            .selected_id()
+            .cloned()
+            .expect("the populated palette selects an available result")
+    });
+
+    window.simulate_keystrokes("ctrl-n");
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        assert_ne!(
+            shell.read(cx).palette.selected_id(),
+            Some(&initial_selection),
+            "Control-N moves to the next palette result"
+        );
+    });
+
+    window.simulate_keystrokes("ctrl-p");
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        assert_eq!(
+            shell.read(cx).palette.selected_id(),
+            Some(&initial_selection),
+            "Control-P moves back to the prior palette result"
+        );
+    });
+}
+
+#[gpui::test]
 fn toggle_sidebar_dispatch_matches_full_custom_chords(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     let keymap_dir = tempfile::tempdir().expect("isolated keymap directory");

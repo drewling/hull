@@ -18,6 +18,8 @@ pub(crate) enum ActionId {
     NextInbox,
     PreviousInbox,
     SnoozeInbox,
+    RejectInbox,
+    RetryInbox,
     OpenInbox,
 }
 
@@ -38,6 +40,8 @@ impl ActionId {
             Self::NextInbox => "next_inbox",
             Self::PreviousInbox => "previous_inbox",
             Self::SnoozeInbox => "snooze_inbox",
+            Self::RejectInbox => "reject_inbox",
+            Self::RetryInbox => "retry_inbox",
             Self::OpenInbox => "open_inbox",
         }
     }
@@ -148,6 +152,20 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         context: "In the Inbox",
     },
     ActionBinding {
+        id: ActionId::RejectInbox,
+        label: "Reject proposal",
+        section: "Inbox",
+        chord: "x",
+        context: "In the Inbox when a proposal can be rejected",
+    },
+    ActionBinding {
+        id: ActionId::RetryInbox,
+        label: "Retry",
+        section: "Inbox",
+        chord: "r",
+        context: "In the Inbox when retry is available",
+    },
+    ActionBinding {
         id: ActionId::OpenInbox,
         label: "Open Inbox",
         section: "Inbox",
@@ -227,6 +245,9 @@ impl KeymapState {
         if let Some(ref chord) = chord {
             let parsed_chord = Keystroke::parse(chord)
                 .map_err(|_| "That key combination cannot be used".to_owned())?;
+            if inbox_local_key_conflict(id, &parsed_chord) {
+                return Err("Inbox choice and navigation keys are reserved".to_owned());
+            }
             if let Some(conflict) = self.conflicting_action(id, &parsed_chord) {
                 let conflict = binding(conflict).map_or("Unknown action", |item| item.label);
                 return Err(conflict.to_owned());
@@ -262,12 +283,22 @@ impl KeymapState {
     ) -> Result<(), String> {
         let parsed_chord = Keystroke::parse(&chord)
             .map_err(|_| "That key combination cannot be used".to_owned())?;
+        if inbox_local_key_conflict(id, &parsed_chord) {
+            return Err("Inbox choice and navigation keys are reserved".to_owned());
+        }
         if self.conflicting_action(id, &parsed_chord) != Some(expected_conflict) {
             return Err("The shortcut conflict changed. Record the shortcut again.".to_owned());
         }
 
         let previous = self.overrides.clone();
         let previous_chord = self.chord(id).map(str::to_owned);
+        if previous_chord
+            .as_deref()
+            .and_then(|chord| Keystroke::parse(chord).ok())
+            .is_some_and(|chord| inbox_local_key_conflict(expected_conflict, &chord))
+        {
+            return Err("Inbox choice and navigation keys are reserved".to_owned());
+        }
         self.set_override(id, Some(chord));
         self.set_override(expected_conflict, previous_chord);
         if let Err(error) = self.persist() {
@@ -351,16 +382,33 @@ impl KeymapState {
     }
 }
 
+fn inbox_local_key_conflict(id: ActionId, chord: &Keystroke) -> bool {
+    matches!(id, ActionId::RejectInbox | ActionId::RetryInbox)
+        && ["1", "2", "up", "down", "j", "k"]
+            .iter()
+            .filter_map(|key| Keystroke::parse(key).ok())
+            .any(|local_key| &local_key == chord)
+}
+
 fn contexts_overlap(left: &str, right: &str) -> bool {
+    let left_in_inbox = left == "In the Inbox" || context_contains("In the Inbox", left);
+    let right_in_inbox = right == "In the Inbox" || context_contains("In the Inbox", right);
     left == "Anywhere"
         || right == "Anywhere"
+        || (left_in_inbox && right_in_inbox)
         || left == right
         || context_contains(left, right)
         || context_contains(right, left)
 }
 
 fn context_contains(parent: &str, child: &str) -> bool {
-    matches!((parent, child), ("In the Inbox", "Selected Inbox question"))
+    parent == "In the Inbox"
+        && matches!(
+            child,
+            "Selected Inbox question"
+                | "In the Inbox when a proposal can be rejected"
+                | "In the Inbox when retry is available"
+        )
 }
 
 fn chords_match(left: &str, right: &str) -> bool {
@@ -456,6 +504,75 @@ mod tests {
             assert!(Keystroke::parse(binding.chord).is_ok(), "{}", binding.label);
         }
         assert_eq!(KeymapState::default().conflicts(), Vec::new());
+    }
+
+    #[test]
+    fn inbox_reject_and_retry_actions_keep_their_existing_defaults() {
+        assert_eq!(chord(ActionId::RejectInbox), Some("x"));
+        assert_eq!(chord(ActionId::RetryInbox), Some("r"));
+        assert_eq!(
+            binding(ActionId::RejectInbox).map(|action| action.context),
+            Some("In the Inbox when a proposal can be rejected")
+        );
+        assert_eq!(
+            binding(ActionId::RetryInbox).map(|action| action.context),
+            Some("In the Inbox when retry is available")
+        );
+    }
+
+    #[test]
+    fn inbox_shortcuts_conflict_with_other_actions_in_the_same_context() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
+
+        assert_eq!(
+            state.set(ActionId::RejectInbox, Some("j".to_owned())),
+            Err("Inbox choice and navigation keys are reserved".to_owned())
+        );
+        assert_eq!(
+            state.set(ActionId::RetryInbox, Some("x".to_owned())),
+            Err("Reject proposal".to_owned())
+        );
+
+        assert_eq!(
+            state.set(ActionId::RetryInbox, Some("j".to_owned())),
+            Err("Inbox choice and navigation keys are reserved".to_owned())
+        );
+    }
+
+    #[test]
+    fn reject_and_retry_cannot_take_inbox_choice_or_navigation_keys() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
+
+        for action in [ActionId::RejectInbox, ActionId::RetryInbox] {
+            for chord in ["1", "2", "up", "down", "j", "k"] {
+                assert_eq!(
+                    state.set(action, Some(chord.to_owned())),
+                    Err("Inbox choice and navigation keys are reserved".to_owned()),
+                    "{action:?} must not take {chord}"
+                );
+            }
+        }
+
+        let up = Keystroke::parse("up").expect("Up parses");
+        assert_eq!(
+            state.swap(
+                ActionId::RejectInbox,
+                "up".to_owned(),
+                ActionId::AcceptInbox
+            ),
+            Err("Inbox choice and navigation keys are reserved".to_owned())
+        );
+        state
+            .set(ActionId::AcceptInbox, Some("1".to_owned()))
+            .expect("a non-destructive action can use a choice digit");
+        assert_eq!(
+            state.swap(ActionId::AcceptInbox, "x".to_owned(), ActionId::RejectInbox),
+            Err("Inbox choice and navigation keys are reserved".to_owned())
+        );
+        assert!(inbox_local_key_conflict(ActionId::RetryInbox, &up));
+        assert!(!inbox_local_key_conflict(ActionId::AcceptInbox, &up));
     }
 
     #[test]
