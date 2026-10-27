@@ -517,10 +517,9 @@ fn append_continuation(
     const FRESH_LISTING: &str = "[Directory contents can change between pages; restart without a cursor for a fresh listing.]";
     if has_more {
         if page.is_empty() {
-            lines.push("[No entries were displayed; the scan position was not advanced.]".into());
-        } else {
-            lines.push(walk_cursor_line(cursor_context, state)?);
+            lines.push("[No entries were displayed at this depth; traversal continues.]".into());
         }
+        lines.push(walk_cursor_line(cursor_context, state)?);
         lines.push(FRESH_LISTING.into());
     }
     if truncated > 0 {
@@ -967,6 +966,20 @@ mod tests {
         );
 
         assert_eq!(seen, ["a/", "nested/", "one.txt", "two.txt", "z.txt"]);
+    }
+
+    #[test]
+    fn directory_listing_continues_after_empty_depth_filtered_scan_window() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir(temp.path().join("a")).unwrap();
+        for index in 0..4 {
+            fs::write(temp.path().join("a").join(format!("child-{index}")), "x").unwrap();
+        }
+        fs::write(temp.path().join("b.txt"), "x").unwrap();
+
+        let seen = collect_pages(temp.path(), &["a/", "b.txt"], 1, 1, 2);
+
+        assert_eq!(seen, ["a/", "b.txt"]);
     }
 
     #[test]
