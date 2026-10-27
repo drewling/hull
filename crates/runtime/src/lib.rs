@@ -10,6 +10,7 @@ mod auto_seat;
 mod bounded_process;
 pub mod cli;
 pub mod commands;
+mod context_compaction;
 pub mod diagnostics;
 mod generation_activation;
 mod generation_admission;
@@ -55,6 +56,7 @@ mod web_fetch;
 mod web_search;
 mod workflows;
 pub use auto_seat::eligible_seat_ids;
+pub use context_compaction::ContextCheckpointReference;
 pub use host_config::{
     ConfiguredRouteSummary, HostMcpConfigError, HostProviderConfigError, HostProviderRouteSettings,
     HostProviderRoutes, OAuthRouteProfile, OpenHostRuntime, OpenHostRuntimeError,
@@ -358,6 +360,33 @@ const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 /// Stable public receipt returned by accepted commands.
 pub type CommandReceipt = CommitReceipt;
 
+/// Typed filesystem cause for project instruction loading with safe ordinary formatting.
+pub struct ContextSourceCause(std::io::Error);
+
+impl ContextSourceCause {
+    pub(crate) fn new(source: std::io::Error) -> Self {
+        Self(source)
+    }
+}
+
+impl std::fmt::Debug for ContextSourceCause {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ContextSourceCause([REDACTED])")
+    }
+}
+
+impl std::fmt::Display for ContextSourceCause {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("project instruction filesystem cause ([REDACTED])")
+    }
+}
+
+impl std::error::Error for ContextSourceCause {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
 /// Runtime facade errors intentionally avoid provider wire detail, request content, and credentials.
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -406,6 +435,18 @@ pub enum RuntimeError {
     HookFailed,
     #[error("provider exceeded the Runtime tool-round limit")]
     ToolRoundLimit,
+    #[error("context cannot fit within the selected model's input budget after compaction")]
+    ContextWindowExceeded,
+    #[error("context compaction is unavailable for this provider request")]
+    ContextCompactionUnavailable,
+    #[error("stored conversation checkpoint could not be verified")]
+    ContextCheckpointUnavailable,
+    #[error("stored conversation checkpoint could not be verified")]
+    ContextCheckpointUnavailableCause(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error("project instructions could not be read from the registered project root")]
+    ContextSourceUnavailable,
+    #[error("project instructions could not be read from the registered project root")]
+    ContextSourceUnavailableCause(#[source] ContextSourceCause),
     #[error("seat turn limit must be greater than zero")]
     InvalidSeatTurnLimit,
     #[error("tool execution outcome is uncertain and requires reconciliation")]
@@ -751,10 +792,13 @@ struct LeaseHeartbeat {
     task: Option<JoinHandle<()>>,
 }
 
-struct ProviderTurn {
-    text: String,
-    tokens: Option<TokenUsage>,
-    tool_calls: Vec<ToolCall>,
+pub(crate) struct ProviderTurn {
+    pub(crate) text: String,
+    pub(crate) tokens: Option<TokenUsage>,
+    pub(crate) tool_calls: Vec<ToolCall>,
+    /// True once any text or native tool-call activity has been observed, even if the stream then
+    /// fails before the call is complete. This prevents replay after provisional publication.
+    pub(crate) activity_started: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1643,6 +1687,7 @@ impl Runtime {
             _active_guard,
             heartbeat,
         } = activation;
+        let agents_message = self.project_agents_context(scope.project()).await?;
 
         let prior_hook_calls = hook_runtime::hook_audit_call_ids(&transcript_history);
         let hooks_already_ran = !prior_hook_calls.is_empty();
@@ -1751,14 +1796,17 @@ impl Runtime {
             let mut tool_schemas = tool_schemas;
             tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
             let mut conversation = messages.clone();
+            if let Some(agents_message) = &agents_message {
+                conversation.push(agents_message.clone());
+            }
             let hook_call_ids = hook_runtime::hook_audit_call_ids(&transcript_history);
-            conversation.extend(
-                transcript_history
-                    .iter()
-                    .filter(|message| message.id() != default_system_message.id())
-                    .filter(|message| !hook_runtime::is_hook_audit_message(message, &hook_call_ids))
-                    .cloned(),
-            );
+            let projected_transcript = transcript_history
+                .iter()
+                .filter(|message| message.id() != default_system_message.id())
+                .filter(|message| !hook_runtime::is_hook_audit_message(message, &hook_call_ids))
+                .cloned()
+                .collect::<Vec<_>>();
+            conversation.extend(projected_transcript.iter().cloned());
             let mut transcript_sequence = prior_transcript_sequence;
             let configured_limit = if seat_message.is_some() {
                 SeatTurnLimit::Unlimited
@@ -1777,6 +1825,11 @@ impl Runtime {
             let mut usage_aggregation_overflowed = false;
             let mut every_provider_turn_reported_usage = true;
             let mut provider_error = None;
+            let mut context_window_retry_used = false;
+            let mut context_window_retry_pending = false;
+            let mut context_window_retry_original = None;
+            let mut retry_call_kind = None;
+            let mut generation_activity_started = false;
             let mut committed_turn = false;
             let mut stop_continuation_used = false;
             let mut stopped_for_takeover = false;
@@ -1796,12 +1849,36 @@ impl Runtime {
                         ),
                     );
                 }
+                let transcript_ids = projected_transcript
+                    .iter()
+                    .map(Message::id)
+                    .collect::<Vec<_>>();
+                let mut protected_context = conversation
+                    .iter()
+                    .filter(|message| !transcript_ids.contains(&message.id()))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                protected_context.extend(
+                    projected_transcript
+                        .iter()
+                        .filter(|message| message.role() == Role::System)
+                        .cloned(),
+                );
+                let mut compaction_history = projected_transcript
+                    .iter()
+                    .filter(|message| message.role() != Role::System)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let mut todo_nudge = None;
+                let mut compaction_applied = false;
                 if let Some(reason) = &prompt_veto {
                     final_text = format!("Prompt blocked by configured hook: {reason}");
                     return Ok(());
                 }
-                loop {
-                    let call_kind = turn_loop.next_call();
+                'generation_turns: loop {
+                    let call_kind = retry_call_kind
+                        .take()
+                        .unwrap_or_else(|| turn_loop.next_call());
                     if call_kind == turn_loop::CallKind::Stop {
                         provider_error = Some(RuntimeError::ToolRoundLimit);
                         break;
@@ -1814,7 +1891,8 @@ impl Runtime {
                         && let Some(nudge) = self.unfinished_todo_nudge(project, owner).await
                         && !cancellation.is_cancelled()
                     {
-                        conversation.push(nudge);
+                        conversation.push(nudge.clone());
+                        todo_nudge = Some(nudge);
                         todo_nudge_sent = true;
                     }
                     if let Some(pin) = &rewrite_pin {
@@ -1834,6 +1912,268 @@ impl Runtime {
                     } else {
                         max_output_tokens
                     };
+                    'prepare_compaction: {
+                    let compaction_limits = context_compaction::CompactionLimits::for_model(
+                        &route.model,
+                        call_output_tokens,
+                    );
+                    let full_projection = context_compaction::complete_projection(
+                        &protected_context,
+                        &compaction_history,
+                        todo_nudge.as_ref(),
+                    );
+                    let count_messages = if compaction_applied {
+                        full_projection.clone()
+                    } else {
+                        conversation.clone()
+                    };
+                    let request_count = context_compaction::count_request_input(
+                        context_compaction::CountRequest {
+                            adapter: provider.adapter.clone(),
+                            run,
+                            attempt,
+                            route: route.clone(),
+                            messages: count_messages,
+                            tools: call_tools.clone(),
+                            max_output_tokens: call_output_tokens,
+                            effort,
+                        },
+                        cancellation.clone(),
+                    )
+                    .await?;
+                    let Some(prompt_tokens) = request_count else {
+                        if compaction_applied {
+                            conversation = full_projection;
+                            compaction_applied = false;
+                        }
+                        // No complete provider count is available for this exact request shape.
+                        // Preserve history and let the ordinary request report its own outcome.
+                        break 'prepare_compaction;
+                    };
+                    if compaction_limits.budget(prompt_tokens).needs_compaction
+                        || context_window_retry_pending
+                    {
+                        let checkpoint_state = self
+                            .load_summary_candidate(project, owner, &compaction_history)
+                            .await?;
+                        if let Some(candidate) = &checkpoint_state.candidate
+                            && let Some(projected) = context_compaction::checkpoint_projection(
+                                &protected_context,
+                                &candidate.checkpoint,
+                                &compaction_history,
+                                todo_nudge.as_ref(),
+                            )
+                        {
+                                let candidate_count = context_compaction::count_request_input(
+                                    context_compaction::CountRequest {
+                                        adapter: provider.adapter.clone(),
+                                        run,
+                                        attempt,
+                                        route: route.clone(),
+                                        messages: projected.clone(),
+                                        tools: call_tools.clone(),
+                                        max_output_tokens: call_output_tokens,
+                                        effort,
+                                    },
+                                    cancellation.clone(),
+                                )
+                                .await?;
+                                let Some(candidate_count) = candidate_count else {
+                                    conversation = full_projection;
+                                    compaction_applied = false;
+                                    break 'prepare_compaction;
+                                };
+                                if !compaction_limits.budget(candidate_count).needs_compaction {
+                                    self.validate_owner(
+                                        lease.fence,
+                                        Timestamp::from_utc(chrono::Utc::now()),
+                                    )
+                                    .await?;
+                                    conversation = projected;
+                                    compaction_applied = true;
+                                }
+                            }
+                        if !compaction_applied {
+                            let split = context_compaction::split_for_compaction(
+                                context_compaction::SplitRequest {
+                                    count: context_compaction::CountRequest {
+                                        adapter: provider.adapter.clone(),
+                                        run,
+                                        attempt,
+                                        route: route.clone(),
+                                        messages: Vec::new(),
+                                        tools: call_tools.clone(),
+                                        max_output_tokens: call_output_tokens,
+                                        effort,
+                                    },
+                                    protected_context: protected_context.clone(),
+                                    history: compaction_history.clone(),
+                                recent_token_target: compaction_limits.recent_target,
+                                },
+                                cancellation.clone(),
+                            )
+                            .await?;
+                            let Some((source_prefix, recent)) = split else {
+                                conversation = full_projection;
+                                compaction_applied = false;
+                                break 'prepare_compaction;
+                            };
+                            if source_prefix.is_empty() {
+                                provider_error = Some(RuntimeError::ContextWindowExceeded);
+                                break 'generation_turns;
+                            }
+                            let mut summary_source = source_prefix.clone();
+                            context_compaction::prune_old_tool_outputs(&mut summary_source);
+                            let summary_result = self
+                                .summarize_history_prefix(context_compaction::SummaryRequest {
+                                    run,
+                                    attempt,
+                                    route: route.clone(),
+                                    adapter: provider.adapter.clone(),
+                                    older: summary_source,
+                                    limits: compaction_limits,
+                                    effort,
+                                    what_to_keep: None,
+                                    cancellation: cancellation.clone(),
+                                })
+                                .await;
+                            let (summary, summary_usage) = match summary_result {
+                                Ok(result) => result,
+                                Err(failure) => {
+                                    let context_compaction::SummaryFailure { error, usage } =
+                                        *failure;
+                                    every_provider_turn_reported_usage &= usage.is_some();
+                                    usage_aggregation_overflowed |=
+                                        usage_counts_overflow(tokens.as_ref(), usage.as_ref());
+                                    tokens = merge_usage(tokens, usage);
+                                    let retry_original = matches!(
+                                        &error,
+                                        RuntimeError::ContextCompactionUnavailable
+                                    ) || matches!(
+                                        &error,
+                                        RuntimeError::Provider(provider_error)
+                                            if matches!(provider_error.failure_kind(),
+                                                hull_providers::FailureKind::UnsupportedCapability
+                                                    | hull_providers::FailureKind::Transient)
+                                    );
+                                    if retry_original {
+                                        conversation = full_projection;
+                                        compaction_applied = false;
+                                        break 'prepare_compaction;
+                                    }
+                                    provider_error = Some(error);
+                                    break 'generation_turns;
+                                }
+                            };
+                            every_provider_turn_reported_usage &= summary_usage.is_some();
+                            usage_aggregation_overflowed |=
+                                usage_counts_overflow(tokens.as_ref(), summary_usage.as_ref());
+                            tokens = merge_usage(tokens, summary_usage);
+
+                            let mut compacted = protected_context.clone();
+                            compacted.push(summary.clone());
+                            compacted.extend(recent);
+                            if let Some(nudge) = &todo_nudge {
+                                compacted.push(nudge.clone());
+                            }
+                            let compacted_count = context_compaction::count_request_input(
+                                context_compaction::CountRequest {
+                                    adapter: provider.adapter.clone(),
+                                    run,
+                                    attempt,
+                                    route: route.clone(),
+                                    messages: compacted.clone(),
+                                    tools: call_tools.clone(),
+                                    max_output_tokens: call_output_tokens,
+                                    effort,
+                                },
+                                cancellation.clone(),
+                            )
+                            .await?;
+                            let Some(compacted_count) = compacted_count else {
+                                conversation = full_projection;
+                                compaction_applied = false;
+                                break 'prepare_compaction;
+                            };
+                            if compaction_limits.budget(compacted_count).needs_compaction {
+                                provider_error = Some(RuntimeError::ContextWindowExceeded);
+                                break 'generation_turns;
+                            }
+                            let transcript_snapshot = self
+                                .store_call(move |store| {
+                                    store.context_transcript_snapshot(run)
+                                })
+                                .await?;
+                            if transcript_snapshot.high_water.unwrap_or_default()
+                                != transcript_sequence
+                            {
+                                provider_error = Some(RuntimeError::ContextCheckpointUnavailable);
+                                break 'generation_turns;
+                            }
+                            let checkpoint = context_compaction::SummaryCheckpoint::new(
+                                context_compaction::NewCheckpointInput {
+                                    project,
+                                    seat: owner,
+                                    source_run: run,
+                                    source_attempt: attempt,
+                                    source_high_water: transcript_snapshot.high_water,
+                                    source_transcript_fingerprint:
+                                        transcript_snapshot.fingerprint,
+                                    owner_generation: lease.fence.generation,
+                                    source_prefix: &source_prefix,
+                                    parent_checkpoint_hash: checkpoint_state
+                                        .candidate
+                                        .as_ref()
+                                        .map(|item| item.content_hash.clone()),
+                                    model: route.model.clone(),
+                                    summary,
+                                    summary_usage,
+                                },
+                            )?;
+                            let candidate = match self
+                                .save_summary_candidate(
+                                    context_compaction::SaveSummaryCandidateRequest {
+                                        checkpoint,
+                                        authority_run: run,
+                                        authority_attempt: attempt,
+                                        expected_revision: checkpoint_state.revision,
+                                        fence: lease.fence,
+                                        finalization: &finalization,
+                                        cancellation: cancellation.clone(),
+                                    },
+                                )
+                                .await
+                            {
+                                Ok(candidate) => candidate,
+                                Err(RuntimeError::ArtifactWrite | RuntimeError::ArtifactWriteCause(_)) => {
+                                    conversation = full_projection;
+                                    compaction_applied = false;
+                                    break 'prepare_compaction;
+                                }
+                                Err(error) => return Err(error),
+                            };
+                            self.validate_owner(
+                                lease.fence,
+                                Timestamp::from_utc(chrono::Utc::now()),
+                            )
+                            .await?;
+                            conversation = compacted;
+                            let _ = candidate;
+                            compaction_applied = true;
+                        }
+                    }
+                    }
+                    if context_window_retry_pending {
+                        if compaction_applied {
+                            context_window_retry_pending = false;
+                            context_window_retry_original = None;
+                        } else {
+                            provider_error = Some(context_window_retry_original.take().unwrap_or(
+                                RuntimeError::ContextWindowExceeded,
+                            ));
+                            break 'generation_turns;
+                        }
+                    }
                     let turn = self
                         .run_provider(
                             run,
@@ -1845,21 +2185,41 @@ impl Runtime {
                             call_output_tokens,
                             effort,
                             cancellation.clone(),
+                            true,
                         )
                         .await;
                     let turn = match turn {
                         Ok(turn) => turn,
                         Err((error, partial)) => {
                             let partial = *partial;
+                            let activity_started = partial.activity_started;
+                            generation_activity_started |= activity_started;
+                            let retryable_context_error = matches!(
+                                &error,
+                                RuntimeError::Provider(provider_error)
+                                    if provider_error.failure_kind()
+                                        == hull_providers::FailureKind::ContextWindowExceeded
+                            );
                             final_text = partial.text;
                             every_provider_turn_reported_usage &= partial.tokens.is_some();
                             usage_aggregation_overflowed |=
                                 usage_counts_overflow(tokens.as_ref(), partial.tokens.as_ref());
                             tokens = merge_usage(tokens, partial.tokens);
+                            if retryable_context_error
+                                && !context_window_retry_used
+                                && !generation_activity_started
+                            {
+                                context_window_retry_used = true;
+                                context_window_retry_pending = true;
+                                context_window_retry_original = Some(error);
+                                retry_call_kind = Some(call_kind);
+                                continue 'generation_turns;
+                            }
                             provider_error = Some(error);
                             break;
                         }
                     };
+                    generation_activity_started |= turn.activity_started;
                     every_provider_turn_reported_usage &= turn.tokens.is_some();
                     usage_aggregation_overflowed |=
                         usage_counts_overflow(tokens.as_ref(), turn.tokens.as_ref());
@@ -1943,7 +2303,8 @@ impl Runtime {
                                     }
                                     Err(error) => return Err(error),
                                 }
-                                conversation.push(continuation);
+                                conversation.push(continuation.clone());
+                                protected_context.push(continuation);
                                 turn_loop.record_tool_round();
                                 stop_continuation_used = true;
                                 continue;
@@ -1985,6 +2346,7 @@ impl Runtime {
                     )
                     .await?;
                     committed_turn = true;
+                    compaction_history.push(assistant_message.clone());
                     conversation.push(assistant_message);
                     let tool_round = turn_loop.current_tool_round();
                     for call in turn.tool_calls {
@@ -2026,6 +2388,7 @@ impl Runtime {
                         )
                         .await?;
                         committed_turn = true;
+                        compaction_history.push(result_message.clone());
                         conversation.push(result_message);
                         if uncertain {
                             provider_error = Some(RuntimeError::EffectOutcomeUncertain);
@@ -2041,6 +2404,7 @@ impl Runtime {
                                 cancellation.clone(),
                             )
                             .await?;
+                        protected_context.extend(feedback.iter().cloned());
                         conversation.extend(feedback);
                     }
                     if provider_error.is_some() {
@@ -2411,7 +2775,7 @@ impl Runtime {
             max_output_tokens,
         )
     )]
-    async fn run_provider(
+    pub(crate) async fn run_provider(
         &self,
         run: RunId,
         attempt: AttemptId,
@@ -2422,6 +2786,7 @@ impl Runtime {
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,
         cancellation: CancellationToken,
+        publish_provisional: bool,
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
         let route_id = route.id.clone();
         let request = ProviderRequest::new(run, attempt, route, messages, tools, max_output_tokens)
@@ -2449,13 +2814,16 @@ impl Runtime {
             match next {
                 Some(Ok(ProviderEvent::TextDelta(delta))) => {
                     sequence = sequence.saturating_add(1);
+                    turn.activity_started |= !delta.is_empty();
                     turn.text.push_str(&delta);
-                    let _ = self.inner.provisional.send(ProvisionalOutput {
-                        run,
-                        attempt,
-                        sequence,
-                        text: delta,
-                    });
+                    if publish_provisional {
+                        let _ = self.inner.provisional.send(ProvisionalOutput {
+                            run,
+                            attempt,
+                            sequence,
+                            text: delta,
+                        });
+                    }
                 }
                 Some(Ok(ProviderEvent::Usage(usage))) => turn.tokens = Some(usage),
                 Some(Ok(ProviderEvent::RateLimitWindow(window))) => {
@@ -2466,6 +2834,7 @@ impl Runtime {
                     provider_call_id,
                     name,
                 })) => {
+                    turn.activity_started = true;
                     if name.trim().is_empty()
                         || pending
                             .values()
@@ -2489,6 +2858,7 @@ impl Runtime {
                     }
                 }
                 Some(Ok(ProviderEvent::ToolCallArgumentsDelta { index, fragment })) => {
+                    turn.activity_started = true;
                     let Some(started) = pending.get_mut(&index) else {
                         return Err((
                             RuntimeError::Provider(ProviderError::Protocol),
@@ -2509,6 +2879,7 @@ impl Runtime {
                     name,
                     arguments,
                 })) => {
+                    turn.activity_started = true;
                     let Some(started) = pending.get_mut(&index) else {
                         return Err((
                             RuntimeError::Provider(ProviderError::Protocol),
@@ -2821,13 +3192,14 @@ impl Runtime {
     }
 }
 
-pub(crate) use transcript_artifacts::write_artifact;
+pub(crate) use transcript_artifacts::{write_artifact, write_private_artifact};
 
 fn empty_turn() -> ProviderTurn {
     ProviderTurn {
         text: String::new(),
         tokens: None,
         tool_calls: Vec::new(),
+        activity_started: false,
     }
 }
 

@@ -207,7 +207,6 @@ async fn prepare_retry_admission(
     routes: &PreparedGenerationRoutes,
 ) -> Result<AdmissionState, RuntimeError> {
     let project = input.scope.project();
-    let run = input.run;
     let snapshot = runtime
         .store_call(move |store| {
             store.startup_snapshot(project, super::DEFAULT_STARTUP_RECOVERY_LIMIT)
@@ -243,11 +242,10 @@ async fn prepare_retry_admission(
         return Err(RuntimeError::StartupReconciliationRequired);
     }
 
-    let transcript_history = runtime.load_transcript_history(input.run).await?;
-    let prior_transcript_sequence = runtime
-        .store_call(move |store| store.latest_transcript_sequence(run))
-        .await?
-        .unwrap_or_default();
+    let (transcript_history, transcript_snapshot) = runtime
+        .load_transcript_history_with_snapshot(input.run)
+        .await?;
+    let prior_transcript_sequence = transcript_snapshot.high_water.unwrap_or_default();
     let holder = routes.admission_holder.clone();
     let expiry = routes.expiry;
     let owner = input.owner;
