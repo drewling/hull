@@ -11,19 +11,20 @@ use hull_core::{
     ContentHash, DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
     DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
     DecisionResponsePayload, DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency,
-    DecisionValue, Generation, LearningControls, Message, MessageId, ModelProposalReplayKey,
-    ModelScope, ModelSource, ModelSourceId, PinnedAction, ProjectId, ProjectRelativePath,
-    QueueItemId, Role, RunContext, RunId, RunState, Scope, SeatId, SourcePermissions,
-    SourceRevision, SourceStatus, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent,
-    TodoStatus, UserModelProposalId, UserModelRevisionId,
+    DecisionValue, Generation, LearningControls, Message, MessageId, MissionId,
+    ModelProposalReplayKey, ModelScope, ModelSource, ModelSourceId, PinnedAction, PodId, ProjectId,
+    ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState, Scope, SeatId, SliceId,
+    SourcePermissions, SourceRevision, SourceStatus, TaskId, Timestamp, TodoItem, TodoItemId,
+    TodoPlanContent, TodoStatus, UserModelProposalId, UserModelRevisionId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
     ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
 };
 use hull_runtime::{
-    DecisionReadContext, GenerateDecisionProposalInput, ProviderRegistration,
-    RewriteUserModelInput, Runtime, RuntimeCommand, ShutdownMode, TransitionDecisionProposalInput,
+    CreateMissionInput, CreatePodInput, CreateSliceInput, DecisionReadContext,
+    GenerateDecisionProposalInput, ProviderRegistration, RewriteUserModelInput, Runtime,
+    RuntimeCommand, SetSeatPodInput, ShutdownMode, TransitionDecisionProposalInput,
     WorkExecutionInputV1,
 };
 use hull_store::{
@@ -62,6 +63,7 @@ enum CaptureFixture {
     Undo(UndoFixtureMode),
     Approve,
     ResolveBlock,
+    Sidebar,
 }
 
 struct CaptureProvider(AtomicUsize);
@@ -257,6 +259,10 @@ fn parse_args(
             CaptureFixture::ResolveBlock,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
+        Some("--sidebar-fixture") => (
+            CaptureFixture::Sidebar,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some(value) if value.starts_with('-') => return Err(()),
         Some(_) | None => (CaptureFixture::Standard, PathBuf::from(first)),
     };
@@ -268,7 +274,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture|--resolve-block-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture|--resolve-block-fixture|--sidebar-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -277,7 +283,8 @@ async fn seed(
     fixture: CaptureFixture,
 ) -> Result<String, Box<dyn std::error::Error>> {
     let proposal_fixture = matches!(fixture, CaptureFixture::Proposal { .. });
-    let todo_fixture = matches!(fixture, CaptureFixture::Todo { .. });
+    let sidebar_fixture = matches!(fixture, CaptureFixture::Sidebar);
+    let todo_fixture = matches!(fixture, CaptureFixture::Todo { .. }) || sidebar_fixture;
     let todo_stress_fixture = matches!(fixture, CaptureFixture::Todo { stress: true });
     let single_option_fixture = matches!(
         fixture,
@@ -308,6 +315,10 @@ async fn seed(
         .await?;
 
     let (seat_ids, transcript_seat) = create_capture_seats(&runtime, &store, project).await?;
+
+    if sidebar_fixture {
+        seed_sidebar_fixture(&runtime, project, &seat_ids).await?;
+    }
 
     if !proposal_fixture && !resolve_block_fixture {
         let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
@@ -598,6 +609,90 @@ async fn create_capture_seats(
         }
     }
     Ok((seat_ids, transcript_seat))
+}
+
+async fn seed_sidebar_fixture(
+    runtime: &Runtime,
+    project: ProjectId,
+    seats: &[(&str, SeatId)],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let pods = [(PodId::new(), "Build team"), (PodId::new(), "Review team")];
+    for (pod, name) in pods {
+        runtime
+            .submit(RuntimeCommand::CreatePod(CreatePodInput {
+                command_id: CommandId::new(),
+                project,
+                pod,
+                name: name.into(),
+                actor: Actor::User,
+            }))
+            .await?;
+    }
+    for (name, pod) in [
+        ("Builder", Some(pods[0].0)),
+        ("Reviewer", Some(pods[1].0)),
+        ("Designer", Some(pods[1].0)),
+    ] {
+        let seat = seats
+            .iter()
+            .find_map(|(seat_name, seat)| (*seat_name == name).then_some(*seat))
+            .ok_or_else(|| format!("sidebar fixture is missing {name}"))?;
+        runtime
+            .submit(RuntimeCommand::SetSeatPod(SetSeatPodInput {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                pod,
+                actor: Actor::User,
+            }))
+            .await?;
+    }
+
+    let mission = MissionId::new();
+    runtime
+        .submit(RuntimeCommand::CreateMission {
+            input: CreateMissionInput {
+                command_id: CommandId::new(),
+                project,
+                mission,
+                name: "Hull v1 sidebar".into(),
+            },
+        })
+        .await?;
+    for name in ["Project tree", "Needs You and seats"] {
+        runtime
+            .submit(RuntimeCommand::CreateSlice {
+                input: CreateSliceInput {
+                    command_id: CommandId::new(),
+                    parent: Scope::new(project, Some(mission), None)?,
+                    slice: SliceId::new(),
+                    name: name.into(),
+                },
+            })
+            .await?;
+    }
+    let second_mission = MissionId::new();
+    runtime
+        .submit(RuntimeCommand::CreateMission {
+            input: CreateMissionInput {
+                command_id: CommandId::new(),
+                project,
+                mission: second_mission,
+                name: "User model".into(),
+            },
+        })
+        .await?;
+    runtime
+        .submit(RuntimeCommand::CreateSlice {
+            input: CreateSliceInput {
+                command_id: CommandId::new(),
+                parent: Scope::new(project, Some(second_mission), None)?,
+                slice: SliceId::new(),
+                name: "Review evidence".into(),
+            },
+        })
+        .await?;
+    Ok(())
 }
 
 #[allow(

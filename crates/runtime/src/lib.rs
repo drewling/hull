@@ -2277,7 +2277,7 @@ impl Runtime {
                     report_key: format!("provider-attempt-{route_index}"),
                     run,
                     attempt,
-                    scope: scope.clone(),
+                    scope,
                     seat: owner,
                     route: UsageRoute {
                         provider: provider.name.clone(),
@@ -2442,7 +2442,7 @@ impl Runtime {
                     report_key: "provider-final".to_owned(),
                     run,
                     attempt,
-                    scope: scope.clone(),
+                    scope,
                     seat: owner,
                     route: UsageRoute {
                         provider: provider_name,

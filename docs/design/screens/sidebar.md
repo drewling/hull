@@ -1,6 +1,6 @@
 # Sidebar
 
-User job: "Go to any project and see what needs me." The sidebar is a standard collapsible tree (Tayo, 2026-10-26): project, then its missions with their slices, then its pods with their seats. Nothing new to invent. References: Zed's threads sidebar (project groups with a chevron, a waiting count on the header, 20 px indent per level in its panels), Linear's sidebar (a team expands to its views), and the WAI-ARIA tree view pattern for keyboard behaviour.
+User job: "Go to any project and see what needs me." The sidebar is a standard collapsible tree: project, then Needs you, Missions with their slices, and a Seats roster. When multiple pods exist, group seats under their actual pod names and show an explicit Ungrouped group for seats without a pod. With one pod or none, show a flat Seats roster. Pods are roster groups, not a separate navigation level. References: Zed's threads sidebar (project groups with a chevron, a waiting count on the header, 20 px indent per level in its panels), Linear's sidebar (a team expands to its views), and the WAI-ARIA tree view pattern for keyboard behaviour.
 
 ## Display only
 
@@ -21,11 +21,13 @@ v Hull                                4
     v hull-v1                         1
         04 UI and seat view
         12 Harness completeness       1
-  v Pods
-    v build                           1
-        Fix sidebar focus ...  Builder
-        Review #580            Reviewer
-    > design
+  Seats
+    PLATFORM
+      Fix sidebar focus ...  Builder
+    REVIEW
+      Review #580            Reviewer
+    UNGROUPED
+      No current task       Researcher
 > Other project
 Routines
 What Hull has learned
@@ -34,20 +36,20 @@ What Hull has learned
 1. **Project** (level 1). Chevron, folder icon, name, then its needs-you count on the right. Its `...` menu stays as is.
 2. **Needs you** (level 2), first under the project, shown only when the count is above zero. Enter opens the Inbox filtered to the project.
 3. **Missions** (level 2 group). One row per mission: chevron, name and its rolled-up count. Expanded, it lists its slices (level 3) in order, each with its own count. Enter on a mission or slice opens it in the main area. Ad-hoc work does not appear here. It shows on project home under Active work.
-4. **Pods** (level 2 group). One row per pod: chevron, pod name and its rolled-up count. Expanded, its seats (level 3). Seat rows keep fix item 4: one line, current task title first, role muted, status dot on the left.
-5. **Small setups stay flat.** When a project has one pod or none, skip the Pods group and the pod row, and list the seats straight under the project as "Seats". When a project has no missions, skip the Missions group.
+4. **Seats** (level 2 group). Rows show current task first, role muted, and status dot on the left. If there are multiple pods, group seats under their actual pod names and include an **Ungrouped** group for seats whose pod assignment is absent. These groups are within Seats, not a separate Pods navigation level. If there is one pod or none, list seats flat under Seats.
+5. **Small setups stay flat.** With one pod or no pods, do not add pod headings. When a project has no missions, skip the Missions group.
 
 ## Counts
 
-Each row's count is the sum of the open questions at or below it, so a collapsed row still tells you something needs you. The project and its Needs you row show the project total. A mission, slice or pod shows only the questions raised by its own work or seats, so those can add up to less than the project total. Zero shows nothing. Counts use `META_SIZE`, `text_muted`, and turn `status_waiting` only on the row that owns the question. An unknown count shows nothing, never 0.
+Each row's count is the sum of the open questions at or below it, so a collapsed row still tells you something needs you. The project and its Needs you row show the project total. A mission, slice, pod group, or Ungrouped group shows only the questions raised by its own work or seats, so those can add up to less than the project total. Zero shows nothing. Counts use `META_SIZE`, `text_muted`, and turn `status_waiting` only on the row that owns the question. An unknown count shows nothing, never 0.
 
 ## Rows and indent
 
 - One height for every row: `sidebar::ROW_HEIGHT`, single line, truncated with an ellipsis.
 - Indent one `spacing::MD` (16 px) per level. The chevron sits in a fixed 16 px slot so names line up at each level whether or not the row has children.
-- Chevron: `ChevronRight` closed, `ChevronDown` open, `text_faint`, rotating with the short theme transition. Group rows ("Missions", "Pods", "Seats") use `LABEL_SIZE` muted with no icon.
+- Chevron: `ChevronRight` closed, `ChevronDown` open, `text_faint`, rotating with the short theme transition. Group rows ("Missions", "Seats", and pod names when multiple pods exist) use `LABEL_SIZE` muted with no icon.
 - Hover, selected and focus fill the full width with square corners, from `theme.rs`, same as every row today.
-- Expanded state is remembered per project and per node across launches. Default: the current project open, Missions and Pods open, each mission and pod closed unless it holds the selected item or has a count.
+- Expanded state is remembered per project and per node across launches. Default: the current project open, Missions and Seats open, each mission and pod group closed unless it holds the selected item or has a count.
 
 ## Keyboard (tree pattern)
 
@@ -56,11 +58,11 @@ Up and Down move between visible rows. Right opens a closed row, or moves to its
 ## States
 
 - **Loading:** project rows are real, children are skeleton rows. Counts stay blank until known.
-- **Error:** an inline "Couldn't load seats" row with Retry under that project, nothing else changes.
+- **Error:** an inline "Couldn't load seats" row with Retry under that project, nothing else changes. If pod grouping fails to load, keep the successfully loaded flat Seats roster rather than inventing groups.
 - **Narrow rail (900 wide):** the rail shows project icons only. Their badge is the project's rolled-up count. Clicking opens the tree as an overlay.
 
 ## Data today
 
-- Seats carry a `PodId` but pod names are not projected yet (`SeatView.pod` is `Unsupported` in the store). Until a pod name exists, every project renders as flat Seats. Do not show raw pod ids.
-- Missions and slices exist in the store (`CreateMissionInput`, `CreateSliceInput`), but there is no per-project listing projection yet. Until there is, hide the Missions group. Do not fake it.
-- Build the tree, counts, flat-seat rule and keyboard now. The pod and mission levels light up when their projections land, with no further layout work. The two projections (pod name per seat, missions and slices per project with counts) are core runtime work, assigned by main-lead.
+- Runtime roster data now projects pod names and seat pod IDs. Group by returned pod names only when multiple pods exist; show unassigned seats under Ungrouped and never expose raw pod IDs. With one or no pods, keep seats flat.
+- Runtime projects missions and slices. Render the returned tree and statuses only; do not infer missing ancestry or state.
+- Keep loading, error, empty and keyboard states honest. If roster membership is unresolved, do not guess a pod assignment.

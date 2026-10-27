@@ -81,6 +81,7 @@ pub(crate) enum SeatMessageResult {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProjectSelection {
     project: ProjectId,
+    scope: Option<Scope>,
     request_id: CommandId,
 }
 
@@ -88,6 +89,19 @@ impl ProjectSelection {
     pub const fn new(project: ProjectId, request_id: CommandId) -> Self {
         Self {
             project,
+            scope: None,
+            request_id,
+        }
+    }
+
+    pub const fn new_with_scope(
+        project: ProjectId,
+        scope: Option<Scope>,
+        request_id: CommandId,
+    ) -> Self {
+        Self {
+            project,
+            scope,
             request_id,
         }
     }
@@ -104,7 +118,15 @@ pub struct ProjectSelectionEpoch {
 
 impl ProjectSelectionEpoch {
     pub fn select(&mut self, project: ProjectId) -> ProjectSelection {
-        let selection = ProjectSelection::new(project, CommandId::new());
+        self.select_with_scope(project, None)
+    }
+
+    pub fn select_with_scope(
+        &mut self,
+        project: ProjectId,
+        scope: Option<Scope>,
+    ) -> ProjectSelection {
+        let selection = ProjectSelection::new_with_scope(project, scope, CommandId::new());
         self.current = Some(selection);
         selection
     }
@@ -1160,7 +1182,7 @@ impl RuntimeProjectData {
             run,
             attempt,
             task,
-            scope: plan.create.scope.clone(),
+            scope: plan.create.scope,
             owner,
             route,
             route_source,
