@@ -128,7 +128,7 @@ fn list_dir_sync_with_scan_limit(
     if truncated > 0 {
         if walk_cutoff {
             lines.push(format!(
-                "[{truncated} known entries omitted by display limit; unchecked entries may remain.]"
+                "[Known entries omitted by display limit: {truncated}; unchecked entries may remain.]"
             ));
         } else {
             lines.push(format!("[{truncated} entries omitted]"));
@@ -203,7 +203,7 @@ fn render_children(
     });
     for (name, child) in children {
         if *rendered >= max_entries {
-            *truncated += 1 + child_count(child);
+            *truncated += displayable_node_count(child, indent, max_depth);
             continue;
         }
         *rendered += 1;
@@ -224,11 +224,15 @@ fn render_children(
     }
 }
 
-fn child_count(node: &Node) -> usize {
-    node.children
-        .values()
-        .map(|child| 1 + child_count(child))
-        .sum()
+fn displayable_node_count(node: &Node, indent: usize, max_depth: usize) -> usize {
+    1 + if node.directory && !node.collapsed && indent + 1 < max_depth {
+        node.children
+            .values()
+            .map(|child| displayable_node_count(child, indent + 1, max_depth))
+            .sum()
+    } else {
+        0
+    }
 }
 
 fn resolve_base(root: &Path, selected: Option<&str>) -> Result<(PathBuf, PathBuf), ()> {
@@ -309,6 +313,19 @@ mod tests {
     }
 
     #[test]
+    fn directory_listing_omission_count_respects_requested_depth() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir(temp.path().join("a-dir")).unwrap();
+        fs::create_dir_all(temp.path().join("z-dir/sub")).unwrap();
+        fs::write(temp.path().join("z-dir/sub/file.txt"), "content").unwrap();
+
+        let output = list_dir_sync(temp.path(), None, 1, 1).unwrap();
+
+        assert!(output.contains("[1 entries omitted]"));
+        assert!(!output.contains("[2 entries omitted]"));
+    }
+
+    #[test]
     fn directory_listing_discloses_known_and_unchecked_entries_at_both_limits() {
         let temp = tempfile::tempdir().unwrap();
         for name in ["a.txt", "b.txt", "c.txt"] {
@@ -317,7 +334,7 @@ mod tests {
 
         let output = super::list_dir_sync_with_scan_limit(temp.path(), None, 2, 1, 2).unwrap();
 
-        assert!(output.contains("known entries omitted by display limit"));
+        assert!(output.contains("Known entries omitted by display limit: 1"));
         assert!(output.contains("Directory listing incomplete under \".\""));
         assert!(output.contains("additional entries were not checked"));
     }
