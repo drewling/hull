@@ -21,7 +21,7 @@ Batch 1 is in progress. This change removes the implicit 120-second route-set de
    - Done check: SPEC batch 3, including Start's eligible-seat search beyond its first page. Preserve todo stable IDs, revision checks and one-in-progress semantics.
 4. **Workflows, subprocess tools, user-model context and voice.** Owner: Runtime owner with providers/voice owners as assigned by main-lead.
    - Files: `crates/runtime/src/skills.rs`, `commands.rs`, `tools.rs`, `user_model/{import,proposals,rewrite}.rs`; `crates/voice/src/capture.rs` and existing configuration/consumers.
-   - Build: remove fixed work-count/body/duration/argument ceilings; page/chunk or summarize with explicit remainder. Voice stops explicitly rather than at an unconditional 30 seconds. Resource input/output/process protection remains configurable and visible; bounded transport payloads do not become total authored-work limits.
+   - Build: remove fixed work-count/body/duration/argument ceilings; page/chunk or summarize with explicit remainder. Voice capture in this batch removes the hidden 30-second stop: callers select a maximum buffered duration, the ring buffer and resampling allocation are bounded to it, and captured audio reports when the selected limit stopped recording. App microphone wiring and real-device proof remain outstanding. Resource input/output/process protection remains configurable and visible; bounded transport payloads do not become total authored-work limits.
    - Done check: SPEC batch 4. Do not weaken evidence authority, credential boundaries or cancellation to accept larger context.
 
 ## Retained bounds and acceptance gaps
