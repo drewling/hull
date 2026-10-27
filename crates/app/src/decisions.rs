@@ -551,8 +551,8 @@ pub(crate) mod tests {
         let project = first.request.scope.project();
         let mut selected = selected;
         let mut third = third;
-        selected.request.scope = first.request.scope.clone();
-        third.request.scope = first.request.scope.clone();
+        selected.request.scope = first.request.scope;
+        third.request.scope = first.request.scope;
         let mut state = InboxState::default();
         let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
         state.finish_load(

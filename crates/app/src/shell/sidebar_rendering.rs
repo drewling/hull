@@ -1,5 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use gpui_component::Selectable;
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn project_list_rows(
@@ -93,8 +94,12 @@ pub(super) fn project_list_rows(
         let project_name = project.name.clone();
         let active = project.archived_at.is_none();
         let is_current_project = active && selected_project == Some(project_id);
-        let selected =
-            is_current_project && selection.destination == super::AppDestination::ProjectHome;
+        let selected = is_current_project
+            && (selection.destination == super::AppDestination::ProjectHome
+                || matches!(
+                    selection.destination,
+                    super::AppDestination::ProjectScope(scope) if scope.project() == project_id
+                ));
         let weak_select = shell.clone();
         let weak_menu = shell.clone();
         let menu_is_open = open_menu == Some(project_id);
@@ -418,7 +423,7 @@ fn project_sidebar_tree(
         .flex()
         .flex_col()
         .child(needs_you_sidebar_section(home, theme, shell))
-        .child(mission_sidebar_section(home, theme, shell))
+        .child(mission_sidebar_section(home, theme, selection, shell))
         .child(seats_sidebar_section(
             home,
             seats,
@@ -478,6 +483,7 @@ fn needs_you_sidebar_section(
 fn mission_sidebar_section(
     home: &crate::project_home::ProjectHomeModel,
     theme: &Theme,
+    selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     use crate::project_home::ProjectHomeSection;
@@ -497,75 +503,134 @@ fn mission_sidebar_section(
                 theme,
             ));
             for mission in &snapshot.missions {
-                let mission_scope =
-                    hull_core::Scope::new(home.project, Some(mission.id), None).ok();
-                let weak = shell.clone();
-                let mission_row = Button::new(format!("sidebar-mission-{}", mission.id))
-                    .ghost()
-                    .w_full()
-                    .h(px(SEAT_ROW_HEIGHT))
-                    .min_w_0()
-                    .pl(px(36.))
-                    .pr(px(12.))
-                    .justify_start()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text)
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .items_center()
-                            .justify_between()
-                            .child(div().min_w_0().truncate().child(mission.name.clone()))
-                            .when(mission.needs_you_count > 0, |this| {
-                                this.child(sidebar_tree_count(mission.needs_you_count, theme))
-                            }),
-                    )
-                    .when_some(mission_scope, |button, scope| {
-                        button.on_click(move |_, _, cx| {
-                            let _ =
-                                weak.update(cx, |shell, cx| shell.open_project_scope(scope, cx));
-                        })
-                    });
-                section = section.child(mission_row);
+                let mission_selected = matches!(
+                    selection.destination,
+                    super::AppDestination::ProjectScope(scope)
+                        if scope.mission() == Some(mission.id) && scope.slice().is_none()
+                );
+                section = section.child(mission_sidebar_row(
+                    home.project,
+                    mission.id,
+                    &mission.name,
+                    mission.needs_you_count,
+                    !mission.slices.is_empty(),
+                    mission_selected,
+                    theme,
+                    shell,
+                ));
                 for slice in &mission.slices {
-                    let slice_scope =
-                        hull_core::Scope::new(home.project, Some(mission.id), Some(slice.id)).ok();
-                    let weak = shell.clone();
-                    section = section.child(
-                        Button::new(format!("sidebar-slice-{}", slice.id))
-                            .ghost()
-                            .w_full()
-                            .h(px(SEAT_ROW_HEIGHT - 2.))
-                            .min_w_0()
-                            .pl(px(52.))
-                            .pr(px(12.))
-                            .justify_start()
-                            .text_size(px(LABEL_SIZE))
-                            .text_color(theme.text_muted)
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(div().min_w_0().truncate().child(slice.name.clone()))
-                                    .when(slice.needs_you_count > 0, |this| {
-                                        this.child(sidebar_tree_count(slice.needs_you_count, theme))
-                                    }),
-                            )
-                            .when_some(slice_scope, |button, scope| {
-                                button.on_click(move |_, _, cx| {
-                                    let _ = weak.update(cx, |shell, cx| {
-                                        shell.open_project_scope(scope, cx);
-                                    });
-                                })
-                            }),
+                    let slice_selected = matches!(
+                        selection.destination,
+                        super::AppDestination::ProjectScope(scope)
+                            if scope.mission() == Some(mission.id)
+                                && scope.slice() == Some(slice.id)
                     );
+                    section = section.child(slice_sidebar_row(
+                        home.project,
+                        mission.id,
+                        slice.id,
+                        &slice.name,
+                        slice.needs_you_count,
+                        slice_selected,
+                        theme,
+                        shell,
+                    ));
                 }
             }
         }
         ProjectHomeSection::Ready(_) => {}
     }
     section
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mission_sidebar_row(
+    project: ProjectId,
+    mission: hull_core::MissionId,
+    name: &str,
+    needs_you_count: u64,
+    has_slices: bool,
+    selected: bool,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let scope = hull_core::Scope::new(project, Some(mission), None).ok();
+    let weak = shell.clone();
+    Button::new(format!("sidebar-mission-{mission}"))
+        .ghost()
+        .selected(selected)
+        .w_full()
+        .h(px(SEAT_ROW_HEIGHT))
+        .min_w_0()
+        .pl(px(36.))
+        .pr(px(12.))
+        .justify_start()
+        .text_size(px(META_SIZE))
+        .text_color(theme.text)
+        .accessibility_label(format!("Mission {name}"))
+        .on_key_down(move |event, window, cx| {
+            sidebar_tree_key_down(event, window, cx, has_slices, false);
+        })
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .child(div().min_w_0().truncate().child(name.to_owned()))
+                .when(needs_you_count > 0, |this| {
+                    this.child(sidebar_tree_count(needs_you_count, theme))
+                }),
+        )
+        .when_some(scope, |button, scope| {
+            button.on_click(move |_, _, cx| {
+                let _ = weak.update(cx, |shell, cx| shell.open_project_scope(scope, cx));
+            })
+        })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn slice_sidebar_row(
+    project: ProjectId,
+    mission: hull_core::MissionId,
+    slice: hull_core::SliceId,
+    name: &str,
+    needs_you_count: u64,
+    selected: bool,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let scope = hull_core::Scope::new(project, Some(mission), Some(slice)).ok();
+    let weak = shell.clone();
+    Button::new(format!("sidebar-slice-{slice}"))
+        .ghost()
+        .selected(selected)
+        .w_full()
+        .h(px(SEAT_ROW_HEIGHT - 2.))
+        .min_w_0()
+        .pl(px(52.))
+        .pr(px(12.))
+        .justify_start()
+        .text_size(px(LABEL_SIZE))
+        .text_color(theme.text_muted)
+        .accessibility_label(format!("Slice {name}"))
+        .on_key_down(move |event, window, cx| {
+            sidebar_tree_key_down(event, window, cx, false, true);
+        })
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .child(div().min_w_0().truncate().child(name.to_owned()))
+                .when(needs_you_count > 0, |this| {
+                    this.child(sidebar_tree_count(needs_you_count, theme))
+                }),
+        )
+        .when_some(scope, |button, scope| {
+            button.on_click(move |_, _, cx| {
+                let _ = weak.update(cx, |shell, cx| shell.open_project_scope(scope, cx));
+            })
+        })
 }
 
 fn seats_sidebar_section(
@@ -680,6 +745,41 @@ fn sidebar_tree_group_heading(
         .when_some(count.filter(|count| *count > 0), |this, count| {
             this.child(sidebar_tree_count(count, theme))
         })
+}
+
+fn sidebar_tree_key_down(
+    event: &gpui::KeyDownEvent,
+    window: &mut Window,
+    cx: &mut gpui::App,
+    has_children: bool,
+    has_parent: bool,
+) {
+    if event.is_held {
+        return;
+    }
+    let moved = match event.keystroke.key.as_str() {
+        "up" => {
+            window.focus_prev(cx);
+            true
+        }
+        "down" => {
+            window.focus_next(cx);
+            true
+        }
+        "left" if has_parent => {
+            window.focus_prev(cx);
+            true
+        }
+        "right" if has_children => {
+            window.focus_next(cx);
+            true
+        }
+        _ => false,
+    };
+    if moved {
+        window.prevent_default();
+        cx.stop_propagation();
+    }
 }
 
 fn sidebar_tree_count(count: impl std::fmt::Display, theme: &Theme) -> impl IntoElement {

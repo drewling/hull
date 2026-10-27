@@ -134,6 +134,27 @@ pub(crate) struct ProjectHomeModel {
     needs_you_cursor: Option<hull_core::EventCursor>,
 }
 
+pub(crate) fn scope_is_in_mission_snapshot(
+    scope: hull_core::Scope,
+    snapshot: &ProjectMissionSnapshot,
+) -> bool {
+    if snapshot.project != scope.project() {
+        return false;
+    }
+    let Some(mission_id) = scope.mission() else {
+        return false;
+    };
+    snapshot
+        .missions
+        .iter()
+        .find(|mission| mission.id == mission_id)
+        .is_some_and(|mission| {
+            scope
+                .slice()
+                .is_none_or(|slice_id| mission.slices.iter().any(|slice| slice.id == slice_id))
+        })
+}
+
 pub(crate) fn home_seat_snapshot_is_current(
     snapshot_cursor: Option<hull_core::EventCursor>,
     latest_applied_cursor: Option<hull_core::EventCursor>,
@@ -483,6 +504,71 @@ impl ProjectHomeModel {
 mod tests {
     use super::*;
     use hull_core::{SeatUsage, UsageStatus};
+
+    #[test]
+    fn scope_must_match_project_and_nested_mission_slice_ids() {
+        let project = ProjectId::new();
+        let other_project = ProjectId::new();
+        let mission_id = hull_core::MissionId::new();
+        let other_mission = hull_core::MissionId::new();
+        let slice_id = hull_core::SliceId::new();
+        let other_slice = hull_core::SliceId::new();
+        let snapshot: ProjectMissionSnapshot = serde_json::from_value(serde_json::json!({
+            "project": project.to_string(),
+            "cursor": 0,
+            "missions": [{
+                "id": mission_id.to_string(),
+                "name": "Mission label is not identity",
+                "needs_you_count": 0,
+                "slices": [{
+                    "id": slice_id.to_string(),
+                    "name": "Slice label is not identity",
+                    "needs_you_count": 0
+                }]
+            }]
+        }))
+        .unwrap();
+
+        assert!(scope_is_in_mission_snapshot(
+            hull_core::Scope::new(project, Some(mission_id), None).unwrap(),
+            &snapshot,
+        ));
+        assert!(scope_is_in_mission_snapshot(
+            hull_core::Scope::new(project, Some(mission_id), Some(slice_id)).unwrap(),
+            &snapshot,
+        ));
+        assert!(!scope_is_in_mission_snapshot(
+            hull_core::Scope::new(other_project, Some(mission_id), None).unwrap(),
+            &snapshot,
+        ));
+        assert!(!scope_is_in_mission_snapshot(
+            hull_core::Scope::new(project, Some(other_mission), None).unwrap(),
+            &snapshot,
+        ));
+        assert!(!scope_is_in_mission_snapshot(
+            hull_core::Scope::new(project, Some(mission_id), Some(other_slice)).unwrap(),
+            &snapshot,
+        ));
+    }
+
+    #[test]
+    fn project_home_ignores_loads_from_a_different_scope() {
+        let project = ProjectId::new();
+        let mission = hull_core::MissionId::new();
+        let scope = hull_core::Scope::new(project, Some(mission), None).unwrap();
+        let scoped =
+            ProjectSelection::new_with_scope(project, Some(scope), hull_core::CommandId::new());
+        let earlier_project_home = ProjectSelection::new(project, hull_core::CommandId::new());
+        let stale = home_outcome(
+            earlier_project_home,
+            snapshot(project, hull_core::EventCursor::ZERO, Vec::new()),
+            Ok(Vec::new()),
+        );
+        let mut home = ProjectHomeModel::new(scoped, "Project");
+
+        assert!(!home.apply_sections(stale, true));
+        assert!(matches!(home.mission_tree, ProjectHomeSection::Loading));
+    }
 
     fn snapshot(
         project: ProjectId,
