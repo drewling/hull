@@ -393,7 +393,7 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
             run: RunId::new(),
             attempt: AttemptId::new(),
             task: h.task,
-            scope: initial.scope.clone(),
+            scope: initial.scope,
             owner: h.successor_seat,
             route: RouteId::from("qa-work-routing-route"),
             route_source: SourceRevision::new(
@@ -435,14 +435,14 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
     let message_id = MessageId::new();
     let generate_task = h.task;
     let generate_owner = h.successor_seat;
-    let generate_scope = initial.scope.clone();
+    let generate_scope = initial.scope;
     let route = RouteId::from("qa-work-routing-route");
     let generate = || RuntimeCommand::Generate {
         command_id: generate_id,
         run,
         attempt,
         task: generate_task,
-        scope: generate_scope.clone(),
+        scope: generate_scope,
         owner: generate_owner,
         route: route.clone(),
         route_source: SourceRevision::new(

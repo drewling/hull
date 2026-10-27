@@ -27,6 +27,7 @@ mod human_control;
 mod lifecycle;
 mod migration;
 mod persistence;
+mod project_active_work;
 mod project_lead;
 mod project_mutation;
 mod project_reads;
@@ -71,6 +72,11 @@ pub(crate) use human_control::ensure_no_project_human_control;
 pub use lifecycle::OwnerLease;
 pub(crate) use lifecycle::{
     has_lifecycle_blockers, parse_seat_lifecycle_state, seat_lifecycle_state_text,
+};
+/// Bounded project-scoped Active-work candidates and their durable read cursor.
+pub use project_active_work::{
+    MAX_PROJECT_ACTIVE_WORK_ITEMS, PendingWorkObligations, ProjectActiveWorkCandidate,
+    ProjectActiveWorkPage,
 };
 pub use project_lead::{ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState};
 pub use project_mutation::{
