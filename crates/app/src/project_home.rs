@@ -683,6 +683,7 @@ mod tests {
                 root: None,
                 created_at: None,
             },
+            pods: Vec::new(),
             seats: Vec::new(),
             cursor: hull_core::EventCursor::new(cursor),
             has_more: false,

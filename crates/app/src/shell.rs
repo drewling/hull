@@ -69,6 +69,7 @@ mod palette_rows;
 mod project_events;
 mod project_home_age;
 mod project_home_rendering;
+mod seat_control_feedback;
 mod sidebar_rendering;
 mod sidebar_rows;
 use crate::routines_view::RoutinesView;
@@ -158,6 +159,8 @@ pub struct AppShell {
     pending_run_stream: Option<StartedRun>,
     started_seat_to_select: Option<String>,
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
+    seat_control_notice: Option<seat_control_feedback::SeatControlNotice>,
+    seat_control_subscription: Option<Subscription>,
     seat_view_target: Option<SeatViewTarget>,
     seat_view_dto: Option<hull_core::SeatView>,
     seat_view_theme_key: Option<(bool, bool)>,
@@ -310,6 +313,8 @@ impl AppShell {
             pending_run_stream: None,
             started_seat_to_select: None,
             seat_view: None,
+            seat_control_notice: None,
+            seat_control_subscription: None,
             seat_view_target: None,
             seat_view_dto: None,
             seat_view_theme_key: None,
