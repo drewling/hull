@@ -1676,6 +1676,8 @@ impl Runtime {
                     } else {
                         max_output_tokens
                     };
+                    let mut compaction_required_this_turn = false;
+                    let mut checkpoint_repaired_this_turn = false;
                     'prepare_compaction: {
                     let compaction_limits = context_compaction::CompactionLimits::for_model(
                         &route.model,
@@ -1717,6 +1719,7 @@ impl Runtime {
                     if compaction_limits.budget(prompt_tokens).needs_compaction
                         || context_window_retry_pending
                     {
+                        compaction_required_this_turn = true;
                         let checkpoint_state = self
                             .load_summary_candidate_for_generation(
                                 context_compaction::LoadSummaryCandidateRequest {
@@ -1731,6 +1734,7 @@ impl Runtime {
                                 },
                             )
                             .await?;
+                        checkpoint_repaired_this_turn = checkpoint_state.repaired;
                         if let Some(candidate) = &checkpoint_state.candidate
                             && let Some(projected) = context_compaction::checkpoint_projection(
                                 &protected_context,
@@ -1948,6 +1952,13 @@ impl Runtime {
                             ));
                             break 'generation_turns;
                         }
+                    }
+                    if compaction_required_this_turn
+                        && checkpoint_repaired_this_turn
+                        && !compaction_applied
+                    {
+                        provider_error = Some(RuntimeError::ContextCheckpointRecoveryRequired);
+                        break 'generation_turns;
                     }
                     let turn = self
                         .run_provider(

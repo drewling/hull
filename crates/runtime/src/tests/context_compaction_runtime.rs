@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 struct CountingCompactionProvider {
     calls: Arc<AtomicUsize>,
+    count_mode: Arc<AtomicUsize>,
     observed_requests: Arc<Mutex<Vec<Vec<Message>>>>,
     context_window_call: Option<usize>,
     fixed_input_tokens: Option<u32>,
@@ -63,6 +64,17 @@ impl Provider for CountingCompactionProvider {
         Box::pin(async move {
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
+            }
+            match self.count_mode.load(Ordering::SeqCst) {
+                1 if self
+                    .count_mode
+                    .compare_exchange(1, 2, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok() =>
+                {
+                    return Ok(u32::MAX);
+                }
+                2 => return Err(ProviderError::UnsupportedCapability),
+                _ => {}
             }
             if let Some(tokens) = self.fixed_input_tokens {
                 return Ok(tokens);
@@ -175,7 +187,7 @@ fn compaction_runtime_with_tool(
     context_window_call: Option<usize>,
     fixed_input_tokens: Option<u32>,
     context_window_after_tool_start: bool,
-) -> (Runtime, Arc<AtomicUsize>) {
+) -> (Runtime, Arc<AtomicUsize>, Arc<AtomicUsize>) {
     let schema = serde_json::json!({
         "type": "object",
         "properties": {"text": {"type": "string"}},
@@ -183,10 +195,12 @@ fn compaction_runtime_with_tool(
         "additionalProperties": false
     });
     let tool_calls = Arc::new(AtomicUsize::new(0));
+    let count_mode = Arc::new(AtomicUsize::new(0));
     let runtime = test_runtime_with_tools(
         root,
         Arc::new(CountingCompactionProvider {
             calls,
+            count_mode: count_mode.clone(),
             observed_requests,
             context_window_call,
             fixed_input_tokens,
@@ -202,7 +216,7 @@ fn compaction_runtime_with_tool(
             calls: tool_calls.clone(),
         }))],
     );
-    (runtime, tool_calls)
+    (runtime, tool_calls, count_mode)
 }
 
 async fn generate_with_compaction_fixture(
@@ -436,7 +450,7 @@ async fn context_window_rejection_compacts_once_before_retrying_the_same_call_ki
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
-    let (runtime, tool_calls) = compaction_runtime_with_tool(
+    let (runtime, tool_calls, _count_mode) = compaction_runtime_with_tool(
         root.path(),
         calls.clone(),
         observed_requests.clone(),
@@ -494,6 +508,7 @@ async fn context_window_rejection_after_tool_dispatch_does_not_replay_or_compact
         root.path(),
         Arc::new(CountingCompactionProvider {
             calls: calls.clone(),
+            count_mode: Arc::new(AtomicUsize::new(0)),
             observed_requests: observed_requests.clone(),
             context_window_call: Some(1),
             fixed_input_tokens: Some(100),
@@ -586,6 +601,7 @@ async fn context_window_rejection_after_partial_tool_start_does_not_retry() {
         root.path(),
         Arc::new(CountingCompactionProvider {
             calls: calls.clone(),
+            count_mode: Arc::new(AtomicUsize::new(0)),
             observed_requests: observed_requests.clone(),
             context_window_call: Some(0),
             fixed_input_tokens: Some(100),
@@ -665,7 +681,7 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
-    let (runtime, tool_calls) = compaction_runtime_with_tool(
+    let (runtime, tool_calls, _count_mode) = compaction_runtime_with_tool(
         root.path(),
         calls.clone(),
         observed_requests.clone(),
@@ -759,7 +775,7 @@ async fn public_generation_does_not_admit_checkpoint_after_published_path_is_swa
     let outside = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
-    let (runtime, tool_calls) = compaction_runtime_with_tool(
+    let (runtime, tool_calls, _count_mode) = compaction_runtime_with_tool(
         root.path(),
         calls.clone(),
         observed_requests,
@@ -854,7 +870,7 @@ async fn post_verify_path_swap_invalidates_unreachable_checkpoint_before_reusing
     let outside = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
-    let (runtime, tool_calls) = compaction_runtime_with_tool(
+    let (runtime, tool_calls, count_mode) = compaction_runtime_with_tool(
         root.path(),
         calls.clone(),
         observed_requests.clone(),
@@ -952,13 +968,13 @@ async fn post_verify_path_swap_invalidates_unreachable_checkpoint_before_reusing
                 }],
             )
         })
-        .collect();
+        .collect::<Vec<_>>();
     let recovery_run = seed_interrupted_compaction_run_with_history(
         &runtime,
         project,
         seat,
         second_task,
-        retained_history,
+        retained_history.clone(),
         false,
     )
     .await;
@@ -1013,5 +1029,70 @@ async fn post_verify_path_swap_invalidates_unreachable_checkpoint_before_reusing
         }),
         "the retained transcript must be compacted instead of silently omitted"
     );
+
+    let active_reference = runtime
+        .context_checkpoint_references(project, seat)
+        .await
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("the recovered checkpoint is discoverable");
+    std::fs::remove_file(&active_reference.path).expect("remove current checkpoint artifact");
+    let third_task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task: third_task,
+            title: "fail closed when recovery cannot be counted".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+    let uncountable_run = seed_interrupted_compaction_run_with_history(
+        &runtime,
+        project,
+        seat,
+        third_task,
+        retained_history,
+        false,
+    )
+    .await;
+    count_mode.store(1, Ordering::SeqCst);
+    let provider_calls_before = calls.load(Ordering::SeqCst);
+    let uncountable_result = runtime
+        .submit(RuntimeCommand::RetryInterrupted {
+            command_id: CommandId::new(),
+            project,
+            run: uncountable_run,
+            attempt: AttemptId::new(),
+            messages: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "continue only if the compacted request can be counted".into(),
+                }],
+            )],
+            max_output_tokens: Some(1024),
+        })
+        .await;
+    assert!(
+        matches!(
+            &uncountable_result,
+            Err(RuntimeError::ContextCheckpointRecoveryRequired)
+        ),
+        "invalidated history with an unavailable recount must require recovery: {uncountable_result:?}"
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        provider_calls_before,
+        "do not dispatch a provider request when recovery cannot prove a fitting projection"
+    );
+    let no_active_admissions = runtime
+        .store_call(move |store| store.context_checkpoint_admissions(project, seat))
+        .await
+        .unwrap();
+    assert!(no_active_admissions.is_empty());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
