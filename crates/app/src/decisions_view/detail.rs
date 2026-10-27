@@ -565,7 +565,7 @@ impl DecisionsView {
                     .small()
                     .primary()
                     .disabled(!can_answer || self.state.answer_in_flight)
-                    .on_click(cx.listener(|this, _, _, cx| this.answer_selected_choice(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
             )
     }
 

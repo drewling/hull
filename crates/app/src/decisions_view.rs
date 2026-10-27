@@ -1059,7 +1059,7 @@ impl DecisionsView {
             fence: None,
             continuation_wake,
         };
-        if matches!(input.answer.payload, DecisionResponsePayload::Approve) && !confirmed {
+        if requires_answer_confirmation(&input.answer.payload, confirmed) {
             self.confirmation = Some(input);
             cx.notify();
             return;
@@ -1082,7 +1082,15 @@ impl DecisionsView {
             cx.notify();
             return;
         };
-        self.choose(option, payload, true, cx);
+        self.choose(option, payload, false, cx);
+    }
+
+    fn answer_footer(&mut self, cx: &mut Context<Self>) {
+        if self.state.draft.trim().is_empty() {
+            self.answer_selected_choice(cx);
+        } else {
+            self.answer_manual_draft(cx);
+        }
     }
 
     fn answer_selected_choice(&mut self, cx: &mut Context<Self>) {
@@ -1095,7 +1103,7 @@ impl DecisionsView {
             .filter(|(id, _)| *id == snapshot.request.id)
             .map_or(0, |(_, index)| index.min(choices.len().saturating_sub(1)));
         if let Some((option, payload, _)) = choices.get(index) {
-            self.choose(*option, payload.clone(), true, cx);
+            self.choose(*option, payload.clone(), false, cx);
         }
     }
 
@@ -1233,7 +1241,7 @@ fn option_button_label(option_label: &str, payload: &DecisionResponsePayload) ->
     match payload {
         DecisionResponsePayload::Choose { value } => {
             let value = detail::value_label(value);
-            if value.is_empty() {
+            if value.is_empty() || value == option_label {
                 option_label.to_owned()
             } else {
                 format!("{option_label} {value}")
@@ -1502,6 +1510,10 @@ fn continuation_wake(payload: &DecisionResponsePayload) -> Option<WakeId> {
     matches!(payload, DecisionResponsePayload::ResolveBlock { .. }).then(WakeId::new)
 }
 
+fn requires_answer_confirmation(payload: &DecisionResponsePayload, confirmed: bool) -> bool {
+    matches!(payload, DecisionResponsePayload::Approve) && !confirmed
+}
+
 fn focus_inbox_after_selection(
     width: gpui::Pixels,
     focus_handle: &FocusHandle,
@@ -1531,7 +1543,13 @@ fn option_payloads(
                 }
             });
             allowed
-                .unwrap_or_else(|| vec![DecisionValue::Text(draft.to_owned())])
+                .unwrap_or_else(|| {
+                    vec![DecisionValue::Text(if draft.is_empty() {
+                        option.label.clone()
+                    } else {
+                        draft.to_owned()
+                    })]
+                })
                 .into_iter()
                 .map(|value| DecisionResponsePayload::Choose { value })
                 .collect()
@@ -1796,7 +1814,7 @@ mod tests {
         assert_eq!(
             visible_choice[0].1,
             DecisionResponsePayload::Choose {
-                value: DecisionValue::Text(String::new())
+                value: DecisionValue::Text("Keep".into())
             }
         );
         assert_eq!(
@@ -1808,6 +1826,48 @@ mod tests {
                 }
             ))
         );
+    }
+
+    #[test]
+    fn unconstrained_choice_submits_its_label_and_manual_draft_remains_distinct() {
+        let option = hull_core::DecisionOption {
+            id: DecisionOptionId::new(),
+            response: DecisionResponseKind::Choose,
+            label: "Wait for more evidence".into(),
+            action: None,
+            constraints: vec![],
+        };
+
+        assert_eq!(
+            option_payloads(&option, ""),
+            vec![DecisionResponsePayload::Choose {
+                value: DecisionValue::Text("Wait for more evidence".into())
+            }]
+        );
+        assert_eq!(
+            option_payloads(&option, "typed answer"),
+            vec![DecisionResponsePayload::Choose {
+                value: DecisionValue::Text("typed answer".into())
+            }]
+        );
+    }
+
+    #[test]
+    fn approve_payload_requires_confirmation_for_every_submission_path() {
+        assert!(requires_answer_confirmation(
+            &DecisionResponsePayload::Approve,
+            false
+        ));
+        assert!(!requires_answer_confirmation(
+            &DecisionResponsePayload::Approve,
+            true
+        ));
+        assert!(!requires_answer_confirmation(
+            &DecisionResponsePayload::Choose {
+                value: DecisionValue::Text("Keep".into())
+            },
+            false
+        ));
     }
 
     #[test]
