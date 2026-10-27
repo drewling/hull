@@ -12,7 +12,7 @@ Slice 08 waits on transcription-to-draft and the signed-bundle microphone check.
 - `crates/voice`: local sherpa-onnx Parakeet adapter. Its build script downloads an archive without a hash; pin the hash.
 - Model/runtime options, published artifact digests, licenses, and unverified Apple Silicon latency are recorded in [RESEARCH.md](RESEARCH.md) (2026-10-24).
 - The New Work composer offers a deterministic sample-audio preview through the `Transcriber` seam, with an editable draft and discard action. This preview is explicitly not speech recognition and requires no microphone permission or external service.
-- macOS CPAL capture is explicit-start only, resamples bounded mono PCM to 16 kHz, and tears down its stream on the 30-second audio cap, device error, stop or session drop. Fake-PCM lifecycle tests exercise cap, error and drop paths. App-level transcription and real-device permission proof are still outstanding.
+- macOS CPAL capture is explicit-start only, requires a caller-selected maximum buffered duration, resamples bounded mono PCM to 16 kHz, and tears down its stream on cancellation, the selected duration limit, device error, stop or session drop. Fake-PCM lifecycle tests exercise capture beyond 30 seconds, selected-limit completion, invalid/unallocatable limits, device errors and cancellation. App-level transcription and real-device permission proof are still outstanding.
 
 ## Acceptance gaps
 
