@@ -104,37 +104,153 @@ pub(crate) fn write_private_artifact_beneath(
     artifact_root: &Path,
     relative_path: &hull_core::ProjectRelativePath,
     bytes: &[u8],
-) -> Result<(), RuntimeError> {
-    write_private_artifact_beneath_with(artifact_root, relative_path, bytes, || {})
+) -> Result<PrivateArtifactIdentity, RuntimeError> {
+    write_private_artifact_beneath_with_hooks(
+        artifact_root,
+        relative_path,
+        bytes,
+        || {},
+        || {},
+        || {},
+    )
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct PrivateArtifactIdentity {
+    root_device: u64,
+    root_inode: u64,
+    parent_device: u64,
+    parent_inode: u64,
+    file_device: u64,
+    file_inode: u64,
+}
+
+pub(crate) fn verify_private_artifact_beneath(
+    artifact_root: &Path,
+    relative_path: &hull_core::ProjectRelativePath,
+    expected_hash: &ContentHash,
+    identity: PrivateArtifactIdentity,
+) -> Result<(), RuntimeError> {
+    #[cfg(unix)]
+    {
+        checkpoint_artifact::verify_beneath(artifact_root, relative_path, expected_hash, identity)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (artifact_root, relative_path, expected_hash, identity);
+        Err(RuntimeError::ArtifactWrite)
+    }
+}
+
+pub(crate) fn read_private_artifact_beneath(
+    artifact_root: &Path,
+    relative_path: &hull_core::ProjectRelativePath,
+) -> Result<Option<Vec<u8>>, RuntimeError> {
+    #[cfg(unix)]
+    {
+        checkpoint_artifact::read_beneath(artifact_root, relative_path)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (artifact_root, relative_path);
+        Err(RuntimeError::ContextCheckpointUnavailable)
+    }
+}
+
+#[cfg(test)]
+fn read_private_artifact_beneath_with(
+    artifact_root: &Path,
+    relative_path: &hull_core::ProjectRelativePath,
+    after_open: impl FnOnce(),
+) -> Result<Option<Vec<u8>>, RuntimeError> {
+    #[cfg(unix)]
+    {
+        checkpoint_artifact::read_beneath_with(artifact_root, relative_path, after_open)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (artifact_root, relative_path, after_open);
+        Err(RuntimeError::ContextCheckpointUnavailable)
+    }
+}
+
+#[cfg(test)]
 fn write_private_artifact_beneath_with(
     artifact_root: &Path,
     relative_path: &hull_core::ProjectRelativePath,
     bytes: &[u8],
     after_parent_open: impl FnOnce(),
-) -> Result<(), RuntimeError> {
+) -> Result<PrivateArtifactIdentity, RuntimeError> {
+    write_private_artifact_beneath_with_hooks(
+        artifact_root,
+        relative_path,
+        bytes,
+        after_parent_open,
+        || {},
+        || {},
+    )
+}
+
+#[cfg(test)]
+fn write_private_artifact_beneath_before_publish(
+    artifact_root: &Path,
+    relative_path: &hull_core::ProjectRelativePath,
+    bytes: &[u8],
+    before_publish: impl FnOnce(),
+) -> Result<PrivateArtifactIdentity, RuntimeError> {
+    write_private_artifact_beneath_with_hooks(
+        artifact_root,
+        relative_path,
+        bytes,
+        || {},
+        before_publish,
+        || {},
+    )
+}
+
+fn write_private_artifact_beneath_with_hooks(
+    artifact_root: &Path,
+    relative_path: &hull_core::ProjectRelativePath,
+    bytes: &[u8],
+    after_parent_open: impl FnOnce(),
+    before_publish: impl FnOnce(),
+    after_publish: impl FnOnce(),
+) -> Result<PrivateArtifactIdentity, RuntimeError> {
     #[cfg(unix)]
     {
-        checkpoint_artifact::write_beneath(artifact_root, relative_path, bytes, after_parent_open)
+        checkpoint_artifact::write_beneath(
+            artifact_root,
+            relative_path,
+            bytes,
+            after_parent_open,
+            before_publish,
+            after_publish,
+        )
     }
     #[cfg(not(unix))]
     {
-        let _ = (artifact_root, relative_path, bytes, after_parent_open);
+        let _ = (
+            artifact_root,
+            relative_path,
+            bytes,
+            after_parent_open,
+            before_publish,
+            after_publish,
+        );
         Err(RuntimeError::ArtifactWrite)
     }
 }
 
 #[cfg(unix)]
 mod checkpoint_artifact {
-    use super::{RuntimeError, artifact_write_cause};
+    use super::{PrivateArtifactIdentity, RuntimeError, artifact_write_cause};
     use std::{
         ffi::{CString, OsStr},
         fs::{self, File},
         io::{Read, Write},
         os::{
             fd::{AsRawFd, FromRawFd},
-            unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+            unix::{ffi::OsStrExt, fs::{MetadataExt, OpenOptionsExt}},
         },
         path::{Component, Path},
     };
@@ -158,23 +274,32 @@ mod checkpoint_artifact {
         Ok(unsafe { File::from_raw_fd(descriptor) })
     }
 
+    fn check_private_directory(directory: &File) -> Result<(), RuntimeError> {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = directory.metadata().map_err(artifact_write_cause)?;
+        if !metadata.is_dir()
+            || metadata.uid() != unsafe { libc::geteuid() }
+            || metadata.permissions().mode() & 0o077 != 0
+        {
+            return Err(RuntimeError::ArtifactWrite);
+        }
+        Ok(())
+    }
+
     fn create_or_open_private_directory(parent: &File, name: &OsStr) -> Result<File, RuntimeError> {
         let name_c = c_name(name)?;
-        let created = unsafe { libc::mkdirat(parent.as_raw_fd(), name_c.as_ptr(), 0o700) } == 0;
-        if !created {
+        if unsafe { libc::mkdirat(parent.as_raw_fd(), name_c.as_ptr(), 0o700) } != 0 {
             let error = std::io::Error::last_os_error();
             if error.kind() != std::io::ErrorKind::AlreadyExists {
                 return Err(artifact_write_cause(error));
             }
         }
         let directory = open_directory_at(parent, name)?;
-        if unsafe { libc::fchmod(directory.as_raw_fd(), 0o700) } != 0 {
-            return Err(artifact_write_cause(std::io::Error::last_os_error()));
-        }
+        check_private_directory(&directory)?;
         Ok(directory)
     }
 
-    fn open_artifact_root(root: &Path) -> Result<File, RuntimeError> {
+    fn open_artifact_root(root: &Path) -> Result<(std::path::PathBuf, File), RuntimeError> {
         if !root.is_absolute() {
             return Err(RuntimeError::ArtifactWrite);
         }
@@ -195,7 +320,7 @@ mod checkpoint_artifact {
                 }
             }
         }
-        Ok(directory)
+        Ok((canonical_root, directory))
     }
 
     fn open_or_create_temporary(parent: &File, name: &CString) -> Result<File, RuntimeError> {
@@ -213,109 +338,13 @@ mod checkpoint_artifact {
         Ok(unsafe { File::from_raw_fd(descriptor) })
     }
 
-    fn existing_file_matches(
-        directory: &File,
-        name: &CString,
-        expected: &[u8],
-    ) -> Result<bool, RuntimeError> {
-        let descriptor = unsafe {
-            libc::openat(
-                directory.as_raw_fd(),
-                name.as_ptr(),
-                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            )
-        };
-        if descriptor < 0 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() == std::io::ErrorKind::NotFound {
-                return Ok(false);
-            }
-            return Err(artifact_write_cause(error));
-        }
-        let mut existing = unsafe { File::from_raw_fd(descriptor) };
-        let metadata = existing.metadata().map_err(artifact_write_cause)?;
-        if !metadata.is_file() {
-            return Err(RuntimeError::ArtifactWrite);
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if metadata.permissions().mode() & 0o777 != 0o600 {
-                return Err(RuntimeError::ArtifactWrite);
-            }
-        }
-        let mut bytes = Vec::new();
-        existing
-            .read_to_end(&mut bytes)
-            .map_err(artifact_write_cause)?;
-        if bytes == expected {
-            Ok(true)
-        } else {
-            Err(RuntimeError::ArtifactWrite)
-        }
+    fn inode(metadata: &fs::Metadata) -> (u64, u64) {
+        (metadata.dev(), metadata.ino())
     }
 
-    fn publish_file(
-        directory: &File,
-        file_name: &CString,
-        bytes: &[u8],
-    ) -> Result<(), RuntimeError> {
-        let temporary_name = CString::new(format!(".checkpoint-{}.tmp", hull_core::RunId::new()))
-            .map_err(|_| RuntimeError::ArtifactWrite)?;
-        let mut temporary = open_or_create_temporary(directory, &temporary_name)?;
-        let result = (|| {
-            temporary.write_all(bytes).map_err(artifact_write_cause)?;
-            temporary.sync_all().map_err(artifact_write_cause)?;
-            if unsafe {
-                libc::renameat(
-                    directory.as_raw_fd(),
-                    temporary_name.as_ptr(),
-                    directory.as_raw_fd(),
-                    file_name.as_ptr(),
-                )
-            } != 0
-            {
-                return Err(artifact_write_cause(std::io::Error::last_os_error()));
-            }
-            let descriptor = unsafe {
-                libc::openat(
-                    directory.as_raw_fd(),
-                    file_name.as_ptr(),
-                    libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-                )
-            };
-            if descriptor < 0 {
-                return Err(artifact_write_cause(std::io::Error::last_os_error()));
-            }
-            let mut published = unsafe { std::fs::File::from_raw_fd(descriptor) };
-            let metadata = published.metadata().map_err(artifact_write_cause)?;
-            if !metadata.is_file() {
-                return Err(RuntimeError::ArtifactWrite);
-            }
-            let mut published_bytes = Vec::new();
-            published
-                .read_to_end(&mut published_bytes)
-                .map_err(artifact_write_cause)?;
-            if published_bytes != bytes {
-                return Err(RuntimeError::ArtifactWrite);
-            }
-            directory.sync_all().map_err(artifact_write_cause)?;
-            Ok(())
-        })();
-        if result.is_err() {
-            unsafe {
-                libc::unlinkat(directory.as_raw_fd(), temporary_name.as_ptr(), 0);
-            }
-        }
-        result
-    }
-
-    pub(super) fn write_beneath(
-        artifact_root: &Path,
+    fn checkpoint_components(
         relative_path: &hull_core::ProjectRelativePath,
-        bytes: &[u8],
-        after_parent_open: impl FnOnce(),
-    ) -> Result<(), RuntimeError> {
+    ) -> Result<(Vec<std::ffi::OsString>, std::ffi::OsString), RuntimeError> {
         let components = Path::new(relative_path.as_str())
             .components()
             .map(|component| match component {
@@ -325,17 +354,327 @@ mod checkpoint_artifact {
             .collect::<Result<Vec<_>, _>>()?;
         let (file_name, directories) =
             components.split_last().ok_or(RuntimeError::ArtifactWrite)?;
-        let mut directory = open_artifact_root(artifact_root)?;
-        for name in directories {
-            directory = create_or_open_private_directory(&directory, name)?;
+        Ok((directories.to_vec(), file_name.clone()))
+    }
+
+    fn open_directory_chain(
+        mut directory: File,
+        names: &[std::ffi::OsString],
+        create: bool,
+    ) -> Result<File, RuntimeError> {
+        for name in names {
+            directory = if create {
+                create_or_open_private_directory(&directory, name)?
+            } else {
+                open_directory_at(&directory, name)?
+            };
+            check_private_directory(&directory)?;
         }
-        let file_name = c_name(file_name)?;
+        Ok(directory)
+    }
+
+    fn open_private_file(directory: &File, name: &CString) -> Result<File, RuntimeError> {
+        let descriptor = unsafe {
+            libc::openat(
+                directory.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if descriptor < 0 {
+            return Err(artifact_write_cause(std::io::Error::last_os_error()));
+        }
+        let file = unsafe { File::from_raw_fd(descriptor) };
+        let metadata = file.metadata().map_err(artifact_write_cause)?;
+        use std::os::unix::fs::PermissionsExt;
+        if !metadata.is_file()
+            || metadata.uid() != unsafe { libc::geteuid() }
+            || metadata.permissions().mode() & 0o777 != 0o600
+        {
+            return Err(RuntimeError::ArtifactWrite);
+        }
+        Ok(file)
+    }
+
+    fn existing_file_matches(
+        directory: &File,
+        name: &CString,
+        expected: &[u8],
+    ) -> Result<Option<(u64, u64)>, RuntimeError> {
+        let mut existing = match open_private_file(directory, name) {
+            Ok(file) => file,
+            Err(RuntimeError::ArtifactWriteCause(source))
+                if source
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let metadata = existing.metadata().map_err(artifact_write_cause)?;
+        let identity = inode(&metadata);
+        let mut bytes = Vec::new();
+        existing
+            .read_to_end(&mut bytes)
+            .map_err(artifact_write_cause)?;
+        if bytes == expected {
+            Ok(Some(identity))
+        } else {
+            Err(RuntimeError::ArtifactWrite)
+        }
+    }
+
+    fn publish_file(
+        directory: &File,
+        file_name: &CString,
+        bytes: &[u8],
+        before_publish: impl FnOnce(),
+    ) -> Result<(u64, u64), RuntimeError> {
+        let temporary_name = CString::new(format!(".checkpoint-{}.tmp", hull_core::RunId::new()))
+            .map_err(|_| RuntimeError::ArtifactWrite)?;
+        let mut temporary = open_or_create_temporary(directory, &temporary_name)?;
+        let result = (|| {
+            temporary.write_all(bytes).map_err(artifact_write_cause)?;
+            temporary.sync_all().map_err(artifact_write_cause)?;
+            let temporary_identity = inode(&temporary.metadata().map_err(artifact_write_cause)?);
+            before_publish();
+            if unsafe {
+                libc::linkat(
+                    directory.as_raw_fd(),
+                    temporary_name.as_ptr(),
+                    directory.as_raw_fd(),
+                    file_name.as_ptr(),
+                    0,
+                )
+            } != 0
+            {
+                let error = std::io::Error::last_os_error();
+                if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    if let Some(existing) = existing_file_matches(directory, file_name, bytes)? {
+                        return Ok(existing);
+                    }
+                    return Err(RuntimeError::ArtifactWrite);
+                }
+                return Err(artifact_write_cause(error));
+            }
+            let published = open_private_file(directory, file_name)?;
+            let published_identity = inode(&published.metadata().map_err(artifact_write_cause)?);
+            if published_identity != temporary_identity {
+                return Err(RuntimeError::ArtifactWrite);
+            }
+            Ok(published_identity)
+        })();
+        unsafe {
+            libc::unlinkat(directory.as_raw_fd(), temporary_name.as_ptr(), 0);
+        }
+        directory.sync_all().map_err(artifact_write_cause)?;
+        result
+    }
+
+    fn verify_reachable(
+        artifact_root: &Path,
+        directory_names: &[std::ffi::OsString],
+        file_name: &CString,
+        expected_hash: &hull_core::ContentHash,
+        identity: PrivateArtifactIdentity,
+    ) -> Result<(), RuntimeError> {
+        let (canonical_root, root) = open_artifact_root(artifact_root)?;
+        if inode(&root.metadata().map_err(artifact_write_cause)?)
+            != (identity.root_device, identity.root_inode)
+        {
+            return Err(RuntimeError::ArtifactWrite);
+        }
+        let directory = open_directory_chain(root, directory_names, false)?;
+        if inode(&directory.metadata().map_err(artifact_write_cause)?)
+            != (identity.parent_device, identity.parent_inode)
+        {
+            return Err(RuntimeError::ArtifactWrite);
+        }
+        let mut file = open_private_file(&directory, file_name)?;
+        if inode(&file.metadata().map_err(artifact_write_cause)?)
+            != (identity.file_device, identity.file_inode)
+        {
+            return Err(RuntimeError::ArtifactWrite);
+        }
+        let mut actual = Vec::new();
+        file.read_to_end(&mut actual).map_err(artifact_write_cause)?;
+        if &hull_core::ContentHash::sha256(&actual) != expected_hash {
+            return Err(RuntimeError::ArtifactWrite);
+        }
+        let (reopened_root_path, reopened_root) = open_artifact_root(artifact_root)?;
+        if canonical_root != reopened_root_path
+            || inode(&reopened_root.metadata().map_err(artifact_write_cause)?)
+                != (identity.root_device, identity.root_inode)
+        {
+            return Err(RuntimeError::ArtifactWrite);
+        }
+        Ok(())
+    }
+
+    fn private_identity(
+        root: &File,
+        parent: &File,
+        file: &File,
+    ) -> Result<PrivateArtifactIdentity, RuntimeError> {
+        let (root_device, root_inode) = inode(&root.metadata().map_err(artifact_write_cause)?);
+        let (parent_device, parent_inode) =
+            inode(&parent.metadata().map_err(artifact_write_cause)?);
+        let (file_device, file_inode) = inode(&file.metadata().map_err(artifact_write_cause)?);
+        Ok(PrivateArtifactIdentity {
+            root_device,
+            root_inode,
+            parent_device,
+            parent_inode,
+            file_device,
+            file_inode,
+        })
+    }
+
+    pub(super) fn write_beneath(
+        artifact_root: &Path,
+        relative_path: &hull_core::ProjectRelativePath,
+        bytes: &[u8],
+        after_parent_open: impl FnOnce(),
+        before_publish: impl FnOnce(),
+        after_publish: impl FnOnce(),
+    ) -> Result<PrivateArtifactIdentity, RuntimeError> {
+        let (directory_names, file_name) = checkpoint_components(relative_path)?;
+        let (_root_path, root) = open_artifact_root(artifact_root)?;
+        let directory = open_directory_chain(root.try_clone().map_err(artifact_write_cause)?, &directory_names, true)?;
+        check_private_directory(&directory)?;
+        let file_name = c_name(&file_name)?;
         after_parent_open();
-        if existing_file_matches(&directory, &file_name, bytes)? {
-            return Ok(());
+        let Some(existing_identity) = existing_file_matches(&directory, &file_name, bytes)? else {
+            // Do not write into a directory which has already been detached from its configured root.
+            let root_identity = inode(&root.metadata().map_err(artifact_write_cause)?);
+            let parent_identity = inode(&directory.metadata().map_err(artifact_write_cause)?);
+            verify_directory_reachable(artifact_root, &directory_names, root_identity, parent_identity)?;
+            let file_identity = publish_file(&directory, &file_name, bytes, before_publish)?;
+            after_publish();
+            let identity = private_identity_for_ids(root_identity, parent_identity, file_identity);
+            verify_reachable(
+                artifact_root,
+                &directory_names,
+                &file_name,
+                &hull_core::ContentHash::sha256(bytes),
+                identity,
+            )?;
+            directory.sync_all().map_err(artifact_write_cause)?;
+            return Ok(identity);
+        };
+        // Existing content-addressed files are reusable only if the normal path still reaches
+        // the same root, parent and file. The check is repeated by Runtime immediately before
+        // the SQLite admission transaction.
+        let identity = private_identity(&root, &directory, &open_private_file(&directory, &file_name)?)?;
+        if (identity.file_device, identity.file_inode) != existing_identity {
+            return Err(RuntimeError::ArtifactWrite);
         }
-        // Publication stays anchored to the opened parent even if a path component is replaced.
-        publish_file(&directory, &file_name, bytes)
+        verify_reachable(
+            artifact_root,
+            &directory_names,
+            &file_name,
+            &hull_core::ContentHash::sha256(bytes),
+            identity,
+        )?;
+        Ok(identity)
+    }
+
+    fn private_identity_for_ids(
+        (root_device, root_inode): (u64, u64),
+        (parent_device, parent_inode): (u64, u64),
+        (file_device, file_inode): (u64, u64),
+    ) -> PrivateArtifactIdentity {
+        PrivateArtifactIdentity {
+            root_device,
+            root_inode,
+            parent_device,
+            parent_inode,
+            file_device,
+            file_inode,
+        }
+    }
+
+    fn verify_directory_reachable(
+        artifact_root: &Path,
+        directory_names: &[std::ffi::OsString],
+        root_identity: (u64, u64),
+        parent_identity: (u64, u64),
+    ) -> Result<(), RuntimeError> {
+        let (_, root) = open_artifact_root(artifact_root)?;
+        if inode(&root.metadata().map_err(artifact_write_cause)?) != root_identity {
+            return Err(RuntimeError::ArtifactWrite);
+        }
+        let parent = open_directory_chain(root, directory_names, false)?;
+        if inode(&parent.metadata().map_err(artifact_write_cause)?) != parent_identity {
+            return Err(RuntimeError::ArtifactWrite);
+        }
+        Ok(())
+    }
+
+    pub(super) fn verify_beneath(
+        artifact_root: &Path,
+        relative_path: &hull_core::ProjectRelativePath,
+        expected_hash: &hull_core::ContentHash,
+        identity: PrivateArtifactIdentity,
+    ) -> Result<(), RuntimeError> {
+        let (directory_names, file_name) = checkpoint_components(relative_path)?;
+        verify_reachable(
+            artifact_root,
+            &directory_names,
+            &c_name(&file_name)?,
+            expected_hash,
+            identity,
+        )
+    }
+
+    pub(super) fn read_beneath(
+        artifact_root: &Path,
+        relative_path: &hull_core::ProjectRelativePath,
+    ) -> Result<Option<Vec<u8>>, RuntimeError> {
+        read_beneath_with(artifact_root, relative_path, || {})
+    }
+
+    pub(super) fn read_beneath_with(
+        artifact_root: &Path,
+        relative_path: &hull_core::ProjectRelativePath,
+        after_open: impl FnOnce(),
+    ) -> Result<Option<Vec<u8>>, RuntimeError> {
+        let (directory_names, file_name) = checkpoint_components(relative_path)?;
+        let (_, root) = open_artifact_root(artifact_root).map_err(checkpoint_read_cause)?;
+        let root_identity = inode(&root.metadata().map_err(checkpoint_read_cause)?);
+        let directory = match open_directory_chain(root.try_clone().map_err(checkpoint_read_cause)?, &directory_names, false) {
+            Ok(directory) => directory,
+            Err(RuntimeError::ArtifactWriteCause(source))
+                if source.downcast_ref::<std::io::Error>().is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) => return Ok(None),
+            Err(error) => return Err(checkpoint_read_cause(error)),
+        };
+        let file_name = c_name(&file_name).map_err(checkpoint_read_cause)?;
+        let mut file = match open_private_file(&directory, &file_name) {
+            Ok(file) => file,
+            Err(RuntimeError::ArtifactWriteCause(source))
+                if source.downcast_ref::<std::io::Error>().is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) => return Ok(None),
+            Err(error) => return Err(checkpoint_read_cause(error)),
+        };
+        let identity = private_identity(&root, &directory, &file).map_err(checkpoint_read_cause)?;
+        after_open();
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).map_err(checkpoint_read_cause)?;
+        verify_reachable(
+            artifact_root,
+            &directory_names,
+            &file_name,
+            &hull_core::ContentHash::sha256(&bytes),
+            identity,
+        )
+            .map_err(checkpoint_read_cause)?;
+        Ok(Some(bytes))
+    }
+
+    fn checkpoint_read_cause(
+        error: impl std::error::Error + Send + Sync + 'static,
+    ) -> RuntimeError {
+        RuntimeError::ContextCheckpointUnavailableCause(Box::new(error))
     }
 }
 
@@ -375,7 +714,10 @@ fn write_artifact_unrestricted(final_path: &Path, bytes: &[u8]) -> Result<(), Ru
 
 #[cfg(test)]
 mod tests {
-    use super::{read_transcript, write_artifact, write_private_artifact_beneath_with};
+    use super::{
+        read_private_artifact_beneath_with, read_transcript, write_artifact,
+        write_private_artifact_beneath_before_publish, write_private_artifact_beneath_with,
+    };
     use crate::RuntimeError;
     use hull_core::{ContentHash, Message, ProjectRelativePath};
     use std::{error::Error, fs};
@@ -492,7 +834,7 @@ mod tests {
             .join(format!("seats/{project}/{seat}/continuity"));
         let moved = continuity.with_file_name("continuity-opened");
 
-        write_private_artifact_beneath_with(
+        let result = write_private_artifact_beneath_with(
             artifact_root.path(),
             &relative,
             b"sensitive summary",
@@ -500,13 +842,102 @@ mod tests {
                 fs::rename(&continuity, &moved).expect("move opened directory within root");
                 symlink(outside.path(), &continuity).expect("replace path with outside symlink");
             },
-        )
-        .expect("write through already-open parent descriptor");
-
-        assert_eq!(
-            fs::read(moved.join("checkpoint.json")).expect("artifact in opened directory"),
-            b"sensitive summary"
         );
+
+        assert!(matches!(result, Err(RuntimeError::ArtifactWriteCause(_))));
+        assert_eq!(fs::read_dir(moved).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn checkpoint_publication_rejects_parent_moved_outside_root_before_writing() {
+        use std::os::unix::fs::symlink;
+
+        let artifact_root = tempfile::tempdir().expect("artifact root");
+        let outside = tempfile::tempdir().expect("outside directory");
+        let project = hull_core::ProjectId::new();
+        let seat = hull_core::SeatId::new();
+        let relative = ProjectRelativePath::new(format!(
+            "seats/{project}/{seat}/continuity/checkpoint.json"
+        ))
+        .expect("valid checkpoint path");
+        let continuity = artifact_root
+            .path()
+            .join(format!("seats/{project}/{seat}/continuity"));
+        let moved = outside.path().join("moved-continuity");
+
+        let result = write_private_artifact_beneath_with(
+            artifact_root.path(),
+            &relative,
+            b"private summary",
+            || {
+                fs::rename(&continuity, &moved).expect("move opened directory outside root");
+                symlink(outside.path(), &continuity).expect("replace path with symlink");
+            },
+        );
+
+        assert!(result.is_err());
+        assert_eq!(fs::read_dir(&moved).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn checkpoint_publication_never_replaces_a_competing_hash_path() {
+        use std::{
+            fs::OpenOptions,
+            os::unix::fs::OpenOptionsExt,
+        };
+
+        let artifact_root = tempfile::tempdir().expect("artifact root");
+        let project = hull_core::ProjectId::new();
+        let seat = hull_core::SeatId::new();
+        let relative = ProjectRelativePath::new(format!(
+            "seats/{project}/{seat}/continuity/checkpoint.json"
+        ))
+        .expect("valid checkpoint path");
+        let destination = artifact_root.path().join(relative.as_str());
+
+        let result = write_private_artifact_beneath_before_publish(
+            artifact_root.path(),
+            &relative,
+            b"candidate bytes",
+            || {
+                let mut competing = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(&destination)
+                    .expect("competing publisher creates hash path");
+                competing.write_all(b"different bytes").unwrap();
+            },
+        );
+
+        assert!(matches!(result, Err(RuntimeError::ArtifactWrite)));
+        assert_eq!(fs::read(destination).unwrap(), b"different bytes");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn checkpoint_read_rejects_path_swapped_after_open() {
+        use std::os::unix::fs::symlink;
+
+        let artifact_root = tempfile::tempdir().expect("artifact root");
+        let outside = tempfile::tempdir().expect("outside directory");
+        let relative = ProjectRelativePath::new("context-compaction/project/seat/checkpoint.json")
+            .expect("legacy checkpoint path");
+        super::write_private_artifact_beneath(artifact_root.path(), &relative, b"checkpoint")
+            .expect("write private checkpoint");
+        let continuity = artifact_root.path().join("context-compaction/project/seat");
+        let moved = continuity.with_file_name("seat-opened");
+
+        let result = read_private_artifact_beneath_with(artifact_root.path(), &relative, || {
+            fs::rename(&continuity, &moved).expect("move opened legacy directory");
+            symlink(outside.path(), &continuity).expect("replace legacy path with symlink");
+        });
+
+        assert!(result.is_err());
         assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
     }
 }
