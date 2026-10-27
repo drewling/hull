@@ -521,7 +521,6 @@ impl VoiceCancellation {
             let next = match state {
                 VOICE_PENDING => VOICE_CANCELLED,
                 VOICE_START_ADMITTED => VOICE_CANCELLED_AFTER_ADMISSION,
-                VOICE_CANCELLED | VOICE_CANCELLED_AFTER_ADMISSION => return,
                 _ => return,
             };
             if self
