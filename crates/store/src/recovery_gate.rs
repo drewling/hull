@@ -324,6 +324,43 @@ impl Store {
         transition()
     }
 
+    /// Runs a non-custody status transition while project admission is Ready.
+    ///
+    /// Unlike `while_project_quiescent`, this permits live ordinary operations. The gate remains
+    /// locked through the transition so recovery cannot close admission between the Ready check
+    /// and the durable status write. Callers must not use this to grant authority or enable work.
+    pub(crate) fn while_project_ready_status<T>(
+        &self,
+        project: ProjectId,
+        transition: impl FnOnce() -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let gate = self.lock_recovery_gate()?;
+        let exists = self.with_connection(|connection| {
+            Ok(connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+                [project.to_string()],
+                |row| row.get::<_, bool>(0),
+            )?)
+        })?;
+        if !exists {
+            return Err(StoreError::ProjectNotFound);
+        }
+        let Some(state) = gate.projects.get(&project) else {
+            return Err(StoreError::RecoveryRequired);
+        };
+        if state.admission != AdmissionState::Ready {
+            return Err(if state.recovery.is_some() {
+                StoreError::RecoveryInProgress
+            } else {
+                StoreError::RecoveryRequired
+            });
+        }
+        if state.recovery.is_some() {
+            return Err(StoreError::RecoveryInProgress);
+        }
+        transition()
+    }
+
     /// Runs a transition under one live, otherwise exclusive, ordinary operation while admission
     /// is Ready. The gate lock is held through the transition so recovery cannot close between
     /// authorization and its durable commit.
