@@ -112,7 +112,12 @@ fn proposal_actions(
     cx: &mut Context<DecisionsView>,
 ) -> gpui::Div {
     let actionable = this.current_proposal_is_actionable();
-    div()
+    let reject_shortcut = cx
+        .try_global::<crate::keymap::KeymapState>()
+        .and_then(|keymap| {
+            crate::keymap::display_state_chord(crate::keymap::ActionId::RejectInbox, keymap)
+        });
+    let mut actions = div()
         .flex()
         .items_center()
         .gap_2()
@@ -169,8 +174,9 @@ fn proposal_actions(
                 })
                 .disabled(!actionable)
                 .on_click(cx.listener(|this, _, _, cx| this.reject_model_proposal(cx))),
-        )
-        .child(
+        );
+    if let Some(shortcut) = reject_shortcut {
+        actions = actions.child(
             div()
                 .px_1()
                 .rounded(px(CONTROL_RADIUS))
@@ -191,8 +197,10 @@ fn proposal_actions(
                 } else {
                     theme.disabled_text
                 })
-                .child("X"),
-        )
+                .child(shortcut),
+        );
+    }
+    actions
 }
 
 fn render_proposal_card(

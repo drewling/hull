@@ -157,13 +157,16 @@ async fn seed(root: &Path, many: bool, empty: bool) -> Result<(), Box<dyn std::e
         "Capture sample",
         "capture-only",
     )?;
+    let operation = store.begin_project_operation(project)?;
     let fence = store
         .acquire_owner(
             worker,
             "user-model-capture-seed",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+            &operation.as_ref(),
         )?
         .fence;
+    operation.complete_without_generation(&store)?;
     seed_answer(
         &store,
         project,
@@ -594,6 +597,7 @@ fn seed_completed_generation(
         seat,
     )?;
     let run = RunId::new();
+    let operation = store.begin_project_operation(project)?;
     let source_revision = SourceRevision::new(
         ProjectRelativePath::new("capture-only/model-instructions.md")?,
         ContentHash::sha256(b"Capture-only model generation provenance."),
@@ -607,6 +611,7 @@ fn seed_completed_generation(
             fence,
             vec![source_revision.clone()],
         ),
+        &operation.as_ref(),
     )?;
     let attempt = AttemptId::new();
     store.start_attempt(
@@ -621,6 +626,7 @@ fn seed_completed_generation(
             credential_ref: None,
         },
         fence,
+        &operation.as_ref(),
     )?;
     store.transition_attempt(
         CommandId::new(),
@@ -628,7 +634,15 @@ fn seed_completed_generation(
         attempt,
         AttemptState::Completed,
         fence,
+        &operation.as_ref(),
     )?;
-    store.transition_run(CommandId::new(), run, RunState::Completed, fence)?;
+    store.transition_run(
+        CommandId::new(),
+        run,
+        RunState::Completed,
+        fence,
+        &operation.as_ref(),
+    )?;
+    operation.complete_generation(store)?;
     Ok((run, attempt, fence))
 }

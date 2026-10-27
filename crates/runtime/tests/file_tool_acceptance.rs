@@ -308,6 +308,16 @@ async fn create_file_project_and_task(
         .await
         .unwrap();
     runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat: owner,
+            name: "File tool owner".into(),
+            role: "implementer".into(),
+        })
+        .await
+        .unwrap();
+    runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
             project,

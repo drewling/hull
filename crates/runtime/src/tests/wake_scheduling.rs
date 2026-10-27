@@ -23,6 +23,8 @@ async fn public_wake_backoff_is_durable_and_human_control_gates_claim() {
         })
         .await
         .unwrap();
+    create_test_seat(&runtime, project, source).await;
+    create_test_seat(&runtime, project, target).await;
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
@@ -39,7 +41,7 @@ async fn public_wake_backoff_is_durable_and_human_control_gates_claim() {
         Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
     let source_holder = "f5b-wake-source".to_owned();
     let source_lease = runtime
-        .acquire_owner(source, source_holder, source_expiry)
+        .acquire_owner(project, source, source_holder, source_expiry)
         .await
         .unwrap();
     runtime
@@ -61,7 +63,7 @@ async fn public_wake_backoff_is_durable_and_human_control_gates_claim() {
     let target_expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1_200));
     let target_holder = "f5b-wake-target".to_owned();
     let target_lease = runtime
-        .acquire_owner(target, target_holder.clone(), target_expiry)
+        .acquire_owner(project, target, target_holder.clone(), target_expiry)
         .await
         .unwrap();
     let wake = runtime.pending_wakes_due(project, now, 16).await.unwrap()[0].clone();
@@ -132,7 +134,7 @@ async fn public_wake_backoff_is_durable_and_human_control_gates_claim() {
         .await
         .unwrap();
     runtime
-        .release_owner(target_lease.fence, target_holder)
+        .release_owner(project, target_lease.fence, target_holder)
         .await
         .unwrap();
     let (first_claim, second_claim) = tokio::join!(
@@ -163,7 +165,7 @@ async fn public_wake_backoff_is_durable_and_human_control_gates_claim() {
         result,
         Err(RuntimeError::Store(StoreError::WakeAlreadyClaimed))
     )));
-    runtime.mark_wake_delivered(wake.id).await.unwrap();
+    runtime.mark_wake_delivered(project, wake.id).await.unwrap();
     assert_eq!(
         runtime
             .pending_wakes_due(project, claim_time, 16)
@@ -263,6 +265,8 @@ async fn make_wake_idle_fixture(root: &Path) -> WakeIdleFixture {
         })
         .await
         .unwrap();
+    create_test_seat(&runtime, project, source).await;
+    create_test_seat(&runtime, project, target).await;
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
@@ -278,6 +282,7 @@ async fn make_wake_idle_fixture(root: &Path) -> WakeIdleFixture {
     let now = Timestamp::from_utc(chrono::Utc::now());
     let source_lease = runtime
         .acquire_owner(
+            project,
             source,
             "wake-idle-source".into(),
             Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1_200)),
@@ -300,6 +305,7 @@ async fn make_wake_idle_fixture(root: &Path) -> WakeIdleFixture {
         .unwrap();
     let target_lease = runtime
         .acquire_owner(
+            project,
             target,
             "wake-idle-target".into(),
             Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1_200)),

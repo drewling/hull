@@ -242,6 +242,7 @@ impl Runtime {
             None,
             crate::ToolDispatchMode::Disabled,
             Some(pin.clone()),
+            None,
         )
         .await?;
 

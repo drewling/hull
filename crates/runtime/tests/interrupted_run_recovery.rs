@@ -319,6 +319,16 @@ async fn run_first_child(root: &Path, ids: Identity) {
         .await
         .unwrap();
     runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project: ids.project,
+            seat: ids.owner,
+            name: "Recovery owner".to_owned(),
+            role: "implementer".to_owned(),
+        })
+        .await
+        .unwrap();
+    runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
             project: ids.project,
