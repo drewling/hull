@@ -7,6 +7,7 @@ const SUPPORTED_TOOL_SCHEMA_KEYS: &[&str] = &[
     "items",
     "minLength",
     "maxLength",
+    "oneOf",
 ];
 
 pub(super) fn tool_arguments_match(
@@ -19,6 +20,19 @@ pub(super) fn tool_arguments_match(
     let Some(schema_object) = schema.as_object() else {
         return false;
     };
+    if let Some(variants) = schema_object.get("oneOf") {
+        let Some(variants) = variants.as_array() else {
+            return false;
+        };
+        if variants
+            .iter()
+            .filter(|variant| tool_arguments_match(variant, arguments))
+            .count()
+            != 1
+        {
+            return false;
+        }
+    }
     if schema_object
         .get("type")
         .is_some_and(|kind| kind.as_str() != Some("object"))
@@ -106,6 +120,14 @@ pub(super) fn supported_host_tool_schema(schema: &serde_json::Value) -> bool {
         && !supported_host_tool_schema(items)
     {
         return false;
+    }
+    if let Some(variants) = object.get("oneOf") {
+        let Some(variants) = variants.as_array() else {
+            return false;
+        };
+        if variants.is_empty() || !variants.iter().all(supported_host_tool_schema) {
+            return false;
+        }
     }
     if let Some(minimum) = object.get("minLength")
         && minimum.as_u64().is_none()
