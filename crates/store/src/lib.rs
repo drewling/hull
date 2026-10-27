@@ -3,14 +3,13 @@ pub use hull_core::SeatLifecycleState;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
-    ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope, EventId,
-    FileWriteConflictReason, FileWriteStatus, Generation, JournalScope, MissionId, OwnerFence,
-    ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState,
-    Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome,
-    UsageRecord, UsageStatus, WakeId,
+    ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope,
+    FileWriteConflictReason, FileWriteStatus, Generation, MissionId, OwnerFence, ProjectId,
+    ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope,
+    SeatId, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord,
+    UsageStatus, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -22,6 +21,7 @@ mod away;
 mod briefing;
 mod context_compaction;
 mod decision;
+mod events;
 mod execution;
 mod lifecycle;
 mod migration;
@@ -30,6 +30,7 @@ mod project_mutation;
 mod project_reads;
 mod project_tree;
 mod project_work;
+mod receipts;
 mod routine;
 mod schema_migration;
 mod seat_turn;
@@ -57,10 +58,17 @@ pub use decision::{
     DecisionOutboxPage, DecisionRecord, ProposalTerminalTransition,
     RecordDecisionModelProposalInput, TransitionDecisionModelProposalInput,
 };
+pub(crate) use events::{
+    append_event, append_event_with_scope, current_cursor, validate_fence, validate_fence_at,
+};
 pub use lifecycle::OwnerLease;
 pub use project_mutation::{
     ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectMutationSnapshotState,
+};
+pub(crate) use receipts::{
+    attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash, payload_hash,
+    replay_receipt, save_receipt,
 };
 pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
@@ -612,12 +620,6 @@ pub enum WakeState {
     Pending,
     Delivered,
     Stopped,
-}
-
-#[derive(Serialize)]
-struct CommandPayload<T> {
-    kind: &'static str,
-    data: T,
 }
 
 type EffectSettlementRow = (String, Option<String>, Option<i64>, Option<String>, String);
@@ -2400,84 +2402,6 @@ fn to_sql_conversion_error(error: StoreError) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
 }
 
-fn payload_hash<T: Serialize>(kind: &'static str, data: &T) -> Result<ContentHash, StoreError> {
-    let encoded = serde_json::to_vec(&CommandPayload { kind, data })?;
-    Ok(ContentHash::sha256(&encoded))
-}
-
-fn attach_work_evidence_payload_hash(
-    task: TaskId,
-    item: QueueItemId,
-    expected_work_revision: u64,
-    fence: OwnerFence,
-    artifact: &ArtifactRef,
-) -> Result<ContentHash, StoreError> {
-    payload_hash(
-        "attach_work_evidence",
-        &(task, item, expected_work_revision, fence, artifact),
-    )
-}
-
-fn complete_work_with_evidence_payload_hash(
-    task: TaskId,
-    item: QueueItemId,
-    expected_work_revision: u64,
-    fence: OwnerFence,
-    evidence: &[ArtifactRef],
-) -> Result<ContentHash, StoreError> {
-    payload_hash(
-        "complete_work_with_evidence",
-        &(task, item, expected_work_revision, fence, evidence),
-    )
-}
-
-fn replay_receipt<T: DeserializeOwned>(
-    connection: &Connection,
-    command_id: CommandId,
-    payload_hash: &ContentHash,
-) -> Result<Option<T>, StoreError> {
-    let stored: Option<(String, String)> = connection
-        .query_row(
-            "SELECT payload_hash,receipt_json FROM receipts WHERE command_id=?1",
-            [command_id.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    match stored {
-        Some((hash, receipt)) if hash == payload_hash.as_str() => {
-            Ok(Some(serde_json::from_str(&receipt)?))
-        }
-        Some(_) => Err(StoreError::CommandPayloadConflict),
-        None => Ok(None),
-    }
-}
-
-fn save_receipt<T: Serialize>(
-    transaction: &Transaction<'_>,
-    payload_hash: &ContentHash,
-    receipt: &T,
-) -> Result<(), StoreError> {
-    let command_id = receipt_command_id(receipt)?;
-    transaction.execute(
-        "INSERT INTO receipts(command_id,payload_hash,receipt_json) VALUES(?1,?2,?3)",
-        params![
-            command_id.to_string(),
-            payload_hash.as_str(),
-            serde_json::to_string(receipt)?
-        ],
-    )?;
-    Ok(())
-}
-
-fn receipt_command_id<T: Serialize>(receipt: &T) -> Result<CommandId, StoreError> {
-    let value = serde_json::to_value(receipt)?;
-    let command = value
-        .get("command_id")
-        .and_then(serde_json::Value::as_str)
-        .ok_or(StoreError::MalformedRecord)?;
-    parse_id(command)
-}
-
 fn validate_run_owner(
     transaction: &Transaction<'_>,
     run: RunId,
@@ -2660,144 +2584,6 @@ fn parse_effect_state(value: &str) -> Result<EffectState, StoreError> {
         "settled" => Ok(EffectState::Settled),
         "unknown" => Ok(EffectState::Unknown),
         _ => Err(StoreError::MalformedRecord),
-    }
-}
-
-fn append_event(
-    transaction: &Transaction<'_>,
-    scope: &Scope,
-    aggregate: AggregateId,
-    aggregate_version: u64,
-    command_id: CommandId,
-    actor: Actor,
-    event: DomainEvent,
-) -> Result<EventCursor, StoreError> {
-    append_event_with_scope(
-        transaction,
-        JournalScope::Project(scope.clone()),
-        aggregate,
-        aggregate_version,
-        command_id,
-        actor,
-        event,
-    )
-}
-
-fn append_event_with_scope(
-    transaction: &Transaction<'_>,
-    scope: JournalScope,
-    aggregate: AggregateId,
-    aggregate_version: u64,
-    command_id: CommandId,
-    actor: Actor,
-    event: DomainEvent,
-) -> Result<EventCursor, StoreError> {
-    let event_id = EventId::new();
-    let event = EventEnvelope {
-        id: event_id,
-        cursor: EventCursor::ZERO,
-        schema_version: 1,
-        scope,
-        aggregate,
-        aggregate_version,
-        correlation: command_id,
-        causation: None,
-        actor,
-        occurred_at: Timestamp::now(),
-        event,
-    };
-    match &event.scope {
-        JournalScope::Project(scope) => append_project_event(transaction, &event, scope.project()),
-        JournalScope::OwnerGlobal => append_owner_global_event(transaction, &event),
-    }
-}
-
-fn append_project_event(
-    transaction: &Transaction<'_>,
-    event: &EventEnvelope,
-    project: ProjectId,
-) -> Result<EventCursor, StoreError> {
-    if event.scope.project() != Some(project) {
-        return Err(StoreError::MalformedRecord);
-    }
-    append_event_envelope(transaction, event, Some(project))
-}
-
-fn append_owner_global_event(
-    transaction: &Transaction<'_>,
-    event: &EventEnvelope,
-) -> Result<EventCursor, StoreError> {
-    if event.scope != JournalScope::OwnerGlobal {
-        return Err(StoreError::MalformedRecord);
-    }
-    append_event_envelope(transaction, event, None)
-}
-
-fn append_event_envelope(
-    transaction: &Transaction<'_>,
-    event: &EventEnvelope,
-    project: Option<ProjectId>,
-) -> Result<EventCursor, StoreError> {
-    let event_id = event.id;
-    transaction.execute(
-        "INSERT INTO events(event_id,project_id,payload) VALUES(?1,?2,?3)",
-        params![
-            event_id.to_string(),
-            project.map(|project| project.to_string()),
-            serde_json::to_string(event)?
-        ],
-    )?;
-    let cursor = EventCursor::new(
-        u64::try_from(transaction.last_insert_rowid())
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-    );
-    let mut event = event.clone();
-    event.cursor = cursor;
-    transaction.execute(
-        "UPDATE events SET payload=?2 WHERE cursor=?1",
-        params![
-            i64::try_from(cursor.get())
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            serde_json::to_string(&event)?
-        ],
-    )?;
-    Ok(cursor)
-}
-
-fn current_cursor(transaction: &Transaction<'_>) -> Result<EventCursor, StoreError> {
-    let cursor: i64 =
-        transaction.query_row("SELECT COALESCE(MAX(cursor),0) FROM events", [], |row| {
-            row.get(0)
-        })?;
-    Ok(EventCursor::new(u64::try_from(cursor).map_err(
-        |source| StoreError::caused(StoreError::MalformedRecord, source),
-    )?))
-}
-
-fn validate_fence(transaction: &Transaction<'_>, fence: OwnerFence) -> Result<(), StoreError> {
-    validate_fence_at(transaction, fence, chrono::Utc::now())
-}
-
-fn validate_fence_at(
-    transaction: &Transaction<'_>,
-    fence: OwnerFence,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Result<(), StoreError> {
-    let current: Option<(i64, String)> = transaction
-        .query_row(
-            "SELECT generation,expires_at FROM owner_leases WHERE seat_id=?1",
-            [fence.seat.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    match current {
-        Some((generation, expiry))
-            if generation == i64::try_from(fence.generation.get()).unwrap_or(i64::MAX)
-                && is_unexpired(&expiry, now) =>
-        {
-            Ok(())
-        }
-        _ => Err(StoreError::StaleFence),
     }
 }
 
@@ -3195,7 +2981,7 @@ mod receipt_preflight_hash_tests {
 #[cfg(test)]
 mod journal_scope_store_tests {
     use super::*;
-    use hull_core::{AwayIntervalId, AwayPolicyEvent, AwayPolicyRevision};
+    use hull_core::{AwayIntervalId, AwayPolicyEvent, AwayPolicyRevision, JournalScope};
 
     #[test]
     fn owner_global_event_round_trips_in_shared_log_and_is_hidden_from_project_reads() {
