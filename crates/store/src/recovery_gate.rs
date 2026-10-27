@@ -3,6 +3,22 @@ use rusqlite::OptionalExtension;
 use std::collections::HashMap;
 use std::sync::{Arc, MutexGuard};
 
+fn project_has_recovery_blockers(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+) -> Result<bool, StoreError> {
+    transaction
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND state IN ('running','uncertain'))
+             OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND a.state='running')
+             OR EXISTS(SELECT 1 FROM effects e JOIN runs r ON r.id=e.run_id WHERE r.project_id=?1 AND e.state IN ('intent','dispatched','unknown'))
+             OR EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?1 AND state='pending')",
+            [project.to_string()],
+            |row| row.get(0),
+        )
+        .map_err(Into::into)
+}
+
 /// An owned operation admission for one project in one live Store coordinator.
 ///
 /// Dropping an uncompleted permit closes admission for the project. A permit is process-local and
@@ -454,14 +470,9 @@ impl Store {
         }
 
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(
-                rusqlite::TransactionBehavior::Immediate,
-            )?;
-            let unsafe_state: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND state IN ('running','uncertain'))\n                 OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND a.state='running')\n                 OR EXISTS(SELECT 1 FROM effects e JOIN runs r ON r.id=e.run_id WHERE r.project_id=?1 AND e.state IN ('intent','dispatched','unknown'))\n                 OR EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?1 AND state='pending')",
-                [lease.project.to_string()],
-                |row| row.get(0),
-            )?;
+            let transaction =
+                connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let unsafe_state = project_has_recovery_blockers(&transaction, lease.project)?;
             if unsafe_state {
                 return Err(StoreError::RecoveryBlocked);
             }
@@ -665,10 +676,11 @@ impl ProjectOperationPermit {
     /// Store closure entered, so the durable check also accepts an unbound operation. If the
     /// transaction rejected, this method permits cleanup only when the database independently
     /// proves that the requested attempt was not created, no attempt is running, and no staged
-    /// install remains pending. Older uncertain effects are preserved and do not prevent cleanup
-    /// of a retry that created no attempt. This is not a substitute for completing an admitted
-    /// generation or resolving those older effects. If the operation is already generation-bound,
-    /// its exact `(run, attempt)` must match and that attempt must still be absent.
+    /// install remains pending. Older uncertain effects are preserved, but they close project
+    /// admission and require recovery before another operation can start. This is not a substitute
+    /// for completing an admitted generation or resolving those older effects. If the operation is
+    /// already generation-bound, its exact `(run, attempt)` must match and that attempt must still
+    /// be absent.
     ///
     /// # Errors
     ///
@@ -706,7 +718,7 @@ impl ProjectOperationPermit {
                 return Err(StoreError::OperationNotQuiescent);
             }
 
-            store.with_connection(|connection| {
+            let unsafe_project_state = store.with_connection(|connection| {
                 let transaction = connection.transaction_with_behavior(
                     rusqlite::TransactionBehavior::Immediate,
                 )?;
@@ -763,9 +775,17 @@ impl ProjectOperationPermit {
                         return Err(StoreError::RecoveryBlocked);
                     }
                 }
+                let unsafe_project_state = project_has_recovery_blockers(&transaction, self.project)?;
                 transaction.commit()?;
-                Ok(())
+                Ok(unsafe_project_state)
             })?;
+            if unsafe_project_state {
+                let state = gate
+                    .projects
+                    .get_mut(&self.project)
+                    .ok_or(StoreError::InvalidOperationPermit)?;
+                state.admission = AdmissionState::Closing;
+            }
             remove_operation(&mut gate, self.project, self.token, true)
         })();
         if result.is_ok() {
@@ -1402,10 +1422,14 @@ mod tests {
             recovery.finish(&store),
             Err(StoreError::RecoveryBlocked)
         ));
+        assert!(matches!(
+            store.begin_project_operation(project),
+            Err(StoreError::RecoveryRequired)
+        ));
     }
 
     #[test]
-    fn rejected_retry_cleanup_preserves_older_uncertain_effects() {
+    fn rejected_retry_cleanup_preserves_older_uncertain_effects_and_requires_recovery() {
         let (_directory, store, project) = store_with_project();
         let run = hull_core::RunId::new();
         let task = hull_core::TaskId::new();
@@ -1472,8 +1496,22 @@ mod tests {
             })
             .expect("prior uncertainty remains intact");
         assert!(matches!(
-            store.begin_project_recovery(project),
-            Ok(RecoveryStart::AlreadyReady)
+            store.begin_project_operation(project),
+            Err(StoreError::RecoveryRequired)
+        ));
+        let RecoveryStart::Lease(recovery) = store
+            .begin_project_recovery(project)
+            .expect("closed project admits its recovery owner")
+        else {
+            panic!("unresolved effects must keep the project closed");
+        };
+        assert!(matches!(
+            recovery.finish(&store),
+            Err(StoreError::RecoveryBlocked)
+        ));
+        assert!(matches!(
+            store.begin_project_operation(project),
+            Err(StoreError::RecoveryRequired)
         ));
     }
 

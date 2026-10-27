@@ -883,7 +883,7 @@ mod tests {
     }
 
     #[test]
-    fn recovery_snapshot_scans_past_ten_thousand_historical_runs() {
+    fn startup_and_generation_snapshots_handle_long_history_and_retry_state() {
         let fixture = recovery_fixture();
         let (snapshot, new_run) = assert_clone_write_waits_for_snapshot(&fixture);
 
@@ -905,6 +905,24 @@ mod tests {
             }]
         );
         assert!(snapshot.unsettled_effect_runs.is_empty());
+        assert_generation_retry_snapshot_selection(fixture);
+        let next_snapshot = fixture
+            .store
+            .startup_recovery_snapshot(fixture.project, 17, 10_000)
+            .unwrap();
+        assert!(
+            next_snapshot
+                .runs
+                .iter()
+                .any(|record| record.context.run == new_run)
+        );
+        assert!(matches!(
+            fixture.store.startup_snapshot(fixture.project, 10_000),
+            Err(StoreError::LimitExceeded)
+        ));
+    }
+
+    fn assert_generation_retry_snapshot_selection(fixture: &RecoveryFixture) {
         let retry_snapshot = fixture
             .store
             .generation_retry_snapshot(
@@ -929,21 +947,72 @@ mod tests {
             retry_snapshot.requested_attempt,
             Some(running_attempt.clone())
         );
-        assert_eq!(retry_snapshot.latest_attempt, Some(running_attempt));
-        let next_snapshot = fixture
+        assert_eq!(retry_snapshot.latest_attempt, Some(running_attempt.clone()));
+
+        let latest_attempt_id = AttemptId::new();
+        fixture
             .store
-            .startup_recovery_snapshot(fixture.project, 17, 10_000)
+            .inner
+            .connection
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation)
+                 VALUES(?1,?2,'interrupted',?3,?4,?5)",
+                params![
+                    fixture.running_context.run.to_string(),
+                    latest_attempt_id.to_string(),
+                    serde_json::to_string(&fixture.route).unwrap(),
+                    fixture.owner.seat.to_string(),
+                    i64::try_from(fixture.owner.generation.get()).unwrap(),
+                ],
+            )
             .unwrap();
-        assert!(
-            next_snapshot
-                .runs
-                .iter()
-                .any(|record| record.context.run == new_run)
-        );
-        assert!(matches!(
-            fixture.store.startup_snapshot(fixture.project, 10_000),
-            Err(StoreError::LimitExceeded)
-        ));
+        let latest_attempt = AttemptRecord {
+            run: fixture.running_context.run,
+            attempt: latest_attempt_id,
+            state: AttemptState::Interrupted,
+            route: fixture.route.clone(),
+            owner: fixture.owner,
+        };
+        let retry_snapshot = fixture
+            .store
+            .generation_retry_snapshot(
+                fixture.project,
+                fixture.running_context.run,
+                fixture.running_attempt,
+            )
+            .unwrap();
+        assert_eq!(retry_snapshot.requested_attempt, Some(running_attempt));
+        assert_eq!(retry_snapshot.latest_attempt, Some(latest_attempt.clone()));
+
+        let retry_snapshot = fixture
+            .store
+            .generation_retry_snapshot(
+                fixture.project,
+                fixture.running_context.run,
+                AttemptId::new(),
+            )
+            .unwrap();
+        assert_eq!(retry_snapshot.requested_attempt, None);
+        assert_eq!(retry_snapshot.latest_attempt, Some(latest_attempt));
+
+        let foreign_project = ProjectId::new();
+        fixture
+            .store
+            .create_project(CommandId::new(), foreign_project, "another project")
+            .unwrap();
+        let retry_snapshot = fixture
+            .store
+            .generation_retry_snapshot(
+                foreign_project,
+                fixture.running_context.run,
+                fixture.running_attempt,
+            )
+            .unwrap();
+        assert_eq!(retry_snapshot.run, None);
+        assert_eq!(retry_snapshot.requested_attempt, None);
+        assert_eq!(retry_snapshot.latest_attempt, None);
     }
 
     fn recovery_fixture() -> RecoveryFixture {

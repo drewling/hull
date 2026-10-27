@@ -11,7 +11,7 @@ use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerM
 mod capture;
 
 #[cfg(target_os = "macos")]
-pub use capture::{CaptureError, CaptureSession, CapturedAudio};
+pub use capture::{CaptureError, CaptureOptions, CaptureSession, CapturedAudio};
 
 const MODEL_SAMPLE_RATE_HZ: u32 = 16_000;
 
