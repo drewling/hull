@@ -101,7 +101,9 @@ struct InboxKeyRoutingContext {
     focus: InboxFocusStop,
     input_state: InboxKeyInputState,
     detail_open: bool,
-    proposal_actionable: bool,
+    answer_action: InboxActionAvailability,
+    proposal_action: InboxActionAvailability,
+    retry_action: InboxActionAvailability,
     key_is_digit_choice: bool,
 }
 
@@ -111,7 +113,9 @@ fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute {
         focus,
         input_state,
         detail_open,
-        proposal_actionable,
+        answer_action,
+        proposal_action,
+        retry_action,
         key_is_digit_choice,
     } = context;
     if named_action == Some(InboxKeyAction::AnswerSelected) {
@@ -132,14 +136,29 @@ fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute {
     {
         return InboxKeyRoute::Action(action);
     }
-    if let Some(
-        action @ (InboxKeyAction::AcceptSelected
-        | InboxKeyAction::RejectSelected
-        | InboxKeyAction::Retry),
-    ) = named_action
-        && proposal_actionable
-    {
-        return InboxKeyRoute::Action(action);
+    match named_action {
+        Some(InboxKeyAction::AcceptSelected) => {
+            return if answer_action == InboxActionAvailability::Available {
+                InboxKeyRoute::Action(InboxKeyAction::AcceptSelected)
+            } else {
+                InboxKeyRoute::PassThrough
+            };
+        }
+        Some(InboxKeyAction::RejectSelected) => {
+            return if proposal_action == InboxActionAvailability::Available {
+                InboxKeyRoute::Action(InboxKeyAction::RejectSelected)
+            } else {
+                InboxKeyRoute::PassThrough
+            };
+        }
+        Some(InboxKeyAction::Retry) => {
+            return if retry_action == InboxActionAvailability::Available {
+                InboxKeyRoute::Action(InboxKeyAction::Retry)
+            } else {
+                InboxKeyRoute::PassThrough
+            };
+        }
+        _ => {}
     }
     if input_state != InboxKeyInputState::Plain {
         return InboxKeyRoute::PassThrough;
@@ -181,7 +200,6 @@ struct InboxKeyContext {
     detail_open: bool,
     can_snooze: bool,
     proposal_action: InboxActionAvailability,
-    retry: InboxActionAvailability,
 }
 
 fn inbox_key_action(key: &str, context: InboxKeyContext) -> InboxKeyAction {
@@ -193,10 +211,6 @@ fn inbox_key_action(key: &str, context: InboxKeyContext) -> InboxKeyAction {
         "enter" if context.proposal_action == InboxActionAvailability::Available => {
             InboxKeyAction::AcceptSelected
         }
-        "x" if context.proposal_action == InboxActionAvailability::Available => {
-            InboxKeyAction::RejectSelected
-        }
-        "r" if context.retry == InboxActionAvailability::Available => InboxKeyAction::Retry,
         _ => InboxKeyAction::Unhandled,
     }
 }
@@ -224,6 +238,11 @@ fn named_inbox_key_action(
             InboxKeyAction::MoveSelection(-1),
         ),
         (crate::keymap::ActionId::SnoozeInbox, InboxKeyAction::Snooze),
+        (
+            crate::keymap::ActionId::RejectInbox,
+            InboxKeyAction::RejectSelected,
+        ),
+        (crate::keymap::ActionId::RetryInbox, InboxKeyAction::Retry),
     ]
     .into_iter()
     .find_map(|(id, action)| crate::keymap::matches_state(event, id, keymap).then_some(action))
@@ -640,7 +659,21 @@ impl DecisionsView {
                 InboxKeyInputState::Plain
             },
             detail_open: self.detail_open,
-            proposal_actionable: self.current_proposal_is_actionable(),
+            answer_action: if self.state.can_answer() {
+                InboxActionAvailability::Available
+            } else {
+                InboxActionAvailability::Unavailable
+            },
+            proposal_action: if self.current_proposal_is_actionable() {
+                InboxActionAvailability::Available
+            } else {
+                InboxActionAvailability::Unavailable
+            },
+            retry_action: if self.can_retry_selected() {
+                InboxActionAvailability::Available
+            } else {
+                InboxActionAvailability::Unavailable
+            },
             key_is_digit_choice: matches!(key.as_str(), "1" | "2"),
         });
         match route {
@@ -662,11 +695,6 @@ impl DecisionsView {
                     detail_open: self.detail_open,
                     can_snooze: self.state.can_answer(),
                     proposal_action: if self.current_proposal_is_actionable() {
-                        InboxActionAvailability::Available
-                    } else {
-                        InboxActionAvailability::Unavailable
-                    },
-                    retry: if self.can_retry_selected() {
                         InboxActionAvailability::Available
                     } else {
                         InboxActionAvailability::Unavailable

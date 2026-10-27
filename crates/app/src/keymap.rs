@@ -370,15 +370,24 @@ impl KeymapState {
 }
 
 fn contexts_overlap(left: &str, right: &str) -> bool {
+    let left_in_inbox = left == "In the Inbox" || context_contains("In the Inbox", left);
+    let right_in_inbox = right == "In the Inbox" || context_contains("In the Inbox", right);
     left == "Anywhere"
         || right == "Anywhere"
+        || (left_in_inbox && right_in_inbox)
         || left == right
         || context_contains(left, right)
         || context_contains(right, left)
 }
 
 fn context_contains(parent: &str, child: &str) -> bool {
-    matches!((parent, child), ("In the Inbox", "Selected Inbox question"))
+    parent == "In the Inbox"
+        && matches!(
+            child,
+            "Selected Inbox question"
+                | "In the Inbox when a proposal can be rejected"
+                | "In the Inbox when retry is available"
+        )
 }
 
 fn chords_match(left: &str, right: &str) -> bool {
@@ -487,6 +496,26 @@ mod tests {
         assert_eq!(
             binding(ActionId::RetryInbox).map(|action| action.context),
             Some("In the Inbox when retry is available")
+        );
+    }
+
+    #[test]
+    fn inbox_shortcuts_conflict_with_other_actions_in_the_same_context() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
+
+        assert_eq!(
+            state.set(ActionId::RejectInbox, Some("j".to_owned())),
+            Err("Next".to_owned())
+        );
+        assert_eq!(
+            state.set(ActionId::RetryInbox, Some("x".to_owned())),
+            Err("Reject proposal".to_owned())
+        );
+
+        assert_eq!(
+            state.set(ActionId::RetryInbox, Some("j".to_owned())),
+            Err("Next".to_owned())
         );
     }
 

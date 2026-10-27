@@ -43,52 +43,34 @@ fn inbox_shortcut_mapping_preserves_native_tab_handling() {
         ),
         InboxKeyAction::AcceptSelected
     );
-    assert_eq!(
-        inbox_key_action(
-            "x",
-            InboxKeyContext {
-                proposal_action: InboxActionAvailability::Available,
-                ..Default::default()
-            }
-        ),
-        InboxKeyAction::RejectSelected
-    );
     for (can_answer, transition_pending, transition_in_flight) in [
         (true, true, false),
         (false, false, false),
         (true, false, true),
     ] {
-        for key in ["enter", "x"] {
-            assert_eq!(
-                inbox_key_action(
-                    key,
-                    InboxKeyContext {
-                        proposal_action: if proposal_action_is_available(
-                            can_answer,
-                            transition_pending,
-                            transition_in_flight,
-                        ) {
-                            InboxActionAvailability::Available
-                        } else {
-                            InboxActionAvailability::Unavailable
-                        },
-                        ..Default::default()
-                    }
-                ),
-                InboxKeyAction::Unhandled,
-                "proposal shortcuts must be unavailable while an answer or transition is pending"
-            );
-        }
+        assert_eq!(
+            inbox_key_action(
+                "enter",
+                InboxKeyContext {
+                    proposal_action: if proposal_action_is_available(
+                        can_answer,
+                        transition_pending,
+                        transition_in_flight,
+                    ) {
+                        InboxActionAvailability::Available
+                    } else {
+                        InboxActionAvailability::Unavailable
+                    },
+                    ..Default::default()
+                }
+            ),
+            InboxKeyAction::Unhandled,
+            "proposal shortcuts must be unavailable while an answer or transition is pending"
+        );
     }
     assert_eq!(
-        inbox_key_action(
-            "r",
-            InboxKeyContext {
-                retry: InboxActionAvailability::Available,
-                ..Default::default()
-            }
-        ),
-        InboxKeyAction::Retry
+        inbox_key_action("x", InboxKeyContext::default()),
+        InboxKeyAction::Unhandled
     );
     assert_eq!(
         inbox_key_action("r", InboxKeyContext::default()),
@@ -160,7 +142,7 @@ fn inbox_key_routes_respect_row_choice_and_editor_focus() {
         focus: InboxFocusStop::Editor,
         detail_open: true,
         input_state: InboxKeyInputState::Modified,
-        proposal_actionable: true,
+        proposal_action: InboxActionAvailability::Available,
         ..routing_context()
     });
     assert_eq!(editor_submit, InboxKeyRoute::AnswerManual);
@@ -181,9 +163,141 @@ fn routing_context() -> InboxKeyRoutingContext {
         focus: InboxFocusStop::Other,
         input_state: InboxKeyInputState::Plain,
         detail_open: false,
-        proposal_actionable: false,
+        answer_action: InboxActionAvailability::Unavailable,
+        proposal_action: InboxActionAvailability::Unavailable,
+        retry_action: InboxActionAvailability::Unavailable,
         key_is_digit_choice: false,
     }
+}
+
+#[test]
+fn named_reject_and_retry_bindings_dispatch_defaults_and_custom_chords() {
+    let directory = tempfile::tempdir().expect("temporary keymap directory");
+    let mut keymap = crate::keymap::KeymapState::with_path(directory.path().join("keymap.json"));
+    assert_eq!(
+        crate::keymap::display_state_chord(crate::keymap::ActionId::RejectInbox, &keymap)
+            .as_deref(),
+        Some("X")
+    );
+    assert_eq!(
+        crate::keymap::display_state_chord(crate::keymap::ActionId::RetryInbox, &keymap).as_deref(),
+        Some("R")
+    );
+
+    for (chord, expected) in [
+        ("x", InboxKeyAction::RejectSelected),
+        ("r", InboxKeyAction::Retry),
+    ] {
+        let event = gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse(chord).expect("default shortcut parses"),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        assert_eq!(
+            named_inbox_key_action(&event, Some(&keymap)),
+            Some(expected)
+        );
+    }
+
+    keymap
+        .set(crate::keymap::ActionId::RejectInbox, Some("q".to_owned()))
+        .expect("customize Reject");
+    keymap
+        .set(crate::keymap::ActionId::RetryInbox, Some("t".to_owned()))
+        .expect("customize Retry");
+    assert_eq!(
+        crate::keymap::display_state_chord(crate::keymap::ActionId::RejectInbox, &keymap)
+            .as_deref(),
+        Some("Q")
+    );
+    assert_eq!(
+        crate::keymap::display_state_chord(crate::keymap::ActionId::RetryInbox, &keymap).as_deref(),
+        Some("T")
+    );
+
+    for (chord, expected) in [
+        ("q", InboxKeyAction::RejectSelected),
+        ("t", InboxKeyAction::Retry),
+    ] {
+        let event = gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse(chord).expect("custom shortcut parses"),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        assert_eq!(
+            named_inbox_key_action(&event, Some(&keymap)),
+            Some(expected)
+        );
+    }
+    for chord in ["x", "r"] {
+        let event = gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse(chord).expect("default shortcut parses"),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        assert_eq!(named_inbox_key_action(&event, Some(&keymap)), None);
+        assert_eq!(
+            inbox_key_action(chord, InboxKeyContext::default()),
+            InboxKeyAction::Unhandled
+        );
+    }
+}
+
+#[test]
+fn named_reject_and_retry_routes_check_their_own_availability() {
+    let reject = inbox_key_route(InboxKeyRoutingContext {
+        named_action: Some(InboxKeyAction::RejectSelected),
+        proposal_action: InboxActionAvailability::Available,
+        ..routing_context()
+    });
+    assert_eq!(
+        reject,
+        InboxKeyRoute::Action(InboxKeyAction::RejectSelected)
+    );
+
+    let unavailable_reject = inbox_key_route(InboxKeyRoutingContext {
+        named_action: Some(InboxKeyAction::RejectSelected),
+        proposal_action: InboxActionAvailability::Unavailable,
+        ..routing_context()
+    });
+    assert_eq!(unavailable_reject, InboxKeyRoute::PassThrough);
+
+    let retry = inbox_key_route(InboxKeyRoutingContext {
+        named_action: Some(InboxKeyAction::Retry),
+        retry_action: InboxActionAvailability::Available,
+        proposal_action: InboxActionAvailability::Unavailable,
+        ..routing_context()
+    });
+    assert_eq!(retry, InboxKeyRoute::Action(InboxKeyAction::Retry));
+
+    let unavailable_retry = inbox_key_route(InboxKeyRoutingContext {
+        named_action: Some(InboxKeyAction::Retry),
+        retry_action: InboxActionAvailability::Unavailable,
+        ..routing_context()
+    });
+    assert_eq!(unavailable_retry, InboxKeyRoute::PassThrough);
+
+    for action in [InboxKeyAction::RejectSelected, InboxKeyAction::Retry] {
+        let editor_input = inbox_key_route(InboxKeyRoutingContext {
+            named_action: Some(action),
+            focus: InboxFocusStop::Editor,
+            proposal_action: InboxActionAvailability::Available,
+            retry_action: InboxActionAvailability::Available,
+            ..routing_context()
+        });
+        assert_eq!(editor_input, InboxKeyRoute::PassThrough);
+    }
+}
+
+#[test]
+fn accept_shortcut_routes_answerable_questions_without_a_model_proposal() {
+    let route = inbox_key_route(InboxKeyRoutingContext {
+        named_action: Some(InboxKeyAction::AcceptSelected),
+        answer_action: InboxActionAvailability::Available,
+        proposal_action: InboxActionAvailability::Unavailable,
+        ..routing_context()
+    });
+    assert_eq!(route, InboxKeyRoute::Action(InboxKeyAction::AcceptSelected));
 }
 
 #[test]
