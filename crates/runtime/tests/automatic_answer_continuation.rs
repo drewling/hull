@@ -554,7 +554,7 @@ fn decision_request(fixture: &DecisionFixture) -> DecisionRequest {
     DecisionRequest {
         id: decision,
         revision: DecisionRevision::FIRST,
-        scope: scope.clone(),
+        scope,
         created_at,
         origin: DecisionOrigin {
             task: Some(task),
