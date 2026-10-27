@@ -37,7 +37,7 @@ pub(super) struct VoiceContext {
 
 impl NewWorkComposer {
     pub(super) fn voice_control_presentation(&self) -> (VoiceControlState, Option<String>) {
-        let status = match self.voice_state {
+        match self.voice_state {
             VoiceState::Idle => (VoiceControlState::Ready, None),
             VoiceState::Starting => (
                 VoiceControlState::Starting,
@@ -59,8 +59,7 @@ impl NewWorkComposer {
                 Some("Voice draft · editable. Run remains a separate action.".to_owned()),
             ),
             VoiceState::Failed => (VoiceControlState::Failed, self.status.error.clone()),
-        };
-        status
+        }
     }
 
     pub(super) fn begin_voice_capture(&mut self, cx: &mut Context<Self>) {
@@ -113,7 +112,7 @@ impl NewWorkComposer {
                                 session,
                                 started: Instant::now(),
                             };
-                            this.start_voice_monitor(attempt, session, window, cx);
+                            Self::start_voice_monitor(attempt, session, window, cx);
                             cx.notify();
                             true
                         })
@@ -134,7 +133,7 @@ impl NewWorkComposer {
                         }
                         this.voice_context = None;
                         this.voice_state = VoiceState::Failed;
-                        this.status.error = Some(voice_error_message(error));
+                        this.status.error = Some(voice_error_message(&error));
                         cx.notify();
                     });
                 }
@@ -144,7 +143,6 @@ impl NewWorkComposer {
     }
 
     fn start_voice_monitor(
-        &mut self,
         attempt: u64,
         session: VoiceSessionId,
         window: gpui::AnyWindowHandle,
@@ -201,7 +199,7 @@ impl NewWorkComposer {
             let result = data.stop_voice_capture(session).await;
             let _ = cx.update_window(window, |_, window, app| {
                 let _ = this.update(app, |this, app| {
-                    let Some(context) = this.voice_context.as_ref().cloned() else {
+                    let Some(context) = this.voice_context.clone() else {
                         return;
                     };
                     if !matches!(this.voice_state, VoiceState::Transcribing { session: active } if active == session)
@@ -259,7 +257,7 @@ impl NewWorkComposer {
                         Err(error) => {
                             this.voice_context = None;
                             this.voice_state = VoiceState::Failed;
-                            this.status.error = Some(voice_error_message(error));
+                            this.status.error = Some(voice_error_message(&error));
                         }
                     }
                     app.notify();
@@ -271,8 +269,9 @@ impl NewWorkComposer {
 
     pub(super) fn cancel_voice_capture(&mut self, cx: &mut Context<Self>) {
         let session = match self.voice_state {
-            VoiceState::Recording { session, .. } => Some(session),
-            VoiceState::Transcribing { session } => Some(session),
+            VoiceState::Recording { session, .. } | VoiceState::Transcribing { session } => {
+                Some(session)
+            }
             _ => None,
         };
         self.voice_attempt = self.voice_attempt.wrapping_add(1);
@@ -353,7 +352,7 @@ impl NewWorkComposer {
     }
 }
 
-fn voice_error_message(error: VoiceTaskError) -> String {
+fn voice_error_message(error: &VoiceTaskError) -> String {
     match error {
         VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelMissing) => {
             "The local voice model is not installed. Install it before recording.".to_owned()

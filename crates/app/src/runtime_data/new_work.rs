@@ -508,7 +508,7 @@ impl NewWorkComposer {
         self.status.started_work.take()
     }
 
-    fn render_handlers(&mut self, cx: &mut Context<Self>) -> ComposerPillHandlers {
+    fn render_handlers(cx: &mut Context<Self>) -> ComposerPillHandlers {
         ComposerPillHandlers {
             project: Some(Rc::new(
                 cx.listener(|this, _, window, cx| this.next_project(window, cx)),
@@ -573,7 +573,7 @@ impl Render for NewWorkComposer {
             false,
         );
         let presentation = self.presentation();
-        let handlers = self.render_handlers(cx);
+        let handlers = Self::render_handlers(cx);
         let pill = ComposerPill::new(ComposerPillProps {
             id_prefix: "new-work".to_owned(),
             editor: self.editor.clone(),
