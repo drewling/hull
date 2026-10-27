@@ -620,6 +620,13 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
             .result
             .is_ok()
     );
+    let designation = block_on_without_tokio(selected.runtime.project_lead_designation(project))
+        .expect("opening a project provisions its default lead");
+    assert_eq!(
+        designation.state,
+        hull_runtime::ProjectLeadState::Designated
+    );
+    assert!(designation.seat.is_some());
 
     drop(selected);
     drop(data);

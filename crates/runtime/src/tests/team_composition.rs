@@ -315,6 +315,18 @@ async fn worker_cannot_dispatch_structural_team_tools() {
         seat: worker,
     });
     let runtime = test_runtime_with_tools(root.path(), provider, team_tools(project));
+    assert!(
+        runtime
+            .submit(RuntimeCommand::CreatePod(CreatePodInput {
+                command_id: CommandId::new(),
+                project,
+                pod: hull_core::PodId::new(),
+                name: "Caller-claimed lead pod".into(),
+                actor: Actor::Seat(lead),
+            }))
+            .await
+            .is_err()
+    );
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
@@ -378,19 +390,14 @@ async fn verify_team_composition_replay_and_reopen(
     roster: hull_store::ProjectRoster,
 ) {
     let builders = &roster.pods[0];
-    // The agent tool derives both identities from the same call UUID, so this resubmits its command.
-    let replay_create = || {
-        RuntimeCommand::CreatePod(CreatePodInput {
-            command_id: CommandId::from_uuid(builders.id.as_uuid()),
-            project,
-            pod: builders.id,
-            name: "Builders".to_owned(),
-            actor: Actor::Seat(seat),
-        })
+    // Replaying the tool's command identity directly at Store verifies its durable receipt.
+    let replay_create = || CreatePodInput {
+        command_id: CommandId::from_uuid(builders.id.as_uuid()),
+        project,
+        pod: builders.id,
+        name: "Builders".to_owned(),
+        actor: Actor::Seat(seat),
     };
-    let original_receipt = runtime.submit(replay_create()).await.unwrap();
-    let replayed_receipt = runtime.submit(replay_create()).await.unwrap();
-    assert_eq!(original_receipt, replayed_receipt);
     assert_eq!(
         runtime
             .project_roster(project, 20)
@@ -404,12 +411,16 @@ async fn verify_team_composition_replay_and_reopen(
     *observed_runtime.lock().unwrap() = None;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
+    let store = Store::open(root.join("store.sqlite")).unwrap();
+    let original_receipt = store.create_pod(replay_create()).unwrap();
+    let replayed_receipt = store.create_pod(replay_create()).unwrap();
+    assert_eq!(original_receipt, replayed_receipt);
+    drop(store);
+
     let reopened = test_runtime_with_tools(root, provider, team_tools(project));
     let persisted = reopened.project_roster(project, 20).await.unwrap();
     assert_eq!(persisted.pods, roster.pods);
     assert_eq!(persisted.seats[0].pod, None);
-    let reopened_receipt = reopened.submit(replay_create()).await.unwrap();
-    assert_eq!(reopened_receipt, original_receipt);
     assert_eq!(
         reopened
             .project_roster(project, 20)

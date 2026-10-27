@@ -1,6 +1,6 @@
 use crate::{
-    Actor, CommandId, ContentBlock, CreatePodInput, PodId, ProjectId, RenamePodInput, Runtime,
-    RuntimeCommand, RuntimeError, SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
+    Actor, CommandId, ContentBlock, CreatePodInput, OwnerFence, PodId, ProjectId, RenamePodInput,
+    RunId, Runtime, RuntimeError, SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
 };
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -23,6 +23,8 @@ pub(super) async fn create_pod(
     runtime: &Runtime,
     project: ProjectId,
     actor: SeatId,
+    run: RunId,
+    fence: OwnerFence,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
@@ -41,13 +43,17 @@ pub(super) async fn create_pod(
         return invalid_arguments();
     };
     match runtime
-        .submit(RuntimeCommand::CreatePod(CreatePodInput {
-            command_id,
-            project,
-            pod,
-            name: name.to_owned(),
-            actor: Actor::Seat(actor),
-        }))
+        .create_pod_for_lead(
+            CreatePodInput {
+                command_id,
+                project,
+                pod,
+                name: name.to_owned(),
+                actor: Actor::Seat(actor),
+            },
+            run,
+            fence,
+        )
         .await
     {
         Ok(_) => success(format!("Created pod {pod}.")),
@@ -59,6 +65,8 @@ pub(super) async fn set_seat_pod(
     runtime: &Runtime,
     project: ProjectId,
     actor: SeatId,
+    run: RunId,
+    fence: OwnerFence,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
@@ -76,13 +84,17 @@ pub(super) async fn set_seat_pod(
         .pod
         .map_or_else(|| "Ungrouped".to_owned(), |pod| pod.to_string());
     match runtime
-        .submit(RuntimeCommand::SetSeatPod(SetSeatPodInput {
-            command_id,
-            project,
-            seat: arguments.seat,
-            pod: arguments.pod,
-            actor: Actor::Seat(actor),
-        }))
+        .set_seat_pod_for_lead(
+            SetSeatPodInput {
+                command_id,
+                project,
+                seat: arguments.seat,
+                pod: arguments.pod,
+                actor: Actor::Seat(actor),
+            },
+            run,
+            fence,
+        )
         .await
     {
         Ok(_) => success(format!("Seat {} is now in {assignment}.", arguments.seat)),
@@ -94,6 +106,8 @@ pub(super) async fn rename_pod(
     runtime: &Runtime,
     project: ProjectId,
     actor: SeatId,
+    run: RunId,
+    fence: OwnerFence,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
@@ -109,13 +123,17 @@ pub(super) async fn rename_pod(
     let command_id = CommandId::from_uuid(call.id().as_uuid());
     let pod = arguments.pod;
     match runtime
-        .submit(RuntimeCommand::RenamePod(RenamePodInput {
-            command_id,
-            project,
-            pod,
-            name: arguments.name,
-            actor: Actor::Seat(actor),
-        }))
+        .rename_pod_for_lead(
+            RenamePodInput {
+                command_id,
+                project,
+                pod,
+                name: arguments.name,
+                actor: Actor::Seat(actor),
+            },
+            run,
+            fence,
+        )
         .await
     {
         Ok(_) => success(format!("Renamed pod {pod}.")),

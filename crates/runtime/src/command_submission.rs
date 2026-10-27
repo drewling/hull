@@ -1,7 +1,7 @@
 use super::{
-    Actor, ArtifactRef, CommandId, CommandReceipt, CommitReceipt, CreatePodInput, ProjectId,
-    RenamePodInput, Runtime, RuntimeCommand, RuntimeError, SetSeatPodInput, StoreError, TaskId,
-    workflows,
+    Actor, ArtifactRef, CommandId, CommandReceipt, CommitReceipt, CreatePodInput, OwnerFence,
+    ProjectId, RenamePodInput, RunId, Runtime, RuntimeCommand, RuntimeError, SetSeatPodInput,
+    StoreError, TaskId, workflows,
 };
 use std::{fs, path::PathBuf};
 
@@ -53,9 +53,11 @@ impl Runtime {
                 self.create_seat(command_id, project, seat, name, role)
                     .await
             }
-            RuntimeCommand::CreatePod(input) => self.create_pod(input).await,
-            RuntimeCommand::RenamePod(input) => self.rename_pod(input).await,
-            RuntimeCommand::SetSeatPod(input) => self.set_seat_pod(input).await,
+            RuntimeCommand::CreatePod(_)
+            | RuntimeCommand::RenamePod(_)
+            | RuntimeCommand::SetSeatPod(_) => {
+                Err(RuntimeError::Store(StoreError::ProjectLeadUnavailable))
+            }
             RuntimeCommand::CreateTask {
                 command_id,
                 project,
@@ -105,16 +107,33 @@ impl Runtime {
         }
     }
 
-    async fn create_pod(&self, input: CreatePodInput) -> Result<CommitReceipt, RuntimeError> {
-        self.store_call(move |store| store.create_pod(input)).await
+    pub(super) async fn create_pod_for_lead(
+        &self,
+        input: CreatePodInput,
+        run: RunId,
+        fence: OwnerFence,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        self.store_call(move |store| store.create_pod_for_lead(input, run, fence))
+            .await
     }
 
-    async fn rename_pod(&self, input: RenamePodInput) -> Result<CommitReceipt, RuntimeError> {
-        self.store_call(move |store| store.rename_pod(input)).await
+    pub(super) async fn rename_pod_for_lead(
+        &self,
+        input: RenamePodInput,
+        run: RunId,
+        fence: OwnerFence,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        self.store_call(move |store| store.rename_pod_for_lead(input, run, fence))
+            .await
     }
 
-    async fn set_seat_pod(&self, input: SetSeatPodInput) -> Result<CommitReceipt, RuntimeError> {
-        self.store_call(move |store| store.set_seat_pod(input))
+    pub(super) async fn set_seat_pod_for_lead(
+        &self,
+        input: SetSeatPodInput,
+        run: RunId,
+        fence: OwnerFence,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        self.store_call(move |store| store.set_seat_pod_for_lead(input, run, fence))
             .await
     }
 
