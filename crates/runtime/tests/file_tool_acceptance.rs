@@ -486,8 +486,8 @@ fn assert_persisted_file_tool_correlation(
     assert!(system_prompt.content().iter().any(|block| matches!(
         block,
         ContentBlock::Text { text }
-            if text.contains("Never do any of these without asking the user first")
-                && text.contains("providers or sources the user did not configure")
+            if text.contains("Avoid irreversible harm outside the project")
+                && text.contains("think twice before anything that cannot be undone")
     )));
     let persisted_proposal = read_transcript(1);
     let persisted_call = persisted_proposal
