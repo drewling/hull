@@ -394,6 +394,10 @@ impl InboxState {
                 };
                 let id = input.answer.decision;
                 let selected_option = input.answer.selected_option;
+                let is_approval = matches!(
+                    &input.answer.payload,
+                    hull_core::DecisionResponsePayload::Approve
+                );
                 self.selection_after_removal = self
                     .ordered_visible_ids()
                     .iter()
@@ -403,20 +407,20 @@ impl InboxState {
                         .iter()
                         .find(|row| row.request.id == id)
                         .map_or_else(
-                            || "Answer accepted".to_owned(),
+                            || "Answer recorded".to_owned(),
                             |row| {
-                                let choice = row
-                                    .request
+                                row.request
                                     .response_options
                                     .iter()
                                     .find(|option| option.id == selected_option)
-                                    .map(|option| option.label.as_str());
-                                choice.map_or_else(
-                                    || format!("Accepted: {}", row.request.question),
-                                    |choice| {
-                                        format!("Accepted: {} · {}", row.request.question, choice)
-                                    },
-                                )
+                                    .map_or_else(
+                                        || "Answer recorded".to_owned(),
+                                        |option| {
+                                            let action =
+                                                if is_approval { "Approved" } else { "Answered" };
+                                            format!("{action}: {}", option.label)
+                                        },
+                                    )
                             },
                         ),
                 );
@@ -647,7 +651,7 @@ pub(crate) mod tests {
         let request = s.begin_load(DecisionInboxFilter::WaitingOnYou);
         s.finish_load(request, Ok(page(vec![snapshot])), false);
         s.draft = "Keep my draft".into();
-        s.answer_confirmation = Some("Accepted: Previous answer".into());
+        s.answer_confirmation = Some("Answered: Previous answer".into());
         assert!(s.begin_answer(input.clone()));
         assert_eq!(s.answer_confirmation, None);
         assert!(s.retry_answer().is_none());
@@ -664,23 +668,14 @@ pub(crate) mod tests {
             s.answer_status.as_deref(),
             Some("Answer recorded · not delivered yet")
         );
-        assert_eq!(
-            s.answer_confirmation.as_deref(),
-            Some("Accepted: Choose a route · Keep")
-        );
+        assert_eq!(s.answer_confirmation.as_deref(), Some("Answered: Keep"));
         let refresh = s.begin_load(DecisionInboxFilter::WaitingOnYou);
-        assert_eq!(
-            s.answer_confirmation.as_deref(),
-            Some("Accepted: Choose a route · Keep")
-        );
+        assert_eq!(s.answer_confirmation.as_deref(), Some("Answered: Keep"));
         assert!(s.finish_load(refresh, Ok(page(vec![])), false));
-        assert_eq!(
-            s.answer_confirmation.as_deref(),
-            Some("Accepted: Choose a route · Keep")
-        );
+        assert_eq!(s.answer_confirmation.as_deref(), Some("Answered: Keep"));
         assert!(s.select(None));
         assert_eq!(s.answer_confirmation, None);
-        s.answer_confirmation = Some("Accepted: Choose a route".into());
+        s.answer_confirmation = Some("Answered: Keep".into());
         s.change_filter(DecisionInboxFilter::Answered);
         assert_eq!(s.answer_confirmation, None);
         s.status = InboxStatus::Disconnected;
@@ -708,7 +703,86 @@ pub(crate) mod tests {
 
         assert_eq!(
             state.answer_confirmation.as_deref(),
-            Some("Accepted: Choose a route · Wait for more evidence")
+            Some("Answered: Wait for more evidence")
+        );
+    }
+
+    #[test]
+    fn approval_receipt_names_the_approved_option_without_repeating_the_question() {
+        let (mut snapshot, mut input) = fixture();
+        snapshot.request.question_kind = DecisionQuestionKind::ApproveAction;
+        snapshot.request.response_options[0].response = DecisionResponseKind::Approve;
+        snapshot.request.response_options[0].label = "Apply this edit".into();
+        let path = ProjectRelativePath::new("src/worker.rs").expect("project-relative action path");
+        let hash = ContentHash::sha256(b"approval receipt fixture");
+        snapshot.request.response_options[0].action = Some(PinnedAction {
+            artifact: ArtifactRef {
+                path: path.clone(),
+                content_hash: hash.clone(),
+                media_type: Some("text/plain".into()),
+            },
+            source_revision: SourceRevision::new(path, hash),
+        });
+        input.answer.payload = hull_core::DecisionResponsePayload::Approve;
+
+        let mut state = InboxState::default();
+        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        assert!(state.finish_load(load, Ok(page(vec![snapshot])), false));
+        assert!(state.begin_answer(input.clone()));
+        assert!(state.finish_answer(input.answer.command, Ok(())));
+
+        assert_eq!(
+            state.answer_confirmation.as_deref(),
+            Some("Approved: Apply this edit")
+        );
+        assert_eq!(
+            state.answer_status.as_deref(),
+            Some("Answer recorded · not delivered yet")
+        );
+    }
+
+    #[test]
+    fn typed_answer_without_a_matching_option_uses_a_neutral_receipt() {
+        let (mut snapshot, mut input) = fixture();
+        let decision = snapshot.request.id;
+        snapshot.request.question_kind = DecisionQuestionKind::ResolveBlock;
+        snapshot.request.blocked.count = 1;
+        snapshot.request.response_options[0].response = DecisionResponseKind::ResolveBlock;
+        snapshot.request.response_options[0].label = "Provide an answer".into();
+        input.answer.payload = hull_core::DecisionResponsePayload::ResolveBlock {
+            answer: "The task is unblocked".into(),
+        };
+        let mut state = InboxState::default();
+        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        assert!(state.finish_load(load, Ok(page(vec![snapshot])), false));
+        assert!(state.begin_answer(input.clone()));
+        state.rows[0].request.response_options.clear();
+        assert!(state.finish_answer(input.answer.command, Ok(())));
+
+        assert_eq!(
+            state.answer_confirmation.as_deref(),
+            Some("Answer recorded")
+        );
+        assert_eq!(state.rows[0].request.id, decision);
+    }
+
+    #[test]
+    fn answer_receipt_stays_neutral_when_the_row_disappears() {
+        let (snapshot, input) = fixture();
+        let mut state = InboxState::default();
+        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        assert!(state.finish_load(load, Ok(page(vec![snapshot])), false));
+        assert!(state.begin_answer(input.clone()));
+        state.rows.clear();
+        assert!(state.finish_answer(input.answer.command, Ok(())));
+
+        assert_eq!(
+            state.answer_confirmation.as_deref(),
+            Some("Answer recorded")
+        );
+        assert_eq!(
+            state.answer_status.as_deref(),
+            Some("Answer recorded · not delivered yet")
         );
     }
 
