@@ -174,7 +174,8 @@ impl Store {
         if let Some(replay) = replay {
             return Ok(replay);
         }
-        self.while_project_quiescent(input.project, || self.with_connection(|connection| {
+        let transition = || {
+            self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_project_seat(&transaction, input.project, input.seat)?;
             if let Some(replay) = replay_acquire_seat_control(
@@ -281,7 +282,13 @@ impl Store {
                 lease_valid: outcome == SeatControlOutcome::Acquired,
                 status,
             })
-        }))
+        })
+        };
+        if input.runtime_quiescent {
+            self.while_project_quiescent(input.project, transition)
+        } else {
+            self.while_project_ready_status(input.project, transition)
+        }
     }
 
     /// Commits explicit handback, revoking the lease and reopening automatic admission atomically.

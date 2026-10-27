@@ -1,6 +1,6 @@
 use hull_core::{
     Actor, CommandId, ContentHash, ControlHolderId, DeliveryPolicy, EventCursor, ProjectId,
-    SeatControlOutcome, SeatId, Timestamp,
+    SeatControlOutcome, SeatControlReason, SeatId, Timestamp,
 };
 use hull_store::{
     AcquireSeatControlInput, CommitReceipt, HumanControlLease, OwnerLease, RecoveryStart,
@@ -592,6 +592,85 @@ fn automatic_delivery_cannot_reopen_during_recovery() {
         before,
         "denied automatic handback must not append a policy event"
     );
+}
+
+#[test]
+fn live_operation_records_blocked_control_without_granting_custody() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("control-live-block.sqlite3")).unwrap();
+    let (project, seat) = create_control_seat(&store);
+    let holder = ControlHolderId::new();
+    let runtime_epoch = CommandId::new();
+    let request = CommandId::new();
+    store
+        .request_seat_control(
+            request,
+            RequestSeatControlInput {
+                project,
+                seat,
+                expected_generation: None,
+                expected_control_revision: 0,
+                actor: Actor::User,
+                holder,
+                runtime_epoch,
+            },
+        )
+        .unwrap();
+
+    let operation = store.begin_project_operation(project).unwrap();
+    let command = CommandId::new();
+    let input = AcquireSeatControlInput {
+        project,
+        seat,
+        request,
+        expected_generation: None,
+        expected_control_revision: 1,
+        actor: Actor::User,
+        holder,
+        runtime_epoch,
+        lease_hash: ContentHash::sha256(b"must-not-become-a-control-lease"),
+        runtime_quiescent: false,
+    };
+    let blocked = store
+        .acquire_seat_control(command, input.clone())
+        .expect("live execution can durably report a blocked takeover");
+    assert_eq!(blocked.status.outcome, SeatControlOutcome::Blocked);
+    assert_eq!(
+        blocked.status.reason,
+        Some(SeatControlReason::ExecutionInFlight)
+    );
+    assert!(
+        !blocked.lease_valid,
+        "a blocked result must not grant custody"
+    );
+
+    let events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
+    let replay = store.acquire_seat_control(command, input.clone()).unwrap();
+    assert_eq!(replay.status.receipt, blocked.status.receipt);
+    assert!(!replay.lease_valid);
+    assert_eq!(
+        store.events_after(project, EventCursor::ZERO, 100).unwrap(),
+        events
+    );
+
+    drop(operation);
+    let RecoveryStart::Lease(recovery) = store.begin_project_recovery(project).unwrap() else {
+        panic!("abandoned operation must leave recovery available");
+    };
+    let closing_events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
+    assert!(matches!(
+        store.acquire_seat_control(CommandId::new(), input.clone()),
+        Err(StoreError::RecoveryRequired | StoreError::RecoveryInProgress)
+    ));
+    let closing_replay = store.acquire_seat_control(command, input).unwrap();
+    assert_eq!(closing_replay.status.receipt, blocked.status.receipt);
+    assert!(!closing_replay.lease_valid);
+    assert_eq!(
+        store.events_after(project, EventCursor::ZERO, 100).unwrap(),
+        closing_events,
+        "Closing denial and historical replay must not mutate control state"
+    );
+    recovery.finish(&store).unwrap();
 }
 
 #[test]
