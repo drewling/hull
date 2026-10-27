@@ -13,6 +13,7 @@ use hull_store::{
     RecordEvidenceInput, RemoveModelSourceInput, ReplaceUserModelInput, SetLearningControlsInput,
     Store, StoreError,
 };
+use std::cell::RefCell;
 use tempfile::TempDir;
 
 struct Fixture {
@@ -23,6 +24,7 @@ struct Fixture {
     model: UserModelId,
     origin_event: hull_core::EventId,
     non_choice_event: hull_core::EventId,
+    operations: RefCell<Vec<hull_store::ProjectOperationPermit>>,
 }
 
 #[allow(
@@ -55,14 +57,15 @@ fn fixture() -> Fixture {
             "worker",
         )
         .unwrap();
-    let fence = store
-        .acquire_owner(
-            requester,
-            "m1-evidence-fixture",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
+    let fence = super::test_acquire_owner(
+        &store,
+        project,
+        requester,
+        "m1-evidence-fixture",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence;
     let decision = hull_core::DecisionId::new();
     let option = DecisionOptionId::new();
     let now = Timestamp::now();
@@ -169,6 +172,7 @@ fn fixture() -> Fixture {
         model: UserModelId::new(),
         origin_event,
         non_choice_event,
+        operations: RefCell::new(Vec::new()),
     }
 }
 
@@ -291,16 +295,17 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
             seat,
         )
         .unwrap();
-    let fence = fixture
-        .store
-        .acquire_owner(
-            seat,
-            "m1-store-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
+    let fence = super::test_acquire_owner(
+        &fixture.store,
+        project,
+        seat,
+        "m1-store-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence;
     let run = RunId::new();
+    let operation = fixture.store.begin_project_operation(project).unwrap();
     let source_revision = SourceRevision::new(
         ProjectRelativePath::new("generation/instructions.md").unwrap(),
         ContentHash::sha256(b"generation instructions"),
@@ -316,6 +321,7 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
                 fence,
                 vec![source_revision.clone()],
             ),
+            &operation.as_ref(),
         )
         .unwrap();
     let attempt = AttemptId::new();
@@ -333,6 +339,7 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
                 credential_ref: None,
             },
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     fixture
@@ -343,12 +350,20 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
             attempt,
             AttemptState::Completed,
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     fixture
         .store
-        .transition_run(CommandId::new(), run, RunState::Completed, fence)
+        .transition_run(
+            CommandId::new(),
+            run,
+            RunState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
+    fixture.operations.borrow_mut().push(operation);
     (run, attempt)
 }
 
@@ -1012,15 +1027,15 @@ fn evidence_actor_fences_are_required_for_seats_and_forbidden_for_users() {
         .store
         .create_seat(CommandId::new(), project, seat, "M1 seat", "worker")
         .unwrap();
-    let fence = fixture
-        .store
-        .acquire_owner(
-            seat,
-            "m1-fence-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
+    let fence = super::test_acquire_owner(
+        &fixture.store,
+        project,
+        seat,
+        "m1-fence-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence;
     let expected_state = enable_learning(&fixture);
     let source = source(&fixture, ModelSourceId::new());
     let seat_event_episode =
@@ -1296,6 +1311,10 @@ fn schema_seventeen_migrates_user_model_tables_without_changing_journal_high_wat
          DROP TABLE seat_todo_plans;
          DROP TABLE work_execution_inputs;
          DROP TABLE context_compaction_checkpoints;
+         DROP INDEX seats_by_project_pod;
+         ALTER TABLE seats DROP COLUMN pod_id;
+         DROP INDEX pods_by_project_created;
+         DROP TABLE pods;
          DROP INDEX projects_by_archive_order;
          ALTER TABLE projects DROP COLUMN archived_at;
          ALTER TABLE projects DROP COLUMN sort_order;

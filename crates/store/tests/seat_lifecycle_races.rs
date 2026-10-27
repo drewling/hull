@@ -13,6 +13,18 @@ fn open_store(directory: &TempDir) -> Store {
     Store::open(directory.path().join("lifecycle-race.sqlite3")).expect("Store opens and migrates")
 }
 
+fn acquire_owner(store: &Store, project: ProjectId, seat: SeatId, holder: &str) -> OwnerFence {
+    super::test_acquire_owner(
+        store,
+        project,
+        seat,
+        holder,
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence
+}
+
 fn project_and_owned_task(store: &Store) -> (ProjectId, SeatId, TaskId, QueueItemId, OwnerFence) {
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -31,14 +43,7 @@ fn project_and_owned_task(store: &Store) -> (ProjectId, SeatId, TaskId, QueueIte
             seat,
         )
         .unwrap();
-    let fence = store
-        .acquire_owner(
-            seat,
-            "lifecycle-race",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
-        )
-        .unwrap()
-        .fence;
+    let fence = acquire_owner(store, project, seat, "lifecycle-race");
     (project, seat, task, item, fence)
 }
 
@@ -49,8 +54,14 @@ fn source_revision() -> SourceRevision {
     )
 }
 
-fn begin_run(store: &Store, project: ProjectId, task: TaskId, fence: OwnerFence) -> RunId {
+fn begin_run(
+    store: &Store,
+    project: ProjectId,
+    task: TaskId,
+    fence: OwnerFence,
+) -> (RunId, hull_store::ProjectOperationPermit) {
     let run = RunId::new();
+    let operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -61,12 +72,18 @@ fn begin_run(store: &Store, project: ProjectId, task: TaskId, fence: OwnerFence)
                 fence,
                 vec![source_revision()],
             ),
+            &operation.as_ref(),
         )
         .unwrap();
-    run
+    (run, operation)
 }
 
-fn start_attempt(store: &Store, run: RunId, fence: OwnerFence) -> AttemptId {
+fn start_attempt(
+    store: &Store,
+    run: RunId,
+    fence: OwnerFence,
+    operation: &hull_store::ProjectOperationRef,
+) -> AttemptId {
     let attempt = AttemptId::new();
     store
         .start_attempt(
@@ -81,6 +98,7 @@ fn start_attempt(store: &Store, run: RunId, fence: OwnerFence) -> AttemptId {
                 credential_ref: None,
             },
             fence,
+            operation,
         )
         .unwrap();
     attempt
@@ -101,7 +119,8 @@ fn set_lifecycle(
     last_activity_utc: Timestamp,
     fence: OwnerFence,
 ) -> Result<hull_store::CommitReceipt, StoreError> {
-    store.set_seat_lifecycle(
+    super::test_set_seat_lifecycle(
+        store,
         command,
         project,
         seat,
@@ -239,14 +258,7 @@ fn wake_deferral_replay_precedes_stale_revision_and_conflict_is_atomic() {
     store
         .create_task(CommandId::new(), project, task, "wake task", source, from)
         .unwrap();
-    let from_fence = store
-        .acquire_owner(
-            from,
-            "lifecycle-race",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
-        )
-        .unwrap()
-        .fence;
+    let from_fence = acquire_owner(&store, project, from, "lifecycle-race");
     store
         .handoff(
             CommandId::new(),
@@ -261,20 +273,35 @@ fn wake_deferral_replay_precedes_stale_revision_and_conflict_is_atomic() {
     let wake = store.pending_wakes(project).unwrap()[0].id;
     let retry_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(10));
     let command = CommandId::new();
-    let receipt = store
-        .defer_wake(command, project, wake, 0, retry_at, WakeFailure::Transient)
-        .unwrap();
+    let receipt = super::test_defer_wake(
+        &store,
+        command,
+        project,
+        wake,
+        0,
+        retry_at,
+        WakeFailure::Transient,
+    )
+    .unwrap();
     assert_eq!(
-        store
-            .defer_wake(command, project, wake, 0, retry_at, WakeFailure::Transient,)
-            .unwrap(),
+        super::test_defer_wake(
+            &store,
+            command,
+            project,
+            wake,
+            0,
+            retry_at,
+            WakeFailure::Transient,
+        )
+        .unwrap(),
         receipt,
         "same command and payload replays before checking the stale retry revision"
     );
 
     let before_conflict = store.pending_wakes(project).unwrap();
     assert!(matches!(
-        store.defer_wake(
+        super::test_defer_wake(
+            &store,
             CommandId::new(),
             project,
             wake,
@@ -314,14 +341,7 @@ fn human_lease_revocation_tombstone_survives_reopen_and_blocks_stale_reacquire()
                 seat,
             )
             .unwrap();
-        fence = store
-            .acquire_owner(
-                seat,
-                "lifecycle-race",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
-            )
-            .unwrap()
-            .fence;
+        fence = acquire_owner(&store, project, seat, "lifecycle-race");
         let lease = HumanControlLease {
             project,
             seat,
@@ -329,16 +349,21 @@ fn human_lease_revocation_tombstone_survives_reopen_and_blocks_stale_reacquire()
             control_revision: 1,
             expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(20)),
         };
-        store
-            .set_human_control_lease(CommandId::new(), project, seat, 0, Some(lease))
-            .unwrap();
+        super::test_set_human_control_lease(
+            &store,
+            CommandId::new(),
+            project,
+            seat,
+            0,
+            Some(lease),
+        )
+        .unwrap();
         let revoke_command = CommandId::new();
-        revoked_receipt = store
-            .set_human_control_lease(revoke_command, project, seat, 1, None)
-            .unwrap();
+        revoked_receipt =
+            super::test_set_human_control_lease(&store, revoke_command, project, seat, 1, None)
+                .unwrap();
         assert_eq!(
-            store
-                .set_human_control_lease(revoke_command, project, seat, 1, None)
+            super::test_set_human_control_lease(&store, revoke_command, project, seat, 1, None,)
                 .unwrap(),
             revoked_receipt
         );
@@ -371,8 +396,14 @@ fn human_lease_revocation_tombstone_survives_reopen_and_blocks_stale_reacquire()
         expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(20)),
     };
     assert!(matches!(
-        reopened
-            .set_human_control_lease(CommandId::new(), project, seat, 1, Some(stale_reacquire),),
+        super::test_set_human_control_lease(
+            &reopened,
+            CommandId::new(),
+            project,
+            seat,
+            1,
+            Some(stale_reacquire),
+        ),
         Err(StoreError::RevisionConflict)
     ));
     let unchanged = reopened.startup_snapshot(project, 100).unwrap();
@@ -391,8 +422,7 @@ fn revoking_a_never_leased_seat_persists_a_revision_tombstone() {
         store
             .create_project(CommandId::new(), project, "never-leased tombstone")
             .unwrap();
-        store
-            .set_human_control_lease(CommandId::new(), project, seat, 0, None)
+        super::test_set_human_control_lease(&store, CommandId::new(), project, seat, 0, None)
             .unwrap();
     }
 
@@ -409,7 +439,7 @@ fn revoking_a_never_leased_seat_persists_a_revision_tombstone() {
     assert_eq!(tombstone.generation, None);
     assert_eq!(tombstone.expires_at, None);
     assert!(matches!(
-        reopened.set_human_control_lease(CommandId::new(), project, seat, 0, None),
+        super::test_set_human_control_lease(&reopened, CommandId::new(), project, seat, 0, None),
         Err(StoreError::RevisionConflict)
     ));
 }
@@ -429,14 +459,7 @@ fn claim_wake_uses_injected_retry_and_owner_expiry_time() {
     store
         .create_task(CommandId::new(), project, task, "wake task", source, from)
         .unwrap();
-    let from_fence = store
-        .acquire_owner(
-            from,
-            "lifecycle-race",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
-        )
-        .unwrap()
-        .fence;
+    let from_fence = acquire_owner(&store, project, from, "lifecycle-race");
     store
         .handoff(
             CommandId::new(),
@@ -449,25 +472,18 @@ fn claim_wake_uses_injected_retry_and_owner_expiry_time() {
         )
         .unwrap();
     let wake = store.pending_wakes(project).unwrap()[0].id;
-    let old_target_fence = store
-        .acquire_owner(
-            target,
-            "pre-wake",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
+    let old_target_fence = acquire_owner(&store, project, target, "pre-wake");
     let due_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(10));
-    store
-        .defer_wake(
-            CommandId::new(),
-            project,
-            wake,
-            0,
-            due_at,
-            WakeFailure::Transient,
-        )
-        .unwrap();
+    super::test_defer_wake(
+        &store,
+        CommandId::new(),
+        project,
+        wake,
+        0,
+        due_at,
+        WakeFailure::Transient,
+    )
+    .unwrap();
 
     let before_due = Timestamp::from_utc(due_at.as_utc() - chrono::Duration::minutes(1));
     assert_eq!(
@@ -475,7 +491,8 @@ fn claim_wake_uses_injected_retry_and_owner_expiry_time() {
         Vec::new()
     );
     assert!(matches!(
-        store.claim_wake(
+        super::test_claim_wake(
+            &store,
             CommandId::new(),
             project,
             wake,
@@ -487,16 +504,16 @@ fn claim_wake_uses_injected_retry_and_owner_expiry_time() {
     ));
 
     let expires_at = Timestamp::from_utc(due_at.as_utc() + chrono::Duration::minutes(1));
-    let claim = store
-        .claim_wake(
-            CommandId::new(),
-            project,
-            wake,
-            "wake-worker",
-            due_at,
-            expires_at,
-        )
-        .expect("wake becomes eligible and prior lease is expired at the supplied time");
+    let claim = super::test_claim_wake(
+        &store,
+        CommandId::new(),
+        project,
+        wake,
+        "wake-worker",
+        due_at,
+        expires_at,
+    )
+    .expect("wake becomes eligible and prior lease is expired at the supplied time");
     assert_eq!(claim.wake, wake);
     assert!(claim.newly_claimed);
     assert_eq!(claim.lease.fence.seat, target);
@@ -532,14 +549,7 @@ fn claim_wake_uses_supplied_time_for_human_lease_expiry() {
             from,
         )
         .unwrap();
-    let from_fence = store
-        .acquire_owner(
-            from,
-            "lifecycle-race",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
-        )
-        .unwrap()
-        .fence;
+    let from_fence = acquire_owner(&store, project, from, "lifecycle-race");
     store
         .handoff(
             CommandId::new(),
@@ -552,36 +562,30 @@ fn claim_wake_uses_supplied_time_for_human_lease_expiry() {
         )
         .unwrap();
     let wake = store.pending_wakes(project).unwrap()[0].id;
-    let target_fence = store
-        .acquire_owner(
-            target,
-            "pre-wake",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
+    let target_fence = acquire_owner(&store, project, target, "pre-wake");
     let wall_now = Timestamp::now();
     let lease_expiry = Timestamp::from_utc(wall_now.as_utc() + chrono::Duration::minutes(5));
-    store
-        .set_human_control_lease(
-            CommandId::new(),
+    super::test_set_human_control_lease(
+        &store,
+        CommandId::new(),
+        project,
+        target,
+        0,
+        Some(HumanControlLease {
             project,
-            target,
-            0,
-            Some(HumanControlLease {
-                project,
-                seat: target,
-                generation: target_fence.generation,
-                control_revision: 1,
-                expires_at: lease_expiry,
-            }),
-        )
-        .unwrap();
+            seat: target,
+            generation: target_fence.generation,
+            control_revision: 1,
+            expires_at: lease_expiry,
+        }),
+    )
+    .unwrap();
 
     let while_human_controls =
         Timestamp::from_utc(wall_now.as_utc() + chrono::Duration::minutes(1));
     assert!(matches!(
-        store.claim_wake(
+        super::test_claim_wake(
+            &store,
             CommandId::new(),
             project,
             wake,
@@ -593,16 +597,16 @@ fn claim_wake_uses_supplied_time_for_human_lease_expiry() {
     ));
 
     let after_human_expiry = Timestamp::from_utc(wall_now.as_utc() + chrono::Duration::minutes(10));
-    let claim = store
-        .claim_wake(
-            CommandId::new(),
-            project,
-            wake,
-            "eligible-worker",
-            after_human_expiry,
-            Timestamp::from_utc(after_human_expiry.as_utc() + chrono::Duration::minutes(1)),
-        )
-        .expect("injected time is after the human lease expiry");
+    let claim = super::test_claim_wake(
+        &store,
+        CommandId::new(),
+        project,
+        wake,
+        "eligible-worker",
+        after_human_expiry,
+        Timestamp::from_utc(after_human_expiry.as_utc() + chrono::Duration::minutes(1)),
+    )
+    .expect("injected time is after the human lease expiry");
     assert_eq!(claim.lease.fence.seat, target);
     assert_eq!(
         claim.lease.fence.generation.get(),
@@ -615,8 +619,8 @@ fn startup_snapshot_rejects_effect_overflow_against_remaining_global_cap() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let (project, _seat, task, _item, fence) = project_and_owned_task(&store);
-    let run = begin_run(&store, project, task, fence);
-    let attempt = start_attempt(&store, run, fence);
+    let (run, operation) = begin_run(&store, project, task, fence);
+    let attempt = start_attempt(&store, run, fence, &operation.as_ref());
     let baseline = store.startup_snapshot(project, 100).unwrap();
     let baseline_records = baseline.runs.len()
         + baseline.attempts.len()
@@ -637,6 +641,7 @@ fn startup_snapshot_rejects_effect_overflow_against_remaining_global_cap() {
                 "lifecycle-race-effect",
                 ContentHash::sha256(b"arguments"),
                 fence,
+                &operation.as_ref(),
             )
             .unwrap();
     }
@@ -654,22 +659,22 @@ fn human_lease_blocks_attempt_and_effect_dispatch_without_mutating_effect_state(
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let (project, seat, task, _item, fence) = project_and_owned_task(&store);
-    let run = begin_run(&store, project, task, fence);
-    store
-        .set_human_control_lease(
-            CommandId::new(),
+    let (run, operation) = begin_run(&store, project, task, fence);
+    super::test_set_human_control_lease(
+        &store,
+        CommandId::new(),
+        project,
+        seat,
+        0,
+        Some(HumanControlLease {
             project,
             seat,
-            0,
-            Some(HumanControlLease {
-                project,
-                seat,
-                generation: fence.generation,
-                control_revision: 1,
-                expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            }),
-        )
-        .unwrap();
+            generation: fence.generation,
+            control_revision: 1,
+            expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+        }),
+    )
+    .unwrap();
 
     let cursor_before_blocked_attempt = store.snapshot(project).unwrap().cursor;
     let blocked_attempt = AttemptId::new();
@@ -686,6 +691,7 @@ fn human_lease_blocks_attempt_and_effect_dispatch_without_mutating_effect_state(
                 credential_ref: None,
             },
             fence,
+            &operation.as_ref(),
         ),
         Err(StoreError::HumanControlActive)
     ));
@@ -700,10 +706,8 @@ fn human_lease_blocks_attempt_and_effect_dispatch_without_mutating_effect_state(
         "rejected attempt admission leaves the event stream unchanged"
     );
 
-    store
-        .set_human_control_lease(CommandId::new(), project, seat, 1, None)
-        .unwrap();
-    let attempt = start_attempt(&store, run, fence);
+    super::test_set_human_control_lease(&store, CommandId::new(), project, seat, 1, None).unwrap();
+    let attempt = start_attempt(&store, run, fence, &operation.as_ref());
     let effect = EffectId::new();
     store
         .record_effect_intent(
@@ -715,27 +719,28 @@ fn human_lease_blocks_attempt_and_effect_dispatch_without_mutating_effect_state(
             "lifecycle-race-effect",
             ContentHash::sha256(b"arguments"),
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
-    store
-        .set_human_control_lease(
-            CommandId::new(),
+    super::test_set_human_control_lease(
+        &store,
+        CommandId::new(),
+        project,
+        seat,
+        2,
+        Some(HumanControlLease {
             project,
             seat,
-            2,
-            Some(HumanControlLease {
-                project,
-                seat,
-                generation: fence.generation,
-                control_revision: 3,
-                expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            }),
-        )
-        .unwrap();
+            generation: fence.generation,
+            control_revision: 3,
+            expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+        }),
+    )
+    .unwrap();
 
     let cursor_before_dispatch = store.snapshot(project).unwrap().cursor;
     assert!(matches!(
-        store.mark_effect_dispatched(CommandId::new(), effect, fence),
+        store.mark_effect_dispatched(CommandId::new(), effect, fence, &operation.as_ref()),
         Err(StoreError::HumanControlActive)
     ));
     let snapshot = store.recovery_snapshot(project).unwrap();

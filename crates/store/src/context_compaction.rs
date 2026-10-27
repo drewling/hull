@@ -93,7 +93,7 @@ pub struct ContextCheckpointInvalidationReceipt {
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 28 {
+    if version > super::CURRENT_SCHEMA_VERSION {
         return Err(StoreError::MalformedRecord);
     }
     if version == 25 {
@@ -108,7 +108,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         migrate_27_to_28(connection)?;
         version = 28;
     }
-    if version != 28 {
+    if version < 28 {
         return Err(StoreError::MalformedRecord);
     }
     Ok(())
@@ -484,11 +484,21 @@ impl Store {
     ///
     /// # Errors
     /// Returns a conflict when the observed tip or revision is stale, an invalid-transition error
-    /// when the authority is no longer active, or a database/record error on failed persistence.
+    /// when the authority is no longer active, `InvalidOperationPermit` when the capability does
+    /// not belong to the input project/Store or is bound to another run, or a database/record error
+    /// on failed persistence.
     pub fn invalidate_context_checkpoint(
         &self,
         input: &InvalidateContextCheckpointInput,
+        operation: &super::ProjectOperationRef,
     ) -> Result<ContextCheckpointInvalidationReceipt, StoreError> {
+        let _operation_use = if operation.project() == input.project {
+            operation.enter_run(self, input.authority_run)?
+        } else {
+            return Err(StoreError::InvalidOperationPermit);
+        };
+        #[cfg(test)]
+        tests::checkpoint_operation_pause::wait(input.project);
         if input.owner.seat != input.seat
             || input.expected_revision > i64::MAX as u64
             || input.observed_revision == 0
@@ -528,11 +538,21 @@ impl Store {
     ///
     /// # Errors
     /// Returns a conflict for a stale revision, parent, source high-water, or fence, and an
-    /// invalid-transition error when the run or attempt is no longer active.
+    /// invalid-transition error when the run or attempt is no longer active. Returns
+    /// `InvalidOperationPermit` when the capability does not belong to the input project/Store or
+    /// is bound to another run.
     pub fn admit_context_checkpoint(
         &self,
         input: AdmitContextCheckpointInput,
+        operation: &super::ProjectOperationRef,
     ) -> Result<ContextCheckpointAdmission, StoreError> {
+        let _operation_use = if operation.project() == input.project {
+            operation.enter_run(self, input.authority_run)?
+        } else {
+            return Err(StoreError::InvalidOperationPermit);
+        };
+        #[cfg(test)]
+        tests::checkpoint_operation_pause::wait(input.project);
         if input.owner.seat != input.seat
             || input.covered_message_count == 0
             || input.covered_message_count > i64::MAX as u64
@@ -595,6 +615,18 @@ fn invalidate_checkpoint_in_transaction(
     input: &InvalidateContextCheckpointInput,
     command_hash: &ContentHash,
 ) -> Result<ContextCheckpointInvalidationReceipt, StoreError> {
+    super::execution::validate_operation_run(transaction, input.authority_run, input.project)?;
+    let attempt_belongs_to_run: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND attempt_id=?2)",
+        params![
+            input.authority_run.to_string(),
+            input.authority_attempt.to_string()
+        ],
+        |row| row.get(0),
+    )?;
+    if !attempt_belongs_to_run {
+        return Err(StoreError::AttemptNotFound);
+    }
     if let Some(receipt) = replay_receipt::<ContextCheckpointInvalidationReceipt>(
         transaction,
         input.command_id,
@@ -1123,16 +1155,73 @@ mod tests {
         AdmitContextCheckpointInput, InvalidateContextCheckpointInput, Store, StoreError,
         checkpoint_frontier_advances,
     };
+    use crate::ProjectOperationPermit;
     use hull_core::{
         Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
         CheckpointInvalidationReason, CommandId, ContentHash, DomainEvent, EventCursor, OwnerFence,
         ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId,
         SourceRevision, TaskId, Timestamp,
     };
+    use std::sync::mpsc;
+    use std::time::Duration;
     use tempfile::TempDir;
+
+    pub(super) mod checkpoint_operation_pause {
+        use super::ProjectId;
+        use std::sync::{Mutex, mpsc};
+
+        struct Pause {
+            project: ProjectId,
+            entered: mpsc::Sender<()>,
+            resume: mpsc::Receiver<()>,
+        }
+
+        static PAUSE: Mutex<Option<Pause>> = Mutex::new(None);
+
+        pub(super) struct Reset(ProjectId);
+
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                if let Ok(mut pause) = PAUSE.lock()
+                    && pause.as_ref().is_some_and(|pause| pause.project == self.0)
+                {
+                    *pause = None;
+                }
+            }
+        }
+
+        pub(super) fn arm(
+            project: ProjectId,
+            entered: mpsc::Sender<()>,
+            resume: mpsc::Receiver<()>,
+        ) -> Reset {
+            *PAUSE.lock().expect("checkpoint pause hook lock") = Some(Pause {
+                project,
+                entered,
+                resume,
+            });
+            Reset(project)
+        }
+
+        pub(in crate::context_compaction) fn wait(project: ProjectId) {
+            let pause = {
+                let mut slot = PAUSE.lock().expect("checkpoint pause hook lock");
+                if slot.as_ref().is_some_and(|pause| pause.project == project) {
+                    slot.take()
+                } else {
+                    None
+                }
+            };
+            if let Some(pause) = pause {
+                let _ = pause.entered.send(());
+                let _ = pause.resume.recv();
+            }
+        }
+    }
 
     struct RunningRun {
         _directory: TempDir,
+        operation: ProjectOperationPermit,
         store: Store,
         project: ProjectId,
         seat: SeatId,
@@ -1163,11 +1252,14 @@ mod tests {
                 seat,
             )
             .unwrap();
+        let operation = store.begin_project_operation(project).unwrap();
+        let operation_ref = operation.as_ref();
         let fence = store
             .acquire_owner(
                 seat,
                 "checkpoint-admission-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+                &operation_ref,
             )
             .unwrap()
             .fence;
@@ -1186,6 +1278,7 @@ mod tests {
                     fence,
                     vec![source_revision.clone()],
                 ),
+                &operation_ref,
             )
             .unwrap();
         let attempt = AttemptId::new();
@@ -1202,10 +1295,12 @@ mod tests {
                     credential_ref: None,
                 },
                 fence,
+                &operation_ref,
             )
             .unwrap();
         RunningRun {
             _directory: directory,
+            operation,
             store,
             project,
             seat,
@@ -1240,6 +1335,24 @@ mod tests {
             summary_version: 1,
             now: Timestamp::from_utc(chrono::Utc::now()),
         }
+    }
+
+    fn admit_checkpoint(
+        running: &RunningRun,
+        input: AdmitContextCheckpointInput,
+    ) -> Result<super::ContextCheckpointAdmission, StoreError> {
+        running
+            .store
+            .admit_context_checkpoint(input, &running.operation.as_ref())
+    }
+
+    fn invalidate_checkpoint(
+        running: &RunningRun,
+        input: &InvalidateContextCheckpointInput,
+    ) -> Result<super::ContextCheckpointInvalidationReceipt, StoreError> {
+        running
+            .store
+            .invalidate_context_checkpoint(input, &running.operation.as_ref())
     }
 
     #[test]
@@ -1302,10 +1415,7 @@ mod tests {
             .store
             .context_transcript_snapshot(running.run)
             .unwrap();
-        let admitted = running
-            .store
-            .admit_context_checkpoint(admission_input(&running, 0, &snapshot))
-            .unwrap();
+        let admitted = admit_checkpoint(&running, admission_input(&running, 0, &snapshot)).unwrap();
         let input = invalidation_input(
             &running,
             1,
@@ -1314,7 +1424,7 @@ mod tests {
             admitted.checkpoint_hash,
             CommandId::new(),
         );
-        running.store.invalidate_context_checkpoint(&input).unwrap();
+        invalidate_checkpoint(&running, &input).unwrap();
 
         running
             .store
@@ -1379,6 +1489,8 @@ mod tests {
         attempt_state: AttemptState,
         run_state: RunState,
     ) -> (RunId, AttemptId) {
+        let source_operation = running.store.begin_project_operation(project).unwrap();
+        let source_operation_ref = source_operation.as_ref();
         let task = TaskId::new();
         running
             .store
@@ -1400,6 +1512,7 @@ mod tests {
                     seat,
                     "checkpoint-source-test",
                     Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+                    &source_operation_ref,
                 )
                 .unwrap()
                 .fence
@@ -1420,6 +1533,7 @@ mod tests {
                     source_fence,
                     vec![revision.clone()],
                 ),
+                &source_operation_ref,
             )
             .unwrap();
         let attempt = AttemptId::new();
@@ -1437,16 +1551,38 @@ mod tests {
                     credential_ref: None,
                 },
                 source_fence,
+                &source_operation_ref,
+            )
+            .unwrap();
+        source_operation.bind_generation(run, attempt).unwrap();
+        running
+            .store
+            .transition_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                attempt_state,
+                source_fence,
+                &source_operation_ref,
             )
             .unwrap();
         running
             .store
-            .transition_attempt(CommandId::new(), run, attempt, attempt_state, source_fence)
+            .transition_run(
+                CommandId::new(),
+                run,
+                run_state,
+                source_fence,
+                &source_operation_ref,
+            )
             .unwrap();
-        running
-            .store
-            .transition_run(CommandId::new(), run, run_state, source_fence)
-            .unwrap();
+        if run_state == RunState::Uncertain {
+            drop(source_operation);
+        } else {
+            source_operation
+                .complete_generation(&running.store)
+                .unwrap();
+        }
         (run, attempt)
     }
 
@@ -1469,13 +1605,12 @@ mod tests {
                 },
                 1,
                 running.fence,
+                &running.operation.as_ref(),
             )
             .unwrap();
 
         let stale_result =
-            running
-                .store
-                .admit_context_checkpoint(admission_input(&running, 0, &stale_snapshot));
+            admit_checkpoint(&running, admission_input(&running, 0, &stale_snapshot));
         assert!(
             matches!(stale_result, Err(StoreError::RevisionConflict)),
             "unexpected stale-snapshot admission result: {stale_result:?}"
@@ -1485,10 +1620,8 @@ mod tests {
             .store
             .context_transcript_snapshot(running.run)
             .unwrap();
-        let admitted = running
-            .store
-            .admit_context_checkpoint(admission_input(&running, 0, &current_snapshot))
-            .unwrap();
+        let admitted =
+            admit_checkpoint(&running, admission_input(&running, 0, &current_snapshot)).unwrap();
         assert_eq!(admitted.revision, 1);
         assert_eq!(
             running
@@ -1499,15 +1632,11 @@ mod tests {
         );
 
         assert!(matches!(
-            running
-                .store
-                .admit_context_checkpoint(admission_input(&running, 0, &current_snapshot,)),
+            admit_checkpoint(&running, admission_input(&running, 0, &current_snapshot,)),
             Err(StoreError::RevisionConflict)
         ));
         assert!(matches!(
-            running
-                .store
-                .admit_context_checkpoint(admission_input(&running, 1, &current_snapshot)),
+            admit_checkpoint(&running, admission_input(&running, 1, &current_snapshot)),
             Err(StoreError::RevisionConflict)
         ));
 
@@ -1515,14 +1644,51 @@ mod tests {
         next.expected_parent = Some(admitted.checkpoint_hash.clone());
         next.checkpoint_hash = ContentHash::sha256(b"next checkpoint");
         next.covered_message_count = 2;
-        let second = running
-            .store
-            .admit_context_checkpoint(next.clone())
-            .unwrap();
+        let second = admit_checkpoint(&running, next.clone()).unwrap();
         assert_eq!(second.revision, 2);
         assert!(matches!(
-            running.store.admit_context_checkpoint(next),
+            admit_checkpoint(&running, next),
             Err(StoreError::RevisionConflict)
+        ));
+    }
+
+    #[test]
+    fn abandoned_checkpoint_call_keeps_recovery_closed_until_its_store_use_drains() {
+        let running = running_run();
+        let snapshot = running
+            .store
+            .context_transcript_snapshot(running.run)
+            .unwrap();
+        let input = admission_input(&running, 0, &snapshot);
+        let operation = running.operation;
+        let operation_ref = operation.as_ref();
+        let store = running.store.clone();
+        let project = running.project;
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (resume_tx, resume_rx) = mpsc::channel();
+        let _reset = checkpoint_operation_pause::arm(project, entered_tx, resume_rx);
+        let worker_store = store.clone();
+        let worker = std::thread::spawn(move || {
+            worker_store.admit_context_checkpoint(input, &operation_ref)
+        });
+        entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("checkpoint call pauses after acquiring its counted use");
+        drop(operation);
+        assert!(matches!(
+            store.begin_project_recovery(project),
+            Err(StoreError::RecoveryBlocked)
+        ));
+        resume_tx.send(()).unwrap();
+        assert_eq!(worker.join().unwrap().unwrap().revision, 1);
+        let recovery = match store.begin_project_recovery(project).unwrap() {
+            crate::RecoveryStart::Lease(recovery) => recovery,
+            crate::RecoveryStart::AlreadyReady => panic!("abandoned operation must stay closed"),
+        };
+        drop(recovery);
+        assert!(matches!(
+            store.begin_project_operation(project),
+            Err(StoreError::RecoveryRequired)
         ));
     }
 
@@ -1542,18 +1708,12 @@ mod tests {
             .store
             .context_transcript_snapshot(running.run)
             .unwrap();
-        let first = running
-            .store
-            .admit_context_checkpoint(admission_input(&running, 0, &snapshot))
-            .unwrap();
+        let first = admit_checkpoint(&running, admission_input(&running, 0, &snapshot)).unwrap();
         let mut second_input = admission_input(&running, 1, &snapshot);
         second_input.expected_parent = Some(first.checkpoint_hash.clone());
         second_input.checkpoint_hash = ContentHash::sha256(b"second summary");
         second_input.covered_message_count = 2;
-        let second = running
-            .store
-            .admit_context_checkpoint(second_input)
-            .unwrap();
+        let second = admit_checkpoint(&running, second_input).unwrap();
         let command_id = CommandId::new();
         let input = invalidation_input(
             &running,
@@ -1563,7 +1723,7 @@ mod tests {
             first.checkpoint_hash.clone(),
             command_id,
         );
-        let receipt = running.store.invalidate_context_checkpoint(&input).unwrap();
+        let receipt = invalidate_checkpoint(&running, &input).unwrap();
 
         assert_eq!(receipt.invalidated_revisions, vec![1, 2]);
         assert_eq!(
@@ -1607,7 +1767,7 @@ mod tests {
             }
         ));
         assert_eq!(
-            running.store.invalidate_context_checkpoint(&input).unwrap(),
+            invalidate_checkpoint(&running, &input).unwrap(),
             receipt,
             "retrying the same command returns its original receipt"
         );
@@ -1630,16 +1790,110 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_admission_rejects_a_different_run_under_the_same_project_permit() {
+        let running = running_run();
+        let snapshot = running
+            .store
+            .context_transcript_snapshot(running.run)
+            .unwrap();
+        let (other_run, other_attempt) = source_run_with_state(
+            &running,
+            running.project,
+            running.seat,
+            AttemptState::Completed,
+            RunState::Completed,
+        );
+        let mut input = admission_input(&running, 0, &snapshot);
+        input.authority_run = other_run;
+        input.authority_attempt = other_attempt;
+
+        assert!(matches!(
+            admit_checkpoint(&running, input),
+            Err(StoreError::InvalidOperationPermit)
+        ));
+    }
+
+    #[test]
+    fn checkpoint_invalidation_replay_validates_authority_run_project_first() {
+        let running = running_run();
+        let snapshot = running
+            .store
+            .context_transcript_snapshot(running.run)
+            .unwrap();
+        let admitted = admit_checkpoint(&running, admission_input(&running, 0, &snapshot)).unwrap();
+        let input = invalidation_input(
+            &running,
+            admitted.revision,
+            Some(admitted.checkpoint_hash.clone()),
+            admitted.revision,
+            admitted.checkpoint_hash,
+            CommandId::new(),
+        );
+        let receipt = invalidate_checkpoint(&running, &input).unwrap();
+
+        let same_project_seat = running.seat;
+        let (same_project_run, same_project_attempt) = source_run_with_state(
+            &running,
+            running.project,
+            same_project_seat,
+            AttemptState::Completed,
+            RunState::Completed,
+        );
+        let mut same_project_authority = input.clone();
+        same_project_authority.authority_run = same_project_run;
+        same_project_authority.authority_attempt = same_project_attempt;
+
+        assert!(matches!(
+            invalidate_checkpoint(&running, &same_project_authority),
+            Err(StoreError::InvalidOperationPermit)
+        ));
+        assert_eq!(
+            invalidate_checkpoint(&running, &input).unwrap(),
+            receipt,
+            "failed same-project run replay must leave the original receipt intact"
+        );
+
+        let foreign_project = ProjectId::new();
+        let foreign_seat = SeatId::new();
+        running
+            .store
+            .create_project(CommandId::new(), foreign_project, "Foreign project")
+            .unwrap();
+        running
+            .store
+            .create_seat(
+                CommandId::new(),
+                foreign_project,
+                foreign_seat,
+                "Foreign seat",
+                "worker",
+            )
+            .unwrap();
+        let (foreign_run, foreign_attempt) =
+            terminal_source_run(&running, foreign_project, foreign_seat);
+        let mut foreign_authority = input.clone();
+        foreign_authority.authority_run = foreign_run;
+        foreign_authority.authority_attempt = foreign_attempt;
+
+        assert!(matches!(
+            invalidate_checkpoint(&running, &foreign_authority),
+            Err(StoreError::InvalidOperationPermit)
+        ));
+        assert_eq!(
+            invalidate_checkpoint(&running, &input).unwrap(),
+            receipt,
+            "failed foreign-scope replay must leave the original receipt intact"
+        );
+    }
+
+    #[test]
     fn invalidation_rejects_stale_tip_and_admission_after_invalidation_uses_new_root() {
         let running = running_run();
         let snapshot = running
             .store
             .context_transcript_snapshot(running.run)
             .unwrap();
-        let first = running
-            .store
-            .admit_context_checkpoint(admission_input(&running, 0, &snapshot))
-            .unwrap();
+        let first = admit_checkpoint(&running, admission_input(&running, 0, &snapshot)).unwrap();
         let mut stale = invalidation_input(
             &running,
             1,
@@ -1649,12 +1903,12 @@ mod tests {
             CommandId::new(),
         );
         assert!(matches!(
-            running.store.invalidate_context_checkpoint(&stale),
+            invalidate_checkpoint(&running, &stale),
             Err(StoreError::RevisionConflict)
         ));
 
         stale.expected_valid_tip = Some(first.checkpoint_hash.clone());
-        running.store.invalidate_context_checkpoint(&stale).unwrap();
+        invalidate_checkpoint(&running, &stale).unwrap();
         let duplicate = invalidation_input(
             &running,
             1,
@@ -1664,7 +1918,7 @@ mod tests {
             CommandId::new(),
         );
         assert!(matches!(
-            running.store.invalidate_context_checkpoint(&duplicate),
+            invalidate_checkpoint(&running, &duplicate),
             Err(StoreError::RevisionConflict)
         ));
         let events = running
@@ -1687,7 +1941,7 @@ mod tests {
         fresh.expected_parent = None;
         fresh.checkpoint_hash = ContentHash::sha256(b"replacement root");
         fresh.covered_message_count = 1;
-        let replacement = running.store.admit_context_checkpoint(fresh).unwrap();
+        let replacement = admit_checkpoint(&running, fresh).unwrap();
         assert_eq!(replacement.revision, 2);
         assert_eq!(replacement.parent_hash, None);
         assert_eq!(
@@ -1712,7 +1966,7 @@ mod tests {
         input.source_run = source_run;
         input.source_attempt = source_attempt;
 
-        let admitted = running.store.admit_context_checkpoint(input).unwrap();
+        let admitted = admit_checkpoint(&running, input).unwrap();
 
         assert_eq!(admitted.authority_run, running.run);
         assert_eq!(admitted.authority_attempt, running.attempt);
@@ -1745,7 +1999,7 @@ mod tests {
             input.source_attempt = source_attempt;
 
             assert!(matches!(
-                running.store.admit_context_checkpoint(input),
+                admit_checkpoint(&running, input),
                 Err(StoreError::InvalidTransition)
             ));
         }
@@ -1776,7 +2030,7 @@ mod tests {
         input.source_attempt = source_attempt;
 
         assert!(matches!(
-            running.store.admit_context_checkpoint(input),
+            admit_checkpoint(&running, input),
             Err(StoreError::InvalidTransition)
         ));
     }
@@ -1810,7 +2064,7 @@ mod tests {
         input.source_attempt = source_attempt;
 
         assert!(matches!(
-            running.store.admit_context_checkpoint(input),
+            admit_checkpoint(&running, input),
             Err(StoreError::InvalidTransition)
         ));
     }
@@ -1830,11 +2084,12 @@ mod tests {
                 running.run,
                 running.attempt,
                 running.fence,
+                &running.operation.as_ref(),
             )
             .unwrap();
 
         assert!(matches!(
-            running.store.admit_context_checkpoint(input),
+            admit_checkpoint(&running, input),
             Err(StoreError::InvalidTransition)
         ));
     }
@@ -1856,17 +2111,26 @@ mod tests {
                 )
                 .unwrap();
         }
+        let replacement_operation = running
+            .store
+            .begin_project_operation(running.project)
+            .unwrap();
+        let replacement_operation_ref = replacement_operation.as_ref();
         running
             .store
             .acquire_owner(
                 running.seat,
                 "replacement-owner",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+                &replacement_operation_ref,
             )
+            .unwrap();
+        replacement_operation
+            .complete_without_generation(&running.store)
             .unwrap();
 
         assert!(matches!(
-            running.store.admit_context_checkpoint(input),
+            admit_checkpoint(&running, input),
             Err(StoreError::StaleFence)
         ));
     }
@@ -1878,10 +2142,7 @@ mod tests {
             .store
             .context_transcript_snapshot(running.run)
             .unwrap();
-        let admitted = running
-            .store
-            .admit_context_checkpoint(admission_input(&running, 0, &snapshot))
-            .unwrap();
+        let admitted = admit_checkpoint(&running, admission_input(&running, 0, &snapshot)).unwrap();
 
         let mut connection = running.store.inner.connection.lock().unwrap();
         connection

@@ -184,4 +184,22 @@ async fn agent_can_create_pods_move_a_seat_and_leave_it_ungrouped() {
     assert_eq!(roster.seats[0].pod, None);
     assert_eq!(provider_calls.load(Ordering::SeqCst), 6);
     assert!(saw_tool_result.load(Ordering::SeqCst));
+
+    let before_membership = runtime.startup_snapshot(project, 20).await.unwrap();
+    let pod = roster.pods[0].id;
+    for pod in [Some(pod), None] {
+        runtime
+            .submit(RuntimeCommand::SetSeatPod(SetSeatPodInput {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                pod,
+                actor: Actor::Seat(seat),
+            }))
+            .await
+            .unwrap();
+    }
+    let after_membership = runtime.startup_snapshot(project, 20).await.unwrap();
+    assert_eq!(before_membership.runs, after_membership.runs);
+    assert_eq!(before_membership.seats, after_membership.seats);
 }

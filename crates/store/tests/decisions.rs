@@ -90,14 +90,15 @@ fn setup() -> (
             source_revision: None,
         })
         .unwrap();
-    let fence = store
-        .acquire_owner(
-            requester,
-            "decision-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
+    let fence = super::test_acquire_owner(
+        &store,
+        project,
+        requester,
+        "decision-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence;
     (directory, store, project, requester, task, item, fence)
 }
 
@@ -438,6 +439,10 @@ fn schema_thirteen_migrates_event_rows_and_sequence_into_nullable_scope_schema()
                  DROP TABLE user_model_sources;
                  DROP TABLE user_model_aggregates;
                  DROP TABLE context_compaction_checkpoints;
+                 DROP INDEX seats_by_project_pod;
+                 ALTER TABLE seats DROP COLUMN pod_id;
+                 DROP INDEX pods_by_project_created;
+                 DROP TABLE pods;
                  DROP INDEX projects_by_archive_order;
                  ALTER TABLE projects DROP COLUMN archived_at;
                  ALTER TABLE projects DROP COLUMN sort_order;
@@ -799,15 +804,16 @@ fn resolve_block_rejects_changed_owner_generation_without_answer_or_wake() {
             user_override_reason: None,
         })
         .unwrap();
-    store.release_owner(fence, "decision-test").unwrap();
-    let replacement = store
-        .acquire_owner(
-            requester,
-            "decision-test-replacement",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
+    super::test_release_owner(&store, project, fence, "decision-test").unwrap();
+    let replacement = super::test_acquire_owner(
+        &store,
+        project,
+        requester,
+        "decision-test-replacement",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence;
     assert_ne!(replacement.generation, fence.generation);
 
     let answer = AnswerDecisionInput {

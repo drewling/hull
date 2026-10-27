@@ -45,11 +45,22 @@ pub struct SeatRecord {
     pub name: String,
     pub role: String,
     pub created_at: Timestamp,
+    pub pod: Option<hull_core::PodId>,
+}
+
+/// A named project-local team pod.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PodRecord {
+    pub id: hull_core::PodId,
+    pub project: ProjectId,
+    pub name: String,
+    pub created_at: Timestamp,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectRoster {
     pub project: ProjectRecord,
+    pub pods: Vec<PodRecord>,
     pub seats: Vec<SeatRecord>,
     pub cursor: EventCursor,
     pub has_more: bool,
@@ -192,7 +203,9 @@ impl Store {
             payload_hash("create_project", &(project, &name))?
         };
         let created_at = Timestamp::now();
-        self.with_connection(|connection| {
+        let mut gate = self.lock_recovery_gate()?;
+        let mut created = false;
+        let receipt = self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
@@ -215,6 +228,7 @@ impl Store {
                     sort_order
                 ],
             )?;
+            created = true;
             let scope = Scope::new(project, None, None).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let root = root.map(Path::to_path_buf);
             let cursor = append_event(
@@ -239,7 +253,11 @@ impl Store {
             save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
-        })
+        })?;
+        if created {
+            gate.mark_new_project_ready(project)?;
+        }
+        Ok(receipt)
     }
 
     /// Reads a bounded project list in active-first, persisted order.
@@ -640,7 +658,7 @@ impl Store {
                     .transpose()?,
             };
             let mut statement = transaction.prepare(
-                "SELECT id,name,role,created_at FROM seats WHERE project_id=?1 ORDER BY created_at,id LIMIT ?2",
+                "SELECT id,name,role,created_at,pod_id FROM seats WHERE project_id=?1 ORDER BY created_at,id LIMIT ?2",
             )?;
             let mut rows = statement.query(params![
                 project.to_string(),
@@ -659,9 +677,35 @@ impl Store {
                     name: row.get(1)?,
                     role: row.get(2)?,
                     created_at: parse_timestamp(&row.get::<_, String>(3)?)?,
+                    pod: row
+                        .get::<_, Option<String>>(4)?
+                        .as_deref()
+                        .map(parse_id)
+                        .transpose()?,
                 });
             }
             drop(rows);
+            drop(statement);
+            let mut statement = transaction.prepare(
+                "SELECT id,name,created_at FROM pods WHERE project_id=?1 ORDER BY created_at,id",
+            )?;
+            let pod_rows = statement.query_map([project.to_string()], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            let mut pods = Vec::new();
+            for row in pod_rows {
+                let (id, name, created_at) = row?;
+                pods.push(PodRecord {
+                    id: parse_id(&id)?,
+                    project,
+                    name,
+                    created_at: parse_timestamp(&created_at)?,
+                });
+            }
             drop(statement);
             let cursor = transaction.query_row(
                 "SELECT COALESCE(MAX(cursor),0) FROM events WHERE project_id=?1",
@@ -671,6 +715,7 @@ impl Store {
             transaction.commit()?;
             Ok(ProjectRoster {
                 project: project_record,
+                pods,
                 seats,
                 cursor: EventCursor::new(
                     u64::try_from(cursor).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,

@@ -238,6 +238,16 @@ async fn harness(
         .await
         .unwrap();
     runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat: owner,
+            name: "Process owner".into(),
+            role: "implementer".into(),
+        })
+        .await
+        .unwrap();
+    runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
             project,

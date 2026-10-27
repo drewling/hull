@@ -1,4 +1,7 @@
-use super::{OwnerFence, Store, StoreError, Timestamp, is_unexpired, validate_fence};
+use super::{
+    OwnerFence, ProjectOperationRef, RecoveryRef, Store, StoreError, Timestamp, is_unexpired,
+    parse_id, validate_fence,
+};
 use hull_core::{Generation, ProjectId, SeatId, SeatLifecycleState};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -106,9 +109,43 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error if the lease is unexpired, the expiry is invalid, or database access fails.
+    /// Returns [`StoreError::RecoveryRequired`] or [`StoreError::InvalidOperationPermit`] if the
+    /// operation capability is closed, stale, or scoped to another project. Returns
+    /// [`StoreError::SeatNotFound`] if the seat does not exist, [`StoreError::StaleFence`] for an
+    /// invalid expiry or conflicting live lease, and a database/lock error if access fails.
     pub fn acquire_owner(
         &self,
+        seat: SeatId,
+        holder: &str,
+        expires_at: Timestamp,
+        operation: &ProjectOperationRef,
+    ) -> Result<OwnerLease, StoreError> {
+        let project = operation.project();
+        let _operation_use = operation.enter(self, project)?;
+        self.acquire_owner_for_scope(project, seat, holder, expires_at)
+    }
+
+    /// Acquires an expired owner lease while recovering the seat's project.
+    ///
+    /// # Errors
+    ///
+    /// Returns a recovery capability error when the lease is stale, or an error if the seat is
+    /// outside the recovery project, the expiry is invalid, or database access fails.
+    pub fn acquire_owner_during_recovery(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        holder: &str,
+        expires_at: Timestamp,
+        recovery: &RecoveryRef,
+    ) -> Result<OwnerLease, StoreError> {
+        let _recovery_use = recovery.enter(self, project)?;
+        self.acquire_owner_for_scope(project, seat, holder, expires_at)
+    }
+
+    fn acquire_owner_for_scope(
+        &self,
+        project: ProjectId,
         seat: SeatId,
         holder: &str,
         expires_at: Timestamp,
@@ -118,6 +155,7 @@ impl Store {
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_owner_project(&transaction, project, seat)?;
             let existing: Option<(i64, String)> = transaction.query_row(
                 "SELECT generation, expires_at FROM owner_leases WHERE seat_id=?1",
                 [seat.to_string()],
@@ -145,10 +183,25 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::StaleFence`] if the fence is expired, superseded, or held by another
-    /// coordinator, and a database error if the update fails.
+    /// Returns [`StoreError::RecoveryRequired`] or [`StoreError::InvalidOperationPermit`] if the
+    /// operation capability is closed, stale, or scoped to another project. Returns
+    /// [`StoreError::SeatNotFound`] if the seat does not exist, [`StoreError::StaleFence`] for an
+    /// expired lease or invalid expiry, and a database/lock error if access fails.
     pub fn renew_owner(
         &self,
+        fence: OwnerFence,
+        holder: &str,
+        expires_at: Timestamp,
+        operation: &ProjectOperationRef,
+    ) -> Result<OwnerLease, StoreError> {
+        let project = operation.project();
+        let _operation_use = operation.enter(self, project)?;
+        self.renew_owner_for_scope(project, fence, holder, expires_at)
+    }
+
+    fn renew_owner_for_scope(
+        &self,
+        project: ProjectId,
         fence: OwnerFence,
         holder: &str,
         expires_at: Timestamp,
@@ -158,6 +211,7 @@ impl Store {
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_owner_project(&transaction, project, fence.seat)?;
             validate_fence(&transaction, fence)?;
             let changed = transaction.execute(
                 "UPDATE owner_leases SET expires_at=?3 WHERE seat_id=?1 AND generation=?2 AND holder=?4",
@@ -180,11 +234,47 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::StaleFence`] if the fence is expired, superseded, or held by another
-    /// coordinator, and a database error if the update fails.
-    pub fn release_owner(&self, fence: OwnerFence, holder: &str) -> Result<(), StoreError> {
+    /// Returns [`StoreError::RecoveryRequired`] or [`StoreError::InvalidOperationPermit`] if the
+    /// operation capability is closed, stale, or scoped to another project. Returns
+    /// [`StoreError::SeatNotFound`] if the seat does not exist, [`StoreError::StaleFence`] if the
+    /// fence is stale or held by another coordinator, and a database/lock error if the update fails.
+    pub fn release_owner(
+        &self,
+        fence: OwnerFence,
+        holder: &str,
+        operation: &ProjectOperationRef,
+    ) -> Result<(), StoreError> {
+        let project = operation.project();
+        let _operation_use = operation.enter(self, project)?;
+        self.release_owner_for_scope(project, fence, holder)
+    }
+
+    /// Releases the owner lease for a seat while reconciling its project.
+    ///
+    /// # Errors
+    ///
+    /// Returns a recovery capability error when the lease is stale, or an error if the seat is
+    /// outside the recovery project or the database update fails.
+    pub fn release_owner_during_recovery(
+        &self,
+        project: ProjectId,
+        fence: OwnerFence,
+        holder: &str,
+        recovery: &RecoveryRef,
+    ) -> Result<(), StoreError> {
+        let _recovery_use = recovery.enter(self, project)?;
+        self.release_owner_for_scope(project, fence, holder)
+    }
+
+    fn release_owner_for_scope(
+        &self,
+        project: ProjectId,
+        fence: OwnerFence,
+        holder: &str,
+    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_owner_project(&transaction, project, fence.seat)?;
             validate_fence(&transaction, fence)?;
             let changed = transaction.execute(
                 "UPDATE owner_leases SET expires_at=?4 WHERE seat_id=?1 AND generation=?2 AND holder=?3",
@@ -202,4 +292,25 @@ impl Store {
             Ok(())
         })
     }
+}
+
+fn validate_owner_project(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    seat: SeatId,
+) -> Result<(), StoreError> {
+    let seat_project: Option<String> = transaction
+        .query_row(
+            "SELECT project_id FROM seats WHERE id=?1",
+            [seat.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(seat_project) = seat_project else {
+        return Err(StoreError::SeatNotFound);
+    };
+    if parse_id::<ProjectId>(&seat_project)? != project {
+        return Err(StoreError::InvalidOperationPermit);
+    }
+    Ok(())
 }
