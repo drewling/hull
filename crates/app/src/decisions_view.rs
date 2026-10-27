@@ -71,6 +71,81 @@ enum InboxFocusStop {
     Other,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InboxKeyRoute {
+    AnswerManual,
+    AnswerChoice,
+    Action(InboxKeyAction),
+    LocalChoice,
+    Fallback,
+    PassThrough,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InboxKeyInputState {
+    Plain,
+    Modified,
+    Held,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct InboxKeyRoutingContext {
+    named_action: Option<InboxKeyAction>,
+    focus: InboxFocusStop,
+    input_state: InboxKeyInputState,
+    detail_open: bool,
+    proposal_actionable: bool,
+    key_is_digit_choice: bool,
+}
+
+fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute {
+    let InboxKeyRoutingContext {
+        named_action,
+        focus,
+        input_state,
+        detail_open,
+        proposal_actionable,
+        key_is_digit_choice,
+    } = context;
+    if named_action == Some(InboxKeyAction::AnswerSelected) {
+        return if focus == InboxFocusStop::Editor {
+            InboxKeyRoute::AnswerManual
+        } else {
+            InboxKeyRoute::AnswerChoice
+        };
+    }
+    if focus == InboxFocusStop::Editor {
+        return InboxKeyRoute::PassThrough;
+    }
+    if named_action == Some(InboxKeyAction::Snooze) {
+        return InboxKeyRoute::Action(InboxKeyAction::Snooze);
+    }
+    if let Some(action @ InboxKeyAction::MoveSelection(_)) = named_action
+        && focus != InboxFocusStop::Choices
+    {
+        return InboxKeyRoute::Action(action);
+    }
+    if let Some(
+        action @ (InboxKeyAction::AcceptSelected
+        | InboxKeyAction::RejectSelected
+        | InboxKeyAction::Retry),
+    ) = named_action
+        && proposal_actionable
+    {
+        return InboxKeyRoute::Action(action);
+    }
+    if input_state != InboxKeyInputState::Plain {
+        return InboxKeyRoute::PassThrough;
+    }
+    if detail_open
+        && (focus == InboxFocusStop::Choices
+            || (focus == InboxFocusStop::Row && key_is_digit_choice))
+    {
+        return InboxKeyRoute::LocalChoice;
+    }
+    named_action.map_or(InboxKeyRoute::Fallback, InboxKeyRoute::Action)
+}
+
 fn inbox_tab_target(reverse: bool, current: InboxFocusStop, has_choices: bool) -> InboxTabTarget {
     match (reverse, current, has_choices) {
         (true, InboxFocusStop::Editor, true) | (false, InboxFocusStop::Row, true) => {
@@ -82,6 +157,7 @@ fn inbox_tab_target(reverse: bool, current: InboxFocusStop, has_choices: bool) -
         (false, InboxFocusStop::Row, false) | (false, InboxFocusStop::Choices, _) => {
             InboxTabTarget::Editor
         }
+        (false, InboxFocusStop::Editor, _) => InboxTabTarget::Row,
         _ => InboxTabTarget::Unhandled,
     }
 }
@@ -445,42 +521,83 @@ impl DecisionsView {
         let named_action = named_inbox_key_action(event, keymap);
         let key = event.keystroke.key.to_ascii_lowercase();
         let editor_focused = self.editor.read(cx).focus_handle(cx).is_focused(window);
+        let choice_focused = self.choice_focus_handle.is_focused(window);
+        let row_focused = self.row_focus_handle.is_focused(window);
         if self.handle_inbox_tab_key(event, editor_focused, window, cx) {
             return true;
         }
-        if (editor_focused && named_action != Some(InboxKeyAction::AnswerSelected))
-            || event.is_held
-            || ((event.keystroke.modifiers.platform
-                || event.keystroke.modifiers.control
-                || event.keystroke.modifiers.alt)
-                && named_action.is_none())
-        {
-            return false;
-        }
-        if self.detail_open && detail::handle_choice_key(self, event, window, cx) {
-            return true;
-        }
-        let context = InboxKeyContext {
-            detail_open: self.detail_open,
-            can_snooze: self.state.can_answer(),
-            proposal_action: if self.current_proposal_is_actionable() {
-                InboxActionAvailability::Available
-            } else {
-                InboxActionAvailability::Unavailable
-            },
-            retry: if self.can_retry_selected() {
-                InboxActionAvailability::Available
-            } else {
-                InboxActionAvailability::Unavailable
-            },
+        let focus = if editor_focused {
+            InboxFocusStop::Editor
+        } else if choice_focused {
+            InboxFocusStop::Choices
+        } else if row_focused {
+            InboxFocusStop::Row
+        } else {
+            InboxFocusStop::Other
         };
-        let action = named_action.unwrap_or_else(|| {
-            if matches!(key.as_str(), "j" | "k" | "h" | "enter") {
-                InboxKeyAction::Unhandled
+        let route = inbox_key_route(InboxKeyRoutingContext {
+            named_action,
+            focus,
+            input_state: if event.is_held {
+                InboxKeyInputState::Held
+            } else if event.keystroke.modifiers.platform
+                || event.keystroke.modifiers.control
+                || event.keystroke.modifiers.alt
+                || event.keystroke.modifiers.shift
+            {
+                InboxKeyInputState::Modified
             } else {
-                inbox_key_action(&key, context)
-            }
+                InboxKeyInputState::Plain
+            },
+            detail_open: self.detail_open,
+            proposal_actionable: self.current_proposal_is_actionable(),
+            key_is_digit_choice: matches!(key.as_str(), "1" | "2"),
         });
+        match route {
+            InboxKeyRoute::AnswerManual => {
+                self.answer_manual_draft(cx);
+                window.prevent_default();
+                true
+            }
+            InboxKeyRoute::AnswerChoice => {
+                self.answer_selected_choice(cx);
+                window.prevent_default();
+                true
+            }
+            InboxKeyRoute::Action(action) => self.dispatch_inbox_action(action, window, cx),
+            InboxKeyRoute::LocalChoice => detail::handle_choice_key(self, event, window, cx),
+            InboxKeyRoute::PassThrough => false,
+            InboxKeyRoute::Fallback => {
+                let context = InboxKeyContext {
+                    detail_open: self.detail_open,
+                    can_snooze: self.state.can_answer(),
+                    proposal_action: if self.current_proposal_is_actionable() {
+                        InboxActionAvailability::Available
+                    } else {
+                        InboxActionAvailability::Unavailable
+                    },
+                    retry: if self.can_retry_selected() {
+                        InboxActionAvailability::Available
+                    } else {
+                        InboxActionAvailability::Unavailable
+                    },
+                };
+                let action = if matches!(key.as_str(), "j" | "k" | "h" | "enter") {
+                    InboxKeyAction::Unhandled
+                } else {
+                    inbox_key_action(&key, context)
+                };
+                self.dispatch_inbox_action(action, window, cx)
+            }
+        }
+    }
+
+    fn dispatch_inbox_action(
+        &mut self,
+        action: InboxKeyAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         match action {
             InboxKeyAction::CloseDetail => {
                 self.detail_open = false;
@@ -902,6 +1019,36 @@ impl DecisionsView {
             return;
         }
         self.begin_submission(input, cx);
+    }
+
+    fn answer_manual_draft(&mut self, cx: &mut Context<Self>) {
+        if self.state.draft.trim().is_empty() {
+            self.answer_selected_choice(cx);
+            return;
+        }
+        if self.current_proposal_is_actionable() {
+            self.accept_selected(cx);
+            return;
+        }
+        let Some(snapshot) = self.state.selected() else {
+            return;
+        };
+        let choices = detail::answer_choices(&snapshot.request, &self.state.draft);
+        let manual = choices.iter().find(|(_, payload, _)| match payload {
+            DecisionResponsePayload::Reject { reason } => reason.is_some(),
+            DecisionResponsePayload::ResolveBlock { answer } => !answer.trim().is_empty(),
+            DecisionResponsePayload::Choose { value } => {
+                matches!(value, DecisionValue::Text(text) if text == &self.state.draft)
+            }
+            _ => false,
+        });
+        if let Some((option, payload, _)) = manual {
+            self.choose(*option, payload.clone(), true, cx);
+        } else {
+            self.state.answer_status =
+                Some("Add an answer or choose an option before accepting this question.".into());
+            cx.notify();
+        }
     }
 
     fn answer_selected_choice(&mut self, cx: &mut Context<Self>) {
@@ -1531,6 +1678,80 @@ mod tests {
     }
 
     #[test]
+    fn inbox_key_routes_respect_row_choice_and_editor_focus() {
+        let row_j = inbox_key_route(InboxKeyRoutingContext {
+            named_action: Some(InboxKeyAction::MoveSelection(1)),
+            focus: InboxFocusStop::Row,
+            detail_open: true,
+            ..routing_context()
+        });
+        assert_eq!(
+            row_j,
+            InboxKeyRoute::Action(InboxKeyAction::MoveSelection(1))
+        );
+
+        let choice_j = inbox_key_route(InboxKeyRoutingContext {
+            named_action: Some(InboxKeyAction::MoveSelection(1)),
+            focus: InboxFocusStop::Choices,
+            detail_open: true,
+            ..routing_context()
+        });
+        assert_eq!(choice_j, InboxKeyRoute::LocalChoice);
+
+        let editor_digit = inbox_key_route(InboxKeyRoutingContext {
+            focus: InboxFocusStop::Editor,
+            detail_open: true,
+            key_is_digit_choice: true,
+            ..routing_context()
+        });
+        assert_eq!(editor_digit, InboxKeyRoute::PassThrough);
+
+        let editor_submit = inbox_key_route(InboxKeyRoutingContext {
+            named_action: Some(InboxKeyAction::AnswerSelected),
+            focus: InboxFocusStop::Editor,
+            detail_open: true,
+            input_state: InboxKeyInputState::Modified,
+            ..routing_context()
+        });
+        assert_eq!(editor_submit, InboxKeyRoute::AnswerManual);
+
+        let choice_submit = inbox_key_route(InboxKeyRoutingContext {
+            named_action: Some(InboxKeyAction::AnswerSelected),
+            focus: InboxFocusStop::Choices,
+            detail_open: true,
+            input_state: InboxKeyInputState::Modified,
+            ..routing_context()
+        });
+        assert_eq!(choice_submit, InboxKeyRoute::AnswerChoice);
+    }
+
+    fn routing_context() -> InboxKeyRoutingContext {
+        InboxKeyRoutingContext {
+            named_action: None,
+            focus: InboxFocusStop::Other,
+            input_state: InboxKeyInputState::Plain,
+            detail_open: false,
+            proposal_actionable: false,
+            key_is_digit_choice: false,
+        }
+    }
+
+    #[test]
+    fn manual_answer_payload_uses_editor_draft_without_changing_choice_labels() {
+        let (snapshot, _) = crate::decisions::tests::fixture();
+        let draft = "1";
+        let choices = detail::answer_choices(&snapshot.request, "");
+        let manual = detail::answer_choices(&snapshot.request, draft);
+        assert_eq!(choices[0].2, "Keep");
+        assert_eq!(
+            manual[0].1,
+            DecisionResponsePayload::Choose {
+                value: DecisionValue::Text("1".into())
+            }
+        );
+    }
+
+    #[test]
     fn inbox_tab_moves_between_selected_row_choices_and_answer_editor() {
         assert_eq!(
             inbox_tab_target(false, InboxFocusStop::Row, true),
@@ -1543,6 +1764,10 @@ mod tests {
         assert_eq!(
             inbox_tab_target(true, InboxFocusStop::Editor, true),
             InboxTabTarget::Choices
+        );
+        assert_eq!(
+            inbox_tab_target(false, InboxFocusStop::Editor, true),
+            InboxTabTarget::Row
         );
         assert_eq!(
             inbox_tab_target(true, InboxFocusStop::Choices, true),
