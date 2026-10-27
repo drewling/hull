@@ -205,7 +205,7 @@ mod tests {
         assert!(matches!(roster.pods.as_slice(), []));
         let active_work = outcome.active_work.expect("active-work projection loads");
         assert_eq!(active_work.project, data.project());
-        assert!(active_work.items.is_empty());
+        assert_eq!(active_work.items, Vec::new());
         assert!(!active_work.has_more);
         let missions = outcome.mission_tree.expect("project missions load");
         assert_eq!(missions.project, data.project());
