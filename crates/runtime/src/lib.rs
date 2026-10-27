@@ -1710,6 +1710,9 @@ impl Runtime {
                     let Some(prompt_tokens) = request_count else {
                         if self
                             .store_call(move |store| {
+                                if !store.context_checkpoint_subject_is_registered(project, owner)? {
+                                    return Ok(false);
+                                }
                                 store.context_checkpoint_recovery_required(project, owner)
                             })
                             .await?

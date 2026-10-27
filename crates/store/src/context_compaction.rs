@@ -220,6 +220,64 @@ fn migrate_27_to_28(connection: &mut Connection) -> Result<(), StoreError> {
 }
 
 impl Store {
+    /// Returns whether a checkpoint subject is a registered seat.
+    ///
+    /// `Ok(false)` is reserved for a seat ID that is not currently registered and has no
+    /// checkpoint or invalidation history, preserving legacy task owners that do not have seat
+    /// rows. A seat in another project, or an absent seat with retained checkpoint history,
+    /// remains an error.
+    ///
+    /// # Errors
+    /// Returns `ProjectNotFound` for an unknown project, `SeatNotFound` for a foreign seat or
+    /// retained checkpoint history without its seat row, and a database/record error otherwise.
+    pub fn context_checkpoint_subject_is_registered(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            let project_exists: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+                [project.to_string()],
+                |row| row.get(0),
+            )?;
+            if !project_exists {
+                return Err(StoreError::ProjectNotFound);
+            }
+
+            let seat_project: Option<String> = connection
+                .query_row(
+                    "SELECT project_id FROM seats WHERE id=?1",
+                    [seat.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(seat_project) = seat_project {
+                return if parse_id::<ProjectId>(&seat_project)? == project {
+                    Ok(true)
+                } else {
+                    Err(StoreError::SeatNotFound)
+                };
+            }
+
+            let has_history: bool = connection.query_row(
+                "SELECT EXISTS(
+                     SELECT 1 FROM context_compaction_checkpoints
+                      WHERE project_id=?1 AND seat_id=?2
+                     UNION ALL
+                     SELECT 1 FROM context_compaction_checkpoint_invalidations
+                      WHERE project_id=?1 AND seat_id=?2
+                 )",
+                params![project.to_string(), seat.to_string()],
+                |row| row.get(0),
+            )?;
+            if has_history {
+                return Err(StoreError::SeatNotFound);
+            }
+            Ok(false)
+        })
+    }
+
     /// Returns a fingerprint and high-water mark for the run's committed transcript references.
     ///
     /// # Errors
@@ -1182,6 +1240,98 @@ mod tests {
             summary_version: 1,
             now: Timestamp::from_utc(chrono::Utc::now()),
         }
+    }
+
+    #[test]
+    fn absent_legacy_owner_without_checkpoint_history_is_not_a_checkpoint_subject() {
+        let running = running_run();
+        let legacy_owner = SeatId::new();
+
+        assert!(
+            !running
+                .store
+                .context_checkpoint_subject_is_registered(running.project, legacy_owner)
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn checkpoint_subject_lookup_rejects_a_missing_project() {
+        let running = running_run();
+
+        assert!(matches!(
+            running
+                .store
+                .context_checkpoint_subject_is_registered(ProjectId::new(), SeatId::new()),
+            Err(StoreError::ProjectNotFound)
+        ));
+    }
+
+    #[test]
+    fn checkpoint_subject_lookup_rejects_a_seat_from_another_project() {
+        let running = running_run();
+        let other_project = ProjectId::new();
+        let other_seat = SeatId::new();
+        running
+            .store
+            .create_project(CommandId::new(), other_project, "Other project")
+            .unwrap();
+        running
+            .store
+            .create_seat(
+                CommandId::new(),
+                other_project,
+                other_seat,
+                "Other seat",
+                "worker",
+            )
+            .unwrap();
+
+        assert!(matches!(
+            running
+                .store
+                .context_checkpoint_subject_is_registered(running.project, other_seat),
+            Err(StoreError::SeatNotFound)
+        ));
+    }
+
+    #[test]
+    fn checkpoint_subject_lookup_rejects_missing_seat_with_invalidation_history() {
+        let running = running_run();
+        let snapshot = running
+            .store
+            .context_transcript_snapshot(running.run)
+            .unwrap();
+        let admitted = running
+            .store
+            .admit_context_checkpoint(admission_input(&running, 0, &snapshot))
+            .unwrap();
+        let input = invalidation_input(
+            &running,
+            1,
+            Some(admitted.checkpoint_hash.clone()),
+            1,
+            admitted.checkpoint_hash,
+            CommandId::new(),
+        );
+        running.store.invalidate_context_checkpoint(&input).unwrap();
+
+        running
+            .store
+            .with_connection(|connection| {
+                connection.execute_batch("PRAGMA foreign_keys=OFF;")?;
+                connection.execute("DELETE FROM seats WHERE id=?1", [running.seat.to_string()])?;
+                connection.execute_batch("PRAGMA foreign_keys=ON;")?;
+                Ok(())
+            })
+            .unwrap();
+
+        assert!(matches!(
+            running
+                .store
+                .context_checkpoint_subject_is_registered(running.project, running.seat),
+            Err(StoreError::SeatNotFound)
+        ));
     }
 
     fn invalidation_input(
