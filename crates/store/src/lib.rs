@@ -10,7 +10,6 @@ use hull_core::{
     UsageStatus, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -30,6 +29,7 @@ mod project_mutation;
 mod project_reads;
 mod project_tree;
 mod project_work;
+mod receipts;
 mod routine;
 mod schema_migration;
 mod seat_turn;
@@ -61,6 +61,10 @@ pub use lifecycle::OwnerLease;
 pub use project_mutation::{
     ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectMutationSnapshotState,
+};
+pub(crate) use receipts::{
+    attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash, payload_hash,
+    replay_receipt, save_receipt,
 };
 pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
@@ -612,12 +616,6 @@ pub enum WakeState {
     Pending,
     Delivered,
     Stopped,
-}
-
-#[derive(Serialize)]
-struct CommandPayload<T> {
-    kind: &'static str,
-    data: T,
 }
 
 type EffectSettlementRow = (String, Option<String>, Option<i64>, Option<String>, String);
@@ -2398,84 +2396,6 @@ fn project_receipt(command_id: CommandId, cursor: Option<EventCursor>) -> Commit
 
 fn to_sql_conversion_error(error: StoreError) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
-}
-
-fn payload_hash<T: Serialize>(kind: &'static str, data: &T) -> Result<ContentHash, StoreError> {
-    let encoded = serde_json::to_vec(&CommandPayload { kind, data })?;
-    Ok(ContentHash::sha256(&encoded))
-}
-
-fn attach_work_evidence_payload_hash(
-    task: TaskId,
-    item: QueueItemId,
-    expected_work_revision: u64,
-    fence: OwnerFence,
-    artifact: &ArtifactRef,
-) -> Result<ContentHash, StoreError> {
-    payload_hash(
-        "attach_work_evidence",
-        &(task, item, expected_work_revision, fence, artifact),
-    )
-}
-
-fn complete_work_with_evidence_payload_hash(
-    task: TaskId,
-    item: QueueItemId,
-    expected_work_revision: u64,
-    fence: OwnerFence,
-    evidence: &[ArtifactRef],
-) -> Result<ContentHash, StoreError> {
-    payload_hash(
-        "complete_work_with_evidence",
-        &(task, item, expected_work_revision, fence, evidence),
-    )
-}
-
-fn replay_receipt<T: DeserializeOwned>(
-    connection: &Connection,
-    command_id: CommandId,
-    payload_hash: &ContentHash,
-) -> Result<Option<T>, StoreError> {
-    let stored: Option<(String, String)> = connection
-        .query_row(
-            "SELECT payload_hash,receipt_json FROM receipts WHERE command_id=?1",
-            [command_id.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    match stored {
-        Some((hash, receipt)) if hash == payload_hash.as_str() => {
-            Ok(Some(serde_json::from_str(&receipt)?))
-        }
-        Some(_) => Err(StoreError::CommandPayloadConflict),
-        None => Ok(None),
-    }
-}
-
-fn save_receipt<T: Serialize>(
-    transaction: &Transaction<'_>,
-    payload_hash: &ContentHash,
-    receipt: &T,
-) -> Result<(), StoreError> {
-    let command_id = receipt_command_id(receipt)?;
-    transaction.execute(
-        "INSERT INTO receipts(command_id,payload_hash,receipt_json) VALUES(?1,?2,?3)",
-        params![
-            command_id.to_string(),
-            payload_hash.as_str(),
-            serde_json::to_string(receipt)?
-        ],
-    )?;
-    Ok(())
-}
-
-fn receipt_command_id<T: Serialize>(receipt: &T) -> Result<CommandId, StoreError> {
-    let value = serde_json::to_value(receipt)?;
-    let command = value
-        .get("command_id")
-        .and_then(serde_json::Value::as_str)
-        .ok_or(StoreError::MalformedRecord)?;
-    parse_id(command)
 }
 
 fn validate_run_owner(

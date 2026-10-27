@@ -61,6 +61,7 @@ pub(crate) struct InboxState {
     pub seat_names: HashMap<(ProjectId, SeatId), String>,
     pub authorized_projects: Vec<ProjectId>,
     pub snoozed: HashSet<DecisionId>,
+    selection_after_removal: Option<usize>,
     drafts: HashMap<DecisionId, String>,
     answer_statuses: HashMap<DecisionId, String>,
     request: CommandId,
@@ -85,6 +86,7 @@ impl Default for InboxState {
             seat_names: HashMap::new(),
             authorized_projects: Vec::new(),
             snoozed: HashSet::new(),
+            selection_after_removal: None,
             drafts: HashMap::new(),
             answer_statuses: HashMap::new(),
             request: CommandId::new(),
@@ -169,7 +171,17 @@ impl InboxState {
                     .iter()
                     .any(|r| Some(r.request.id) == self.selected)
                 {
-                    let next = self.ordered_visible_ids().first().copied();
+                    let visible = self.ordered_visible_ids();
+                    let next = if visible.is_empty() {
+                        None
+                    } else {
+                        let index = self
+                            .selection_after_removal
+                            .take()
+                            .unwrap_or_default()
+                            .min(visible.len() - 1);
+                        visible.get(index).copied()
+                    };
                     // A refresh never transfers text to another question.
                     if !self.answer_in_flight {
                         self.select_internal(next, false);
@@ -225,6 +237,9 @@ impl InboxState {
     }
     pub fn undo_snooze(&mut self, id: DecisionId) -> bool {
         self.snoozed.remove(&id)
+    }
+    pub fn displayed_waiting_count(&self, count: usize) -> usize {
+        count.saturating_sub(self.snoozed.len())
     }
     pub fn set_project_names(&mut self, names: HashMap<ProjectId, String>) {
         self.project_names = names;
@@ -373,21 +388,36 @@ impl InboxState {
         self.answer_in_flight = false;
         match result {
             Ok(()) => {
-                let Some(id) = self
-                    .pending_answer
-                    .take()
-                    .map(|input| input.answer.decision)
-                else {
+                let Some(input) = self.pending_answer.take() else {
                     self.answer_in_flight = false;
                     return false;
                 };
+                let id = input.answer.decision;
+                let selected_option = input.answer.selected_option;
+                self.selection_after_removal = self
+                    .ordered_visible_ids()
+                    .iter()
+                    .position(|candidate| *candidate == id);
                 self.answer_confirmation = Some(
                     self.rows
                         .iter()
                         .find(|row| row.request.id == id)
                         .map_or_else(
                             || "Answer accepted".to_owned(),
-                            |row| format!("Accepted: {}", row.request.question),
+                            |row| {
+                                let choice = row
+                                    .request
+                                    .response_options
+                                    .iter()
+                                    .find(|option| option.id == selected_option)
+                                    .map(|option| option.label.as_str());
+                                choice.map_or_else(
+                                    || format!("Accepted: {}", row.request.question),
+                                    |choice| {
+                                        format!("Accepted: {} · {}", row.request.question, choice)
+                                    },
+                                )
+                            },
                         ),
                 );
                 self.drafts.remove(&id);
@@ -457,9 +487,43 @@ pub(crate) mod tests {
                 .collect::<Vec<_>>(),
             vec![alpha_id]
         );
+        assert_eq!(state.displayed_waiting_count(2), 1);
         assert!(state.undo_snooze(beta_id));
+        assert_eq!(state.displayed_waiting_count(2), 2);
         assert_eq!(state.visible_rows().count(), 2);
         assert_eq!(state.move_selection(-1), Some(alpha_id));
+    }
+
+    #[test]
+    fn accepted_row_selects_the_item_that_takes_its_place_after_refresh() {
+        let (first, _) = fixture();
+        let (selected, input) = fixture();
+        let (third, _) = fixture();
+        let first_id = first.request.id;
+        let selected_id = selected.request.id;
+        let third_id = third.request.id;
+        let project = first.request.scope.project();
+        let mut selected = selected;
+        let mut third = third;
+        selected.request.scope = first.request.scope.clone();
+        third.request.scope = first.request.scope.clone();
+        let mut state = InboxState::default();
+        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        state.finish_load(
+            load,
+            Ok(page(vec![first.clone(), selected.clone(), third.clone()])),
+            false,
+        );
+
+        assert_eq!(state.move_selection(1), Some(selected_id));
+        assert!(state.begin_answer(input.clone()));
+        assert!(state.finish_answer(input.answer.command, Ok(())));
+        let refresh = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        assert!(state.finish_load(refresh, Ok(page(vec![first, third])), false));
+
+        assert_eq!(state.selected, Some(third_id));
+        assert_ne!(state.selected, Some(first_id));
+        assert_eq!(project, state.selected().unwrap().request.scope.project());
     }
 
     #[test]
@@ -602,17 +666,17 @@ pub(crate) mod tests {
         );
         assert_eq!(
             s.answer_confirmation.as_deref(),
-            Some("Accepted: Choose a route")
+            Some("Accepted: Choose a route · Keep")
         );
         let refresh = s.begin_load(DecisionInboxFilter::WaitingOnYou);
         assert_eq!(
             s.answer_confirmation.as_deref(),
-            Some("Accepted: Choose a route")
+            Some("Accepted: Choose a route · Keep")
         );
         assert!(s.finish_load(refresh, Ok(page(vec![])), false));
         assert_eq!(
             s.answer_confirmation.as_deref(),
-            Some("Accepted: Choose a route")
+            Some("Accepted: Choose a route · Keep")
         );
         assert!(s.select(None));
         assert_eq!(s.answer_confirmation, None);
@@ -621,6 +685,31 @@ pub(crate) mod tests {
         assert_eq!(s.answer_confirmation, None);
         s.status = InboxStatus::Disconnected;
         assert!(!s.can_answer());
+    }
+
+    #[test]
+    fn answer_confirmation_names_the_selected_option() {
+        let (mut snapshot, mut input) = fixture();
+        let selected_option = DecisionOptionId::new();
+        snapshot.request.response_options.push(DecisionOption {
+            id: selected_option,
+            response: DecisionResponseKind::Choose,
+            label: "Wait for more evidence".into(),
+            constraints: vec![],
+            action: None,
+        });
+        input.answer.selected_option = selected_option;
+
+        let mut state = InboxState::default();
+        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        assert!(state.finish_load(load, Ok(page(vec![snapshot])), false));
+        assert!(state.begin_answer(input.clone()));
+        assert!(state.finish_answer(input.answer.command, Ok(())));
+
+        assert_eq!(
+            state.answer_confirmation.as_deref(),
+            Some("Accepted: Choose a route · Wait for more evidence")
+        );
     }
 
     #[test]
