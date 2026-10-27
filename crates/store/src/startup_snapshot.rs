@@ -905,6 +905,25 @@ mod tests {
             }]
         );
         assert!(snapshot.unsettled_effect_runs.is_empty());
+        assert_generation_retry_snapshot_selection(&fixture);
+
+        let next_snapshot = fixture
+            .store
+            .startup_recovery_snapshot(fixture.project, 17, 10_000)
+            .unwrap();
+        assert!(
+            next_snapshot
+                .runs
+                .iter()
+                .any(|record| record.context.run == new_run)
+        );
+        assert!(matches!(
+            fixture.store.startup_snapshot(fixture.project, 10_000),
+            Err(StoreError::LimitExceeded)
+        ));
+    }
+
+    fn assert_generation_retry_snapshot_selection(fixture: &RecoveryFixture) {
         let retry_snapshot = fixture
             .store
             .generation_retry_snapshot(
@@ -929,7 +948,7 @@ mod tests {
             retry_snapshot.requested_attempt,
             Some(running_attempt.clone())
         );
-        assert_eq!(retry_snapshot.latest_attempt, Some(running_attempt));
+        assert_eq!(retry_snapshot.latest_attempt, Some(running_attempt.clone()));
 
         let latest_attempt_id = AttemptId::new();
         fixture
@@ -995,21 +1014,6 @@ mod tests {
         assert_eq!(retry_snapshot.run, None);
         assert_eq!(retry_snapshot.requested_attempt, None);
         assert_eq!(retry_snapshot.latest_attempt, None);
-
-        let next_snapshot = fixture
-            .store
-            .startup_recovery_snapshot(fixture.project, 17, 10_000)
-            .unwrap();
-        assert!(
-            next_snapshot
-                .runs
-                .iter()
-                .any(|record| record.context.run == new_run)
-        );
-        assert!(matches!(
-            fixture.store.startup_snapshot(fixture.project, 10_000),
-            Err(StoreError::LimitExceeded)
-        ));
     }
 
     fn recovery_fixture() -> RecoveryFixture {
