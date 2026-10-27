@@ -23,6 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 use thiserror::Error;
+use url::Url;
 
 use crate::auth::{self, AuthProvider};
 pub use crate::project_mcp_config::HostMcpConfigError;
@@ -73,7 +74,8 @@ const DEFAULT_OAUTH_ROUTES: &str = r#"{
 /// Configured host provider routes, adapters, and their default selection.
 ///
 /// Credential values are never stored in this configuration. The adapters resolve their
-/// provider-specific API key from the normal credential source when a request is made.
+/// provider-specific API key from the corresponding environment-backed source when a request is
+/// made.
 pub struct HostProviderRoutes {
     pub routes: Vec<Route>,
     pub providers: Vec<ProviderRegistration>,
@@ -308,6 +310,7 @@ pub struct OAuthRouteProfile {
 enum ProviderKind {
     Openai,
     Anthropic,
+    Openrouter,
 }
 
 impl ProviderKind {
@@ -315,6 +318,7 @@ impl ProviderKind {
         match self {
             Self::Openai => "OpenAI",
             Self::Anthropic => "Anthropic",
+            Self::Openrouter => "OpenRouter",
         }
     }
 }
@@ -325,13 +329,15 @@ impl ProviderKind {
 /// "provider_id":"openai-primary","provider":"openai","endpoint":
 /// "https://api.openai.com/v1","model":"model-name","auth":"api_key"}]}`. The optional
 /// `auth` is `api_key` (the legacy default), `openai_siwc`, or
-/// `anthropic_subscription_oauth`. OAuth modes are provider-specific and require a Hull-managed
-/// Keychain profile bound to the route. API keys remain in the provider's credential source, not
-/// in this file. A missing `stream_idle_timeout_seconds` uses the documented Hull default of 600
-/// seconds. Set it to `null` to disable only the stream read-idle timeout for that route. The
-/// connection timeout and explicit cancellation remain active. This is a Hull policy default, not
-/// a provider guarantee about maximum thinking time. A missing file means routes are not yet
-/// configured.
+/// `anthropic_subscription_oauth`. The `openrouter` provider supports only `api_key`, uses the
+/// `OpenRouter` Responses API endpoint, and reads its key only from `OPENROUTER_API_KEY`. Model IDs
+/// may use `OpenRouter`'s namespaced form such as `nvidia/model-name:free`. OAuth modes are
+/// provider-specific and require a Hull-managed Keychain profile bound to the route. API keys
+/// remain in the provider's credential source, not in this file. A missing
+/// `stream_idle_timeout_seconds` uses the documented Hull default of 600 seconds. Set it to
+/// `null` to disable only the stream read-idle timeout for that route. The connection timeout and
+/// explicit cancellation remain active. This is a Hull policy default, not a provider guarantee
+/// about maximum thinking time. A missing file means routes are not yet configured.
 ///
 /// # Errors
 /// Returns an error for unreadable or invalid configuration. Error text intentionally omits
@@ -360,6 +366,25 @@ fn load_host_provider_routes_with_siwc_manager(
         OpenAiSiwcSessionManager,
         hull_providers::adapters::OpenAiSiwcError,
     >,
+) -> Result<HostProviderRoutes, HostProviderConfigError> {
+    let openrouter_credentials: Arc<dyn CredentialSource> =
+        Arc::new(EnvCredentialSource::openrouter());
+    load_host_provider_routes_with_sources(data_dir, new_siwc_manager, &openrouter_credentials)
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "Route validation, adapter selection, and route registration must remain one configuration transaction."
+)]
+fn load_host_provider_routes_with_sources(
+    data_dir: &Path,
+    new_siwc_manager: impl Fn(
+        &Path,
+    ) -> Result<
+        OpenAiSiwcSessionManager,
+        hull_providers::adapters::OpenAiSiwcError,
+    >,
+    openrouter_credentials: &Arc<dyn CredentialSource>,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
     let path = data_dir.join(CONFIG_FILE);
     let contents = match read_route_config(&path) {
@@ -392,7 +417,7 @@ fn load_host_provider_routes_with_siwc_manager(
     for entry in file.routes {
         if !valid_token(&entry.id)
             || !valid_token(&entry.provider_id)
-            || !valid_token(&entry.model)
+            || !valid_model_id(entry.provider, &entry.model)
             || !valid_endpoint(&entry.endpoint)
             || !route_ids.insert(entry.id.clone())
             || !provider_ids.insert(entry.provider_id.clone())
@@ -428,6 +453,19 @@ fn load_host_provider_routes_with_siwc_manager(
                         stream_idle_timeout,
                     )),
                 ),
+                (ProviderKind::Openrouter, RouteAuth::ApiKey)
+                    if is_openrouter_endpoint(&entry.endpoint) =>
+                {
+                    (
+                        Some(CredentialRef::from(entry.provider_id.as_str())),
+                        Arc::new(OpenAiAdapter::new_with_idle_timeout(
+                            provider_id.clone(),
+                            entry.endpoint.clone(),
+                            Arc::clone(openrouter_credentials),
+                            stream_idle_timeout,
+                        )),
+                    )
+                }
                 (ProviderKind::Openai, RouteAuth::OpenaiSiwc)
                     if is_openai_endpoint(&entry.endpoint) =>
                 {
@@ -566,7 +604,7 @@ pub fn configured_oauth_profiles(
         configured_stream_idle_timeout(route.stream_idle_timeout_seconds)?;
         if !valid_token(&route.id)
             || !valid_token(&route.provider_id)
-            || !valid_token(&route.model)
+            || !valid_model_id(route.provider, &route.model)
             || !valid_endpoint(&route.endpoint)
             || !route_ids.insert(route.id.clone())
             || !provider_ids.insert(route.provider_id.clone())
@@ -594,7 +632,16 @@ pub fn configured_oauth_profiles(
                     route_id: route.id,
                 });
             }
-            (ProviderKind::Openai | ProviderKind::Anthropic, RouteAuth::ApiKey) => {}
+            (
+                ProviderKind::Openai | ProviderKind::Anthropic | ProviderKind::Openrouter,
+                RouteAuth::ApiKey,
+            ) => {
+                if matches!(route.provider, ProviderKind::Openrouter)
+                    && !is_openrouter_endpoint(&route.endpoint)
+                {
+                    return Err(HostProviderConfigError::Invalid);
+                }
+            }
             _ => return Err(HostProviderConfigError::Invalid),
         }
     }
@@ -624,6 +671,61 @@ fn valid_token(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+fn valid_model_id(provider: ProviderKind, value: &str) -> bool {
+    if !matches!(provider, ProviderKind::Openrouter) {
+        return valid_token(value);
+    }
+    if value.len() > 128 {
+        return false;
+    }
+    let Some((namespace, model)) = value.split_once('/') else {
+        return false;
+    };
+    let (model, variant) = model
+        .split_once(':')
+        .map_or((model, None), |(model, variant)| (model, Some(variant)));
+    valid_token(namespace)
+        && valid_token(model)
+        && variant.is_none_or(valid_token)
+        && !model.contains('/')
+        && !model.contains(':')
+        && variant.is_none_or(|variant| !variant.contains(['/', ':']))
+}
+
+fn is_openrouter_endpoint(value: &str) -> bool {
+    let Ok(endpoint) = Url::parse(value) else {
+        return false;
+    };
+    if !endpoint.username().is_empty()
+        || endpoint.password().is_some()
+        || endpoint.query().is_some()
+        || endpoint.fragment().is_some()
+    {
+        return false;
+    }
+    let path = endpoint.path().trim_end_matches('/');
+    let official = endpoint.scheme() == "https"
+        && endpoint.host_str() == Some("openrouter.ai")
+        && endpoint.port().is_none()
+        && path == "/api/v1";
+    if official {
+        return true;
+    }
+    // Unit acceptance uses an isolated loopback HTTP fixture. Production accepts only the
+    // OpenRouter HTTPS origin above.
+    #[cfg(test)]
+    {
+        endpoint.scheme() == "http"
+            && matches!(endpoint.host_str(), Some("localhost" | "127.0.0.1"))
+            && endpoint.port().is_some()
+            && path == "/v1"
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
 }
 
 pub(crate) fn valid_endpoint(value: &str) -> bool {
@@ -714,7 +816,7 @@ mod tests {
     use super::{
         HostProviderConfigError, RouteEntry, configured_oauth_profiles,
         configured_stream_idle_timeout, host_provider_routes_path, initialize_host_provider_routes,
-        load_host_provider_routes,
+        load_host_provider_routes, valid_model_id,
     };
     use hull_core::ProjectId;
     use hull_providers::ProviderEffort;
@@ -803,6 +905,73 @@ mod tests {
             Some(ProviderEffort::Low)
         );
         assert_eq!(routes.request_defaults[0].1.max_output_tokens, Some(128));
+    }
+
+    #[test]
+    fn loads_pinned_openrouter_responses_route_without_resolving_credentials() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            host_provider_routes_path(directory.path()),
+            r#"{"default_route":"openrouter-free","routes":[{"id":"openrouter-free","provider_id":"openrouter","provider":"openrouter","endpoint":"https://openrouter.ai/api/v1","model":"nvidia/nemotron-3-ultra-550b-a55b:free","auth":"api_key"}]}"#,
+        )
+        .unwrap();
+
+        let routes = load_host_provider_routes(directory.path()).unwrap();
+        assert_eq!(routes.routes.len(), 1);
+        assert_eq!(routes.providers.len(), 1);
+        assert_eq!(routes.route_summaries[0].provider_name, "OpenRouter");
+        assert_eq!(
+            routes.route_summaries[0].model,
+            "nvidia/nemotron-3-ultra-550b-a55b:free"
+        );
+        assert!(routes.route_summaries[0].has_credential_metadata);
+    }
+
+    #[test]
+    fn openrouter_model_ids_require_a_valid_namespace_model_and_variant() {
+        let provider = super::ProviderKind::Openrouter;
+        assert!(valid_model_id(
+            provider,
+            "nvidia/nemotron-3-ultra-550b-a55b:free"
+        ));
+        for invalid in [
+            "model-without-namespace",
+            "/model",
+            "namespace/",
+            "namespace/model:free:extra",
+            "namespace/model/path",
+            "namespace/model?query",
+        ] {
+            assert!(!valid_model_id(provider, invalid), "accepted {invalid}");
+        }
+    }
+
+    #[test]
+    fn openrouter_route_rejects_untrusted_endpoint_and_oauth_auth() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = host_provider_routes_path(directory.path());
+        for (endpoint, auth) in [
+            ("https://attacker.example/api/v1", "api_key"),
+            ("https://openrouter.ai/api/v1?next=attacker", "api_key"),
+            ("https://openrouter.ai/api/v1", "openai_siwc"),
+        ] {
+            let config = serde_json::json!({
+                "default_route": "main",
+                "routes": [{
+                    "id": "main",
+                    "provider_id": "openrouter-main",
+                    "provider": "openrouter",
+                    "endpoint": endpoint,
+                    "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+                    "auth": auth
+                }]
+            });
+            fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+            assert!(matches!(
+                load_host_provider_routes(directory.path()),
+                Err(HostProviderConfigError::Invalid)
+            ));
+        }
     }
 
     #[test]
