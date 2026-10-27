@@ -567,20 +567,8 @@ impl Runtime {
         let content_hash = ContentHash::sha256(&bytes);
         let relative = checkpoint_relative_path(&checkpoint, &content_hash)?;
         let artifact_root = self.inner.artifact_root.clone();
-        let expected_bytes = bytes.clone();
-        let expected_hash = content_hash.clone();
         self.blocking_call(move || {
-            let destination = prepare_private_checkpoint_destination(&artifact_root, &relative)?;
-            crate::write_private_artifact(&destination, &bytes)?;
-            let metadata = fs::symlink_metadata(&destination).map_err(checkpoint_read_cause)?;
-            if !metadata.file_type().is_file() {
-                return Err(RuntimeError::ContextCheckpointUnavailable);
-            }
-            let persisted = fs::read(&destination).map_err(checkpoint_read_cause)?;
-            if persisted != expected_bytes || ContentHash::sha256(&persisted) != expected_hash {
-                return Err(RuntimeError::ContextCheckpointUnavailable);
-            }
-            Ok(())
+            crate::write_private_artifact_beneath(&artifact_root, &relative, &bytes)
         })
         .await?;
 
@@ -828,61 +816,6 @@ fn checkpoint_relative_path(
     .map_err(|_| RuntimeError::ArtifactWrite)
 }
 
-fn prepare_private_checkpoint_destination(
-    artifact_root: &Path,
-    relative: &ProjectRelativePath,
-) -> Result<PathBuf, RuntimeError> {
-    use std::path::Component;
-
-    fs::create_dir_all(artifact_root).map_err(checkpoint_write_cause)?;
-    let canonical_root = fs::canonicalize(artifact_root).map_err(checkpoint_write_cause)?;
-    let relative_path = Path::new(relative.as_str());
-    let parent = relative_path.parent().ok_or(RuntimeError::ArtifactWrite)?;
-    let mut current = canonical_root.clone();
-    for component in parent.components() {
-        let Component::Normal(name) = component else {
-            return Err(RuntimeError::ArtifactWrite);
-        };
-        let next = current.join(name);
-        match fs::symlink_metadata(&next) {
-            Ok(metadata) if metadata.file_type().is_dir() => {}
-            Ok(_) => return Err(RuntimeError::ArtifactWrite),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                fs::create_dir(&next).map_err(checkpoint_write_cause)?;
-            }
-            Err(error) => return Err(checkpoint_write_cause(error)),
-        }
-        let canonical_next = fs::canonicalize(&next).map_err(checkpoint_write_cause)?;
-        if !canonical_next.starts_with(&canonical_root) {
-            return Err(RuntimeError::ArtifactWrite);
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&canonical_next, fs::Permissions::from_mode(0o700))
-                .map_err(checkpoint_write_cause)?;
-        }
-        current = canonical_next;
-    }
-    let file_name = relative_path
-        .file_name()
-        .ok_or(RuntimeError::ArtifactWrite)?;
-    let destination = current.join(file_name);
-    match fs::symlink_metadata(&destination) {
-        Ok(metadata) if metadata.file_type().is_file() => {
-            let canonical_destination =
-                fs::canonicalize(&destination).map_err(checkpoint_write_cause)?;
-            if !canonical_destination.starts_with(&canonical_root) {
-                return Err(RuntimeError::ArtifactWrite);
-            }
-        }
-        Ok(_) => return Err(RuntimeError::ArtifactWrite),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(checkpoint_write_cause(error)),
-    }
-    Ok(destination)
-}
-
 fn read_admitted_summary_candidates(
     artifact_root: &Path,
     admissions: &[ContextCheckpointAdmission],
@@ -995,10 +928,6 @@ fn checkpoint_read_cause(error: impl std::error::Error + Send + Sync + 'static) 
     RuntimeError::ContextCheckpointUnavailableCause(Box::new(error))
 }
 
-fn checkpoint_write_cause(error: impl std::error::Error + Send + Sync + 'static) -> RuntimeError {
-    RuntimeError::ArtifactWriteCause(Box::new(error))
-}
-
 pub(super) struct SummaryRequest {
     pub run: RunId,
     pub attempt: AttemptId,
@@ -1031,9 +960,8 @@ mod tests {
     use super::{
         CheckpointCandidate, CompactionLimits, ContextCheckpointAdmission, CountRequest,
         NewCheckpointInput, SplitRequest, SummaryCheckpoint, checkpoint_relative_path,
-        count_request_input, prepare_private_checkpoint_destination, prune_old_tool_outputs,
-        read_admitted_summary_candidates, select_checkpoint_candidate,
-        split_at_complete_tool_groups, split_for_compaction,
+        count_request_input, prune_old_tool_outputs, read_admitted_summary_candidates,
+        select_checkpoint_candidate, split_at_complete_tool_groups, split_for_compaction,
     };
     use crate::{ContextSourceCause, RuntimeError};
     use futures_util::stream;
@@ -1293,6 +1221,48 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_selection_rejects_parent_regression_in_either_metric() {
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let history = vec![text_message("one"), text_message("two")];
+
+        let longer_parent =
+            checkpoint_candidate(project, seat, Generation::FIRST, &history, "long-parent");
+        let shorter_child = checkpoint_candidate_with_parent(
+            project,
+            seat,
+            Generation::new(2).expect("newer owner generation"),
+            &history[..1],
+            "short-child",
+            Some(longer_parent.content_hash.clone()),
+        );
+        assert!(
+            select_checkpoint_candidate([longer_parent, shorter_child], &history, project, seat)
+                .is_none()
+        );
+
+        let newer_parent = checkpoint_candidate(
+            project,
+            seat,
+            Generation::new(2).expect("newer owner generation"),
+            &history[..1],
+            "newer-parent",
+        );
+        let older_child = checkpoint_candidate_with_parent(
+            project,
+            seat,
+            Generation::FIRST,
+            &history,
+            "older-child",
+            Some(newer_parent.content_hash.clone()),
+        );
+        assert!(
+            select_checkpoint_candidate([newer_parent, older_child], &history, project, seat)
+                .is_none()
+        );
+    }
+
+    #[test]
     fn checkpoint_selection_prefers_newer_generation_when_prefix_matches() {
         let project = ProjectId::new();
         let seat = SeatId::new();
@@ -1456,7 +1426,10 @@ mod tests {
         ))
         .expect("valid internal relative path");
 
-        assert!(prepare_private_checkpoint_destination(artifact_root.path(), &relative).is_err());
+        assert!(
+            crate::write_private_artifact_beneath(artifact_root.path(), &relative, b"summary")
+                .is_err()
+        );
         assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
     }
 
@@ -1472,8 +1445,8 @@ mod tests {
             ProjectRelativePath::new(format!("seats/{project}/{seat}/continuity/checkpoint.json"))
                 .expect("valid internal relative path");
 
-        let destination = prepare_private_checkpoint_destination(artifact_root.path(), &relative)
-            .expect("private checkpoint directories");
+        crate::write_private_artifact_beneath(artifact_root.path(), &relative, b"summary")
+            .expect("private checkpoint write");
 
         let mut directory = artifact_root.path().to_path_buf();
         let project_component = project.to_string();
@@ -1488,7 +1461,10 @@ mod tests {
             let metadata = fs::metadata(&directory).expect("checkpoint directory metadata");
             assert_eq!(metadata.permissions().mode() & 0o777, 0o700);
         }
-        assert!(destination.starts_with(&directory));
+        assert_eq!(
+            fs::read(directory.join("checkpoint.json")).unwrap(),
+            b"summary"
+        );
     }
 
     #[test]
