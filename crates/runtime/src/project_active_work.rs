@@ -42,11 +42,12 @@ pub struct ProjectActiveWorkSnapshot {
 impl Runtime {
     /// Reads the bounded Project Home Active-work projection without claiming a cross-section
     /// snapshot. Task, scope, pending obligations, and `work_cursor` share one Store transaction;
-    /// active-seat associations and their freshness come from a separate seat snapshot.
+    /// active-seat associations and their freshness come from a separate seat snapshot. If that
+    /// read fails, the Store work remains available and seat-derived facts are marked unavailable.
     ///
     /// # Errors
-    /// Returns an error if Runtime is shutting down, either Store projection cannot be read, or the
-    /// complete project seat roster exceeds the supported bound.
+    /// Returns an error if Runtime is shutting down before the read starts or the Store work
+    /// projection cannot be read. Seat snapshot failures are represented as unavailable facts.
     pub async fn project_active_work_snapshot(
         &self,
         project: ProjectId,
@@ -55,22 +56,33 @@ impl Runtime {
         let work = self
             .store_call(move |store| store.project_active_work(project))
             .await?;
-        let seat_snapshot = self
+        let seat_snapshot = match self
             .seat_view_snapshot(project, ACTIVE_WORK_SEAT_LIMIT)
-            .await?;
+            .await
+        {
+            Ok(snapshot) => ViewAvailability::Available(snapshot),
+            Err(_) => ViewAvailability::Unavailable,
+        };
         Ok(project_active_work_snapshot(work, &seat_snapshot))
     }
 }
 
 fn project_active_work_snapshot(
     work: ProjectActiveWorkPage,
-    seat_snapshot: &SeatViewSnapshot,
+    seat_snapshot: &ViewAvailability<SeatViewSnapshot>,
 ) -> ProjectActiveWorkSnapshot {
-    let seat_freshness = match &seat_snapshot.availability {
-        ViewAvailability::Available(()) => ViewAvailability::Available(ActiveWorkSeatFreshness {
-            cursor: seat_snapshot.cursor,
-            observed_at: seat_snapshot.observed_at,
-        }),
+    let seat_freshness = match seat_snapshot {
+        ViewAvailability::Available(snapshot) => match &snapshot.availability {
+            ViewAvailability::Available(()) => {
+                ViewAvailability::Available(ActiveWorkSeatFreshness {
+                    cursor: snapshot.cursor,
+                    observed_at: snapshot.observed_at,
+                })
+            }
+            ViewAvailability::Unknown => ViewAvailability::Unknown,
+            ViewAvailability::Unavailable => ViewAvailability::Unavailable,
+            ViewAvailability::Unsupported => ViewAvailability::Unsupported,
+        },
         ViewAvailability::Unknown => ViewAvailability::Unknown,
         ViewAvailability::Unavailable => ViewAvailability::Unavailable,
         ViewAvailability::Unsupported => ViewAvailability::Unsupported,
@@ -101,9 +113,15 @@ fn project_active_work_snapshot(
 
 fn active_seats_for_task(
     project: ProjectId,
-    snapshot: &SeatViewSnapshot,
+    snapshot: &ViewAvailability<SeatViewSnapshot>,
     task: TaskId,
 ) -> ViewAvailability<Vec<SeatId>> {
+    let snapshot = match snapshot {
+        ViewAvailability::Available(snapshot) => snapshot,
+        ViewAvailability::Unknown => return ViewAvailability::Unknown,
+        ViewAvailability::Unavailable => return ViewAvailability::Unavailable,
+        ViewAvailability::Unsupported => return ViewAvailability::Unsupported,
+    };
     if snapshot.project != project {
         return ViewAvailability::Unknown;
     }
@@ -138,6 +156,11 @@ fn active_seats_for_task(
             ViewAvailability::Unknown => unknown = true,
             ViewAvailability::Unavailable => unavailable = true,
             ViewAvailability::Unsupported => unsupported = true,
+            ViewAvailability::Available(None)
+                if seat.delivery.execution == ExecutionState::Active =>
+            {
+                unknown = true;
+            }
             ViewAvailability::Available(None | Some(_)) => {}
         }
     }
@@ -226,7 +249,8 @@ mod tests {
             )],
         };
 
-        let snapshot = project_active_work_snapshot(page, &seat_snapshot);
+        let snapshot =
+            project_active_work_snapshot(page, &ViewAvailability::Available(seat_snapshot));
         assert_eq!(snapshot.work_cursor, EventCursor::new(12));
         assert_eq!(
             snapshot.seat_snapshot,
@@ -277,7 +301,7 @@ mod tests {
                 has_more: false,
                 work_cursor: EventCursor::new(3),
             },
-            &snapshot,
+            &ViewAvailability::Available(snapshot),
         );
 
         assert_eq!(
@@ -289,6 +313,66 @@ mod tests {
             ViewAvailability::Available(PendingWorkObligations {
                 count: 1,
                 owner_seat_ids: vec![seat],
+            })
+        );
+    }
+
+    #[test]
+    fn active_execution_without_task_association_keeps_running_unknown() {
+        let project = ProjectId::new();
+        let task = TaskId::new();
+        let seat = SeatId::new();
+        let mut seat = seat_view(project, seat, ViewAvailability::Available(None));
+        seat.delivery.execution = ExecutionState::Active;
+        let snapshot = SeatViewSnapshot {
+            project,
+            cursor: EventCursor::new(4),
+            observed_at: Timestamp::now(),
+            availability: ViewAvailability::Available(()),
+            seats: vec![seat],
+        };
+
+        assert_eq!(
+            active_seats_for_task(project, &ViewAvailability::Available(snapshot), task,),
+            ViewAvailability::Unknown
+        );
+    }
+
+    #[test]
+    fn unavailable_seat_snapshot_preserves_store_work_and_pending_facts() {
+        let project = ProjectId::new();
+        let task = TaskId::new();
+        let owner = SeatId::new();
+        let snapshot = project_active_work_snapshot(
+            ProjectActiveWorkPage {
+                project,
+                items: vec![ProjectActiveWorkCandidate {
+                    task,
+                    title: "Ship feature".to_owned(),
+                    scope: ViewAvailability::Unavailable,
+                    pending_obligations: ViewAvailability::Available(PendingWorkObligations {
+                        count: 1,
+                        owner_seat_ids: vec![owner],
+                    }),
+                }],
+                has_more: false,
+                work_cursor: EventCursor::new(3),
+            },
+            &ViewAvailability::Unavailable,
+        );
+
+        assert_eq!(snapshot.work_cursor, EventCursor::new(3));
+        assert_eq!(snapshot.items.len(), 1);
+        assert_eq!(snapshot.seat_snapshot, ViewAvailability::Unavailable);
+        assert_eq!(
+            snapshot.items[0].current_running_seat_ids,
+            ViewAvailability::Unavailable
+        );
+        assert_eq!(
+            snapshot.items[0].pending_obligations,
+            ViewAvailability::Available(PendingWorkObligations {
+                count: 1,
+                owner_seat_ids: vec![owner],
             })
         );
     }
@@ -358,6 +442,63 @@ mod tests {
             snapshot.seat_snapshot,
             ViewAvailability::Available(_)
         ));
+        runtime
+            .shutdown(super::super::ShutdownMode::Drain)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn oversized_seat_roster_does_not_hide_active_work() {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let store = Store::open(root.path().join("store.sqlite")).unwrap();
+        store
+            .create_project(CommandId::new(), project, "Active work")
+            .unwrap();
+        let owner = SeatId::new();
+        for index in 0..=ACTIVE_WORK_SEAT_LIMIT {
+            let seat = if index == 0 { owner } else { SeatId::new() };
+            store
+                .create_seat(
+                    CommandId::new(),
+                    project,
+                    seat,
+                    &format!("Builder {index}"),
+                    "implementer",
+                )
+                .unwrap();
+        }
+        let task = TaskId::new();
+        store
+            .create_task(
+                CommandId::new(),
+                project,
+                task,
+                "Ship feature",
+                QueueItemId::new(),
+                owner,
+            )
+            .unwrap();
+        let runtime =
+            Runtime::new(store, root.path().join("artifacts"), Vec::new(), Vec::new()).unwrap();
+
+        let snapshot = runtime.project_active_work_snapshot(project).await.unwrap();
+
+        assert_eq!(snapshot.items.len(), 1);
+        assert_eq!(snapshot.items[0].task, task);
+        assert_eq!(
+            snapshot.items[0].pending_obligations,
+            ViewAvailability::Available(PendingWorkObligations {
+                count: 1,
+                owner_seat_ids: vec![owner],
+            })
+        );
+        assert_eq!(snapshot.seat_snapshot, ViewAvailability::Unavailable);
+        assert_eq!(
+            snapshot.items[0].current_running_seat_ids,
+            ViewAvailability::Unavailable
+        );
         runtime
             .shutdown(super::super::ShutdownMode::Drain)
             .await
