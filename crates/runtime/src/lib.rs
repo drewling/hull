@@ -3192,7 +3192,7 @@ impl Runtime {
     }
 }
 
-pub(crate) use transcript_artifacts::{write_artifact, write_private_artifact};
+pub(crate) use transcript_artifacts::{write_artifact, write_private_artifact_beneath};
 
 fn empty_turn() -> ProviderTurn {
     ProviderTurn {

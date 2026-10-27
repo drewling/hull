@@ -397,7 +397,7 @@ fn validate_checkpoint_authority_and_source(
         {
             source_run_state != "running" || source_attempt_state != "running"
         } else {
-            source_run_state == "running" || source_attempt_state == "running"
+            source_run_state != "completed" || source_attempt_state != "completed"
         }
     {
         return Err(StoreError::InvalidTransition);
@@ -457,15 +457,32 @@ fn validate_checkpoint_parent(
         };
         let parent_coverage = nonnegative_u64(parent_coverage)?;
         let parent_generation = positive_u64(parent_generation)?;
+        let child_coverage = input.covered_message_count;
+        let child_generation = input.owner.generation.get();
         if positive_u64(parent_revision)? != current_revision
             || has_child
-            || (parent_coverage >= input.covered_message_count
-                && parent_generation >= input.owner.generation.get())
+            || !checkpoint_frontier_advances(
+                parent_coverage,
+                parent_generation,
+                child_coverage,
+                child_generation,
+            )
         {
             return Err(StoreError::RevisionConflict);
         }
     }
     Ok(current_revision)
+}
+
+fn checkpoint_frontier_advances(
+    parent_coverage: u64,
+    parent_generation: u64,
+    child_coverage: u64,
+    child_generation: u64,
+) -> bool {
+    child_coverage >= parent_coverage
+        && child_generation >= parent_generation
+        && (child_coverage > parent_coverage || child_generation > parent_generation)
 }
 
 fn insert_checkpoint_row(
@@ -584,7 +601,7 @@ fn positive_u32(value: i64) -> Result<u32, StoreError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AdmitContextCheckpointInput, Store, StoreError};
+    use super::{AdmitContextCheckpointInput, Store, StoreError, checkpoint_frontier_advances};
     use hull_core::{
         ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash,
         OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, RunState,
@@ -708,6 +725,22 @@ mod tests {
         project: ProjectId,
         seat: SeatId,
     ) -> (RunId, AttemptId) {
+        source_run_with_state(
+            running,
+            project,
+            seat,
+            AttemptState::Completed,
+            RunState::Completed,
+        )
+    }
+
+    fn source_run_with_state(
+        running: &RunningRun,
+        project: ProjectId,
+        seat: SeatId,
+        attempt_state: AttemptState,
+        run_state: RunState,
+    ) -> (RunId, AttemptId) {
         let task = TaskId::new();
         running
             .store
@@ -770,17 +803,11 @@ mod tests {
             .unwrap();
         running
             .store
-            .transition_attempt(
-                CommandId::new(),
-                run,
-                attempt,
-                AttemptState::Failed,
-                source_fence,
-            )
+            .transition_attempt(CommandId::new(), run, attempt, attempt_state, source_fence)
             .unwrap();
         running
             .store
-            .transition_run(CommandId::new(), run, RunState::Failed, source_fence)
+            .transition_run(CommandId::new(), run, run_state, source_fence)
             .unwrap();
         (run, attempt)
     }
@@ -862,6 +889,15 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_frontier_rejects_either_incomparable_parent_metric() {
+        assert!(!checkpoint_frontier_advances(10, 4, 9, 5));
+        assert!(!checkpoint_frontier_advances(10, 5, 11, 4));
+        assert!(!checkpoint_frontier_advances(10, 5, 10, 5));
+        assert!(checkpoint_frontier_advances(10, 4, 10, 5));
+        assert!(checkpoint_frontier_advances(10, 4, 11, 4));
+    }
+
+    #[test]
     fn checkpoint_admission_separates_authority_from_same_seat_source_history() {
         let running = running_run();
         let (source_run, source_attempt) =
@@ -880,6 +916,37 @@ mod tests {
         assert_eq!(admitted.authority_attempt, running.attempt);
         assert_eq!(admitted.source_run, source_run);
         assert_eq!(admitted.source_attempt, source_attempt);
+    }
+
+    #[test]
+    fn checkpoint_admission_rejects_non_completed_distinct_source_history() {
+        let running = running_run();
+        for (attempt_state, run_state) in [
+            (AttemptState::Interrupted, RunState::Interrupted),
+            (AttemptState::Cancelled, RunState::Cancelled),
+            (AttemptState::Failed, RunState::Failed),
+            (AttemptState::Failed, RunState::Uncertain),
+        ] {
+            let (source_run, source_attempt) = source_run_with_state(
+                &running,
+                running.project,
+                running.seat,
+                attempt_state,
+                run_state,
+            );
+            let snapshot = running
+                .store
+                .context_transcript_snapshot(source_run)
+                .unwrap();
+            let mut input = admission_input(&running, 0, &snapshot);
+            input.source_run = source_run;
+            input.source_attempt = source_attempt;
+
+            assert!(matches!(
+                running.store.admit_context_checkpoint(input),
+                Err(StoreError::InvalidTransition)
+            ));
+        }
     }
 
     #[test]
