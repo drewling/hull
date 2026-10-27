@@ -2,7 +2,8 @@ use super::helpers::{detail_focus_is_visible, wide_focus_target_is_visible};
 use super::palette_rows::palette_row_child_index;
 use super::project_home_rendering::project_home_activity_label;
 use super::widgets::{
-    disconnected_banner_visible, status_mark_path, titlebar_leading_inset, visible_inbox_count,
+    disconnected_banner_visible, displayed_inbox_count, status_mark_path, titlebar_leading_inset,
+    visible_inbox_count,
 };
 use super::{
     PaletteFocusTarget, RosterUiState, WideFocusTarget, WideSidebarVisibility,
@@ -26,8 +27,31 @@ use gpui::{
     AppContext as _, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Styled,
 };
 
+#[path = "tests/focus_navigation.rs"]
+mod focus_navigation;
+
 struct PaletteActivationHarness {
     shell: gpui::Entity<super::AppShell>,
+}
+
+fn new_shortcuts_shell(
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<PaletteActivationHarness>,
+) -> gpui::Entity<super::AppShell> {
+    cx.new(|cx| {
+        super::AppShell::new(
+            window,
+            cx,
+            crate::launch::AppLaunch {
+                data_dir: None,
+                fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                capture_decision: None,
+                capture_answered: false,
+                capture_retry_proposal: false,
+                provider_usage_fixture: None,
+            },
+        )
+    })
 }
 
 impl Render for PaletteActivationHarness {
@@ -511,60 +535,335 @@ fn opening_settings_by_shortcut_focuses_the_shortcuts_filter(test_cx: &mut gpui:
 }
 
 #[gpui::test]
-fn recording_refuses_global_shortcut_before_shell_dispatch(test_cx: &mut gpui::TestAppContext) {
+fn rendered_shortcut_conflict_waits_for_choice_then_swaps_dispatch(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let directory = tempfile::tempdir().expect("isolated keymap directory");
+    let path = directory.path().join("keymap.json");
+    let mut initial = crate::keymap::KeymapState::with_path(path.clone());
+    initial
+        .set(
+            crate::keymap::ActionId::ToggleSidebar,
+            Some("secondary-p".to_owned()),
+        )
+        .expect("seed the current Toggle Sidebar binding");
+    let saved_before_conflict = std::fs::read(&path).expect("seeded keymap is saved");
     test_cx.update(gpui_kit::init);
-    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    test_cx.update(|cx| {
+        cx.set_global(crate::keymap::KeymapState::load_from_path(path.clone()));
+    });
     let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
-        shell: cx.new(|cx| {
-            super::AppShell::new(
-                window,
-                cx,
-                crate::launch::AppLaunch {
-                    data_dir: None,
-                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
-                    capture_decision: None,
-                    capture_answered: false,
-                    capture_retry_proposal: false,
-                    provider_usage_fixture: None,
-                },
-            )
-        }),
+        shell: new_shortcuts_shell(window, cx),
     });
 
-    window.simulate_keystrokes("cmd-, down down enter");
-    window.update(|_, cx| {
-        let shortcuts = harness
-            .read(cx)
-            .shell
-            .read(cx)
-            .shortcuts_view
-            .as_ref()
-            .expect("Settings creates the Shortcuts view")
-            .clone();
-        assert!(shortcuts.read(cx).is_recording());
-    });
+    window.simulate_keystrokes("cmd-,");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window.update(|_, cx| {
+            harness.read(cx).shell.read(cx).destination == super::AppDestination::Settings
+        }),
+        "the real Settings key dispatch opens Settings"
+    );
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("Toggle Sidebar has a rendered key field");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("cmd-k");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window
+            .debug_bounds("shortcut-conflict-swap-toggle_sidebar")
+            .is_some()
+    );
+    assert!(
+        window
+            .debug_bounds("shortcut-conflict-cancel-toggle_sidebar")
+            .is_some()
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), saved_before_conflict);
+
+    let cancel = window
+        .debug_bounds("shortcut-conflict-cancel-toggle_sidebar")
+        .expect("the pending conflict offers Cancel");
+    window.simulate_click(cancel.center(), gpui::Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window
+            .debug_bounds("shortcut-conflict-swap-toggle_sidebar")
+            .is_none()
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), saved_before_conflict);
+
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("the key field remains available after cancel");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("cmd-k");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let swap = window
+        .debug_bounds("shortcut-conflict-swap-toggle_sidebar")
+        .expect("the pending conflict offers Swap");
+    window.simulate_click(swap.center(), gpui::Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    let state = window.update(|_, cx| cx.global::<crate::keymap::KeymapState>().clone());
+    assert_eq!(
+        state.chord(crate::keymap::ActionId::ToggleSidebar),
+        Some("secondary-k")
+    );
+    assert_eq!(
+        state.chord(crate::keymap::ActionId::OpenCommandPalette),
+        Some("secondary-p")
+    );
+    let reloaded = crate::keymap::KeymapState::load_from_path(path);
+    assert_eq!(
+        reloaded.chord(crate::keymap::ActionId::ToggleSidebar),
+        Some("secondary-k")
+    );
+    assert_eq!(
+        reloaded.chord(crate::keymap::ActionId::OpenCommandPalette),
+        Some("secondary-p")
+    );
 
     window.simulate_keystrokes("cmd-k");
-    window.update(|_, cx| {
-        let shell = harness.read(cx).shell.clone();
-        let shell = shell.read(cx);
-        assert!(!shell.palette.is_open());
-        let shortcuts = shell
+    let palette_stays_closed =
+        window.update(|_, cx| !harness.read(cx).shell.read(cx).palette.is_open());
+    assert!(
+        palette_stays_closed,
+        "the rebound chord no longer opens the palette"
+    );
+    window.simulate_keystrokes("cmd-p");
+    assert!(window.update(|_, cx| harness.read(cx).shell.read(cx).palette.is_open()));
+}
+
+fn tab_until_focused(window: &mut gpui::VisualTestContext, focus: &FocusHandle, label: &str) {
+    for _ in 0..32 {
+        window.simulate_keystrokes("tab");
+        if window.update(|window, _| focus.is_focused(window)) {
+            return;
+        }
+    }
+    panic!("Tab did not reach {label}");
+}
+
+#[gpui::test]
+fn rendered_shortcut_conflict_choices_are_reachable_by_keyboard(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let directory = tempfile::tempdir().expect("isolated keymap directory");
+    let path = directory.path().join("keymap.json");
+    let mut initial = crate::keymap::KeymapState::with_path(path.clone());
+    initial
+        .set(
+            crate::keymap::ActionId::ToggleSidebar,
+            Some("secondary-p".to_owned()),
+        )
+        .expect("seed the current Toggle Sidebar binding");
+    let saved_before_conflict = std::fs::read(&path).expect("seeded keymap is saved");
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::load_from_path(path.clone())));
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: new_shortcuts_shell(window, cx),
+    });
+
+    window.simulate_keystrokes("cmd-,");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_input("Toggle sidebar");
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("filtered Toggle Sidebar key field is rendered");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("cmd-k");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window
+            .debug_bounds("shortcut-conflict-swap-toggle_sidebar")
+            .is_some()
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), saved_before_conflict);
+
+    let (swap_focus, cancel_focus) = window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        shell
             .shortcuts_view
             .as_ref()
-            .expect("Settings keeps the Shortcuts view")
-            .read(cx);
-        assert!(!shortcuts.is_recording());
-        assert_eq!(
-            shortcuts.notice_text(),
-            Some("⌘K is already used by Command palette.")
-        );
-        assert_eq!(
-            cx.global::<crate::keymap::KeymapState>()
-                .chord(crate::keymap::ActionId::ToggleSidebar),
-            Some("secondary-\\")
-        );
+            .expect("Settings owns the Shortcuts view")
+            .read(cx)
+            .conflict_focus_handles()
     });
+    tab_until_focused(window, &swap_focus, "Swap");
+    tab_until_focused(window, &cancel_focus, "Cancel after Swap");
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window
+            .debug_bounds("shortcut-conflict-swap-toggle_sidebar")
+            .is_none(),
+        "Enter on focused Cancel cancels instead of bubbling into Swap"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), saved_before_conflict);
+
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("Toggle Sidebar remains available after keyboard cancel");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("cmd-k");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    tab_until_focused(window, &cancel_focus, "Cancel for Space activation");
+    window.simulate_keystrokes("space");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window
+            .debug_bounds("shortcut-conflict-swap-toggle_sidebar")
+            .is_none(),
+        "Space on focused Cancel cancels instead of swapping"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), saved_before_conflict);
+
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("Toggle Sidebar remains available after Space cancel");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("cmd-k");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window
+            .debug_bounds("shortcut-conflict-swap-toggle_sidebar")
+            .is_none()
+    );
+    assert_eq!(
+        window.update(|_, cx| cx
+            .global::<crate::keymap::KeymapState>()
+            .chord(crate::keymap::ActionId::ToggleSidebar)
+            .map(str::to_owned)),
+        Some("secondary-k".to_owned())
+    );
+    assert_eq!(
+        window.update(|_, cx| cx
+            .global::<crate::keymap::KeymapState>()
+            .chord(crate::keymap::ActionId::OpenCommandPalette)
+            .map(str::to_owned)),
+        Some("secondary-p".to_owned())
+    );
+    let saved_after_swap = std::fs::read(&path).expect("keyboard swap is persisted");
+    assert_ne!(saved_after_swap, saved_before_conflict);
+}
+
+#[gpui::test]
+fn rendered_shortcut_recording_cancels_clears_and_stops_on_click_away(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let directory = tempfile::tempdir().expect("isolated keymap directory");
+    let path = directory.path().join("keymap.json");
+    let mut initial = crate::keymap::KeymapState::with_path(path.clone());
+    initial
+        .set(
+            crate::keymap::ActionId::ToggleSidebar,
+            Some("secondary-p".to_owned()),
+        )
+        .expect("seed the existing binding");
+    let saved_initial = std::fs::read(&path).expect("seeded keymap is saved");
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| {
+        cx.set_global(crate::keymap::KeymapState::load_from_path(path.clone()));
+    });
+    let (_harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: new_shortcuts_shell(window, cx),
+    });
+
+    window.simulate_keystrokes("cmd-,");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let chip = window.debug_bounds("shortcut-chip-toggle_sidebar").unwrap();
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("escape");
+    assert_eq!(std::fs::read(&path).unwrap(), saved_initial);
+    assert_eq!(
+        crate::keymap::KeymapState::load_from_path(path.clone())
+            .chord(crate::keymap::ActionId::ToggleSidebar),
+        Some("secondary-p")
+    );
+
+    let chip = window.debug_bounds("shortcut-chip-toggle_sidebar").unwrap();
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("backspace");
+    assert_eq!(
+        crate::keymap::KeymapState::load_from_path(path.clone())
+            .chord(crate::keymap::ActionId::ToggleSidebar),
+        None
+    );
+
+    let chip = window.debug_bounds("shortcut-chip-toggle_sidebar").unwrap();
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_click(
+        gpui::point(gpui::px(12.), gpui::px(300.)),
+        gpui::Modifiers::default(),
+    );
+    window.simulate_keystrokes("z");
+    assert_eq!(
+        crate::keymap::KeymapState::load_from_path(path)
+            .chord(crate::keymap::ActionId::ToggleSidebar),
+        None,
+        "a key typed after clicking away must not become the binding"
+    );
+}
+
+#[gpui::test]
+fn rendered_shortcut_reset_and_row_undo_persist_across_reload(test_cx: &mut gpui::TestAppContext) {
+    let directory = tempfile::tempdir().expect("isolated keymap directory");
+    let path = directory.path().join("keymap.json");
+    let mut initial = crate::keymap::KeymapState::with_path(path.clone());
+    initial
+        .set(
+            crate::keymap::ActionId::ToggleSidebar,
+            Some("secondary-p".to_owned()),
+        )
+        .expect("seed the customized binding");
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| {
+        cx.set_global(crate::keymap::KeymapState::load_from_path(path.clone()));
+    });
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: new_shortcuts_shell(window, cx),
+    });
+
+    window.simulate_keystrokes("cmd-,");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let reset = window
+        .debug_bounds("shortcut-reset-toggle_sidebar")
+        .expect("customized row exposes Reset");
+    window.simulate_click(reset.center(), gpui::Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        !window.update(|_, cx| {
+            harness
+                .read(cx)
+                .shell
+                .read(cx)
+                .shortcuts_view
+                .as_ref()
+                .expect("Settings keeps the Shortcuts view")
+                .read(cx)
+                .is_recording()
+        }),
+        "Reset does not bubble into starting a new recording"
+    );
+    let reloaded = crate::keymap::KeymapState::load_from_path(path.clone());
+    assert_eq!(
+        reloaded.chord(crate::keymap::ActionId::ToggleSidebar),
+        Some("secondary-\\")
+    );
+
+    let undo = window
+        .debug_bounds("shortcut-undo-toggle_sidebar")
+        .expect("row change exposes Undo beside that row");
+    window.simulate_click(undo.center(), gpui::Modifiers::default());
+    let reloaded = crate::keymap::KeymapState::load_from_path(path);
+    assert_eq!(
+        reloaded.chord(crate::keymap::ActionId::ToggleSidebar),
+        Some("secondary-p")
+    );
 }
 
 #[gpui::test]
@@ -708,21 +1007,6 @@ fn project_first_sidebar_rows_keep_their_fixture_seat_indices() {
 }
 
 #[test]
-fn palette_pick_moves_the_roster_focus_ring_to_the_selected_seat() {
-    let mut roster = RosterUiState {
-        wide_focus_target: Some(WideFocusTarget::ProjectSwitcher),
-        ..Default::default()
-    };
-    let mut rail_index = 2;
-
-    focus_roster_seat(&mut roster, &mut rail_index, 5);
-
-    assert_eq!(rail_index, 5);
-    assert!(roster.keyboard_navigation_active);
-    assert_eq!(roster.wide_focus_target, Some(WideFocusTarget::Roster));
-}
-
-#[test]
 fn project_header_and_roster_rows_use_their_token_heights() {
     assert!((SEAT_ROW_HEIGHT - 36.0).abs() < f32::EPSILON);
 }
@@ -735,6 +1019,18 @@ fn inbox_count_badge_is_hidden_until_a_nonzero_count_is_ready() {
     assert_eq!(visible_inbox_count(InboxCountState::Ready(0)), None);
     assert_eq!(visible_inbox_count(InboxCountState::Failed), None);
     assert_eq!(visible_inbox_count(InboxCountState::Ready(3)), Some(3));
+    assert_eq!(
+        displayed_inbox_count(InboxCountState::Ready(7), 1),
+        InboxCountState::Ready(6)
+    );
+    assert_eq!(
+        displayed_inbox_count(InboxCountState::Ready(1), 3),
+        InboxCountState::Ready(0)
+    );
+    assert_eq!(
+        displayed_inbox_count(InboxCountState::Loading, 3),
+        InboxCountState::Loading
+    );
 }
 
 #[test]
@@ -824,206 +1120,6 @@ fn every_seat_status_uses_its_dedicated_svg_asset() {
     assert_eq!(status_mark_path(AppSeatStatus::Human), "status/you.svg");
 }
 
-#[test]
-fn roster_keyboard_navigation_stays_within_bounds() {
-    assert_eq!(super::step_roster_index(0, 3, false), 0);
-    assert_eq!(super::step_roster_index(0, 3, true), 1);
-    assert_eq!(super::step_roster_index(2, 3, true), 2);
-    assert_eq!(super::step_roster_index(2, 3, false), 1);
-    assert_eq!(super::step_roster_index(0, 0, true), 0);
-}
-
-#[test]
-fn focus_ring_follows_keyboard_navigation_not_mouse_input() {
-    let mut roster = RosterUiState::default();
-    assert_eq!(focus_ring_visibility(&roster, false), (false, false, false));
-    assert_eq!(focus_ring_visibility(&roster, true), (false, false, false));
-
-    // Mouse down clears keyboard modality before click handlers run.
-    set_keyboard_navigation_active(&mut roster, false);
-    roster.wide_focus_target = Some(WideFocusTarget::Roster);
-    roster.narrow_detail_focus_active = true;
-    assert_eq!(focus_ring_visibility(&roster, false), (false, false, false));
-    assert_eq!(focus_ring_visibility(&roster, true), (false, false, false));
-    assert!(roster.narrow_detail_focus_active);
-
-    // Arrow navigation opts into visible focus.
-    let mut rail_index = 0;
-    focus_roster_seat(&mut roster, &mut rail_index, 0);
-    assert_eq!(focus_ring_visibility(&roster, false), (false, true, false));
-
-    // A subsequent mouse down hides the ring until the next keyboard action.
-    set_keyboard_navigation_active(&mut roster, false);
-    assert_eq!(focus_ring_visibility(&roster, false), (false, false, false));
-}
-
-#[test]
-fn wide_focus_traversal_cycles_project_roster_detail_and_reverses() {
-    assert_eq!(
-        step_wide_focus_target(None, false, true, true),
-        WideFocusTarget::ProjectSwitcher
-    );
-    assert_eq!(
-        step_wide_focus_target(Some(WideFocusTarget::ProjectSwitcher), false, true, true),
-        WideFocusTarget::Roster
-    );
-    assert_eq!(
-        step_wide_focus_target(Some(WideFocusTarget::Roster), false, true, true),
-        WideFocusTarget::Detail
-    );
-    assert_eq!(
-        step_wide_focus_target(Some(WideFocusTarget::Detail), false, true, true),
-        WideFocusTarget::ProjectSwitcher
-    );
-    assert_eq!(
-        step_wide_focus_target(None, true, true, true),
-        WideFocusTarget::Detail
-    );
-    assert_eq!(
-        step_wide_focus_target(Some(WideFocusTarget::Detail), true, true, true),
-        WideFocusTarget::Roster
-    );
-    assert_eq!(
-        step_wide_focus_target(Some(WideFocusTarget::ProjectSwitcher), true, true, true),
-        WideFocusTarget::Detail
-    );
-}
-
-#[test]
-fn wide_detail_focus_uses_the_focused_control_not_a_pane_outline() {
-    let roster = RosterUiState {
-        keyboard_navigation_active: true,
-        wide_focus_target: Some(WideFocusTarget::Detail),
-        ..RosterUiState::default()
-    };
-
-    assert_eq!(focus_ring_visibility(&roster, false), (false, false, false));
-    assert_eq!(focus_ring_visibility(&roster, true), (false, true, false));
-}
-
-#[test]
-fn wide_tab_then_down_keeps_a_visible_roster_focus_target() {
-    let mut roster = RosterUiState::default();
-    let mut rail_index = 0;
-
-    roster.wide_focus_target = Some(step_wide_focus_target(None, false, true, true));
-    roster.wide_focus_target = Some(step_wide_focus_target(
-        roster.wide_focus_target,
-        false,
-        true,
-        true,
-    ));
-    set_keyboard_navigation_active(&mut roster, true);
-
-    assert_eq!(roster.wide_focus_target, Some(WideFocusTarget::Roster));
-    assert!(focus_ring_visibility(&roster, false).1);
-
-    rail_index = step_roster_index(rail_index, 4, true);
-    focus_roster_seat(&mut roster, &mut rail_index, 1);
-
-    assert_eq!(rail_index, 1);
-    assert!(focus_ring_visibility(&roster, false).1);
-    assert!(keyboard_row_is_focused(true, rail_index, rail_index));
-}
-
-#[test]
-fn wide_down_only_moves_roster_while_focus_is_not_in_detail() {
-    assert!(roster_handles_vertical_navigation(
-        true,
-        WideSidebarVisibility::Visible,
-        Some(WideFocusTarget::Roster),
-    ));
-    assert!(!roster_handles_vertical_navigation(
-        true,
-        WideSidebarVisibility::Visible,
-        Some(WideFocusTarget::Detail),
-    ));
-    assert!(!roster_handles_vertical_navigation(
-        true,
-        WideSidebarVisibility::Hidden,
-        Some(WideFocusTarget::Roster),
-    ));
-    assert!(roster_handles_vertical_navigation(
-        false,
-        WideSidebarVisibility::Visible,
-        Some(WideFocusTarget::Detail),
-    ));
-}
-
-#[test]
-fn wide_focus_skips_an_empty_roster_and_launch_has_no_target() {
-    assert_eq!(
-        step_wide_focus_target(None, false, true, false),
-        WideFocusTarget::ProjectSwitcher
-    );
-    assert_eq!(
-        step_wide_focus_target(Some(WideFocusTarget::ProjectSwitcher), false, true, false),
-        WideFocusTarget::Detail
-    );
-    assert_eq!(
-        step_wide_focus_target(Some(WideFocusTarget::Detail), false, true, false),
-        WideFocusTarget::ProjectSwitcher
-    );
-    assert_eq!(super::RosterUiState::default().wide_focus_target, None);
-}
-
-#[test]
-fn wide_focus_skips_hidden_project_switcher_and_roster() {
-    assert_eq!(
-        step_wide_focus_target(Some(WideFocusTarget::ProjectSwitcher), false, false, false),
-        WideFocusTarget::Detail
-    );
-    assert_eq!(
-        step_wide_focus_target(Some(WideFocusTarget::ProjectSwitcher), true, false, false),
-        WideFocusTarget::Detail
-    );
-}
-
-#[test]
-fn wide_focus_rings_are_hidden_after_resizing_to_narrow_mode() {
-    assert!(wide_focus_target_is_visible(
-        false,
-        Some(WideFocusTarget::Detail),
-        WideFocusTarget::Detail,
-    ));
-    assert!(!wide_focus_target_is_visible(
-        true,
-        Some(WideFocusTarget::Detail),
-        WideFocusTarget::Detail,
-    ));
-    assert!(!detail_focus_is_visible(
-        true,
-        false,
-        Some(WideFocusTarget::Detail),
-    ));
-}
-
-#[test]
-fn narrow_roster_tab_focuses_detail_and_shift_tab_returns_to_roster() {
-    let mut roster = RosterUiState {
-        keyboard_navigation_active: true,
-        ..Default::default()
-    };
-
-    assert!(move_narrow_focus_for_tab(&mut roster, false, true));
-
-    assert!(roster.keyboard_navigation_active);
-    assert!(detail_focus_is_visible(
-        true,
-        roster.narrow_detail_focus_active,
-        roster.wide_focus_target,
-    ));
-    assert!(move_narrow_focus_for_tab(&mut roster, true, true));
-
-    assert!(roster.keyboard_navigation_active);
-    assert!(!detail_focus_is_visible(
-        true,
-        roster.narrow_detail_focus_active,
-        roster.wide_focus_target,
-    ));
-    assert!(!move_narrow_focus_for_tab(&mut roster, false, false));
-}
-
 #[gpui::test]
 fn tab_walk_enters_main_pane_and_advances_to_the_next_control(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
@@ -1102,23 +1198,6 @@ fn tab_walk_enters_main_pane_and_advances_to_the_next_control(test_cx: &mut gpui
         assert!(shell.main_content_focus.contains_focused(window, cx));
         assert_eq!(window.focused(cx), Some(first_row));
     });
-}
-
-#[test]
-fn narrow_return_focus_enables_detail_shortcuts_without_revealing_stale_wide_ring() {
-    let mut roster = RosterUiState::default();
-    focus_narrow_detail(&mut roster);
-
-    assert!(detail_focus_is_visible(
-        true,
-        roster.narrow_detail_focus_active,
-        roster.wide_focus_target,
-    ));
-    assert!(!detail_focus_is_visible(
-        true,
-        false,
-        roster.wide_focus_target,
-    ));
 }
 
 #[test]

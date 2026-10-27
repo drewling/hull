@@ -1,13 +1,119 @@
 use super::{
-    AttemptRecord, EffectRecord, Generation, HumanControlLeaseRecord, OwnerFence, OwnerLease,
-    ProjectId, QueueItemSnapshot, RunId, RunRecord, SeatLifecycleRecord, StartupSnapshot, Store,
-    StoreError, current_cursor, load_pending_staged_writes, load_pending_wakes,
-    load_unsettled_effects, parse_attempt_state, parse_id, parse_run_state,
-    parse_seat_lifecycle_state, parse_timestamp,
+    AttemptId, AttemptRecord, ContentHash, EffectRecord, EffectState, Generation,
+    GenerationRetrySnapshot, HumanControlLeaseRecord, OwnerFence, OwnerLease, PendingStagedWrite,
+    ProjectId, ProjectRelativePath, QueueItemSnapshot, RunContext, RunId, RunRecord,
+    SeatLifecycleRecord, StartupRecoverySnapshot, StartupSnapshot, Store, StoreError, Timestamp,
+    WakeIntent, current_cursor, load_unsettled_effects, parse_attempt_state, parse_effect_state,
+    parse_id, parse_run_state, parse_seat_lifecycle_state, parse_timestamp, parse_wake_failure,
+    parse_wake_state, parse_wake_stop_reason,
 };
-use rusqlite::{Transaction, params};
+use hull_core::{AttemptState, RunState};
+use rusqlite::{OptionalExtension, Transaction, params};
+use std::collections::HashSet;
 
 impl Store {
+    /// Loads only retry-detection state for one generation from a consistent SQLite read.
+    ///
+    /// This avoids making a generation depend on materializing the complete project-wide
+    /// [`StartupSnapshot`]. The latest attempt is returned separately from the requested attempt
+    /// because either may be needed to validate a retry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::ProjectNotFound`] for an unknown project, or a database or
+    /// deserialization error if the requested run or attempt is malformed.
+    pub fn generation_retry_snapshot(
+        &self,
+        project: ProjectId,
+        run: RunId,
+        requested_attempt: AttemptId,
+    ) -> Result<GenerationRetrySnapshot, StoreError> {
+        self.with_connection(|connection| {
+            let transaction = connection.unchecked_transaction()?;
+            let project_text = project.to_string();
+            ensure_project_exists(&transaction, &project_text)?;
+
+            let run_record = load_generation_retry_run(&transaction, project, run)?;
+            let (requested_attempt_record, latest_attempt) = if run_record.is_some() {
+                (
+                    load_generation_retry_attempt(&transaction, run, Some(requested_attempt))?,
+                    load_generation_retry_attempt(&transaction, run, None)?,
+                )
+            } else {
+                (None, None)
+            };
+
+            transaction.commit()?;
+            Ok(GenerationRetrySnapshot {
+                run: run_record,
+                requested_attempt: requested_attempt_record,
+                latest_attempt,
+            })
+        })
+    }
+
+    /// Returns all actionable recovery inputs, scanning historical rows in bounded pages.
+    ///
+    /// Pages share a single read transaction, so a retained Store clone cannot produce a mixed
+    /// cross-page view. The method returns no partial result on a database or decoding error.
+    /// `page_size` bounds each database page. Pending staged writes retain their independent
+    /// caller-selected limit because filesystem reconciliation is itself bounded.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::ProjectNotFound`] for an unknown project, or a database,
+    /// deserialization, or pending-staged-write limit error if the complete view is unavailable.
+    pub fn startup_recovery_snapshot(
+        &self,
+        project: ProjectId,
+        page_size: usize,
+        max_pending_staged_writes: usize,
+    ) -> Result<StartupRecoverySnapshot, StoreError> {
+        self.startup_recovery_snapshot_with_page_hook(
+            project,
+            page_size,
+            max_pending_staged_writes,
+            || {},
+        )
+    }
+
+    fn startup_recovery_snapshot_with_page_hook(
+        &self,
+        project: ProjectId,
+        page_size: usize,
+        max_pending_staged_writes: usize,
+        mut after_run_page: impl FnMut(),
+    ) -> Result<StartupRecoverySnapshot, StoreError> {
+        if page_size == 0 || page_size > 10_000 || max_pending_staged_writes == 0 {
+            return Err(StoreError::LimitExceeded);
+        }
+        let page_limit = i64::try_from(page_size)
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+        self.with_connection(|connection| {
+            let transaction = connection.unchecked_transaction()?;
+            let project_text = project.to_string();
+            ensure_project_exists(&transaction, &project_text)?;
+
+            let runs =
+                load_recovery_runs(&transaction, &project_text, page_limit, &mut after_run_page)?;
+            let attempts = load_recovery_attempts(&transaction, &project_text, page_limit)?;
+            let unsettled_effect_runs =
+                load_unsettled_effect_runs(&transaction, &project_text, page_limit)?;
+            let owners = load_recovery_owners(&transaction, &project_text)?;
+            let staged_writes =
+                load_pending_staged_writes(&transaction, project, max_pending_staged_writes)?;
+
+            transaction.commit()?;
+            Ok(StartupRecoverySnapshot {
+                runs,
+                attempts,
+                unsettled_effect_runs,
+                owners,
+                staged_writes,
+            })
+        })
+    }
+
     /// Returns all startup reconciliation inputs from one bounded `SQLite` read transaction.
     ///
     /// Returns [`StoreError::LimitExceeded`] instead of a partial snapshot when any projection
@@ -93,6 +199,182 @@ impl Store {
     }
 }
 
+fn load_generation_retry_run(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    run: RunId,
+) -> Result<Option<RunRecord>, StoreError> {
+    let row: Option<(String, String)> = transaction
+        .query_row(
+            "SELECT context_json,state FROM runs WHERE project_id=?1 AND id=?2",
+            params![project.to_string(), run.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    row.map(|(context, state)| {
+        Ok(RunRecord {
+            context: serde_json::from_str(&context)?,
+            state: parse_run_state(&state)?,
+        })
+    })
+    .transpose()
+}
+
+fn load_generation_retry_attempt(
+    transaction: &Transaction<'_>,
+    run: RunId,
+    attempt: Option<AttemptId>,
+) -> Result<Option<AttemptRecord>, StoreError> {
+    let attempt_text = attempt.map(|attempt| attempt.to_string());
+    let row: Option<(String, String, String, String, i64)> = transaction
+        .query_row(
+            "SELECT attempt_id,state,route_json,owner_seat,owner_generation FROM attempts
+             WHERE run_id=?1 AND (?2 IS NULL OR attempt_id=?2)
+             ORDER BY rowid DESC LIMIT 1",
+            params![run.to_string(), attempt_text],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    row.map(|(attempt, state, route, seat, generation)| {
+        Ok(AttemptRecord {
+            run,
+            attempt: parse_id(&attempt)?,
+            state: parse_attempt_state(&state)?,
+            route: serde_json::from_str(&route)?,
+            owner: OwnerFence::new(parse_id(&seat)?, parse_generation(generation)?),
+        })
+    })
+    .transpose()
+}
+
+fn load_pending_wakes(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    due_before: Option<Timestamp>,
+    limit: usize,
+) -> Result<Vec<WakeIntent>, StoreError> {
+    let query_limit = i64::try_from(limit.saturating_add(1))
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let deadline = due_before.map(|value| value.as_utc().to_rfc3339());
+    let mut statement = transaction.prepare(
+        "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason
+         FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL
+         AND (?2 IS NULL OR next_attempt_at IS NULL OR next_attempt_at<=?2)
+         ORDER BY rowid LIMIT ?3",
+    )?;
+    let rows = statement.query_map(params![project.to_string(), deadline, query_limit], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, i64>(5)?,
+            row.get::<_, i64>(6)?,
+            row.get::<_, Option<String>>(7)?,
+            row.get::<_, Option<String>>(8)?,
+            row.get::<_, Option<String>>(9)?,
+        ))
+    })?;
+    let mut wakes = Vec::new();
+    for row in rows {
+        if wakes.len() == limit {
+            return Err(StoreError::LimitExceeded);
+        }
+        let (
+            id,
+            project,
+            task,
+            target,
+            state,
+            attempts,
+            revision,
+            next_attempt_at,
+            last_failure,
+            stop_reason,
+        ) = row?;
+        wakes.push(WakeIntent {
+            id: parse_id(&id)?,
+            project: parse_id(&project)?,
+            task: parse_id(&task)?,
+            target: parse_id(&target)?,
+            state: parse_wake_state(&state)?,
+            attempts: u32::try_from(attempts)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            revision: u64::try_from(revision)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            next_attempt_at: next_attempt_at
+                .map(|value| parse_timestamp(&value))
+                .transpose()?,
+            last_failure: last_failure
+                .map(|value| parse_wake_failure(&value))
+                .transpose()?,
+            stop_reason: stop_reason
+                .map(|value| parse_wake_stop_reason(&value))
+                .transpose()?,
+        });
+    }
+    Ok(wakes)
+}
+
+fn load_pending_staged_writes(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    limit: usize,
+) -> Result<Vec<PendingStagedWrite>, StoreError> {
+    let query_limit = i64::try_from(limit.saturating_add(1))
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let mut statement = transaction.prepare(
+        "SELECT s.command_id,s.project_id,s.root_identity,s.run_id,s.path,s.expected_hash,s.new_hash,r.context_json
+         FROM staged_writes s JOIN runs r ON r.id=s.run_id
+         WHERE s.project_id=?1 AND s.state='pending' ORDER BY s.rowid LIMIT ?2",
+    )?;
+    let rows = statement.query_map(params![project.to_string(), query_limit], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, Option<String>>(5)?,
+            row.get::<_, String>(6)?,
+            row.get::<_, String>(7)?,
+        ))
+    })?;
+    let mut writes = Vec::new();
+    for row in rows {
+        if writes.len() == limit {
+            return Err(StoreError::LimitExceeded);
+        }
+        let (command, project, root, run, path, expected, new_hash, context_json) = row?;
+        let context: RunContext = serde_json::from_str(&context_json)?;
+        writes.push(PendingStagedWrite {
+            command_id: parse_id(&command)?,
+            project: parse_id(&project)?,
+            root_identity: root,
+            run: parse_id(&run)?,
+            path: ProjectRelativePath::new(path)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            expected_hash: expected
+                .map(ContentHash::new)
+                .transpose()
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            new_hash: ContentHash::new(new_hash)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            owner_fence: context.owner,
+        });
+    }
+    Ok(writes)
+}
+
 fn ensure_project_exists(
     transaction: &Transaction<'_>,
     project_text: &str,
@@ -107,6 +389,214 @@ fn ensure_project_exists(
     } else {
         Err(StoreError::ProjectNotFound)
     }
+}
+
+fn load_recovery_runs(
+    transaction: &Transaction<'_>,
+    project_text: &str,
+    page_limit: i64,
+    after_page: &mut impl FnMut(),
+) -> Result<Vec<RunRecord>, StoreError> {
+    let mut active = Vec::new();
+    let mut after_rowid = 0_i64;
+    loop {
+        let page = {
+            let mut statement = transaction.prepare(
+                "SELECT rowid,context_json,state FROM runs
+                 WHERE project_id=?1 AND rowid>?2 ORDER BY rowid LIMIT ?3",
+            )?;
+            statement
+                .query_map(params![project_text, after_rowid, page_limit], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        if page.is_empty() {
+            break;
+        }
+        after_page();
+        for (rowid, context_json, state_text) in page {
+            after_rowid = rowid;
+            let context = serde_json::from_str(&context_json)?;
+            let state = parse_run_state(&state_text)?;
+            if matches!(state, RunState::Running | RunState::Uncertain) {
+                active.push(RunRecord { context, state });
+            }
+        }
+    }
+    Ok(active)
+}
+
+fn load_recovery_attempts(
+    transaction: &Transaction<'_>,
+    project_text: &str,
+    page_limit: i64,
+) -> Result<Vec<AttemptRecord>, StoreError> {
+    let mut running = Vec::new();
+    let mut after_rowid = 0_i64;
+    loop {
+        let page = {
+            let mut statement = transaction.prepare(
+                "SELECT a.rowid,a.run_id,a.attempt_id,a.state,a.route_json,a.owner_seat,a.owner_generation
+                 FROM attempts a JOIN runs r ON r.id=a.run_id
+                 WHERE r.project_id=?1 AND a.rowid>?2 ORDER BY a.rowid LIMIT ?3",
+            )?;
+            statement
+                .query_map(params![project_text, after_rowid, page_limit], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, i64>(6)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        if page.is_empty() {
+            break;
+        }
+        for (rowid, run, attempt, state_text, route, seat, generation) in page {
+            after_rowid = rowid;
+            let record = AttemptRecord {
+                run: parse_id(&run)?,
+                attempt: parse_id(&attempt)?,
+                state: parse_attempt_state(&state_text)?,
+                route: serde_json::from_str(&route)?,
+                owner: OwnerFence::new(parse_id(&seat)?, parse_generation(generation)?),
+            };
+            if record.state == AttemptState::Running {
+                running.push(record);
+            }
+        }
+    }
+    Ok(running)
+}
+
+fn load_unsettled_effect_runs(
+    transaction: &Transaction<'_>,
+    project_text: &str,
+    page_limit: i64,
+) -> Result<HashSet<RunId>, StoreError> {
+    let mut run_ids = HashSet::new();
+    let mut after_rowid = 0_i64;
+    loop {
+        let page = {
+            let mut statement = transaction.prepare(
+                "SELECT e.rowid,e.run_id,e.attempt_id,e.effect_id,e.call_id,e.tool_name,
+                        e.arguments_hash,e.state,e.outcome_json,e.dispatch_seat,e.dispatch_generation
+                 FROM effects e JOIN runs r ON r.id=e.run_id
+                 WHERE r.project_id=?1 AND e.state IN ('intent','dispatched','unknown')
+                   AND e.rowid>?2
+                 ORDER BY e.rowid LIMIT ?3",
+            )?;
+            statement
+                .query_map(params![project_text, after_rowid, page_limit], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, String>(6)?,
+                        row.get::<_, String>(7)?,
+                        row.get::<_, Option<String>>(8)?,
+                        row.get::<_, Option<String>>(9)?,
+                        row.get::<_, Option<i64>>(10)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        if page.is_empty() {
+            break;
+        }
+        for (
+            rowid,
+            run,
+            attempt,
+            effect,
+            call,
+            tool_name,
+            arguments_hash,
+            state_text,
+            outcome,
+            dispatch_seat,
+            dispatch_generation,
+        ) in page
+        {
+            after_rowid = rowid;
+            let run_id = parse_id::<RunId>(&run)?;
+            let state = parse_effect_state(&state_text)?;
+            let dispatch_fence = dispatch_seat
+                .zip(dispatch_generation)
+                .map(|(seat, generation)| -> Result<OwnerFence, StoreError> {
+                    Ok(OwnerFence::new(
+                        parse_id(&seat)?,
+                        Generation::new(u64::try_from(generation).map_err(|source| {
+                            StoreError::caused(StoreError::MalformedRecord, source)
+                        })?)
+                        .map_err(|source| {
+                            StoreError::caused(StoreError::MalformedRecord, source)
+                        })?,
+                    ))
+                })
+                .transpose()?;
+            let _validated = EffectRecord {
+                run: run_id,
+                attempt: parse_id(&attempt)?,
+                effect: parse_id(&effect)?,
+                call: parse_id(&call)?,
+                tool_name,
+                arguments_hash: ContentHash::new(arguments_hash)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                state: if state == EffectState::Dispatched {
+                    EffectState::Unknown
+                } else {
+                    state
+                },
+                outcome: outcome
+                    .map(|json| serde_json::from_str(&json))
+                    .transpose()?,
+                dispatch_fence,
+            };
+            run_ids.insert(run_id);
+        }
+    }
+    Ok(run_ids)
+}
+
+fn load_recovery_owners(
+    transaction: &Transaction<'_>,
+    project_text: &str,
+) -> Result<Vec<OwnerLease>, StoreError> {
+    let mut statement = transaction.prepare(
+        "SELECT seat_id,generation,expires_at FROM owner_leases
+         WHERE seat_id IN (
+             SELECT owner_seat FROM runs WHERE project_id=?1 AND state='running'
+         ) ORDER BY seat_id",
+    )?;
+    let rows = statement.query_map([project_text], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    rows.map(|row| {
+        let (seat, generation, expiry) = row?;
+        Ok(OwnerLease {
+            fence: OwnerFence::new(parse_id(&seat)?, parse_generation(generation)?),
+            expires_at: parse_timestamp(&expiry)?,
+        })
+    })
+    .collect()
 }
 
 fn load_runs(
@@ -366,4 +856,336 @@ fn enforce_combined_limit(
 ) -> Result<(), StoreError> {
     let total = projections.into_iter().fold(0_usize, usize::saturating_add);
     check_projection_limit(total, max_records)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Store, StoreError};
+    use crate::{
+        AttemptId, AttemptRecord, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash,
+        CreateWorkInput, ProjectId, ProjectRelativePath, RunContext, RunId, RunRecord, RunState,
+        Scope, SeatId, SourceRevision, TaskId, Timestamp,
+    };
+    use rusqlite::params;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    struct RecoveryFixture {
+        _directory: tempfile::TempDir,
+        store: Store,
+        project: ProjectId,
+        task: TaskId,
+        owner: crate::OwnerFence,
+        running_context: RunContext,
+        running_attempt: AttemptId,
+        route: AttemptRouteSnapshot,
+    }
+
+    #[test]
+    fn startup_and_generation_snapshots_handle_long_history_and_retry_state() {
+        let fixture = recovery_fixture();
+        let (snapshot, new_run) = assert_clone_write_waits_for_snapshot(&fixture);
+
+        assert_eq!(
+            snapshot.runs,
+            vec![RunRecord {
+                context: fixture.running_context.clone(),
+                state: RunState::Running,
+            }]
+        );
+        assert_eq!(
+            snapshot.attempts,
+            vec![AttemptRecord {
+                run: fixture.running_context.run,
+                attempt: fixture.running_attempt,
+                state: AttemptState::Running,
+                route: fixture.route.clone(),
+                owner: fixture.owner,
+            }]
+        );
+        assert!(snapshot.unsettled_effect_runs.is_empty());
+        assert_generation_retry_snapshot_selection(&fixture);
+
+        let next_snapshot = fixture
+            .store
+            .startup_recovery_snapshot(fixture.project, 17, 10_000)
+            .unwrap();
+        assert!(
+            next_snapshot
+                .runs
+                .iter()
+                .any(|record| record.context.run == new_run)
+        );
+        assert!(matches!(
+            fixture.store.startup_snapshot(fixture.project, 10_000),
+            Err(StoreError::LimitExceeded)
+        ));
+    }
+
+    fn assert_generation_retry_snapshot_selection(fixture: &RecoveryFixture) {
+        let retry_snapshot = fixture
+            .store
+            .generation_retry_snapshot(
+                fixture.project,
+                fixture.running_context.run,
+                fixture.running_attempt,
+            )
+            .unwrap();
+        let running_run = RunRecord {
+            context: fixture.running_context.clone(),
+            state: RunState::Running,
+        };
+        let running_attempt = AttemptRecord {
+            run: fixture.running_context.run,
+            attempt: fixture.running_attempt,
+            state: AttemptState::Running,
+            route: fixture.route.clone(),
+            owner: fixture.owner,
+        };
+        assert_eq!(retry_snapshot.run, Some(running_run));
+        assert_eq!(
+            retry_snapshot.requested_attempt,
+            Some(running_attempt.clone())
+        );
+        assert_eq!(retry_snapshot.latest_attempt, Some(running_attempt.clone()));
+
+        let latest_attempt_id = AttemptId::new();
+        fixture
+            .store
+            .inner
+            .connection
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation)
+                 VALUES(?1,?2,'interrupted',?3,?4,?5)",
+                params![
+                    fixture.running_context.run.to_string(),
+                    latest_attempt_id.to_string(),
+                    serde_json::to_string(&fixture.route).unwrap(),
+                    fixture.owner.seat.to_string(),
+                    i64::try_from(fixture.owner.generation.get()).unwrap(),
+                ],
+            )
+            .unwrap();
+        let latest_attempt = AttemptRecord {
+            run: fixture.running_context.run,
+            attempt: latest_attempt_id,
+            state: AttemptState::Interrupted,
+            route: fixture.route.clone(),
+            owner: fixture.owner,
+        };
+        let retry_snapshot = fixture
+            .store
+            .generation_retry_snapshot(
+                fixture.project,
+                fixture.running_context.run,
+                fixture.running_attempt,
+            )
+            .unwrap();
+        assert_eq!(retry_snapshot.requested_attempt, Some(running_attempt));
+        assert_eq!(retry_snapshot.latest_attempt, Some(latest_attempt.clone()));
+
+        let retry_snapshot = fixture
+            .store
+            .generation_retry_snapshot(
+                fixture.project,
+                fixture.running_context.run,
+                AttemptId::new(),
+            )
+            .unwrap();
+        assert_eq!(retry_snapshot.requested_attempt, None);
+        assert_eq!(retry_snapshot.latest_attempt, Some(latest_attempt));
+
+        let foreign_project = ProjectId::new();
+        fixture
+            .store
+            .create_project(CommandId::new(), foreign_project, "another project")
+            .unwrap();
+        let retry_snapshot = fixture
+            .store
+            .generation_retry_snapshot(
+                foreign_project,
+                fixture.running_context.run,
+                fixture.running_attempt,
+            )
+            .unwrap();
+        assert_eq!(retry_snapshot.run, None);
+        assert_eq!(retry_snapshot.requested_attempt, None);
+        assert_eq!(retry_snapshot.latest_attempt, None);
+    }
+
+    fn recovery_fixture() -> RecoveryFixture {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("recovery.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        store
+            .create_project(CommandId::new(), project, "paged recovery")
+            .unwrap();
+        store
+            .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+            .unwrap();
+        store
+            .create_work(CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: "Historical work".into(),
+                outcome: "Recover the newest run".into(),
+                done_condition: "A recovery snapshot finds it".into(),
+                first_obligation: hull_core::QueueItemId::new(),
+                owner: seat,
+                source_revision: None,
+            })
+            .unwrap();
+
+        let lease = store
+            .acquire_owner(
+                seat,
+                "recovery-scan-test",
+                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+            )
+            .unwrap();
+        let owner = lease.fence;
+        let running_attempt = AttemptId::new();
+        let route = fixture_route();
+        let running_context =
+            seed_recovery_history(&store, project, seat, task, owner, running_attempt, &route);
+        RecoveryFixture {
+            _directory: directory,
+            store,
+            project,
+            task,
+            owner,
+            running_context,
+            running_attempt,
+            route,
+        }
+    }
+
+    fn seed_recovery_history(
+        store: &Store,
+        project: ProjectId,
+        seat: SeatId,
+        task: TaskId,
+        owner: crate::OwnerFence,
+        running_attempt: AttemptId,
+        route: &AttemptRouteSnapshot,
+    ) -> RunContext {
+        let mut running_context = None;
+        {
+            let mut connection = store.inner.connection.lock().unwrap();
+            let transaction = connection.transaction().unwrap();
+            for index in 0..10_001 {
+                let run = RunId::new();
+                let context = RunContext::new(
+                    run,
+                    task,
+                    Scope::new(project, None, None).unwrap(),
+                    owner,
+                    Vec::new(),
+                );
+                let state = if index == 10_000 {
+                    running_context = Some(context.clone());
+                    "running"
+                } else {
+                    "completed"
+                };
+                transaction
+                    .execute(
+                        "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation)
+                         VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                        params![
+                            run.to_string(),
+                            project.to_string(),
+                            task.to_string(),
+                            serde_json::to_string(&context).unwrap(),
+                            state,
+                            seat.to_string(),
+                            1_i64,
+                        ],
+                    )
+                    .unwrap();
+                if index == 10_000 {
+                    transaction
+                        .execute(
+                            "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation)
+                             VALUES(?1,?2,'running',?3,?4,?5)",
+                            params![
+                                run.to_string(),
+                                running_attempt.to_string(),
+                                serde_json::to_string(&route).unwrap(),
+                                owner.seat.to_string(),
+                                i64::try_from(owner.generation.get()).unwrap(),
+                            ],
+                        )
+                        .unwrap();
+                }
+            }
+            transaction.commit().unwrap();
+        }
+        running_context.unwrap()
+    }
+
+    fn fixture_route() -> AttemptRouteSnapshot {
+        AttemptRouteSnapshot {
+            provider: "fixture".into(),
+            route: "fixture-route".into(),
+            model: "fixture-model".into(),
+            source_revision: SourceRevision::new(
+                ProjectRelativePath::new("route.toml").unwrap(),
+                ContentHash::sha256(b"fixture route"),
+            ),
+            credential_ref: None,
+        }
+    }
+
+    fn assert_clone_write_waits_for_snapshot(
+        fixture: &RecoveryFixture,
+    ) -> (super::StartupRecoverySnapshot, RunId) {
+        let writer_store = fixture.store.clone();
+        let (writer_started, started_rx) = mpsc::channel();
+        let (writer_finished, finished_rx) = mpsc::channel();
+        let mut writer = None;
+        let mut triggered = false;
+        let snapshot = fixture
+            .store
+            .startup_recovery_snapshot_with_page_hook(fixture.project, 17, 10_000, || {
+                if triggered {
+                    return;
+                }
+                triggered = true;
+                let writer_store = writer_store.clone();
+                let run = RunId::new();
+                let context = RunContext::new(
+                    run,
+                    fixture.task,
+                    Scope::new(fixture.project, None, None).unwrap(),
+                    fixture.owner,
+                    Vec::new(),
+                );
+                let writer_started = writer_started.clone();
+                let writer_finished = writer_finished.clone();
+                writer = Some(thread::spawn(move || {
+                    writer_started.send(()).unwrap();
+                    let result = writer_store.begin_run(CommandId::new(), context);
+                    writer_finished.send((run, result.is_ok())).unwrap();
+                }));
+                started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+                thread::sleep(Duration::from_millis(20));
+                assert!(finished_rx.try_recv().is_err());
+            })
+            .unwrap();
+        let (new_run, write_succeeded) = finished_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(
+            write_succeeded,
+            "retained clone writer should proceed after the read commits"
+        );
+        writer.unwrap().join().unwrap();
+        assert_eq!(snapshot.runs.len(), 1);
+        (snapshot, new_run)
+    }
 }

@@ -1,5 +1,13 @@
 //! Native inbox. Presentation is disposable, every answer goes through Runtime.
+mod detail;
+pub(crate) mod presentation;
 mod proposal;
+mod proposal_actions;
+#[cfg(test)]
+use presentation::option_button_label;
+#[cfg(test)]
+#[path = "decisions_view/tests.rs"]
+mod tests;
 use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
@@ -48,9 +56,117 @@ enum InboxKeyAction {
     MoveSelection(isize),
     Snooze,
     AcceptSelected,
+    AnswerSelected,
     RejectSelected,
     Retry,
     Unhandled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InboxTabTarget {
+    Row,
+    Choices,
+    Editor,
+    Unhandled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InboxFocusStop {
+    Row,
+    Choices,
+    Editor,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InboxKeyRoute {
+    AnswerManual,
+    AnswerChoice,
+    Action(InboxKeyAction),
+    LocalChoice,
+    Fallback,
+    PassThrough,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InboxKeyInputState {
+    Plain,
+    Modified,
+    Held,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct InboxKeyRoutingContext {
+    named_action: Option<InboxKeyAction>,
+    focus: InboxFocusStop,
+    input_state: InboxKeyInputState,
+    detail_open: bool,
+    proposal_actionable: bool,
+    key_is_digit_choice: bool,
+}
+
+fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute {
+    let InboxKeyRoutingContext {
+        named_action,
+        focus,
+        input_state,
+        detail_open,
+        proposal_actionable,
+        key_is_digit_choice,
+    } = context;
+    if named_action == Some(InboxKeyAction::AnswerSelected) {
+        return if focus == InboxFocusStop::Editor {
+            InboxKeyRoute::AnswerManual
+        } else {
+            InboxKeyRoute::AnswerChoice
+        };
+    }
+    if focus == InboxFocusStop::Editor {
+        return InboxKeyRoute::PassThrough;
+    }
+    if named_action == Some(InboxKeyAction::Snooze) {
+        return InboxKeyRoute::Action(InboxKeyAction::Snooze);
+    }
+    if let Some(action @ InboxKeyAction::MoveSelection(_)) = named_action
+        && focus != InboxFocusStop::Choices
+    {
+        return InboxKeyRoute::Action(action);
+    }
+    if let Some(
+        action @ (InboxKeyAction::AcceptSelected
+        | InboxKeyAction::RejectSelected
+        | InboxKeyAction::Retry),
+    ) = named_action
+        && proposal_actionable
+    {
+        return InboxKeyRoute::Action(action);
+    }
+    if input_state != InboxKeyInputState::Plain {
+        return InboxKeyRoute::PassThrough;
+    }
+    if detail_open
+        && (focus == InboxFocusStop::Choices
+            || (focus == InboxFocusStop::Row && key_is_digit_choice))
+    {
+        return InboxKeyRoute::LocalChoice;
+    }
+    named_action.map_or(InboxKeyRoute::Fallback, InboxKeyRoute::Action)
+}
+
+fn inbox_tab_target(reverse: bool, current: InboxFocusStop, has_choices: bool) -> InboxTabTarget {
+    match (reverse, current, has_choices) {
+        (true, InboxFocusStop::Editor, true) | (false, InboxFocusStop::Row, true) => {
+            InboxTabTarget::Choices
+        }
+        (true, InboxFocusStop::Editor, false) | (true, InboxFocusStop::Choices, _) => {
+            InboxTabTarget::Row
+        }
+        (false, InboxFocusStop::Row, false) | (false, InboxFocusStop::Choices, _) => {
+            InboxTabTarget::Editor
+        }
+        (false, InboxFocusStop::Editor, _) => InboxTabTarget::Row,
+        _ => InboxTabTarget::Unhandled,
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -85,6 +201,34 @@ fn inbox_key_action(key: &str, context: InboxKeyContext) -> InboxKeyAction {
     }
 }
 
+fn named_inbox_key_action(
+    event: &gpui::KeyDownEvent,
+    keymap: Option<&crate::keymap::KeymapState>,
+) -> Option<InboxKeyAction> {
+    let keymap = keymap?;
+    [
+        (
+            crate::keymap::ActionId::AcceptInbox,
+            InboxKeyAction::AcceptSelected,
+        ),
+        (
+            crate::keymap::ActionId::AnswerInbox,
+            InboxKeyAction::AnswerSelected,
+        ),
+        (
+            crate::keymap::ActionId::NextInbox,
+            InboxKeyAction::MoveSelection(1),
+        ),
+        (
+            crate::keymap::ActionId::PreviousInbox,
+            InboxKeyAction::MoveSelection(-1),
+        ),
+        (crate::keymap::ActionId::SnoozeInbox, InboxKeyAction::Snooze),
+    ]
+    .into_iter()
+    .find_map(|(id, action)| crate::keymap::matches_state(event, id, keymap).then_some(action))
+}
+
 fn proposal_action_is_available(
     can_answer: bool,
     transition_pending: bool,
@@ -93,7 +237,9 @@ fn proposal_action_is_available(
     can_answer && !transition_pending && !transition_in_flight
 }
 
-pub(crate) struct InboxCountInvalidated;
+pub(crate) struct InboxCountInvalidated {
+    pub snoozed_count: usize,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CaptureRetryInjection {
@@ -102,14 +248,36 @@ enum CaptureRetryInjection {
     Injected,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ConfirmationFocusState {
+    #[default]
+    Idle,
+    InitialCancelPending,
+    Active,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConfirmationButtonFocus {
+    None,
+    Cancel,
+    Approve,
+}
+
 pub(crate) struct DecisionsView {
     focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,
+    choice_focus_handle: FocusHandle,
+    confirmation_group_focus: FocusHandle,
+    confirmation_cancel_focus: FocusHandle,
+    confirmation_confirm_focus: FocusHandle,
+    confirmation_focus: ConfirmationFocusState,
+    choice_selection: Option<(DecisionId, usize)>,
     focus_first_row_pending: bool,
     state: InboxState,
     data: RuntimeProjectData,
     editor: Entity<TextareaState>,
     editor_decision: Option<DecisionId>,
+    _editor_key_interceptor: Subscription,
     history: Vec<String>,
     history_for: Option<DecisionId>,
     history_task: Option<Task<()>>,
@@ -140,8 +308,37 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus_handle = cx.focus_handle();
-        let row_focus_handle = cx.focus_handle();
+        let row_focus_handle = cx.focus_handle().tab_stop(true);
+        let choice_focus_handle = cx.focus_handle().tab_stop(true);
+        let confirmation_group_focus = cx.focus_handle();
+        let confirmation_cancel_focus = cx.focus_handle();
+        let confirmation_confirm_focus = cx.focus_handle();
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Write your answer"));
+        let editor_focus = editor.read(cx).focus_handle(cx);
+        let weak_view = cx.entity().downgrade();
+        // Textarea binds Tab before key-down listeners, so move focus and answer
+        // from the app's pre-dispatch interceptor while its editor owns focus.
+        let editor_key_interceptor = cx.intercept_keystrokes(move |event, window, cx| {
+            if !editor_focus.is_focused(window) {
+                return;
+            }
+            let event = gpui::KeyDownEvent {
+                keystroke: event.keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            let is_editor_command = event.keystroke.key.eq_ignore_ascii_case("tab")
+                || named_inbox_key_action(&event, cx.try_global::<crate::keymap::KeymapState>())
+                    == Some(InboxKeyAction::AnswerSelected);
+            if !is_editor_command {
+                return;
+            }
+            let _ = weak_view.update(cx, |this, cx| {
+                if this.handle_inbox_editor_key(&event, window, cx) {
+                    cx.stop_propagation();
+                }
+            });
+        });
         let subscription = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.state.draft = editor.read(cx).value().to_string();
@@ -174,11 +371,18 @@ impl DecisionsView {
         let mut view = Self {
             focus_handle,
             row_focus_handle,
+            choice_focus_handle,
+            confirmation_group_focus,
+            confirmation_cancel_focus,
+            confirmation_confirm_focus,
+            confirmation_focus: ConfirmationFocusState::Idle,
+            choice_selection: None,
             focus_first_row_pending: false,
             state: InboxState::default(),
             data,
             editor,
             editor_decision: None,
+            _editor_key_interceptor: editor_key_interceptor,
             history: Vec::new(),
             history_for: None,
             history_task: None,
@@ -212,10 +416,12 @@ impl DecisionsView {
         if window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT) {
             self.detail_open = false;
         }
-        if let Some(id) = first_visible_decision_id(&self.state) {
-            self.state.select(Some(id));
-        } else {
-            self.focus_handle.focus(window, cx);
+        if self.state.selected().is_none() {
+            if let Some(id) = first_visible_decision_id(&self.state) {
+                self.state.select(Some(id));
+            } else {
+                self.focus_handle.focus(window, cx);
+            }
         }
         cx.notify();
     }
@@ -291,13 +497,18 @@ impl DecisionsView {
                 if !accepted {
                     return;
                 }
-                if let Some(id) = this.pending_decision.take()
-                    && this.state.rows.iter().any(|row| row.request.id == id)
-                {
-                    this.state.select(Some(id));
-                    this.detail_open = true;
-                    this.editor_decision = None;
-                    this.refresh_history(cx);
+                if let Some(id) = this.pending_decision {
+                    if this.state.rows.iter().any(|row| row.request.id == id) {
+                        this.pending_decision = None;
+                        this.state.select(Some(id));
+                        this.detail_open = true;
+                        this.editor_decision = None;
+                        this.refresh_history(cx);
+                    } else if this.state.next.is_some() {
+                        this.reload(true, cx);
+                    } else {
+                        this.pending_decision = None;
+                    }
                 }
                 this.refresh_proposal_evidence(cx);
                 this.notices.disconnected = disconnected;
@@ -319,6 +530,9 @@ impl DecisionsView {
                 "Snoozed for this session. It returns on restart.",
                 Instant::now(),
             );
+            cx.emit(InboxCountInvalidated {
+                snoozed_count: self.state.snoozed.len(),
+            });
             cx.notify();
         }
     }
@@ -328,6 +542,9 @@ impl DecisionsView {
             self.snoozed_toast = None;
             self.notices.toast = None;
             self.select(id, window, cx);
+            cx.emit(InboxCountInvalidated {
+                snoozed_count: self.state.snoozed.len(),
+            });
             cx.notify();
         }
     }
@@ -340,7 +557,8 @@ impl DecisionsView {
             && matches!(&proposal.status, ModelProposalStatus::Proposed)
             && proposal.request_revision == snapshot.request.revision
         {
-            self.accept_model_proposal(proposal.clone(), cx);
+            let proposal = proposal.clone();
+            self.accept_model_proposal(&proposal, cx);
             return;
         }
         let Some(option) = snapshot.request.response_options.first() else {
@@ -358,7 +576,7 @@ impl DecisionsView {
             cx.notify();
             return;
         };
-        self.choose(option.id, payload, true, cx);
+        self.choose(option.id, payload, false, cx);
     }
 
     fn handle_inbox_key(
@@ -367,59 +585,109 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let keymap = cx.try_global::<crate::keymap::KeymapState>();
-        let named_action = keymap.and_then(|keymap| {
-            [
-                (
-                    crate::keymap::ActionId::AcceptInbox,
-                    InboxKeyAction::AcceptSelected,
-                ),
-                (
-                    crate::keymap::ActionId::NextInbox,
-                    InboxKeyAction::MoveSelection(1),
-                ),
-                (
-                    crate::keymap::ActionId::PreviousInbox,
-                    InboxKeyAction::MoveSelection(-1),
-                ),
-                (crate::keymap::ActionId::SnoozeInbox, InboxKeyAction::Snooze),
-            ]
-            .into_iter()
-            .find_map(|(id, action)| {
-                crate::keymap::matches_state(event, id, keymap).then_some(action)
-            })
-        });
-        let key = event.keystroke.key.to_ascii_lowercase();
-        if self.editor.read(cx).focus_handle(cx).is_focused(window)
-            || event.is_held
-            || ((event.keystroke.modifiers.platform
-                || event.keystroke.modifiers.control
-                || event.keystroke.modifiers.alt)
-                && named_action.is_none())
-        {
-            return false;
+        self.handle_inbox_key_at_focus(event, None, window, cx)
+    }
+
+    pub(super) fn handle_inbox_editor_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.handle_inbox_key_at_focus(event, Some(InboxFocusStop::Editor), window, cx)
+    }
+
+    fn handle_inbox_key_at_focus(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        forced_focus: Option<InboxFocusStop>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.handle_confirmation_key(event, window, cx) {
+            return true;
         }
-        let context = InboxKeyContext {
-            detail_open: self.detail_open,
-            can_snooze: self.state.can_answer(),
-            proposal_action: if self.current_proposal_is_actionable() {
-                InboxActionAvailability::Available
-            } else {
-                InboxActionAvailability::Unavailable
-            },
-            retry: if self.can_retry_selected() {
-                InboxActionAvailability::Available
-            } else {
-                InboxActionAvailability::Unavailable
-            },
-        };
-        let action = named_action.unwrap_or_else(|| {
-            if matches!(key.as_str(), "j" | "k" | "h" | "enter") {
-                InboxKeyAction::Unhandled
-            } else {
-                inbox_key_action(&key, context)
-            }
+        let keymap = cx.try_global::<crate::keymap::KeymapState>();
+        let named_action = named_inbox_key_action(event, keymap);
+        let key = event.keystroke.key.to_ascii_lowercase();
+        let editor_focused = self.editor.read(cx).focus_handle(cx).is_focused(window);
+        let choice_focused = self.choice_focus_handle.is_focused(window);
+        let row_focused = self.row_focus_handle.is_focused(window);
+        let focus = forced_focus.unwrap_or(if editor_focused {
+            InboxFocusStop::Editor
+        } else if choice_focused {
+            InboxFocusStop::Choices
+        } else if row_focused {
+            InboxFocusStop::Row
+        } else {
+            InboxFocusStop::Other
         });
+        if self.handle_inbox_tab_key(event, focus, window, cx) {
+            return true;
+        }
+        let route = inbox_key_route(InboxKeyRoutingContext {
+            named_action,
+            focus,
+            input_state: if event.is_held {
+                InboxKeyInputState::Held
+            } else if event.keystroke.modifiers.platform
+                || event.keystroke.modifiers.control
+                || event.keystroke.modifiers.alt
+                || event.keystroke.modifiers.shift
+            {
+                InboxKeyInputState::Modified
+            } else {
+                InboxKeyInputState::Plain
+            },
+            detail_open: self.detail_open,
+            proposal_actionable: self.current_proposal_is_actionable(),
+            key_is_digit_choice: matches!(key.as_str(), "1" | "2"),
+        });
+        match route {
+            InboxKeyRoute::AnswerManual => {
+                self.answer_manual_draft(cx);
+                window.prevent_default();
+                true
+            }
+            InboxKeyRoute::AnswerChoice => {
+                self.answer_selected_choice(cx);
+                window.prevent_default();
+                true
+            }
+            InboxKeyRoute::Action(action) => self.dispatch_inbox_action(action, window, cx),
+            InboxKeyRoute::LocalChoice => detail::handle_choice_key(self, event, window, cx),
+            InboxKeyRoute::PassThrough => false,
+            InboxKeyRoute::Fallback => {
+                let context = InboxKeyContext {
+                    detail_open: self.detail_open,
+                    can_snooze: self.state.can_answer(),
+                    proposal_action: if self.current_proposal_is_actionable() {
+                        InboxActionAvailability::Available
+                    } else {
+                        InboxActionAvailability::Unavailable
+                    },
+                    retry: if self.can_retry_selected() {
+                        InboxActionAvailability::Available
+                    } else {
+                        InboxActionAvailability::Unavailable
+                    },
+                };
+                let action = if matches!(key.as_str(), "j" | "k" | "h" | "enter") {
+                    InboxKeyAction::Unhandled
+                } else {
+                    inbox_key_action(&key, context)
+                };
+                self.dispatch_inbox_action(action, window, cx)
+            }
+        }
+    }
+
+    fn dispatch_inbox_action(
+        &mut self,
+        action: InboxKeyAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         match action {
             InboxKeyAction::CloseDetail => {
                 self.detail_open = false;
@@ -444,6 +712,13 @@ impl DecisionsView {
                 window.prevent_default();
                 true
             }
+            InboxKeyAction::AnswerSelected => {
+                if self.detail_open {
+                    self.answer_selected_choice(cx);
+                }
+                window.prevent_default();
+                true
+            }
             InboxKeyAction::RejectSelected => {
                 self.reject_model_proposal(cx);
                 window.prevent_default();
@@ -458,8 +733,87 @@ impl DecisionsView {
         }
     }
 
+    fn handle_confirmation_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(input) = self.confirmation.as_ref() else {
+            return false;
+        };
+        let focus = if self.confirmation_cancel_focus.is_focused(window) {
+            ConfirmationButtonFocus::Cancel
+        } else if self.confirmation_confirm_focus.is_focused(window) {
+            ConfirmationButtonFocus::Approve
+        } else {
+            ConfirmationButtonFocus::None
+        };
+        let action = confirmation_key_action(
+            &event.keystroke.key.to_ascii_lowercase(),
+            event.is_held,
+            event.keystroke.modifiers.shift,
+            focus,
+        );
+        match action {
+            ConfirmationKeyAction::Cancel => self.cancel_confirmation(window, cx),
+            ConfirmationKeyAction::Confirm => self.begin_submission(input.clone(), cx),
+            ConfirmationKeyAction::FocusNext | ConfirmationKeyAction::FocusPrevious => {
+                crate::focus_trap::cycle_focus_within(
+                    &self.confirmation_group_focus,
+                    &self.confirmation_cancel_focus,
+                    action == ConfirmationKeyAction::FocusPrevious,
+                    window,
+                    cx,
+                );
+            }
+            ConfirmationKeyAction::Swallow => {}
+        }
+        window.prevent_default();
+        true
+    }
+
+    // Follow the standard macOS form-navigation convention: Tab advances and
+    // Shift-Tab returns through the selected row, choices, and answer editor.
+    fn handle_inbox_tab_key(
+        &self,
+        event: &gpui::KeyDownEvent,
+        current: InboxFocusStop,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.detail_open || event.is_held || !event.keystroke.key.eq_ignore_ascii_case("tab") {
+            return false;
+        }
+        let choice_focused = self.choice_focus_handle.is_focused(window);
+        let row_focused = self.row_focus_handle.is_focused(window);
+        let has_choices = self.state.selected().is_some_and(|snapshot| {
+            !detail::answer_choices(&snapshot.request, &self.state.draft).is_empty()
+        });
+        let current = if current != InboxFocusStop::Editor && choice_focused {
+            InboxFocusStop::Choices
+        } else if current != InboxFocusStop::Editor && row_focused {
+            InboxFocusStop::Row
+        } else if current != InboxFocusStop::Editor {
+            InboxFocusStop::Other
+        } else {
+            current
+        };
+        let target = inbox_tab_target(event.keystroke.modifiers.shift, current, has_choices);
+        match target {
+            InboxTabTarget::Row => self.row_focus_handle.focus(window, cx),
+            InboxTabTarget::Choices => self.choice_focus_handle.focus(window, cx),
+            InboxTabTarget::Editor => self.editor.read(cx).focus_handle(cx).focus(window, cx),
+            InboxTabTarget::Unhandled => return false,
+        }
+        window.prevent_default();
+        cx.notify();
+        true
+    }
+
     fn select(&mut self, id: DecisionId, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.select(Some(id)) {
+            self.choice_selection = Some((id, 0));
             self.detail_open = true;
             self.editor_decision = Some(id);
             focus_inbox_after_selection(window.bounds().size.width, &self.focus_handle, window, cx);
@@ -610,159 +964,6 @@ impl DecisionsView {
         }));
     }
 
-    fn refresh_proposal_evidence(&mut self, cx: &mut Context<Self>) {
-        let Some(snapshot) = self.state.selected() else {
-            return;
-        };
-        let Some(proposal) = snapshot.model_proposal.as_ref() else {
-            return;
-        };
-        let ModelProposalContent::Suggested(answer) = &proposal.content else {
-            return;
-        };
-        let decision = snapshot.request.id;
-        if self
-            .proposal_evidence
-            .contains_key(&(decision, proposal.id))
-            || self
-                .proposal_evidence_errors
-                .contains_key(&(decision, proposal.id))
-        {
-            return;
-        }
-        let model = proposal.model;
-        let scope = proposal.scope.clone();
-        let ids = answer.evidence.clone();
-        let proposal_id = proposal.id;
-        let data = self.data.clone();
-        cx.spawn(async move |this, cx| {
-            let result = data.load_proposal_evidence(model, scope, ids).await.result;
-            let _ = this.update(cx, |this, cx| {
-                if this.state.selected != Some(decision)
-                    || this
-                        .state
-                        .selected()
-                        .and_then(|row| row.model_proposal.as_ref())
-                        .map(|p| p.id)
-                        != Some(proposal_id)
-                {
-                    return;
-                }
-                match result {
-                    Ok(evidence) => {
-                        this.proposal_evidence
-                            .insert((decision, proposal_id), evidence);
-                    }
-                    Err(error) => {
-                        this.proposal_evidence_errors
-                            .insert((decision, proposal_id), read_error(&error));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    #[allow(clippy::needless_pass_by_value)]
-    fn accept_model_proposal(&mut self, proposal: UserModelProposal, cx: &mut Context<Self>) {
-        let Some(snapshot) = self.state.selected() else {
-            return;
-        };
-        let ModelProposalContent::Suggested(answer) = &proposal.content else {
-            return;
-        };
-        if proposal.request_revision != snapshot.request.revision || !self.state.can_answer() {
-            return;
-        }
-        let input = AnswerDecisionInput {
-            answer: DecisionAnswer {
-                decision: snapshot.request.id,
-                expected_revision: proposal.request_revision,
-                command: CommandId::new(),
-                actor: Actor::User,
-                origin: AnswerOrigin::Manual,
-                selected_option: answer.option,
-                payload: answer.payload.clone(),
-                proposal: None,
-                model_proposal: Some(proposal.pin()),
-                note: None,
-            },
-            fence: None,
-            continuation_wake: continuation_wake(&answer.payload),
-        };
-        self.begin_submission(input, cx);
-    }
-
-    fn reject_model_proposal(&mut self, cx: &mut Context<Self>) {
-        let Some(snapshot) = self.state.selected() else {
-            return;
-        };
-        let Some(proposal) = snapshot.model_proposal.as_ref() else {
-            return;
-        };
-        if !self.state.can_answer() || !matches!(&proposal.status, ModelProposalStatus::Proposed) {
-            return;
-        }
-        self.proposal_transition = Some(TransitionDecisionProposalInput {
-            command_id: CommandId::new(),
-            decision: snapshot.request.id,
-            expected_request_revision: proposal.request_revision,
-            expected_proposal: proposal.pin(),
-            at: Timestamp::now(),
-            transition: ProposalTerminalTransition::Reject,
-        });
-        self.submit_proposal_transition(cx);
-    }
-
-    fn submit_proposal_transition(&mut self, cx: &mut Context<Self>) {
-        let Some(input) = self.proposal_transition.clone() else {
-            return;
-        };
-        if self.proposal_transition_in_flight {
-            return;
-        }
-        self.proposal_transition_in_flight = true;
-        let data = self.data.clone();
-        cx.spawn(async move |this, cx| {
-            let result = data.transition_model_proposal(input).await;
-            let _ = this.update(cx, |this, cx| {
-                this.proposal_transition_in_flight = false;
-                // Capture-only fault injection: the store commits once, then the UI sees an
-                // unknown result so the existing Retry path can be captured. Retrying reuses
-                // the same command ID and therefore resolves the committed transition safely.
-                let result = if this.capture_retry_injection == CaptureRetryInjection::Armed
-                    && result.is_ok()
-                {
-                    this.capture_retry_injection = CaptureRetryInjection::Injected;
-                    Err(ProposalTransitionError::Retry(ProjectLoadError::from(
-                        hull_runtime::RuntimeError::ShuttingDown,
-                    )))
-                } else {
-                    result
-                };
-                match result {
-                    Ok(_) => {
-                        this.proposal_transition = None;
-                        this.state.answer_status = None;
-                        this.reload(false, cx);
-                    }
-                    Err(ProposalTransitionError::Stale) => {
-                        this.proposal_transition = None;
-                        this.state.answer_status =
-                            Some("Suggestion is out of date. Review the updated question.".into());
-                        this.reload(false, cx);
-                    }
-                    Err(ProposalTransitionError::Retry(error)) => {
-                        this.state.answer_status = Some(read_error(&error).to_owned());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     fn choose(
         &mut self,
         option: DecisionOptionId,
@@ -790,17 +991,59 @@ impl DecisionsView {
             fence: None,
             continuation_wake,
         };
-        if matches!(input.answer.payload, DecisionResponsePayload::Approve) && !confirmed {
+        if requires_answer_confirmation(&input.answer.payload, confirmed) {
             self.confirmation = Some(input);
+            self.confirmation_focus = ConfirmationFocusState::InitialCancelPending;
             cx.notify();
             return;
         }
         self.begin_submission(input, cx);
     }
 
+    fn answer_manual_draft(&mut self, cx: &mut Context<Self>) {
+        if self.state.draft.trim().is_empty() {
+            self.answer_selected_choice(cx);
+            return;
+        }
+        let Some(snapshot) = self.state.selected() else {
+            return;
+        };
+        let Some((option, payload)) = manual_answer_payload(&snapshot.request, &self.state.draft)
+        else {
+            self.state.answer_status =
+                Some("Add an answer or choose an option before accepting this question.".into());
+            cx.notify();
+            return;
+        };
+        self.choose(option, payload, false, cx);
+    }
+
+    fn answer_footer(&mut self, cx: &mut Context<Self>) {
+        if self.state.draft.trim().is_empty() {
+            self.answer_selected_choice(cx);
+        } else {
+            self.answer_manual_draft(cx);
+        }
+    }
+
+    fn answer_selected_choice(&mut self, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.state.selected() else {
+            return;
+        };
+        let choices = detail::answer_choices(&snapshot.request, "");
+        let index = self
+            .choice_selection
+            .filter(|(id, _)| *id == snapshot.request.id)
+            .map_or(0, |(_, index)| index.min(choices.len().saturating_sub(1)));
+        if let Some((option, payload, _)) = choices.get(index) {
+            self.choose(*option, payload.clone(), false, cx);
+        }
+    }
+
     fn begin_submission(&mut self, input: AnswerDecisionInput, cx: &mut Context<Self>) {
         if self.state.begin_answer(input.clone()) {
             self.confirmation = None;
+            self.confirmation_focus = ConfirmationFocusState::Idle;
             self.submit(input, cx);
         } else {
             self.state.error =
@@ -820,7 +1063,9 @@ impl DecisionsView {
                         this.state.finish_answer(command, Ok(()));
                         this.notices
                             .confirm_action("Answer recorded", Instant::now());
-                        cx.emit(InboxCountInvalidated);
+                        cx.emit(InboxCountInvalidated {
+                            snoozed_count: this.state.snoozed.len(),
+                        });
                         this.reload(false, cx);
                     }
                     Err(AnswerSubmissionError::Rejected(reason)) => {
@@ -861,6 +1106,23 @@ impl DecisionsView {
         } else {
             self.reload(false, cx);
         }
+    }
+}
+
+impl DecisionsView {
+    fn cancel_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirmation = None;
+        self.confirmation_focus = ConfirmationFocusState::Idle;
+        self.row_focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn focus_confirmation_if_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.confirmation_focus != ConfirmationFocusState::InitialCancelPending {
+            return;
+        }
+        self.confirmation_focus = ConfirmationFocusState::Active;
+        self.confirmation_cancel_focus.focus(window, cx);
     }
 }
 
@@ -928,20 +1190,6 @@ fn seat_name(
         .map_or("Unknown seat", String::as_str)
 }
 
-fn option_button_label(option_label: &str, payload: &DecisionResponsePayload) -> String {
-    match payload {
-        DecisionResponsePayload::Choose { value } => {
-            let value = value_label(value);
-            if value.is_empty() {
-                option_label.to_owned()
-            } else {
-                format!("{option_label} {value}")
-            }
-        }
-        _ => option_label.to_owned(),
-    }
-}
-
 impl DecisionsView {
     fn schedule_pending_row_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.focus_first_row_pending {
@@ -956,688 +1204,14 @@ impl DecisionsView {
             self.focus_first_row_pending = false;
         }
     }
-
-    fn render_header() -> gpui::Div {
-        div()
-            .w_full()
-            .h(px(PAGE_TITLE_LINE + spacing::SM * 2.))
-            .px(px(spacing::MD))
-            .py(px(spacing::SM))
-            .flex()
-            .items_center()
-            .child(div().text_size(px(PAGE_TITLE_SIZE)).child("Inbox"))
-    }
-
-    fn render_tabs(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
-        let mut tabs = div()
-            .h(px(LIST_ROW_HEIGHT))
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_3()
-            .border_b_1()
-            .border_color(theme.border);
-        let waiting_label = match self.state.inbox_count {
-            crate::decisions::InboxCountState::Ready(count) => format!("Waiting on you  {count}"),
-            crate::decisions::InboxCountState::Loading
-            | crate::decisions::InboxCountState::Failed => "Waiting on you".to_owned(),
-        };
-        for (index, label, filter) in [
-            (
-                0usize,
-                waiting_label.as_str(),
-                DecisionInboxFilter::WaitingOnYou,
-            ),
-            (
-                1,
-                INBOX_TAB_ORDER[1],
-                DecisionInboxFilter::InProgressElsewhere,
-            ),
-            (2, INBOX_TAB_ORDER[2], DecisionInboxFilter::Answered),
-        ] {
-            let selected = self.state.filter == filter;
-            tabs = tabs.child(
-                div()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .justify_between()
-                    .child(
-                        Button::new(("inbox-tab", index))
-                            .label(label)
-                            .small()
-                            .ghost()
-                            .bg(if selected { theme.selected } else { theme.bg })
-                            .text_color(if selected {
-                                theme.accent
-                            } else {
-                                theme.text_muted
-                            })
-                            .disabled(self.state.answer_in_flight)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.state.change_filter(filter);
-                                this.confirmation = None;
-                                this.reload(false, cx);
-                            })),
-                    )
-                    .child(div().h(px(spacing::XXXS)).w_full().bg(if selected {
-                        theme.accent
-                    } else {
-                        theme.bg
-                    })),
-            );
-        }
-        tabs = tabs.child(div().flex_1()).child(
-            Button::new("refresh-inbox")
-                .label(INBOX_TAB_ORDER[3])
-                .small()
-                .ghost()
-                .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
-        );
-        let proposal_hint = if self.current_proposal_is_actionable() {
-            if self.can_retry_selected() {
-                "J/K move · Enter accept suggestion · X reject · H snooze · R retry"
-            } else {
-                "J/K move · Enter accept suggestion · X reject · H snooze"
-            }
-        } else if self.can_retry_selected() {
-            "J/K move · H snooze · R retry"
-        } else {
-            "J/K move · H snooze"
-        };
-        tabs = tabs.child(
-            div()
-                .text_size(px(LABEL_SIZE))
-                .text_color(theme.text_muted)
-                .child(proposal_hint),
-        );
-        tabs
-    }
-
-    fn grouped_visible_ids(&self) -> Vec<(String, Vec<DecisionId>)> {
-        let mut groups: Vec<(ProjectId, String, Vec<DecisionId>)> = Vec::new();
-        for row in self.state.visible_rows() {
-            let project = row.request.scope.project();
-            let name = self
-                .state
-                .project_names
-                .get(&project)
-                .cloned()
-                .unwrap_or_else(|| project.to_string());
-            if let Some((_, _, ids)) = groups.iter_mut().find(|(id, _, _)| *id == project) {
-                ids.push(row.request.id);
-            } else {
-                groups.push((project, name, vec![row.request.id]));
-            }
-        }
-        groups.sort_by(|(left_id, left, _), (right_id, right, _)| {
-            left.to_lowercase()
-                .cmp(&right.to_lowercase())
-                .then_with(|| left_id.cmp(right_id))
-        });
-        groups
-            .into_iter()
-            .map(|(_, name, ids)| (name, ids))
-            .collect()
-    }
-
-    fn render_decision_row(
-        &self,
-        id: DecisionId,
-        index: usize,
-        window: &Window,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
-        let snapshot = self.state.rows.iter().find(|row| row.request.id == id)?;
-        let request = &snapshot.request;
-        let requester = seat_name(
-            request.scope.project(),
-            request.origin.requester,
-            &self.state.seat_names,
-        );
-        let summary = request.blocked.summary.trim();
-        let subtitle = if summary.is_empty() {
-            requester.to_owned()
-        } else {
-            format!("{requester} · {summary}")
-        };
-        let selected = self.state.selected == Some(id);
-        let mut row = HullRow::new(("decision", index), theme)
-            .selected(selected)
-            .accessibility_label(request.question.clone())
-            .w_full()
-            .h(px(INBOX_DECISION_ROW_HEIGHT))
-            .px_3()
-            .py_1()
-            .flex()
-            .flex_col()
-            .justify_start()
-            .overflow_hidden()
-            .child(
-                div()
-                    .text_size(px(BODY_SIZE))
-                    .truncate()
-                    .child(request.question.clone()),
-            )
-            .child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .truncate()
-                    .child(subtitle),
-            )
-            .when_some(snapshot.model_proposal.as_ref(), |row, proposal| {
-                let status = match (&proposal.content, &proposal.status) {
-                    (ModelProposalContent::Suggested(_), ModelProposalStatus::Proposed)
-                        if proposal.request_revision == request.revision =>
-                    {
-                        "✦ Suggested"
-                    }
-                    (
-                        _,
-                        ModelProposalStatus::Expired { .. }
-                        | ModelProposalStatus::Invalidated { .. }
-                        | ModelProposalStatus::Superseded { .. },
-                    )
-                    | (ModelProposalContent::Suggested(_), ModelProposalStatus::Proposed) => {
-                        "Suggestion out of date"
-                    }
-                    _ => "",
-                };
-                if status.is_empty() {
-                    row
-                } else if status == "✦ Suggested" {
-                    row.child(
-                        div().flex().child(
-                            div()
-                                .px_1()
-                                .rounded(px(CONTROL_RADIUS))
-                                .border_1()
-                                .border_color(theme.accent)
-                                .text_size(px(LABEL_SIZE))
-                                .text_color(theme.accent)
-                                .child(status),
-                        ),
-                    )
-                } else {
-                    row.child(
-                        div()
-                            .text_size(px(LABEL_SIZE))
-                            .text_color(theme.text_faint)
-                            .child(status),
-                    )
-                }
-            });
-        if selected {
-            row = row
-                .track_focus(&self.row_focus_handle)
-                .focusable()
-                .keyboard_focused(self.row_focus_handle.is_focused(window));
-        }
-        row = row.on_click(cx.listener(move |this, _, window, cx| {
-            this.select(id, window, cx);
-        }));
-        Some(row.into_any_element())
-    }
-
-    fn render_list(&self, window: &Window, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
-        let theme = *theme;
-        let mut list = div()
-            .w(px(INBOX_LIST_WIDTH))
-            .min_w(px(INBOX_LIST_MIN_WIDTH))
-            .h_full()
-            .flex()
-            .flex_col()
-            .border_r_1()
-            .border_color(theme.border);
-        if self.state.skeleton_visible(Instant::now()) {
-            for _ in 0..3 {
-                list = list.child(
-                    div().h(px(INBOX_SKELETON_ROW_HEIGHT)).p_3().child(
-                        div()
-                            .h(px(INBOX_SKELETON_LINE_HEIGHT))
-                            .w_full()
-                            .bg(theme.hover),
-                    ),
-                );
-            }
-        } else if self.state.visible_rows().next().is_none()
-            && self.state.status == InboxStatus::Ready
-        {
-            list = list.child(
-                div()
-                    .p_6()
-                    .text_color(theme.text_muted)
-                    .child(self.state.empty_message()),
-            );
-        } else {
-            let mut entries = Vec::new();
-            for (name, ids) in self.grouped_visible_ids() {
-                entries.push((Some((name, ids.len())), None));
-                entries.extend(ids.into_iter().map(|id| (None, Some(id))));
-            }
-            let mut rows = Vec::with_capacity(entries.len());
-            for (index, (header, decision)) in entries.into_iter().enumerate() {
-                if let Some((name, count)) = header {
-                    rows.push(
-                        div()
-                            .id(("decision-project", index))
-                            .h(px(LIST_ROW_HEIGHT))
-                            .px_3()
-                            .pt_2()
-                            .text_size(px(META_SIZE))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(theme.text_muted)
-                            .child(format!("{name}  {count}"))
-                            .into_any_element(),
-                    );
-                    continue;
-                }
-                let Some(id) = decision else { continue };
-                if let Some(row) = self.render_decision_row(id, index, window, &theme, cx) {
-                    rows.push(row);
-                }
-            }
-            list = list.child(
-                div()
-                    .id("inbox-list")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .children(rows),
-            );
-        }
-        if self.state.next.is_some() {
-            list = list.child(
-                Button::new("more-decisions")
-                    .label("Load more")
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| this.reload(true, cx))),
-            );
-        }
-        list
-    }
-
-    fn render_detail(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let mut detail = div()
-            .id("decision-detail")
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_y_scroll()
-            .p_6()
-            .flex()
-            .flex_col()
-            .gap_3();
-        if let Some(snapshot) = self.state.selected().cloned() {
-            let request = snapshot.request.clone();
-            detail = detail
-                .child(
-                    div()
-                        .text_size(px(TITLE_SIZE))
-                        .child(request.question.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(format!(
-                            "Asked by {} · project {}",
-                            seat_name(
-                                request.scope.project(),
-                                request.origin.requester,
-                                &self.state.seat_names,
-                            ),
-                            self.state
-                                .project_names
-                                .get(&request.scope.project())
-                                .map_or("Unknown project", String::as_str)
-                        )),
-                )
-                .child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(
-                            request
-                                .route
-                                .iter()
-                                .map(|hop| match hop.holder {
-                                    Actor::User => "you".to_owned(),
-                                    Actor::Seat(id) => seat_name(
-                                        request.scope.project(),
-                                        id,
-                                        &self.state.seat_names,
-                                    )
-                                    .to_owned(),
-                                    Actor::System => "system".to_owned(),
-                                })
-                                .collect::<Vec<_>>()
-                                .join(" > "),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .child(if request.blocked.count == 0 {
-                            "Doesn't block other work".into()
-                        } else {
-                            format!("Blocks {} tasks", request.blocked.count)
-                        }),
-                )
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .child(request.blocked.summary.clone()),
-                );
-            for item in &request.blocked.items {
-                detail = detail.child(div().text_size(px(META_SIZE)).child(item.summary.clone()));
-            }
-            for evidence in &request.evidence {
-                detail = detail.child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(format!(
-                            "Evidence: {} · {}",
-                            evidence.path, evidence.content_hash
-                        )),
-                );
-            }
-            detail = proposal::render_model_proposal(self, detail, &snapshot, theme, cx);
-            if let Some(banner) = self.notices.banner() {
-                detail = detail.child(div().text_color(theme.status_waiting).child(banner));
-            }
-            if let Some(status) = &self.state.answer_status {
-                detail = detail.child(self.render_answer_status(status, theme, cx));
-            }
-            detail = self.render_answers(detail, &request, theme, cx);
-        }
-        self.render_detail_status(detail, theme, cx)
-    }
-
-    fn render_answer_status(
-        &self,
-        status: &str,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let row = div().w_full().flex().items_center().gap_2().child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(status.to_owned()),
-        );
-        if self.state.can_retry_answer() || self.proposal_transition.is_some() {
-            row.child(
-                Button::new("retry-inbox-inline")
-                    .label("Retry (R)")
-                    .small()
-                    .disabled(self.state.answer_in_flight || self.proposal_transition_in_flight)
-                    .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
-            )
-        } else {
-            row
-        }
-    }
-
-    fn render_answers(
-        &self,
-        mut detail: gpui::Stateful<gpui::Div>,
-        request: &hull_core::DecisionRequest,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        if self.state.can_answer() {
-            if self
-                .state
-                .selected()
-                .is_some_and(|snapshot| snapshot.model_proposal.is_some())
-            {
-                detail = detail.child(
-                    div()
-                        .py_2()
-                        .text_size(px(LABEL_SIZE))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(theme.text_faint)
-                        .child("OR ANSWER YOURSELF"),
-                );
-            }
-            detail = detail
-                .child(div().text_size(px(META_SIZE)).child("Your answer"))
-                .child(Textarea::new(&self.editor).h(px(INBOX_ANSWER_INPUT_HEIGHT)));
-            for (index, option) in request.response_options.iter().enumerate() {
-                if let Some(action) = &option.action {
-                    detail = detail.child(
-                        div()
-                            .p_3()
-                            .bg(theme.surface)
-                            .text_size(px(META_SIZE))
-                            .child(format!(
-                                "Exact action: {}\nArtifact: {}\nSource: {}\nRevision: {}",
-                                action.artifact.path,
-                                action.artifact.content_hash,
-                                action.source_revision.path,
-                                action.source_revision.content_hash
-                            )),
-                    );
-                }
-                let payloads = option_payloads(option, &self.state.draft);
-                for (value_index, payload) in payloads.into_iter().enumerate() {
-                    let option_id = option.id;
-                    let label = option_button_label(&option.label, &payload);
-                    detail = detail.child(
-                        Button::new(gpui::SharedString::from(format!(
-                            "answer-{index}-{value_index}"
-                        )))
-                        .accessibility_label(label.clone())
-                        .child(div().w_full().text_left().child(label))
-                        .small()
-                        .w_full()
-                        .justify_start()
-                        .text_left()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.choose(option_id, payload.clone(), false, cx);
-                        })),
-                    );
-                }
-            }
-            detail = detail.child(
-                div().flex().items_center().gap_2().child(
-                    Button::new("snooze-decision")
-                        .label("Snooze (H)")
-                        .small()
-                        .ghost()
-                        .disabled(self.state.answer_in_flight)
-                        .on_click(cx.listener(|this, _, _, cx| this.snooze_selected(cx))),
-                ),
-            );
-        }
-        if let Some(input) = self.confirmation.clone() {
-            detail = detail
-                .child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .child("Approve this exact action? This permits the action shown above."),
-                )
-                .child(
-                    Button::new("cancel-approval")
-                        .label("Cancel")
-                        .small()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.confirmation = None;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("confirm-approval")
-                        .label("Approve exact action")
-                        .small()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.begin_submission(input.clone(), cx);
-                        })),
-                );
-        }
-        detail
-    }
-
-    fn render_detail_status(
-        &self,
-        mut detail: gpui::Stateful<gpui::Div>,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        for event in &self.history {
-            detail = detail.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(event.clone()),
-            );
-        }
-        if let Some(error) = self.state.error.as_ref().or(self.notices.error.as_ref()) {
-            detail = detail.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.status_error)
-                    .child(error.clone()),
-            );
-        }
-        if self.state.error.is_some()
-            || self.notices.error.is_some()
-            || (self.can_retry_selected()
-                && !self.state.can_retry_answer()
-                && self.proposal_transition.is_none())
-        {
-            detail = detail.child(
-                Button::new("retry-inbox")
-                    .label("Retry")
-                    .small()
-                    .disabled(self.state.answer_in_flight || self.proposal_transition_in_flight)
-                    .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
-            );
-        }
-        detail
-    }
-}
-
-impl Render for DecisionsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.editor_decision != self.state.selected {
-            self.editor_decision = self.state.selected;
-            let draft = self.state.draft.clone();
-            self.editor
-                .update(cx, |editor, cx| editor.set_value(draft, window, cx));
-        }
-        let theme = Theme::for_appearance(
-            crate::theme::effective_appearance(window.appearance()),
-            false,
-        );
-        self.schedule_pending_row_focus(window, cx);
-        let tabs = self.render_tabs(&theme, cx);
-        let list = self.render_list(window, &theme, cx);
-        let detail = self.render_detail(&theme, cx);
-        let narrow = window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT);
-        let content = if narrow && self.detail_open {
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .items_start()
-                .child(
-                    div().w_full().flex().justify_start().px_4().child(
-                        Button::new("inbox-back")
-                            .label("‹ Questions")
-                            .small()
-                            .ghost()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.detail_open = false;
-                                cx.notify();
-                            })),
-                    ),
-                )
-                .child(detail)
-        } else if narrow {
-            div().flex_1().min_h_0().flex().child(list.w_full())
-        } else {
-            div().flex_1().min_h_0().flex().child(list).child(detail)
-        };
-        let mut root = div()
-            .size_full()
-            .relative()
-            .flex()
-            .flex_col()
-            .bg(theme.bg)
-            .text_color(theme.text)
-            .text_size(px(BODY_SIZE))
-            .child(Self::render_header())
-            .child(tabs)
-            .when_some(self.state.answer_confirmation.as_ref(), |root, message| {
-                root.child(render_answer_confirmation(message, &theme))
-            })
-            .child(content);
-        if let Some(toast) = &self.notices.toast {
-            let mut toast_view = div()
-                .id("inbox-toast")
-                .absolute()
-                .bottom_4()
-                .right_4()
-                .px_3()
-                .py_2()
-                .flex()
-                .items_center()
-                .gap_3()
-                .bg(theme.raised)
-                .border_1()
-                .border_color(theme.border)
-                .shadow_md()
-                .text_size(px(META_SIZE))
-                .child(toast.text.clone())
-                .on_hover(cx.listener(|this, hovered, _, _cx| {
-                    if let Some(toast) = &mut this.notices.toast {
-                        toast.set_interaction(*hovered, false, Instant::now());
-                    }
-                }));
-            if let Some(id) = self.snoozed_toast {
-                toast_view = toast_view.child(
-                    Button::new("undo-snooze")
-                        .label("Undo")
-                        .small()
-                        .ghost()
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.undo_snooze(id, window, cx);
-                        })),
-                );
-            }
-            root = root.child(toast_view);
-        }
-        root.track_focus(&self.focus_handle)
-            .capture_key_down(cx.listener(|this, event, window, cx| {
-                if this.handle_inbox_key(event, window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
-    }
-}
-
-fn render_answer_confirmation(message: &str, theme: &Theme) -> impl IntoElement {
-    div()
-        .id("inbox-accepted-confirmation")
-        .role(gpui::Role::Status)
-        .w_full()
-        .px_4()
-        .py_2()
-        .bg(theme.raised)
-        .text_color(theme.text)
-        .child(message.to_owned())
 }
 
 fn continuation_wake(payload: &DecisionResponsePayload) -> Option<WakeId> {
     matches!(payload, DecisionResponsePayload::ResolveBlock { .. }).then(WakeId::new)
+}
+
+fn requires_answer_confirmation(payload: &DecisionResponsePayload, confirmed: bool) -> bool {
+    matches!(payload, DecisionResponsePayload::Approve) && !confirmed
 }
 
 fn focus_inbox_after_selection(
@@ -1655,13 +1229,6 @@ fn first_visible_decision_id(state: &InboxState) -> Option<DecisionId> {
     state.visible_rows().next().map(|row| row.request.id)
 }
 
-fn value_label(value: &DecisionValue) -> String {
-    match value {
-        DecisionValue::Text(text) => text.clone(),
-        DecisionValue::Count(count) => count.to_string(),
-        DecisionValue::Scope(scope) => format!("{}", scope.project()),
-    }
-}
 fn option_payloads(
     option: &hull_core::DecisionOption,
     draft: &str,
@@ -1676,7 +1243,13 @@ fn option_payloads(
                 }
             });
             allowed
-                .unwrap_or_else(|| vec![DecisionValue::Text(draft.to_owned())])
+                .unwrap_or_else(|| {
+                    vec![DecisionValue::Text(if draft.is_empty() {
+                        option.label.clone()
+                    } else {
+                        draft.to_owned()
+                    })]
+                })
                 .into_iter()
                 .map(|value| DecisionResponsePayload::Choose { value })
                 .collect()
@@ -1686,10 +1259,74 @@ fn option_payloads(
             reason: (!draft.trim().is_empty()).then(|| draft.to_owned()),
         }],
         DecisionResponseKind::Defer => vec![DecisionResponsePayload::Defer { until: None }],
-        DecisionResponseKind::ResolveBlock => vec![DecisionResponsePayload::ResolveBlock {
-            answer: draft.to_owned(),
-        }],
+        DecisionResponseKind::ResolveBlock if !draft.trim().is_empty() => {
+            vec![DecisionResponsePayload::ResolveBlock {
+                answer: draft.to_owned(),
+            }]
+        }
+        DecisionResponseKind::ResolveBlock => Vec::new(),
     }
+}
+
+fn footer_can_answer(
+    request: &hull_core::DecisionRequest,
+    draft: &str,
+    proposal_actionable: bool,
+    choice_selected: bool,
+) -> bool {
+    if !draft.trim().is_empty() {
+        return manual_answer_payload(request, draft).is_some();
+    }
+    let choices = detail::answer_choices(request, "");
+    !choices.is_empty() && (choices.len() == 1 || proposal_actionable || choice_selected)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConfirmationKeyAction {
+    Cancel,
+    Confirm,
+    FocusNext,
+    FocusPrevious,
+    Swallow,
+}
+
+fn confirmation_key_action(
+    key: &str,
+    is_held: bool,
+    shift: bool,
+    focus: ConfirmationButtonFocus,
+) -> ConfirmationKeyAction {
+    match key {
+        "escape" => ConfirmationKeyAction::Cancel,
+        "enter" | "space" if !is_held && focus == ConfirmationButtonFocus::Cancel => {
+            ConfirmationKeyAction::Cancel
+        }
+        "enter" | "space" if !is_held && focus == ConfirmationButtonFocus::Approve => {
+            ConfirmationKeyAction::Confirm
+        }
+        "tab" if !is_held && shift => ConfirmationKeyAction::FocusPrevious,
+        "tab" if !is_held => ConfirmationKeyAction::FocusNext,
+        _ => ConfirmationKeyAction::Swallow,
+    }
+}
+
+fn manual_answer_payload(
+    request: &hull_core::DecisionRequest,
+    draft: &str,
+) -> Option<(DecisionOptionId, DecisionResponsePayload)> {
+    detail::answer_choices(request, draft)
+        .into_iter()
+        .find_map(|(option, payload, _)| {
+            let is_manual = match &payload {
+                DecisionResponsePayload::Reject { reason } => reason.is_some(),
+                DecisionResponsePayload::ResolveBlock { answer } => !answer.trim().is_empty(),
+                DecisionResponsePayload::Choose { value } => {
+                    matches!(value, DecisionValue::Text(text) if text == draft)
+                }
+                _ => false,
+            };
+            is_manual.then_some((option, payload))
+        })
 }
 
 fn default_accept_payload(
@@ -1719,353 +1356,5 @@ fn default_accept_payload(
             }
         }),
         DecisionResponseKind::ResolveBlock => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct InboxTabFocusHarness {
-        stops: Vec<(&'static str, FocusHandle)>,
-    }
-
-    impl Render for InboxTabFocusHarness {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().flex().children(
-                self.stops
-                    .iter()
-                    .enumerate()
-                    .map(|(index, (label, focus))| {
-                        div()
-                            .id(("inbox-tab-focus-stop", index))
-                            .track_focus(focus)
-                            .tab_stop(true)
-                            .child(*label)
-                    }),
-            )
-        }
-    }
-
-    #[test]
-    fn inbox_shortcut_mapping_preserves_native_tab_handling() {
-        assert_eq!(
-            inbox_key_action(
-                "escape",
-                InboxKeyContext {
-                    detail_open: true,
-                    ..Default::default()
-                }
-            ),
-            InboxKeyAction::CloseDetail
-        );
-        assert_eq!(
-            inbox_key_action(
-                "enter",
-                InboxKeyContext {
-                    proposal_action: InboxActionAvailability::Available,
-                    ..Default::default()
-                }
-            ),
-            InboxKeyAction::AcceptSelected
-        );
-        assert_eq!(
-            inbox_key_action(
-                "x",
-                InboxKeyContext {
-                    proposal_action: InboxActionAvailability::Available,
-                    ..Default::default()
-                }
-            ),
-            InboxKeyAction::RejectSelected
-        );
-        for (can_answer, transition_pending, transition_in_flight) in [
-            (true, true, false),
-            (false, false, false),
-            (true, false, true),
-        ] {
-            for key in ["enter", "x"] {
-                assert_eq!(
-                    inbox_key_action(
-                        key,
-                        InboxKeyContext {
-                            proposal_action: if proposal_action_is_available(
-                                can_answer,
-                                transition_pending,
-                                transition_in_flight,
-                            ) {
-                                InboxActionAvailability::Available
-                            } else {
-                                InboxActionAvailability::Unavailable
-                            },
-                            ..Default::default()
-                        }
-                    ),
-                    InboxKeyAction::Unhandled,
-                    "proposal shortcuts must be unavailable while an answer or transition is pending"
-                );
-            }
-        }
-        assert_eq!(
-            inbox_key_action(
-                "r",
-                InboxKeyContext {
-                    retry: InboxActionAvailability::Available,
-                    ..Default::default()
-                }
-            ),
-            InboxKeyAction::Retry
-        );
-        assert_eq!(
-            inbox_key_action("r", InboxKeyContext::default()),
-            InboxKeyAction::Unhandled
-        );
-        assert_eq!(
-            inbox_key_action(
-                "tab",
-                InboxKeyContext {
-                    proposal_action: InboxActionAvailability::Available,
-                    ..Default::default()
-                }
-            ),
-            InboxKeyAction::Unhandled,
-            "Tab must use the native control order rather than the inbox shortcut handler"
-        );
-
-        let (first, _) = crate::decisions::tests::fixture();
-        let (mut selected, _) = crate::decisions::tests::fixture();
-        selected.request.question = "Selected question".into();
-        selected.request.scope = first.request.scope.clone();
-        let selected_id = selected.request.id;
-        let mut state = InboxState::default();
-        state.rows = vec![first, selected];
-        assert!(state.select(state.rows.first().map(|row| row.request.id)));
-        assert_eq!(state.move_selection(1), Some(selected_id));
-        assert_eq!(
-            state.selected().map(|row| row.request.id),
-            Some(selected_id),
-            "Enter is routed through accept_selected, which reads this selected row"
-        );
-        assert_eq!(
-            state.selected().map(|row| row.request.question.as_str()),
-            Some("Selected question")
-        );
-    }
-
-    #[gpui::test]
-    fn inbox_tabs_follow_the_native_tab_order_and_wrap(test_cx: &mut gpui::TestAppContext) {
-        test_cx.update(gpui_kit::init);
-
-        let stops = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let stops_for_window = stops.clone();
-        let (_root, window) = test_cx.add_window_view(move |window, cx| {
-            let focus_stops = INBOX_TAB_ORDER
-                .iter()
-                .map(|label| (*label, cx.focus_handle().tab_stop(true)))
-                .collect::<Vec<_>>();
-            *stops_for_window.borrow_mut() = focus_stops.clone();
-            let content = cx.new(|_| InboxTabFocusHarness { stops: focus_stops });
-            gpui_kit::base::Root::new(content, window, cx)
-        });
-        window.update(|window, cx| window.draw(cx).clear(cx));
-
-        let stops = stops.borrow().clone();
-        window.update(|window, cx| stops[0].1.focus(window, cx));
-
-        crate::focus_test_support::assert_tab_cycle(window, &stops, 0);
-    }
-
-    struct InboxRootFocusHarness {
-        focus: FocusHandle,
-    }
-
-    impl Render for InboxRootFocusHarness {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().track_focus(&self.focus).child("Inbox detail")
-        }
-    }
-
-    #[gpui::test]
-    fn narrow_inbox_keeps_root_focus_for_j_then_k_in_detail(test_cx: &mut gpui::TestAppContext) {
-        test_cx.update(gpui_kit::init);
-        let focus_for_window = std::rc::Rc::new(std::cell::RefCell::new(None));
-        let focus_for_setup = focus_for_window.clone();
-        let (_root, window) = test_cx.add_window_view(move |window, cx| {
-            let focus = cx.focus_handle();
-            *focus_for_setup.borrow_mut() = Some(focus.clone());
-            let content = cx.new(|_| InboxRootFocusHarness { focus });
-            gpui_kit::base::Root::new(content, window, cx)
-        });
-        window.update(|window, cx| window.draw(cx).clear(cx));
-
-        let focus = focus_for_window
-            .borrow()
-            .clone()
-            .expect("Inbox root focus handle is created");
-        window.update(|window, cx| {
-            focus_inbox_after_selection(px(900.), &focus, window, cx);
-            assert!(focus.is_focused(window));
-        });
-
-        let (first, _) = crate::decisions::tests::fixture();
-        let (mut second, _) = crate::decisions::tests::fixture();
-        second.request.scope = first.request.scope.clone();
-        let first_id = first.request.id;
-        let second_id = second.request.id;
-        let mut state = InboxState::default();
-        state.rows = vec![first, second];
-        state.select(Some(first_id));
-        let detail_context = InboxKeyContext {
-            detail_open: true,
-            ..InboxKeyContext::default()
-        };
-
-        let InboxKeyAction::MoveSelection(1) = inbox_key_action("j", detail_context) else {
-            panic!("J should move selection while narrow detail is open");
-        };
-        assert_eq!(state.move_selection(1), Some(second_id));
-        let InboxKeyAction::MoveSelection(-1) = inbox_key_action("k", detail_context) else {
-            panic!("K should move selection while narrow detail is open");
-        };
-        assert_eq!(state.move_selection(-1), Some(first_id));
-    }
-
-    #[test]
-    fn inbox_focus_targets_the_first_visible_needs_you_row() {
-        let (first, _) = crate::decisions::tests::fixture();
-        let (mut second, _) = crate::decisions::tests::fixture();
-        second.request.scope = first.request.scope.clone();
-        let first_id = first.request.id;
-        let mut state = InboxState::default();
-        state.rows = vec![first, second];
-
-        assert_eq!(first_visible_decision_id(&state), Some(first_id));
-    }
-
-    #[test]
-    fn only_block_resolution_creates_a_continuation_wake() {
-        for payload in [
-            DecisionResponsePayload::Choose {
-                value: DecisionValue::Count(1),
-            },
-            DecisionResponsePayload::Approve,
-            DecisionResponsePayload::Reject { reason: None },
-            DecisionResponsePayload::Defer { until: None },
-        ] {
-            assert!(continuation_wake(&payload).is_none());
-        }
-        assert!(
-            continuation_wake(&DecisionResponsePayload::ResolveBlock {
-                answer: "Continue".into(),
-            })
-            .is_some()
-        );
-    }
-
-    #[test]
-    fn choose_controls_preserve_allowed_types_and_request_order() {
-        let option = hull_core::DecisionOption {
-            id: DecisionOptionId::new(),
-            response: DecisionResponseKind::Choose,
-            label: "Capacity".into(),
-            action: None,
-            constraints: vec![DecisionConstraint::AllowedValues(vec![
-                DecisionValue::Count(4),
-                DecisionValue::Count(2),
-            ])],
-        };
-        assert_eq!(
-            option_payloads(&option, "unrelated"),
-            vec![
-                DecisionResponsePayload::Choose {
-                    value: DecisionValue::Count(4)
-                },
-                DecisionResponsePayload::Choose {
-                    value: DecisionValue::Count(2)
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn accept_payload_never_guesses_between_allowed_values_or_empty_block_answers() {
-        let mut option = hull_core::DecisionOption {
-            id: DecisionOptionId::new(),
-            response: DecisionResponseKind::Choose,
-            label: "Route".into(),
-            action: None,
-            constraints: vec![DecisionConstraint::AllowedValues(vec![
-                DecisionValue::Text("left".into()),
-                DecisionValue::Text("right".into()),
-            ])],
-        };
-        assert!(default_accept_payload(&option, "").is_none());
-        option.constraints = vec![DecisionConstraint::AllowedValues(vec![
-            DecisionValue::Count(3),
-        ])];
-        assert_eq!(
-            default_accept_payload(&option, ""),
-            Some(DecisionResponsePayload::Choose {
-                value: DecisionValue::Count(3)
-            })
-        );
-        option.response = DecisionResponseKind::ResolveBlock;
-        assert!(default_accept_payload(&option, "  ").is_none());
-        assert_eq!(
-            default_accept_payload(&option, "Continue"),
-            Some(DecisionResponsePayload::ResolveBlock {
-                answer: "Continue".into()
-            })
-        );
-    }
-
-    #[test]
-    fn reply_keeps_unicode_draft_and_defer_never_invents_a_timestamp() {
-        let mut option = hull_core::DecisionOption {
-            id: DecisionOptionId::new(),
-            response: DecisionResponseKind::ResolveBlock,
-            label: "Send".into(),
-            constraints: vec![],
-            action: None,
-        };
-        assert_eq!(
-            option_payloads(&option, "  回答  "),
-            vec![DecisionResponsePayload::ResolveBlock {
-                answer: "  回答  ".into()
-            }]
-        );
-        option.response = DecisionResponseKind::Reject;
-        assert_eq!(
-            option_payloads(&option, "  "),
-            vec![DecisionResponsePayload::Reject { reason: None }]
-        );
-        option.response = DecisionResponseKind::Defer;
-        assert_eq!(
-            option_payloads(&option, "tomorrow"),
-            vec![DecisionResponsePayload::Defer { until: None }]
-        );
-    }
-
-    #[test]
-    fn requester_and_route_seats_use_names_instead_of_identifiers() {
-        let project = ProjectId::new();
-        let reviewer = SeatId::new();
-        let names = HashMap::from([((project, reviewer), "Reviewer".to_owned())]);
-
-        assert_eq!(seat_name(project, reviewer, &names), "Reviewer");
-        assert_eq!(seat_name(project, SeatId::new(), &names), "Unknown seat");
-    }
-
-    #[test]
-    fn choose_option_labels_do_not_leave_a_trailing_colon_or_separator() {
-        let empty = DecisionResponsePayload::Choose {
-            value: DecisionValue::Text(String::new()),
-        };
-        let value = DecisionResponsePayload::Choose {
-            value: DecisionValue::Text("Merge".into()),
-        };
-
-        assert_eq!(option_button_label("Approve", &empty), "Approve");
-        assert_eq!(option_button_label("Action", &value), "Action Merge");
     }
 }

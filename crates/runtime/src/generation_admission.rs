@@ -208,15 +208,13 @@ async fn prepare_retry_admission(
 ) -> Result<AdmissionState, RuntimeError> {
     let project = input.scope.project();
     let run = input.run;
+    let attempt = input.attempt;
     let snapshot = runtime
-        .store_call(move |store| {
-            store.startup_snapshot(project, super::DEFAULT_STARTUP_RECOVERY_LIMIT)
-        })
+        .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
         .await?;
     let run_record = snapshot
-        .runs
-        .iter()
-        .find(|record| record.context.run == input.run)
+        .run
+        .as_ref()
         .ok_or(RuntimeError::StartupReconciliationRequired)?;
     if run_record.state != RunState::Interrupted
         || run_record.context.task != input.task
@@ -234,20 +232,17 @@ async fn prepare_retry_admission(
         credential_ref: None,
     };
     let prior_attempt = snapshot
-        .attempts
-        .iter()
-        .rev()
-        .find(|record| record.run == input.run)
+        .latest_attempt
+        .as_ref()
         .ok_or(RuntimeError::StartupReconciliationRequired)?;
     if prior_attempt.route != route_snapshot {
         return Err(RuntimeError::StartupReconciliationRequired);
     }
 
-    let transcript_history = runtime.load_transcript_history(input.run).await?;
-    let prior_transcript_sequence = runtime
-        .store_call(move |store| store.latest_transcript_sequence(run))
-        .await?
-        .unwrap_or_default();
+    let (transcript_history, transcript_snapshot) = runtime
+        .load_transcript_history_with_snapshot(input.run)
+        .await?;
+    let prior_transcript_sequence = transcript_snapshot.high_water.unwrap_or_default();
     let holder = routes.admission_holder.clone();
     let expiry = routes.expiry;
     let owner = input.owner;

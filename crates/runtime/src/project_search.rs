@@ -14,6 +14,7 @@ const MAX_FILE_BYTES: u64 = 1_048_576;
 const MAX_VISITED_ENTRIES: usize = 20_000;
 const MAX_RESULTS: usize = 250;
 const MAX_LINE_CHARS: usize = 500;
+const MAX_DISCLOSED_OVERSIZED_PATHS: usize = 5;
 
 pub(super) async fn grep(
     project: ProjectId,
@@ -146,6 +147,8 @@ fn grep_sync(
     let mut omitted = 0usize;
     let mut visited = 0usize;
     let mut truncated_walk = false;
+    let mut oversized_file_count = 0usize;
+    let mut oversized_paths = Vec::new();
     let walker = walker(&base);
     for entry in walker.build() {
         let Ok(entry) = entry else { continue };
@@ -168,8 +171,16 @@ fn grep_sync(
         }) {
             continue;
         }
-        if !matches!(fs::metadata(entry.path()), Ok(metadata) if metadata.len() <= MAX_FILE_BYTES) {
-            continue;
+        match fs::metadata(entry.path()) {
+            Ok(metadata) if metadata.len() > MAX_FILE_BYTES => {
+                oversized_file_count += 1;
+                if oversized_paths.len() < MAX_DISCLOSED_OVERSIZED_PATHS {
+                    oversized_paths.push(relative_display(&canonical_root, entry.path()));
+                }
+                continue;
+            }
+            Ok(_) => {}
+            Err(_) => continue,
         }
         let mut line_numbers = BTreeSet::new();
         let mut sink = sinks::UTF8(|line_number, _line: &str| {
@@ -234,6 +245,22 @@ fn grep_sync(
             } else {
                 ""
             }
+        ));
+    }
+    if oversized_file_count > 0 {
+        let disclosed_paths = oversized_paths
+            .iter()
+            .map(|path| format!("{:?}", truncate_line(path)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let undisclosed_count = oversized_file_count.saturating_sub(oversized_paths.len());
+        let undisclosed = if undisclosed_count > 0 {
+            format!(" and {undisclosed_count} more")
+        } else {
+            String::new()
+        };
+        output.push(format!(
+            "[Search incomplete: skipped {oversized_file_count} file(s) larger than 1 MiB; matches may be missing. Skipped paths: {disclosed_paths}{undisclosed}]"
         ));
     }
     Ok(if output.is_empty() {
@@ -413,7 +440,7 @@ fn tool_error(code: &str, message: &str) -> ToolOutcome {
 
 #[cfg(test)]
 mod tests {
-    use super::{compile_relative_glob, glob_sync, grep_sync};
+    use super::{MAX_FILE_BYTES, compile_relative_glob, glob_sync, grep_sync};
     use std::fs;
 
     #[test]
@@ -445,6 +472,32 @@ mod tests {
             grep_sync(temp.path(), None, "needle", None, false, 0, "count", 250).unwrap(),
             "visible.rs:1"
         );
+    }
+
+    #[test]
+    fn grep_discloses_oversized_file_instead_of_reporting_no_matches() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("oversized.txt");
+        let mut contents =
+            vec![b'x'; usize::try_from(MAX_FILE_BYTES).expect("1 MiB fits usize") + 1];
+        contents.extend_from_slice(b"\nneedle\n");
+        fs::write(path, contents).unwrap();
+
+        let output = grep_sync(
+            temp.path(),
+            None,
+            "needle",
+            None,
+            false,
+            0,
+            "files_with_matches",
+            250,
+        )
+        .unwrap();
+
+        assert!(output.contains("oversized.txt"), "got: {output}");
+        assert!(output.contains("matches may be missing"), "got: {output}");
+        assert_ne!(output, "No matches.");
     }
 
     #[test]

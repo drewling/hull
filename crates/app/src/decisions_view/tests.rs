@@ -1,0 +1,916 @@
+use super::*;
+
+struct InboxTabFocusHarness {
+    stops: Vec<(&'static str, FocusHandle)>,
+}
+
+impl Render for InboxTabFocusHarness {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().flex().children(
+            self.stops
+                .iter()
+                .enumerate()
+                .map(|(index, (label, focus))| {
+                    div()
+                        .id(("inbox-tab-focus-stop", index))
+                        .track_focus(focus)
+                        .tab_stop(true)
+                        .child(*label)
+                }),
+        )
+    }
+}
+
+#[test]
+fn inbox_shortcut_mapping_preserves_native_tab_handling() {
+    assert_eq!(
+        inbox_key_action(
+            "escape",
+            InboxKeyContext {
+                detail_open: true,
+                ..Default::default()
+            }
+        ),
+        InboxKeyAction::CloseDetail
+    );
+    assert_eq!(
+        inbox_key_action(
+            "enter",
+            InboxKeyContext {
+                proposal_action: InboxActionAvailability::Available,
+                ..Default::default()
+            }
+        ),
+        InboxKeyAction::AcceptSelected
+    );
+    assert_eq!(
+        inbox_key_action(
+            "x",
+            InboxKeyContext {
+                proposal_action: InboxActionAvailability::Available,
+                ..Default::default()
+            }
+        ),
+        InboxKeyAction::RejectSelected
+    );
+    for (can_answer, transition_pending, transition_in_flight) in [
+        (true, true, false),
+        (false, false, false),
+        (true, false, true),
+    ] {
+        for key in ["enter", "x"] {
+            assert_eq!(
+                inbox_key_action(
+                    key,
+                    InboxKeyContext {
+                        proposal_action: if proposal_action_is_available(
+                            can_answer,
+                            transition_pending,
+                            transition_in_flight,
+                        ) {
+                            InboxActionAvailability::Available
+                        } else {
+                            InboxActionAvailability::Unavailable
+                        },
+                        ..Default::default()
+                    }
+                ),
+                InboxKeyAction::Unhandled,
+                "proposal shortcuts must be unavailable while an answer or transition is pending"
+            );
+        }
+    }
+    assert_eq!(
+        inbox_key_action(
+            "r",
+            InboxKeyContext {
+                retry: InboxActionAvailability::Available,
+                ..Default::default()
+            }
+        ),
+        InboxKeyAction::Retry
+    );
+    assert_eq!(
+        inbox_key_action("r", InboxKeyContext::default()),
+        InboxKeyAction::Unhandled
+    );
+    assert_eq!(
+        inbox_key_action(
+            "tab",
+            InboxKeyContext {
+                proposal_action: InboxActionAvailability::Available,
+                ..Default::default()
+            }
+        ),
+        InboxKeyAction::Unhandled,
+        "Tab must use the native control order rather than the inbox shortcut handler"
+    );
+
+    let (first, _) = crate::decisions::tests::fixture();
+    let (mut selected, _) = crate::decisions::tests::fixture();
+    selected.request.question = "Selected question".into();
+    selected.request.scope = first.request.scope.clone();
+    let selected_id = selected.request.id;
+    let mut state = InboxState::default();
+    state.rows = vec![first, selected];
+    assert!(state.select(state.rows.first().map(|row| row.request.id)));
+    assert_eq!(state.move_selection(1), Some(selected_id));
+    assert_eq!(
+        state.selected().map(|row| row.request.id),
+        Some(selected_id),
+        "Enter is routed through accept_selected, which reads this selected row"
+    );
+    assert_eq!(
+        state.selected().map(|row| row.request.question.as_str()),
+        Some("Selected question")
+    );
+}
+
+#[test]
+fn inbox_key_routes_respect_row_choice_and_editor_focus() {
+    let row_j = inbox_key_route(InboxKeyRoutingContext {
+        named_action: Some(InboxKeyAction::MoveSelection(1)),
+        focus: InboxFocusStop::Row,
+        detail_open: true,
+        ..routing_context()
+    });
+    assert_eq!(
+        row_j,
+        InboxKeyRoute::Action(InboxKeyAction::MoveSelection(1))
+    );
+
+    let choice_j = inbox_key_route(InboxKeyRoutingContext {
+        named_action: Some(InboxKeyAction::MoveSelection(1)),
+        focus: InboxFocusStop::Choices,
+        detail_open: true,
+        ..routing_context()
+    });
+    assert_eq!(choice_j, InboxKeyRoute::LocalChoice);
+
+    let editor_digit = inbox_key_route(InboxKeyRoutingContext {
+        focus: InboxFocusStop::Editor,
+        detail_open: true,
+        key_is_digit_choice: true,
+        ..routing_context()
+    });
+    assert_eq!(editor_digit, InboxKeyRoute::PassThrough);
+
+    let editor_submit = inbox_key_route(InboxKeyRoutingContext {
+        named_action: Some(InboxKeyAction::AnswerSelected),
+        focus: InboxFocusStop::Editor,
+        detail_open: true,
+        input_state: InboxKeyInputState::Modified,
+        proposal_actionable: true,
+        ..routing_context()
+    });
+    assert_eq!(editor_submit, InboxKeyRoute::AnswerManual);
+
+    let choice_submit = inbox_key_route(InboxKeyRoutingContext {
+        named_action: Some(InboxKeyAction::AnswerSelected),
+        focus: InboxFocusStop::Choices,
+        detail_open: true,
+        input_state: InboxKeyInputState::Modified,
+        ..routing_context()
+    });
+    assert_eq!(choice_submit, InboxKeyRoute::AnswerChoice);
+}
+
+fn routing_context() -> InboxKeyRoutingContext {
+    InboxKeyRoutingContext {
+        named_action: None,
+        focus: InboxFocusStop::Other,
+        input_state: InboxKeyInputState::Plain,
+        detail_open: false,
+        proposal_actionable: false,
+        key_is_digit_choice: false,
+    }
+}
+
+#[test]
+fn manual_answer_payload_uses_editor_draft_without_changing_choice_labels() {
+    let (snapshot, _) = crate::decisions::tests::fixture();
+    let draft = "1";
+    let option_id = snapshot.request.response_options[0].id;
+    let visible_choice = detail::answer_choices(&snapshot.request, "");
+    assert_eq!(visible_choice[0].2, "Keep");
+    assert_eq!(
+        visible_choice[0].1,
+        DecisionResponsePayload::Choose {
+            value: DecisionValue::Text("Keep".into())
+        }
+    );
+    assert_eq!(
+        manual_answer_payload(&snapshot.request, draft),
+        Some((
+            option_id,
+            DecisionResponsePayload::Choose {
+                value: DecisionValue::Text("1".into())
+            }
+        ))
+    );
+}
+
+#[test]
+fn valid_manual_draft_enables_footer_for_multi_choice_without_proposal() {
+    let (mut snapshot, _) = crate::decisions::tests::fixture();
+    let mut second = snapshot.request.response_options[0].clone();
+    second.id = DecisionOptionId::new();
+    second.label = "Use another value".into();
+    snapshot.request.response_options.push(second);
+
+    assert!(footer_can_answer(
+        &snapshot.request,
+        "My answer",
+        false,
+        false
+    ));
+    assert!(!footer_can_answer(&snapshot.request, "", false, false));
+    assert!(footer_can_answer(&snapshot.request, "", true, false));
+    assert!(footer_can_answer(&snapshot.request, "", false, true));
+
+    snapshot.request.response_options[0].response = DecisionResponseKind::ResolveBlock;
+    snapshot.request.response_options.truncate(1);
+    assert!(!footer_can_answer(&snapshot.request, "  \n", false, false));
+    assert!(footer_can_answer(
+        &snapshot.request,
+        "Resolved",
+        false,
+        false
+    ));
+}
+
+#[test]
+fn confirmation_keys_cancel_and_confirm_once_but_ignore_held_enter() {
+    assert_eq!(
+        confirmation_key_action("escape", false, false, ConfirmationButtonFocus::None),
+        ConfirmationKeyAction::Cancel
+    );
+    assert_eq!(
+        confirmation_key_action("enter", false, false, ConfirmationButtonFocus::Approve),
+        ConfirmationKeyAction::Confirm
+    );
+    assert_eq!(
+        confirmation_key_action("enter", false, false, ConfirmationButtonFocus::Cancel),
+        ConfirmationKeyAction::Cancel
+    );
+    assert_eq!(
+        confirmation_key_action("space", false, false, ConfirmationButtonFocus::Cancel),
+        ConfirmationKeyAction::Cancel
+    );
+    assert_eq!(
+        confirmation_key_action("space", false, false, ConfirmationButtonFocus::Approve),
+        ConfirmationKeyAction::Confirm
+    );
+    assert_eq!(
+        confirmation_key_action("enter", true, false, ConfirmationButtonFocus::Approve),
+        ConfirmationKeyAction::Swallow
+    );
+    assert_eq!(
+        confirmation_key_action("j", false, false, ConfirmationButtonFocus::None),
+        ConfirmationKeyAction::Swallow
+    );
+    assert_eq!(
+        confirmation_key_action("tab", false, false, ConfirmationButtonFocus::None),
+        ConfirmationKeyAction::FocusNext
+    );
+    assert_eq!(
+        confirmation_key_action("tab", false, true, ConfirmationButtonFocus::None),
+        ConfirmationKeyAction::FocusPrevious
+    );
+}
+
+#[test]
+fn unconstrained_choice_submits_its_label_and_manual_draft_remains_distinct() {
+    let option = hull_core::DecisionOption {
+        id: DecisionOptionId::new(),
+        response: DecisionResponseKind::Choose,
+        label: "Wait for more evidence".into(),
+        action: None,
+        constraints: vec![],
+    };
+
+    assert_eq!(
+        option_payloads(&option, ""),
+        vec![DecisionResponsePayload::Choose {
+            value: DecisionValue::Text("Wait for more evidence".into())
+        }]
+    );
+    assert_eq!(
+        option_payloads(&option, "typed answer"),
+        vec![DecisionResponsePayload::Choose {
+            value: DecisionValue::Text("typed answer".into())
+        }]
+    );
+}
+
+#[test]
+fn resolve_block_requires_nonempty_editor_text_before_it_can_be_submitted() {
+    let (mut snapshot, _) = crate::decisions::tests::fixture();
+    let resolve_option = &mut snapshot.request.response_options[0];
+    resolve_option.response = DecisionResponseKind::ResolveBlock;
+    resolve_option.constraints.clear();
+    assert_eq!(detail::answer_choices(&snapshot.request, ""), Vec::new());
+    assert_eq!(
+        detail::answer_choices(&snapshot.request, "  \n"),
+        Vec::new()
+    );
+    assert_eq!(
+        manual_answer_payload(&snapshot.request, "The issue is resolved")
+            .map(|(_, payload)| payload),
+        Some(DecisionResponsePayload::ResolveBlock {
+            answer: "The issue is resolved".into()
+        })
+    );
+
+    let option = hull_core::DecisionOption {
+        id: DecisionOptionId::new(),
+        response: DecisionResponseKind::ResolveBlock,
+        label: "Resolve with an explanation".into(),
+        action: None,
+        constraints: vec![],
+    };
+
+    assert_eq!(option_payloads(&option, ""), Vec::new());
+    assert_eq!(option_payloads(&option, "  \n"), Vec::new());
+    assert_eq!(
+        option_payloads(&option, "The issue is resolved"),
+        vec![DecisionResponsePayload::ResolveBlock {
+            answer: "The issue is resolved".into()
+        }]
+    );
+
+    let constrained = hull_core::DecisionOption {
+        constraints: vec![DecisionConstraint::NonEmptyText],
+        ..option
+    };
+    assert_eq!(option_payloads(&constrained, ""), Vec::new());
+    assert_eq!(
+        option_payloads(&constrained, "safe"),
+        vec![DecisionResponsePayload::ResolveBlock {
+            answer: "safe".into()
+        }]
+    );
+}
+
+#[test]
+fn approve_payload_requires_confirmation_for_every_submission_path() {
+    assert!(requires_answer_confirmation(
+        &DecisionResponsePayload::Approve,
+        false
+    ));
+    assert!(!requires_answer_confirmation(
+        &DecisionResponsePayload::Approve,
+        true
+    ));
+    assert!(!requires_answer_confirmation(
+        &DecisionResponsePayload::Choose {
+            value: DecisionValue::Text("Keep".into())
+        },
+        false
+    ));
+}
+
+#[test]
+fn inbox_tab_moves_between_selected_row_choices_and_answer_editor() {
+    assert_eq!(
+        inbox_tab_target(false, InboxFocusStop::Row, true),
+        InboxTabTarget::Choices
+    );
+    assert_eq!(
+        inbox_tab_target(false, InboxFocusStop::Choices, true),
+        InboxTabTarget::Editor
+    );
+    assert_eq!(
+        inbox_tab_target(true, InboxFocusStop::Editor, true),
+        InboxTabTarget::Choices
+    );
+    assert_eq!(
+        inbox_tab_target(false, InboxFocusStop::Editor, true),
+        InboxTabTarget::Row
+    );
+    assert_eq!(
+        inbox_tab_target(true, InboxFocusStop::Choices, true),
+        InboxTabTarget::Row
+    );
+    assert_eq!(
+        inbox_tab_target(false, InboxFocusStop::Row, false),
+        InboxTabTarget::Editor
+    );
+    assert_eq!(
+        inbox_tab_target(false, InboxFocusStop::Other, true),
+        InboxTabTarget::Unhandled
+    );
+}
+
+#[test]
+fn rejected_nested_answer_binding_keeps_next_dispatch_intact() {
+    let directory = tempfile::tempdir().expect("temporary keymap directory");
+    let mut keymap = crate::keymap::KeymapState::with_path(directory.path().join("keymap.json"));
+    assert_eq!(
+        keymap.set(crate::keymap::ActionId::AnswerInbox, Some("j".to_owned())),
+        Err("Next".to_owned())
+    );
+    let event = gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("j").expect("j parses"),
+        is_held: false,
+        prefer_character_input: false,
+    };
+
+    assert_eq!(
+        named_inbox_key_action(&event, Some(&keymap)),
+        Some(InboxKeyAction::MoveSelection(1))
+    );
+    assert!(crate::keymap::matches_state(
+        &event,
+        crate::keymap::ActionId::NextInbox,
+        &keymap
+    ));
+}
+
+#[gpui::test]
+fn clicking_an_answer_choice_selects_it_without_submitting(cx: &mut gpui::TestAppContext) {
+    use crate::shell::runtime_data::RuntimeProjectData;
+    use hull_core::{CommandId, DecisionOptionId, ProjectId};
+    use hull_runtime::{Runtime, RuntimeCommand, Store};
+
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
+    cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+
+    let root = tempfile::tempdir().expect("test data directory");
+    let project = ProjectId::new();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("inbox-choice-click.sqlite")).expect("test store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test executor");
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Inbox choice test".into(),
+            root: Some(root.path().to_owned()),
+        }))
+        .expect("test project");
+    let data = RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Inbox choice test",
+    );
+    let (view, window) = cx.add_window_view(move |window, cx| {
+        DecisionsView::new(
+            data,
+            hull_runtime::DecisionInboxFilter::WaitingOnYou,
+            false,
+            window,
+            cx,
+        )
+    });
+
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.load_task = None;
+            let (mut snapshot, _) = crate::decisions::tests::fixture();
+            snapshot.request.scope =
+                hull_core::Scope::new(project, None, None).expect("project scope");
+            let mut second = snapshot.request.response_options[0].clone();
+            second.id = DecisionOptionId::new();
+            second.label = "Wait for more evidence".into();
+            snapshot.request.response_options.push(second);
+            let decision = snapshot.request.id;
+            view.state.rows = vec![snapshot];
+            view.state.authorized_projects = vec![project];
+            view.state.status = crate::decisions::InboxStatus::Ready;
+            view.state.inbox_count = crate::decisions::InboxCountState::Ready(1);
+            assert!(view.state.select(Some(decision)));
+            assert!(view.state.can_answer());
+            view.select_answer_choice(decision, 1, window, cx);
+        });
+    });
+
+    let decision = window.update(|_, cx| {
+        view.read(cx)
+            .state
+            .selected
+            .expect("fixture decision remains selected")
+    });
+    let after_click = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.choice_selection,
+            view.state.answer_in_flight,
+            view.state.pending_answer.is_none(),
+        )
+    });
+    assert_eq!(after_click, (Some((decision, 1)), false, true));
+}
+
+#[gpui::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Exercises the rendered approval flow from focused-row Enter through cancellation and confirmation."
+)]
+fn focused_row_enter_shows_approval_confirmation_before_submission(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::shell::runtime_data::RuntimeProjectData;
+    use hull_core::{
+        ArtifactRef, CommandId, ContentHash, DecisionQuestionKind, PinnedAction, ProjectId,
+        ProjectRelativePath, SourceRevision,
+    };
+    use hull_runtime::{Runtime, RuntimeCommand, Store};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+
+    let root = tempfile::tempdir().expect("test data directory");
+    let project = ProjectId::new();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("inbox-approval.sqlite")).expect("test store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test executor");
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Inbox approval test".into(),
+            root: Some(root.path().to_owned()),
+        }))
+        .expect("test project");
+    let data = RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Inbox approval test",
+    );
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        DecisionsView::new(
+            data,
+            hull_runtime::DecisionInboxFilter::WaitingOnYou,
+            false,
+            window,
+            cx,
+        )
+    });
+
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.load_task = None;
+            let (mut snapshot, _) = crate::decisions::tests::fixture();
+            snapshot.request.scope =
+                hull_core::Scope::new(project, None, None).expect("project scope");
+            let (mut other, _) = crate::decisions::tests::fixture();
+            other.request.scope = snapshot.request.scope.clone();
+            other.request.question = "Another pending question".into();
+            snapshot.request.question_kind = DecisionQuestionKind::ApproveAction;
+            snapshot.request.response_options[0].response = DecisionResponseKind::Approve;
+            snapshot.request.response_options[0].label = "Approve".into();
+            let path = ProjectRelativePath::new("artifacts/change.patch")
+                .expect("project-relative action path");
+            let hash = ContentHash::sha256(b"approve fixture action");
+            snapshot.request.response_options[0].action = Some(PinnedAction {
+                artifact: ArtifactRef {
+                    path: path.clone(),
+                    content_hash: hash.clone(),
+                    media_type: Some("text/plain".into()),
+                },
+                source_revision: SourceRevision::new(path, hash),
+            });
+            let decision = snapshot.request.id;
+            view.state.rows = vec![snapshot, other];
+            view.state.authorized_projects = vec![project];
+            view.state.status = crate::decisions::InboxStatus::Ready;
+            view.state.inbox_count = crate::decisions::InboxCountState::Ready(1);
+            assert!(view.state.select(Some(decision)));
+            view.detail_open = true;
+            view.row_focus_handle.focus(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    assert!(window.update(|window, cx| { view.read(cx).row_focus_handle.is_focused(window) }));
+
+    window.simulate_keystrokes("enter");
+    let awaiting_confirmation = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.confirmation.is_some(),
+            view.state.answer_in_flight,
+            view.state.pending_answer.is_none(),
+        )
+    });
+    assert_eq!(
+        awaiting_confirmation,
+        (true, false, true),
+        "plain Enter on the focused Approve row must not submit"
+    );
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.run_until_parked();
+    assert!(
+        window.update(|window, cx| { view.read(cx).confirmation_cancel_focus.is_focused(window) })
+    );
+
+    window.simulate_keystrokes("j");
+    let isolated = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.confirmation.is_some(),
+            view.state.selected == view.state.rows.first().map(|row| row.request.id),
+            view.state.answer_in_flight,
+            view.state.pending_answer.is_none(),
+        )
+    });
+    assert_eq!(isolated, (true, true, false, true));
+
+    window.simulate_keystrokes("enter");
+    let cancel_enter = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.confirmation.is_none(),
+            view.state.answer_in_flight,
+            view.state.pending_answer.is_none(),
+        )
+    });
+    assert_eq!(cancel_enter, (true, false, true));
+
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.run_until_parked();
+    assert!(
+        window.update(|window, cx| { view.read(cx).confirmation_cancel_focus.is_focused(window) })
+    );
+    window.simulate_keystrokes("space");
+    let cancel_space = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.confirmation.is_none(),
+            view.state.answer_in_flight,
+            view.state.pending_answer.is_none(),
+        )
+    });
+    assert_eq!(cancel_space, (true, false, true));
+
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.run_until_parked();
+    window.simulate_keystrokes("escape");
+    assert!(window.update(|_, cx| view.read(cx).confirmation.is_none()));
+    assert!(!window.update(|_, cx| view.read(cx).state.answer_in_flight));
+
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.run_until_parked();
+    window.simulate_keystrokes("tab");
+    assert!(
+        window.update(|window, cx| { view.read(cx).confirmation_confirm_focus.is_focused(window) })
+    );
+    window.simulate_keystrokes("enter");
+    let submitted = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.confirmation.is_none(),
+            view.state.answer_in_flight,
+            view.state
+                .pending_answer
+                .as_ref()
+                .is_some_and(|input| input.answer.payload == DecisionResponsePayload::Approve),
+            view.state.answer_status.clone(),
+        )
+    });
+    assert_eq!(
+        submitted,
+        (true, true, true, Some("Saving your answer…".into())),
+        "explicit confirmation starts exactly the pending approval"
+    );
+}
+
+#[gpui::test]
+fn inbox_tabs_follow_the_native_tab_order_and_wrap(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+
+    let stops = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let stops_for_window = stops.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let focus_stops = INBOX_TAB_ORDER
+            .iter()
+            .map(|label| (*label, cx.focus_handle().tab_stop(true)))
+            .collect::<Vec<_>>();
+        *stops_for_window.borrow_mut() = focus_stops.clone();
+        let content = cx.new(|_| InboxTabFocusHarness { stops: focus_stops });
+        gpui_kit::base::Root::new(content, window, cx)
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    let stops = stops.borrow().clone();
+    window.update(|window, cx| stops[0].1.focus(window, cx));
+
+    crate::focus_test_support::assert_tab_cycle(window, &stops, 0);
+}
+
+struct InboxRootFocusHarness {
+    focus: FocusHandle,
+}
+
+impl Render for InboxRootFocusHarness {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().track_focus(&self.focus).child("Inbox detail")
+    }
+}
+
+#[gpui::test]
+fn narrow_inbox_keeps_root_focus_for_j_then_k_in_detail(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(gpui_kit::init);
+    let focus_for_window = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let focus_for_setup = focus_for_window.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let focus = cx.focus_handle();
+        *focus_for_setup.borrow_mut() = Some(focus.clone());
+        let content = cx.new(|_| InboxRootFocusHarness { focus });
+        gpui_kit::base::Root::new(content, window, cx)
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    let focus = focus_for_window
+        .borrow()
+        .clone()
+        .expect("Inbox root focus handle is created");
+    window.update(|window, cx| {
+        focus_inbox_after_selection(px(900.), &focus, window, cx);
+        assert!(focus.is_focused(window));
+    });
+
+    let (first, _) = crate::decisions::tests::fixture();
+    let (mut second, _) = crate::decisions::tests::fixture();
+    second.request.scope = first.request.scope.clone();
+    let first_id = first.request.id;
+    let second_id = second.request.id;
+    let mut state = InboxState::default();
+    state.rows = vec![first, second];
+    state.select(Some(first_id));
+    let detail_context = InboxKeyContext {
+        detail_open: true,
+        ..InboxKeyContext::default()
+    };
+
+    let InboxKeyAction::MoveSelection(1) = inbox_key_action("j", detail_context) else {
+        panic!("J should move selection while narrow detail is open");
+    };
+    assert_eq!(state.move_selection(1), Some(second_id));
+    let InboxKeyAction::MoveSelection(-1) = inbox_key_action("k", detail_context) else {
+        panic!("K should move selection while narrow detail is open");
+    };
+    assert_eq!(state.move_selection(-1), Some(first_id));
+}
+
+#[test]
+fn inbox_focus_targets_the_first_visible_needs_you_row() {
+    let (first, _) = crate::decisions::tests::fixture();
+    let (mut second, _) = crate::decisions::tests::fixture();
+    second.request.scope = first.request.scope.clone();
+    let first_id = first.request.id;
+    let mut state = InboxState::default();
+    state.rows = vec![first, second];
+
+    assert_eq!(first_visible_decision_id(&state), Some(first_id));
+}
+
+#[test]
+fn only_block_resolution_creates_a_continuation_wake() {
+    for payload in [
+        DecisionResponsePayload::Choose {
+            value: DecisionValue::Count(1),
+        },
+        DecisionResponsePayload::Approve,
+        DecisionResponsePayload::Reject { reason: None },
+        DecisionResponsePayload::Defer { until: None },
+    ] {
+        assert!(continuation_wake(&payload).is_none());
+    }
+    assert!(
+        continuation_wake(&DecisionResponsePayload::ResolveBlock {
+            answer: "Continue".into(),
+        })
+        .is_some()
+    );
+}
+
+#[test]
+fn choose_controls_preserve_allowed_types_and_request_order() {
+    let option = hull_core::DecisionOption {
+        id: DecisionOptionId::new(),
+        response: DecisionResponseKind::Choose,
+        label: "Capacity".into(),
+        action: None,
+        constraints: vec![DecisionConstraint::AllowedValues(vec![
+            DecisionValue::Count(4),
+            DecisionValue::Count(2),
+        ])],
+    };
+    assert_eq!(
+        option_payloads(&option, "unrelated"),
+        vec![
+            DecisionResponsePayload::Choose {
+                value: DecisionValue::Count(4)
+            },
+            DecisionResponsePayload::Choose {
+                value: DecisionValue::Count(2)
+            },
+        ]
+    );
+}
+
+#[test]
+fn accept_payload_never_guesses_between_allowed_values_or_empty_block_answers() {
+    let mut option = hull_core::DecisionOption {
+        id: DecisionOptionId::new(),
+        response: DecisionResponseKind::Choose,
+        label: "Route".into(),
+        action: None,
+        constraints: vec![DecisionConstraint::AllowedValues(vec![
+            DecisionValue::Text("left".into()),
+            DecisionValue::Text("right".into()),
+        ])],
+    };
+    assert!(default_accept_payload(&option, "").is_none());
+    option.constraints = vec![DecisionConstraint::AllowedValues(vec![
+        DecisionValue::Count(3),
+    ])];
+    assert_eq!(
+        default_accept_payload(&option, ""),
+        Some(DecisionResponsePayload::Choose {
+            value: DecisionValue::Count(3)
+        })
+    );
+    option.response = DecisionResponseKind::ResolveBlock;
+    assert!(default_accept_payload(&option, "  ").is_none());
+    assert_eq!(
+        default_accept_payload(&option, "Continue"),
+        Some(DecisionResponsePayload::ResolveBlock {
+            answer: "Continue".into()
+        })
+    );
+}
+
+#[test]
+fn reply_keeps_unicode_draft_and_defer_never_invents_a_timestamp() {
+    let mut option = hull_core::DecisionOption {
+        id: DecisionOptionId::new(),
+        response: DecisionResponseKind::ResolveBlock,
+        label: "Send".into(),
+        constraints: vec![],
+        action: None,
+    };
+    assert_eq!(
+        option_payloads(&option, "  回答  "),
+        vec![DecisionResponsePayload::ResolveBlock {
+            answer: "  回答  ".into()
+        }]
+    );
+    option.response = DecisionResponseKind::Reject;
+    assert_eq!(
+        option_payloads(&option, "  "),
+        vec![DecisionResponsePayload::Reject { reason: None }]
+    );
+    option.response = DecisionResponseKind::Defer;
+    assert_eq!(
+        option_payloads(&option, "tomorrow"),
+        vec![DecisionResponsePayload::Defer { until: None }]
+    );
+}
+
+#[test]
+fn requester_and_route_seats_use_names_instead_of_identifiers() {
+    let project = ProjectId::new();
+    let reviewer = SeatId::new();
+    let names = HashMap::from([((project, reviewer), "Reviewer".to_owned())]);
+
+    assert_eq!(seat_name(project, reviewer, &names), "Reviewer");
+    assert_eq!(seat_name(project, SeatId::new(), &names), "Unknown seat");
+}
+
+#[test]
+fn choose_option_labels_do_not_leave_a_trailing_colon_or_separator() {
+    let empty = DecisionResponsePayload::Choose {
+        value: DecisionValue::Text(String::new()),
+    };
+    let value = DecisionResponsePayload::Choose {
+        value: DecisionValue::Text("Merge".into()),
+    };
+
+    assert_eq!(option_button_label("Approve", &empty), "Approve");
+    assert_eq!(option_button_label("Action", &value), "Action Merge");
+}

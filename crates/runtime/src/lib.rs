@@ -4,12 +4,13 @@
 //! semaphore so `SQLite` never blocks an async executor thread. Provider output is provisional
 //! until its artifact and transcript reference are committed.
 
-use futures_util::StreamExt;
 pub mod auth;
 mod auto_seat;
 mod bounded_process;
 pub mod cli;
+mod command_submission;
 pub mod commands;
+mod context_compaction;
 pub mod diagnostics;
 mod generation_activation;
 mod generation_admission;
@@ -31,7 +32,9 @@ mod project_search;
 mod project_shell;
 mod project_undo;
 mod provider_error_class;
+mod provider_stream;
 mod provider_tool_call;
+mod provider_usage;
 mod routine_scheduler;
 mod routine_scheduler_task;
 mod routines;
@@ -55,6 +58,7 @@ mod web_fetch;
 mod web_search;
 mod workflows;
 pub use auto_seat::eligible_seat_ids;
+pub use context_compaction::ContextCheckpointReference;
 pub use host_config::{
     ConfiguredRouteSummary, HostMcpConfigError, HostProviderConfigError, HostProviderRouteSettings,
     HostProviderRoutes, OAuthRouteProfile, OpenHostRuntime, OpenHostRuntimeError,
@@ -73,6 +77,8 @@ pub use hull_providers::{
 };
 pub use project_events::ProjectEventSubscription;
 pub use project_undo::{ProjectUndoConflict, ProjectUndoResult};
+pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
+pub(crate) use provider_usage::{merge_usage, usage_counts_overflow};
 pub use routine_scheduler_task::SchedulerClock;
 pub use routines::AuthoredRoutineInput;
 pub use routines::RoutineNextRunPreview;
@@ -119,13 +125,13 @@ pub use tools::{
 pub use wake_runtime::{WakeDispatchInput, WakeDispatchOutcome, WakeUnavailableReason};
 
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CacheWriteDetails,
-    ContentBlock, ContentHash, DecisionId, EffectId, EventCursor, McpCall, Message, MessageId,
-    OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState,
-    Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall,
-    ToolCallId, ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus, WakeId,
+    Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash,
+    DecisionId, EffectId, EventCursor, Message, MessageId, OwnerFence, ProjectId, QueueItemId,
+    Role, RunContext, RunId, RunState, Scope, SeatId, SourceRevision, TaskId, TerminalReason,
+    Timestamp, TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult, UsageRecord, UsageRoute,
+    UsageStatus, WakeId,
 };
-use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
+use hull_mcp::{McpError, McpSession};
 use hull_providers::{
     PRICE_CATALOG_REVISION, ProviderEffort, ProviderRateLimitWindow, calculate_usage_cost,
 };
@@ -140,24 +146,20 @@ use hull_store::{
 use lifecycle::{IdleDecision, IdlePolicy};
 use lifecycle::{WakeBackoffPolicy, WakeRetryDecision};
 use project_mutation::ProjectMutationContext;
+use project_shell::project_shell_environment;
 #[cfg(test)]
 use project_shell::project_shell_timeout_seconds;
-use project_shell::{project_shell_environment, validate_project_shell_arguments};
-use provider_error_class::provider_error_class;
 use skills::SkillRegistry;
-#[cfg(test)]
-use std::ffi::OsString;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    fs,
-    future::Future,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    pin::Pin,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
+#[cfg(test)]
+use std::{ffi::OsString, fs};
 use thiserror::Error;
 use tokio::{
     sync::{Mutex as AsyncMutex, Notify, Semaphore, broadcast},
@@ -177,6 +179,7 @@ const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Never do any of these without asking t
 #[cfg(test)]
 mod fallback_shutdown_regression {
     use super::*;
+    use hull_core::ProjectRelativePath;
 
     struct GatedFailure {
         started: Arc<Notify>,
@@ -359,6 +362,33 @@ const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 /// Stable public receipt returned by accepted commands.
 pub type CommandReceipt = CommitReceipt;
 
+/// Typed filesystem cause for project instruction loading with safe ordinary formatting.
+pub struct ContextSourceCause(std::io::Error);
+
+impl ContextSourceCause {
+    pub(crate) fn new(source: std::io::Error) -> Self {
+        Self(source)
+    }
+}
+
+impl std::fmt::Debug for ContextSourceCause {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ContextSourceCause([REDACTED])")
+    }
+}
+
+impl std::fmt::Display for ContextSourceCause {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("project instruction filesystem cause ([REDACTED])")
+    }
+}
+
+impl std::error::Error for ContextSourceCause {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
 /// Runtime facade errors intentionally avoid provider wire detail, request content, and credentials.
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -407,6 +437,22 @@ pub enum RuntimeError {
     HookFailed,
     #[error("provider exceeded the Runtime tool-round limit")]
     ToolRoundLimit,
+    #[error("context cannot fit within the selected model's input budget after compaction")]
+    ContextWindowExceeded,
+    #[error("context compaction is unavailable for this provider request")]
+    ContextCompactionUnavailable,
+    #[error("stored conversation checkpoint could not be verified")]
+    ContextCheckpointUnavailable,
+    #[error("stored conversation checkpoint could not be verified")]
+    ContextCheckpointUnavailableCause(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error(
+        "stored conversation checkpoint lineage requires recovery; generation was not dispatched"
+    )]
+    ContextCheckpointRecoveryRequired,
+    #[error("project instructions could not be read from the registered project root")]
+    ContextSourceUnavailable,
+    #[error("project instructions could not be read from the registered project root")]
+    ContextSourceUnavailableCause(#[source] ContextSourceCause),
     #[error("seat turn limit must be greater than zero")]
     InvalidSeatTurnLimit,
     #[error("tool execution outcome is uncertain and requires reconciliation")]
@@ -686,25 +732,6 @@ pub struct ProviderRegistration {
     pub adapter: Arc<dyn Provider>,
 }
 
-/// Current in-memory rate-limit view for one configured OAuth route.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ProviderUsageSnapshot {
-    pub provider_id: ProviderId,
-    pub provider_name: String,
-    pub route_id: RouteId,
-    /// OAuth subscription plan quota is not exposed by this snapshot.
-    pub plan_name: Option<String>,
-    pub windows: Vec<ProviderUsageWindow>,
-}
-
-/// A documented request-rate or token-rate window, or Unknown when response headers were absent.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ProviderUsageWindow {
-    pub label: String,
-    pub used_fraction: Option<f32>,
-    pub resets_at_unix_seconds: Option<u64>,
-}
-
 #[derive(Clone)]
 struct ActiveRun {
     cancellation: CancellationToken,
@@ -752,23 +779,10 @@ struct LeaseHeartbeat {
     task: Option<JoinHandle<()>>,
 }
 
-struct ProviderTurn {
-    text: String,
-    tokens: Option<TokenUsage>,
-    tool_calls: Vec<ToolCall>,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ToolDispatchMode {
     Enabled,
     Disabled,
-}
-
-struct StartedToolCall {
-    provider_call_id: hull_core::ProviderCallId,
-    name: String,
-    argument_fragments: String,
-    complete: Option<ToolCall>,
 }
 
 impl LeaseHeartbeat {
@@ -842,6 +856,10 @@ struct RuntimeInner {
     shell_tasks: Arc<shell::ShellTasks>,
     terminal_input_gate: AsyncMutex<()>,
     terminal_input_queue: Semaphore,
+    #[cfg(test)]
+    checkpoint_after_write_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    checkpoint_after_verify_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 struct PreToolUseSpec<'a> {
@@ -1033,163 +1051,6 @@ impl Runtime {
         result
     }
 
-    async fn submit_store_command(
-        &self,
-        command: RuntimeCommand,
-    ) -> Result<CommandReceipt, RuntimeError> {
-        match command {
-            RuntimeCommand::CreateProject {
-                command_id,
-                project,
-                name,
-                root,
-            } => self.create_project(command_id, project, name, root).await,
-            RuntimeCommand::RenameProject {
-                command_id,
-                project,
-                name,
-            } => {
-                self.store_call(move |store| store.rename_project(command_id, project, &name))
-                    .await
-            }
-            RuntimeCommand::ArchiveProject {
-                command_id,
-                project,
-                archived,
-            } => {
-                self.store_call(move |store| {
-                    store.set_project_archived(command_id, project, archived)
-                })
-                .await
-            }
-            RuntimeCommand::ReorderProject {
-                command_id,
-                project,
-                before,
-            } => {
-                self.store_call(move |store| store.reorder_project(command_id, project, before))
-                    .await
-            }
-            RuntimeCommand::CreateSeat {
-                command_id,
-                project,
-                seat,
-                name,
-                role,
-            } => {
-                self.store_call(move |store| {
-                    store.create_seat(command_id, project, seat, &name, &role)
-                })
-                .await
-            }
-            RuntimeCommand::CreateTask {
-                command_id,
-                project,
-                task,
-                title,
-                queue_item,
-                owner,
-            } => {
-                self.store_call(move |store| {
-                    store.create_task(command_id, project, task, &title, queue_item, owner)
-                })
-                .await
-            }
-            RuntimeCommand::SetWorkExecutionInput {
-                command_id,
-                project,
-                task,
-                actor,
-                expected_revision,
-                input,
-            } => {
-                self.set_work_execution_input(
-                    command_id,
-                    project,
-                    task,
-                    actor,
-                    expected_revision,
-                    input,
-                )
-                .await
-            }
-            RuntimeCommand::CreateDecision(input) => {
-                self.store_call(move |store| store.create_decision(input))
-                    .await
-            }
-            RuntimeCommand::AdvanceDecisionRoute(input) => {
-                self.store_call(move |store| store.advance_decision_route(input))
-                    .await
-            }
-            RuntimeCommand::AnswerDecision(input) => {
-                self.store_call(move |store| store.answer_decision(input))
-                    .await
-            }
-            RuntimeCommand::CancelDecision(input) => {
-                self.store_call(move |store| store.cancel_decision(input))
-                    .await
-            }
-            _ => unreachable!("submit_store_command only receives direct Store commands"),
-        }
-    }
-
-    async fn set_work_execution_input(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        task: TaskId,
-        actor: Actor,
-        expected_revision: u64,
-        input: ArtifactRef,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        if actor != Actor::User {
-            return Err(RuntimeError::Store(
-                StoreError::WorkExecutionInputNotAuthorized,
-            ));
-        }
-        let artifact_root = self.inner.artifact_root.clone();
-        let artifact = input.clone();
-        self.blocking_call(move || {
-            workflows::read_work_execution_input(&artifact_root, project, &artifact)
-        })
-        .await?;
-        self.store_call(move |store| {
-            store.set_work_execution_input(
-                command_id,
-                project,
-                task,
-                actor,
-                expected_revision,
-                input,
-            )
-        })
-        .await
-    }
-
-    async fn create_project(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        name: String,
-        root: Option<PathBuf>,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        let root = root
-            .map(|path| {
-                let canonical =
-                    fs::canonicalize(path).map_err(|_| RuntimeError::InvalidProjectRoot)?;
-                if !canonical.is_dir() || canonical.to_str().is_none() {
-                    return Err(RuntimeError::InvalidProjectRoot);
-                }
-                Ok(canonical)
-            })
-            .transpose()?;
-        self.store_call(move |store| match root {
-            Some(root) => store.create_project_with_root(command_id, project, &name, &root),
-            None => store.create_project(command_id, project, &name),
-        })
-        .await
-    }
-
     /// Discovers the project's command and skill shortcuts from the shared on-disk registry.
     ///
     /// The project root comes from the durable project record, so callers cannot accidentally
@@ -1231,28 +1092,20 @@ impl Runtime {
         let snapshot_project = scope.project();
         let snapshot = self
             .store_call(move |store| {
-                store.startup_snapshot(snapshot_project, DEFAULT_STARTUP_RECOVERY_LIMIT)
+                store.generation_retry_snapshot(snapshot_project, run, attempt)
             })
             .await?;
         let interrupted = snapshot
-            .runs
-            .iter()
-            .find(|record| record.context.run == run && record.state == RunState::Interrupted);
-        let attempt_already_exists = snapshot
-            .attempts
-            .iter()
-            .any(|record| record.run == run && record.attempt == attempt);
+            .run
+            .as_ref()
+            .filter(|record| record.state == RunState::Interrupted);
+        let attempt_already_exists = snapshot.requested_attempt.is_some();
         if let Some(record) = interrupted.filter(|_| !attempt_already_exists) {
             if tool_dispatch == ToolDispatchMode::Disabled {
                 return Err(RuntimeError::StartupReconciliationRequired);
             }
             let context = &record.context;
-            let prior_route = snapshot
-                .attempts
-                .iter()
-                .rev()
-                .find(|record| record.run == run)
-                .map(|record| &record.route);
+            let prior_route = snapshot.latest_attempt.as_ref().map(|record| &record.route);
             if context.task != task
                 || context.scope != scope
                 || context.owner.seat != owner
@@ -1382,20 +1235,14 @@ impl Runtime {
         effort: Option<ProviderEffort>,
     ) -> Result<CommandReceipt, RuntimeError> {
         let snapshot = self
-            .store_call(move |store| {
-                store.startup_snapshot(project, DEFAULT_STARTUP_RECOVERY_LIMIT)
-            })
+            .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
             .await?;
         let run_record = snapshot
-            .runs
-            .iter()
-            .find(|record| record.context.run == run)
+            .run
+            .as_ref()
             .ok_or(RuntimeError::StartupReconciliationRequired)?;
         let context = run_record.context.clone();
-        let existing_attempt = snapshot
-            .attempts
-            .iter()
-            .find(|record| record.run == run && record.attempt == attempt);
+        let existing_attempt = snapshot.requested_attempt.as_ref();
         if let Some(existing_attempt) = existing_attempt {
             let route = existing_attempt.route.clone();
             return self
@@ -1423,11 +1270,7 @@ impl Runtime {
         if run_record.state != RunState::Interrupted {
             return Err(RuntimeError::StartupReconciliationRequired);
         }
-        let prior_attempt = snapshot
-            .attempts
-            .iter()
-            .rev()
-            .find(|record| record.run == run);
+        let prior_attempt = snapshot.latest_attempt.as_ref();
         let route = prior_attempt
             .map(|record| record.route.clone())
             .ok_or(RuntimeError::StartupReconciliationRequired)?;
@@ -1452,60 +1295,6 @@ impl Runtime {
             None,
         )
         .await
-    }
-
-    /// Returns documented rate-limit headers observed on OAuth responses, with Unknown windows
-    /// for configured OAuth routes that have not returned usable headers yet. Route configuration
-    /// is non-secret metadata; this read never checks the Keychain or other credential storage.
-    /// This is not plan quota data.
-    ///
-    /// # Errors
-    /// Returns an error if Runtime is shutting down or its usage snapshot is poisoned.
-    pub fn provider_usage_snapshot(&self) -> Result<Vec<ProviderUsageSnapshot>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let observations = self
-            .inner
-            .provider_rate_limits
-            .lock()
-            .map_err(|_| RuntimeError::ProviderUsageUnavailable)?
-            .clone();
-        let mut snapshots = Vec::new();
-        for route in self.inner.routes.values() {
-            let Some(provider) = self.inner.providers.get(&route.provider) else {
-                continue;
-            };
-            let Some(kinds) = provider.adapter.oauth_rate_limit_window_kinds(route) else {
-                continue;
-            };
-            let observed = observations.get(&route.id);
-            let windows = kinds
-                .into_iter()
-                .map(|kind| {
-                    let current =
-                        observed.and_then(|values| values.iter().find(|value| value.kind == kind));
-                    ProviderUsageWindow {
-                        label: kind.label().to_owned(),
-                        used_fraction: current.and_then(|value| value.used_fraction),
-                        resets_at_unix_seconds: current
-                            .and_then(|value| value.resets_at_unix_seconds),
-                    }
-                })
-                .collect();
-            snapshots.push(ProviderUsageSnapshot {
-                provider_id: provider.id.clone(),
-                provider_name: provider.name.clone(),
-                route_id: route.id.clone(),
-                plan_name: None,
-                windows,
-            });
-        }
-        snapshots.sort_by(|left, right| {
-            left.provider_id
-                .as_str()
-                .cmp(right.provider_id.as_str())
-                .then_with(|| left.route_id.as_str().cmp(right.route_id.as_str()))
-        });
-        Ok(snapshots)
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -1644,6 +1433,7 @@ impl Runtime {
             _active_guard,
             heartbeat,
         } = activation;
+        let agents_message = self.project_agents_context(scope.project()).await?;
 
         let prior_hook_calls = hook_runtime::hook_audit_call_ids(&transcript_history);
         let hooks_already_ran = !prior_hook_calls.is_empty();
@@ -1752,14 +1542,17 @@ impl Runtime {
             let mut tool_schemas = tool_schemas;
             tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
             let mut conversation = messages.clone();
+            if let Some(agents_message) = &agents_message {
+                conversation.push(agents_message.clone());
+            }
             let hook_call_ids = hook_runtime::hook_audit_call_ids(&transcript_history);
-            conversation.extend(
-                transcript_history
-                    .iter()
-                    .filter(|message| message.id() != default_system_message.id())
-                    .filter(|message| !hook_runtime::is_hook_audit_message(message, &hook_call_ids))
-                    .cloned(),
-            );
+            let projected_transcript = transcript_history
+                .iter()
+                .filter(|message| message.id() != default_system_message.id())
+                .filter(|message| !hook_runtime::is_hook_audit_message(message, &hook_call_ids))
+                .cloned()
+                .collect::<Vec<_>>();
+            conversation.extend(projected_transcript.iter().cloned());
             let mut transcript_sequence = prior_transcript_sequence;
             let configured_limit = if seat_message.is_some() {
                 SeatTurnLimit::Unlimited
@@ -1778,6 +1571,11 @@ impl Runtime {
             let mut usage_aggregation_overflowed = false;
             let mut every_provider_turn_reported_usage = true;
             let mut provider_error = None;
+            let mut context_window_retry_used = false;
+            let mut context_window_retry_pending = false;
+            let mut context_window_retry_original = None;
+            let mut retry_call_kind = None;
+            let mut generation_activity_started = false;
             let mut committed_turn = false;
             let mut stop_continuation_used = false;
             let mut stopped_for_takeover = false;
@@ -1797,12 +1595,36 @@ impl Runtime {
                         ),
                     );
                 }
+                let transcript_ids = projected_transcript
+                    .iter()
+                    .map(Message::id)
+                    .collect::<Vec<_>>();
+                let mut protected_context = conversation
+                    .iter()
+                    .filter(|message| !transcript_ids.contains(&message.id()))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                protected_context.extend(
+                    projected_transcript
+                        .iter()
+                        .filter(|message| message.role() == Role::System)
+                        .cloned(),
+                );
+                let mut compaction_history = projected_transcript
+                    .iter()
+                    .filter(|message| message.role() != Role::System)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let mut todo_nudge = None;
+                let mut compaction_applied = false;
                 if let Some(reason) = &prompt_veto {
                     final_text = format!("Prompt blocked by configured hook: {reason}");
                     return Ok(());
                 }
-                loop {
-                    let call_kind = turn_loop.next_call();
+                'generation_turns: loop {
+                    let call_kind = retry_call_kind
+                        .take()
+                        .unwrap_or_else(|| turn_loop.next_call());
                     if call_kind == turn_loop::CallKind::Stop {
                         provider_error = Some(RuntimeError::ToolRoundLimit);
                         break;
@@ -1815,7 +1637,8 @@ impl Runtime {
                         && let Some(nudge) = self.unfinished_todo_nudge(project, owner).await
                         && !cancellation.is_cancelled()
                     {
-                        conversation.push(nudge);
+                        conversation.push(nudge.clone());
+                        todo_nudge = Some(nudge);
                         todo_nudge_sent = true;
                     }
                     if let Some(pin) = &rewrite_pin {
@@ -1835,6 +1658,303 @@ impl Runtime {
                     } else {
                         max_output_tokens
                     };
+                    let mut compaction_required_this_turn = false;
+                    let mut checkpoint_repaired_this_turn = false;
+                    'prepare_compaction: {
+                    let compaction_limits = context_compaction::CompactionLimits::for_model(
+                        &route.model,
+                        call_output_tokens,
+                    );
+                    let full_projection = context_compaction::complete_projection(
+                        &protected_context,
+                        &compaction_history,
+                        todo_nudge.as_ref(),
+                    );
+                    let count_messages = if compaction_applied {
+                        full_projection.clone()
+                    } else {
+                        conversation.clone()
+                    };
+                    let request_count = context_compaction::count_request_input(
+                        context_compaction::CountRequest {
+                            adapter: provider.adapter.clone(),
+                            run,
+                            attempt,
+                            route: route.clone(),
+                            messages: count_messages,
+                            tools: call_tools.clone(),
+                            max_output_tokens: call_output_tokens,
+                            effort,
+                        },
+                        cancellation.clone(),
+                    )
+                    .await?;
+                    let Some(prompt_tokens) = request_count else {
+                        if self
+                            .store_call(move |store| {
+                                if !store.context_checkpoint_subject_is_registered(project, owner)? {
+                                    return Ok(false);
+                                }
+                                store.context_checkpoint_recovery_required(project, owner)
+                            })
+                            .await?
+                        {
+                            provider_error =
+                                Some(RuntimeError::ContextCheckpointRecoveryRequired);
+                            break 'generation_turns;
+                        }
+                        if compaction_applied {
+                            conversation = full_projection;
+                            compaction_applied = false;
+                        }
+                        // No complete provider count is available for this exact request shape.
+                        // Preserve history and let the ordinary request report its own outcome.
+                        break 'prepare_compaction;
+                    };
+                    if compaction_limits.budget(prompt_tokens).needs_compaction
+                        || context_window_retry_pending
+                    {
+                        compaction_required_this_turn = true;
+                        let checkpoint_state = self
+                            .load_summary_candidate_for_generation(
+                                context_compaction::LoadSummaryCandidateRequest {
+                                    project,
+                                    seat: owner,
+                                    authority_run: run,
+                                    authority_attempt: attempt,
+                                    fence: lease.fence,
+                                    history: compaction_history.clone(),
+                                    finalization: finalization.clone(),
+                                    cancellation: cancellation.clone(),
+                                },
+                            )
+                            .await?;
+                        checkpoint_repaired_this_turn = checkpoint_state.repaired;
+                        if let Some(candidate) = &checkpoint_state.candidate
+                            && let Some(projected) = context_compaction::checkpoint_projection(
+                                &protected_context,
+                                &candidate.checkpoint,
+                                &compaction_history,
+                                todo_nudge.as_ref(),
+                            )
+                        {
+                                let candidate_count = context_compaction::count_request_input(
+                                    context_compaction::CountRequest {
+                                        adapter: provider.adapter.clone(),
+                                        run,
+                                        attempt,
+                                        route: route.clone(),
+                                        messages: projected.clone(),
+                                        tools: call_tools.clone(),
+                                        max_output_tokens: call_output_tokens,
+                                        effort,
+                                    },
+                                    cancellation.clone(),
+                                )
+                                .await?;
+                                let Some(candidate_count) = candidate_count else {
+                                    conversation = full_projection;
+                                    compaction_applied = false;
+                                    break 'prepare_compaction;
+                                };
+                                if !compaction_limits.budget(candidate_count).needs_compaction {
+                                    self.validate_owner(
+                                        lease.fence,
+                                        Timestamp::from_utc(chrono::Utc::now()),
+                                    )
+                                    .await?;
+                                    conversation = projected;
+                                    compaction_applied = true;
+                                }
+                            }
+                        if !compaction_applied {
+                            let split = context_compaction::split_for_compaction(
+                                context_compaction::SplitRequest {
+                                    count: context_compaction::CountRequest {
+                                        adapter: provider.adapter.clone(),
+                                        run,
+                                        attempt,
+                                        route: route.clone(),
+                                        messages: Vec::new(),
+                                        tools: call_tools.clone(),
+                                        max_output_tokens: call_output_tokens,
+                                        effort,
+                                    },
+                                    protected_context: protected_context.clone(),
+                                    history: compaction_history.clone(),
+                                recent_token_target: compaction_limits.recent_target,
+                                },
+                                cancellation.clone(),
+                            )
+                            .await?;
+                            let Some((source_prefix, recent)) = split else {
+                                conversation = full_projection;
+                                compaction_applied = false;
+                                break 'prepare_compaction;
+                            };
+                            if source_prefix.is_empty() {
+                                provider_error = Some(RuntimeError::ContextWindowExceeded);
+                                break 'generation_turns;
+                            }
+                            let mut summary_source = source_prefix.clone();
+                            context_compaction::prune_old_tool_outputs(&mut summary_source);
+                            let summary_result = self
+                                .summarize_history_prefix(context_compaction::SummaryRequest {
+                                    run,
+                                    attempt,
+                                    route: route.clone(),
+                                    adapter: provider.adapter.clone(),
+                                    older: summary_source,
+                                    limits: compaction_limits,
+                                    effort,
+                                    what_to_keep: None,
+                                    cancellation: cancellation.clone(),
+                                })
+                                .await;
+                            let (summary, summary_usage) = match summary_result {
+                                Ok(result) => result,
+                                Err(failure) => {
+                                    let context_compaction::SummaryFailure { error, usage } =
+                                        *failure;
+                                    every_provider_turn_reported_usage &= usage.is_some();
+                                    usage_aggregation_overflowed |=
+                                        usage_counts_overflow(tokens.as_ref(), usage.as_ref());
+                                    tokens = merge_usage(tokens, usage);
+                                    let retry_original = matches!(
+                                        &error,
+                                        RuntimeError::ContextCompactionUnavailable
+                                    ) || matches!(
+                                        &error,
+                                        RuntimeError::Provider(provider_error)
+                                            if matches!(provider_error.failure_kind(),
+                                                hull_providers::FailureKind::UnsupportedCapability
+                                                    | hull_providers::FailureKind::Transient)
+                                    );
+                                    if retry_original {
+                                        conversation = full_projection;
+                                        compaction_applied = false;
+                                        break 'prepare_compaction;
+                                    }
+                                    provider_error = Some(error);
+                                    break 'generation_turns;
+                                }
+                            };
+                            every_provider_turn_reported_usage &= summary_usage.is_some();
+                            usage_aggregation_overflowed |=
+                                usage_counts_overflow(tokens.as_ref(), summary_usage.as_ref());
+                            tokens = merge_usage(tokens, summary_usage);
+
+                            let mut compacted = protected_context.clone();
+                            compacted.push(summary.clone());
+                            compacted.extend(recent);
+                            if let Some(nudge) = &todo_nudge {
+                                compacted.push(nudge.clone());
+                            }
+                            let compacted_count = context_compaction::count_request_input(
+                                context_compaction::CountRequest {
+                                    adapter: provider.adapter.clone(),
+                                    run,
+                                    attempt,
+                                    route: route.clone(),
+                                    messages: compacted.clone(),
+                                    tools: call_tools.clone(),
+                                    max_output_tokens: call_output_tokens,
+                                    effort,
+                                },
+                                cancellation.clone(),
+                            )
+                            .await?;
+                            let Some(compacted_count) = compacted_count else {
+                                conversation = full_projection;
+                                compaction_applied = false;
+                                break 'prepare_compaction;
+                            };
+                            if compaction_limits.budget(compacted_count).needs_compaction {
+                                provider_error = Some(RuntimeError::ContextWindowExceeded);
+                                break 'generation_turns;
+                            }
+                            let transcript_snapshot = self
+                                .store_call(move |store| {
+                                    store.context_transcript_snapshot(run)
+                                })
+                                .await?;
+                            if transcript_snapshot.high_water.unwrap_or_default()
+                                != transcript_sequence
+                            {
+                                provider_error = Some(RuntimeError::ContextCheckpointUnavailable);
+                                break 'generation_turns;
+                            }
+                            let checkpoint = context_compaction::SummaryCheckpoint::new(
+                                context_compaction::NewCheckpointInput {
+                                    project,
+                                    seat: owner,
+                                    source_run: run,
+                                    source_attempt: attempt,
+                                    source_high_water: transcript_snapshot.high_water,
+                                    source_transcript_fingerprint:
+                                        transcript_snapshot.fingerprint,
+                                    owner_generation: lease.fence.generation,
+                                    source_prefix: &source_prefix,
+                                    parent_checkpoint_hash: checkpoint_state
+                                        .candidate
+                                        .as_ref()
+                                        .map(|item| item.content_hash.clone()),
+                                    model: route.model.clone(),
+                                    summary,
+                                    summary_usage,
+                                },
+                            )?;
+                            let candidate = match self
+                                .save_summary_candidate(
+                                    context_compaction::SaveSummaryCandidateRequest {
+                                        checkpoint,
+                                        authority_run: run,
+                                        authority_attempt: attempt,
+                                        expected_revision: checkpoint_state.revision,
+                                        fence: lease.fence,
+                                        finalization: &finalization,
+                                        cancellation: cancellation.clone(),
+                                    },
+                                )
+                                .await
+                            {
+                                Ok(candidate) => candidate,
+                                Err(RuntimeError::ArtifactWrite | RuntimeError::ArtifactWriteCause(_)) => {
+                                    conversation = full_projection;
+                                    compaction_applied = false;
+                                    break 'prepare_compaction;
+                                }
+                                Err(error) => return Err(error),
+                            };
+                            self.validate_owner(
+                                lease.fence,
+                                Timestamp::from_utc(chrono::Utc::now()),
+                            )
+                            .await?;
+                            conversation = compacted;
+                            let _ = candidate;
+                            compaction_applied = true;
+                        }
+                    }
+                    }
+                    if context_window_retry_pending {
+                        if compaction_applied {
+                            context_window_retry_pending = false;
+                            context_window_retry_original = None;
+                        } else {
+                            provider_error = Some(context_window_retry_original.take().unwrap_or(
+                                RuntimeError::ContextWindowExceeded,
+                            ));
+                            break 'generation_turns;
+                        }
+                    }
+                    if compaction_required_this_turn
+                        && checkpoint_repaired_this_turn
+                        && !compaction_applied
+                    {
+                        provider_error = Some(RuntimeError::ContextCheckpointRecoveryRequired);
+                        break 'generation_turns;
+                    }
                     let turn = self
                         .run_provider(
                             run,
@@ -1846,21 +1966,41 @@ impl Runtime {
                             call_output_tokens,
                             effort,
                             cancellation.clone(),
+                            true,
                         )
                         .await;
                     let turn = match turn {
                         Ok(turn) => turn,
                         Err((error, partial)) => {
                             let partial = *partial;
+                            let activity_started = partial.activity_started;
+                            generation_activity_started |= activity_started;
+                            let retryable_context_error = matches!(
+                                &error,
+                                RuntimeError::Provider(provider_error)
+                                    if provider_error.failure_kind()
+                                        == hull_providers::FailureKind::ContextWindowExceeded
+                            );
                             final_text = partial.text;
                             every_provider_turn_reported_usage &= partial.tokens.is_some();
                             usage_aggregation_overflowed |=
                                 usage_counts_overflow(tokens.as_ref(), partial.tokens.as_ref());
                             tokens = merge_usage(tokens, partial.tokens);
+                            if retryable_context_error
+                                && !context_window_retry_used
+                                && !generation_activity_started
+                            {
+                                context_window_retry_used = true;
+                                context_window_retry_pending = true;
+                                context_window_retry_original = Some(error);
+                                retry_call_kind = Some(call_kind);
+                                continue 'generation_turns;
+                            }
                             provider_error = Some(error);
                             break;
                         }
                     };
+                    generation_activity_started |= turn.activity_started;
                     every_provider_turn_reported_usage &= turn.tokens.is_some();
                     usage_aggregation_overflowed |=
                         usage_counts_overflow(tokens.as_ref(), turn.tokens.as_ref());
@@ -1944,7 +2084,8 @@ impl Runtime {
                                     }
                                     Err(error) => return Err(error),
                                 }
-                                conversation.push(continuation);
+                                conversation.push(continuation.clone());
+                                protected_context.push(continuation);
                                 turn_loop.record_tool_round();
                                 stop_continuation_used = true;
                                 continue;
@@ -1986,6 +2127,7 @@ impl Runtime {
                     )
                     .await?;
                     committed_turn = true;
+                    compaction_history.push(assistant_message.clone());
                     conversation.push(assistant_message);
                     let tool_round = turn_loop.current_tool_round();
                     for call in turn.tool_calls {
@@ -2027,6 +2169,7 @@ impl Runtime {
                         )
                         .await?;
                         committed_turn = true;
+                        compaction_history.push(result_message.clone());
                         conversation.push(result_message);
                         if uncertain {
                             provider_error = Some(RuntimeError::EffectOutcomeUncertain);
@@ -2042,6 +2185,7 @@ impl Runtime {
                                 cancellation.clone(),
                             )
                             .await?;
+                        protected_context.extend(feedback.iter().cloned());
                         conversation.extend(feedback);
                     }
                     if provider_error.is_some() {
@@ -2386,222 +2530,6 @@ impl Runtime {
         Err(RuntimeError::Provider(ProviderError::Transient))
     }
 
-    fn observe_rate_limit_window(&self, route: &RouteId, window: ProviderRateLimitWindow) {
-        let Ok(mut observations) = self.inner.provider_rate_limits.lock() else {
-            return;
-        };
-        let route_windows = observations.entry(route.clone()).or_default();
-        route_windows.retain(|observed| observed.kind != window.kind);
-        route_windows.push(window);
-    }
-
-    #[allow(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "Provider event ordering, correlation checks and partial-usage preservation are one stream protocol state machine."
-    )]
-    #[tracing::instrument(
-        name = "runtime.provider_call",
-        skip_all,
-        fields(
-            run_id = %run,
-            attempt_id = %attempt,
-            route_id = %route.id.as_str(),
-            provider_id = %route.provider.as_str(),
-            model = %route.model,
-            max_output_tokens,
-        )
-    )]
-    async fn run_provider(
-        &self,
-        run: RunId,
-        attempt: AttemptId,
-        route: Route,
-        adapter: Arc<dyn Provider>,
-        messages: Vec<Message>,
-        tools: Vec<hull_core::ToolSchema>,
-        max_output_tokens: Option<u32>,
-        effort: Option<ProviderEffort>,
-        cancellation: CancellationToken,
-    ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
-        let route_id = route.id.clone();
-        let request = ProviderRequest::new(run, attempt, route, messages, tools, max_output_tokens)
-            .with_effort(effort);
-        let stream: ProviderStream = tokio::select! {
-            () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(empty_turn()))),
-            result = adapter.stream(request, cancellation.clone()) => match result {
-                Ok(stream) => stream,
-                Err(error) => {
-                    tracing::warn!(failure_class = provider_error_class(&error), "provider call failed to start");
-                    return Err((RuntimeError::Provider(error), Box::new(empty_turn())));
-                }
-            }
-        };
-        let mut stream = stream;
-        let mut turn = empty_turn();
-        let mut sequence = 0_u64;
-        let mut completed = false;
-        let mut pending = BTreeMap::<u32, StartedToolCall>::new();
-        loop {
-            let next = tokio::select! {
-                () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(turn))),
-                item = stream.next() => item,
-            };
-            match next {
-                Some(Ok(ProviderEvent::TextDelta(delta))) => {
-                    sequence = sequence.saturating_add(1);
-                    turn.text.push_str(&delta);
-                    let _ = self.inner.provisional.send(ProvisionalOutput {
-                        run,
-                        attempt,
-                        sequence,
-                        text: delta,
-                    });
-                }
-                Some(Ok(ProviderEvent::Usage(usage))) => turn.tokens = Some(usage),
-                Some(Ok(ProviderEvent::RateLimitWindow(window))) => {
-                    self.observe_rate_limit_window(&route_id, window);
-                }
-                Some(Ok(ProviderEvent::ToolCallStarted {
-                    index,
-                    provider_call_id,
-                    name,
-                })) => {
-                    if name.trim().is_empty()
-                        || pending
-                            .values()
-                            .any(|started| started.provider_call_id == provider_call_id)
-                        || pending
-                            .insert(
-                                index,
-                                StartedToolCall {
-                                    provider_call_id,
-                                    name,
-                                    argument_fragments: String::new(),
-                                    complete: None,
-                                },
-                            )
-                            .is_some()
-                    {
-                        return Err((
-                            RuntimeError::Provider(ProviderError::Protocol),
-                            Box::new(turn),
-                        ));
-                    }
-                }
-                Some(Ok(ProviderEvent::ToolCallArgumentsDelta { index, fragment })) => {
-                    let Some(started) = pending.get_mut(&index) else {
-                        return Err((
-                            RuntimeError::Provider(ProviderError::Protocol),
-                            Box::new(turn),
-                        ));
-                    };
-                    if started.complete.is_some() {
-                        return Err((
-                            RuntimeError::Provider(ProviderError::Protocol),
-                            Box::new(turn),
-                        ));
-                    }
-                    started.argument_fragments.push_str(&fragment);
-                }
-                Some(Ok(ProviderEvent::ToolCallComplete {
-                    index,
-                    provider_call_id,
-                    name,
-                    arguments,
-                })) => {
-                    let Some(started) = pending.get_mut(&index) else {
-                        return Err((
-                            RuntimeError::Provider(ProviderError::Protocol),
-                            Box::new(turn),
-                        ));
-                    };
-                    if started.complete.is_some()
-                        || started.provider_call_id != provider_call_id
-                        || started.name != name
-                    {
-                        return Err((
-                            RuntimeError::Provider(ProviderError::Protocol),
-                            Box::new(turn),
-                        ));
-                    }
-                    if !started.argument_fragments.is_empty() {
-                        let Ok(fragment_arguments) =
-                            serde_json::from_str::<serde_json::Value>(&started.argument_fragments)
-                        else {
-                            return Err((
-                                RuntimeError::Provider(ProviderError::Protocol),
-                                Box::new(turn),
-                            ));
-                        };
-                        if fragment_arguments != arguments {
-                            return Err((
-                                RuntimeError::Provider(ProviderError::Protocol),
-                                Box::new(turn),
-                            ));
-                        }
-                    }
-                    let call = match provider_tool_call::from_provider_event(
-                        ToolCallId::new(),
-                        name,
-                        arguments,
-                        provider_call_id,
-                    ) {
-                        Ok(call) => call,
-                        Err(_invalid_name) => {
-                            return Err((
-                                RuntimeError::Provider(ProviderError::Protocol),
-                                Box::new(turn),
-                            ));
-                        }
-                    };
-                    started.complete = Some(call);
-                }
-                Some(Ok(ProviderEvent::Completed)) => {
-                    completed = true;
-                    break;
-                }
-                Some(Ok(ProviderEvent::Incomplete)) => {
-                    return Err((
-                        RuntimeError::Provider(ProviderError::Protocol),
-                        Box::new(turn),
-                    ));
-                }
-                Some(Err(error)) => {
-                    tracing::warn!(
-                        failure_class = provider_error_class(&error),
-                        "provider stream failed"
-                    );
-                    return Err((RuntimeError::Provider(error), Box::new(turn)));
-                }
-                Some(Ok(_)) => {
-                    return Err((
-                        RuntimeError::Provider(ProviderError::UnsupportedCapability),
-                        Box::new(turn),
-                    ));
-                }
-                None => break,
-            }
-        }
-        if completed {
-            for mut started in pending.into_values() {
-                let Some(call) = started.complete.take() else {
-                    return Err((
-                        RuntimeError::Provider(ProviderError::Protocol),
-                        Box::new(turn),
-                    ));
-                };
-                turn.tool_calls.push(call);
-            }
-            Ok(turn)
-        } else {
-            Err((
-                RuntimeError::Provider(ProviderError::Protocol),
-                Box::new(turn),
-            ))
-        }
-    }
-
     async fn skill_model_index(&self, project: ProjectId) -> Option<String> {
         let registration = self.inner.tools.get(&(None, "skill".to_owned()))?;
         let ToolBackend::Skill { user_root } = &registration.backend else {
@@ -2610,210 +2538,6 @@ impl Runtime {
         let roster = self.project_roster(project, 1).await.ok()?;
         let project_root = roster.project.root.as_deref().map(Path::new);
         Some(SkillRegistry::discover(project_root, Some(user_root)).model_index())
-    }
-
-    #[allow(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "Scope validation, durable dispatch admission, and uncertain-result mapping form one broker state machine."
-    )]
-    async fn invoke_mcp_tool(
-        &self,
-        context: &RunContext,
-        attempt: AttemptId,
-        call: &ToolCall,
-        effect: EffectId,
-        arguments_hash: ContentHash,
-        schema_hash: &ContentHash,
-        catalog_revision: &ContentHash,
-        session: &McpSession,
-        cancellation: CancellationToken,
-    ) -> Result<ToolOutcome, RuntimeError> {
-        const MCP_CALL_TIMEOUT: i64 = 30;
-        let request = McpCall::new(
-            context.clone(),
-            effect,
-            call.clone(),
-            catalog_revision.clone(),
-            schema_hash.clone(),
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(MCP_CALL_TIMEOUT)),
-        );
-        let expected_context = context.clone();
-        let expected_call = call.clone();
-        let expected_schema = schema_hash.clone();
-        let expected_catalog = catalog_revision.clone();
-        let intent_attempted = Arc::new(AtomicBool::new(false));
-        let dispatch_attempted = Arc::new(AtomicBool::new(false));
-        let intent_attempted_for_callback = intent_attempted.clone();
-        let dispatch_attempted_for_callback = dispatch_attempted.clone();
-        let runtime = self.clone();
-        let cancellation_for_callback = cancellation.clone();
-        let session_project = session.key().project();
-        let broker: &EffectBroker = &move |request: &McpCall| -> Pin<
-            Box<dyn Future<Output = Result<(), McpError>> + Send + '_>,
-        > {
-            let request = request.clone();
-            let runtime = runtime.clone();
-            let expected_context = expected_context.clone();
-            let expected_call = expected_call.clone();
-            let expected_schema = expected_schema.clone();
-            let expected_catalog = expected_catalog.clone();
-            let intent_attempted = intent_attempted_for_callback.clone();
-            let dispatch_attempted = dispatch_attempted_for_callback.clone();
-            let cancellation = cancellation_for_callback.clone();
-            let arguments_hash = arguments_hash.clone();
-            Box::pin(async move {
-                if request.context != expected_context
-                    || request.effect_id != effect
-                    || request.call != expected_call
-                    || request.schema_hash != expected_schema
-                    || request.catalog_revision != expected_catalog
-                    || request.context.scope.project() != session_project
-                {
-                    return Err(McpError::Broker("Runtime scope validation failed".into()));
-                }
-                let run = request.context.run;
-                let fence = request.context.owner;
-                let call_id = request.call.id();
-                let tool_name = request.call.name().to_owned();
-                intent_attempted.store(true, Ordering::Release);
-                runtime
-                    .store_call(move |store| {
-                        store.record_effect_intent(
-                            CommandId::new(),
-                            run,
-                            attempt,
-                            effect,
-                            call_id,
-                            &tool_name,
-                            arguments_hash,
-                            fence,
-                        )
-                    })
-                    .await
-                    .map_err(|_| McpError::Broker("Runtime could not record tool intent".into()))?;
-                if cancellation.is_cancelled() {
-                    return Err(McpError::Broker(
-                        "Runtime cancellation prevented dispatch".into(),
-                    ));
-                }
-                dispatch_attempted.store(true, Ordering::Release);
-                runtime
-                    .store_call(move |store| {
-                        store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
-                        store.mark_effect_dispatched(CommandId::new(), effect, fence)
-                    })
-                    .await
-                    .map_err(|_| {
-                        McpError::Broker("Runtime dispatch admission is uncertain".into())
-                    })?;
-                Ok(())
-            })
-        };
-
-        match session.invoke(&request, broker, &cancellation).await {
-            Ok(result) => Ok(result.outcome().clone()),
-            Err(InvocationError::Uncertain { .. }) => Ok(ToolOutcome::Unknown {
-                reason: "MCP dispatch outcome is uncertain; the call will not be replayed".into(),
-            }),
-            Err(InvocationError::BeforeDispatch(
-                McpError::CancelledBeforeDispatch | McpError::Closed,
-            )) => Err(RuntimeError::Provider(ProviderError::Cancelled)),
-            Err(InvocationError::BeforeDispatch(_))
-                if dispatch_attempted.load(Ordering::Acquire) =>
-            {
-                Ok(ToolOutcome::Unknown {
-                    reason: "MCP dispatch admission is uncertain; the call will not be replayed"
-                        .into(),
-                })
-            }
-            Err(InvocationError::BeforeDispatch(McpError::Broker(_)))
-                if intent_attempted.load(Ordering::Acquire) =>
-            {
-                Err(RuntimeError::EffectOutcomeUncertain)
-            }
-            Err(InvocationError::BeforeDispatch(_)) => Err(RuntimeError::McpCallRejected),
-        }
-    }
-
-    async fn project_file_write(
-        &self,
-        project: ProjectId,
-        root: PathBuf,
-        context: &ProjectMutationContext,
-        call: &ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolOutcome {
-        if cancellation.is_cancelled() {
-            return ToolOutcome::Unknown {
-                reason: "write was admitted but did not start".into(),
-            };
-        }
-        let Ok(path) =
-            ProjectRelativePath::new(call.arguments()["path"].as_str().unwrap_or_default())
-        else {
-            return ToolOutcome::Error {
-                code: "invalid_path".into(),
-                message: "project-relative path is invalid".into(),
-            };
-        };
-        let file_contents = call.arguments()["content"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        let expected_hash = call.arguments()["expected_hash"]
-            .as_str()
-            .map(|value| ContentHash::new(value.to_owned()))
-            .transpose();
-        let Ok(expected_hash) = expected_hash else {
-            return ToolOutcome::Error {
-                code: "invalid_hash".into(),
-                message: "expected content hash is invalid".into(),
-            };
-        };
-        if file_contents.len() > MAX_PROJECT_FILE_BYTES {
-            return ToolOutcome::Error {
-                code: "file_too_large".into(),
-                message: "project file exceeds the write limit".into(),
-            };
-        }
-        let bytes = file_contents.into_bytes();
-        match self
-            .write_project_file_for_turn(
-                project,
-                root,
-                context,
-                path,
-                expected_hash,
-                bytes,
-                cancellation,
-            )
-            .await
-        {
-            Ok(Some(record)) => project_mutation::staged_write_outcome(&record),
-            Ok(None) => ToolOutcome::Error {
-                code: "write_conflict".into(),
-                message: "project file changed before the write could be installed".into(),
-            },
-            Err(RuntimeError::Provider(ProviderError::Cancelled)) => ToolOutcome::Unknown {
-                reason: "write was admitted but did not start".into(),
-            },
-            Err(RuntimeError::EffectOutcomeUncertain) => ToolOutcome::Unknown {
-                reason: "project write installation outcome requires reconciliation".into(),
-            },
-            Err(RuntimeError::Store(error))
-                if error.is_kind(&StoreError::InvalidStagedWritePath) =>
-            {
-                ToolOutcome::Error {
-                    code: "invalid_path".into(),
-                    message: "project-relative path or root is invalid".into(),
-                }
-            }
-            Err(_) => ToolOutcome::Error {
-                code: "write_prepare_failed".into(),
-                message: "project write could not be staged".into(),
-            },
-        }
     }
 
     async fn cleanup_failed_attempt_admission(
@@ -2876,6 +2600,17 @@ impl Runtime {
         T: Send + 'static,
         F: FnOnce(Store) -> Result<T, StoreError> + Send + 'static,
     {
+        self.store_call_with_runtime_error(move |store| {
+            operation(store).map_err(RuntimeError::Store)
+        })
+        .await
+    }
+
+    async fn store_call_with_runtime_error<T, F>(&self, operation: F) -> Result<T, RuntimeError>
+    where
+        T: Send + 'static,
+        F: FnOnce(Store) -> Result<T, RuntimeError> + Send + 'static,
+    {
         self.inner
             .in_flight_store_calls
             .fetch_add(1, Ordering::AcqRel);
@@ -2904,7 +2639,6 @@ impl Runtime {
         })
         .await
         .map_err(|_| RuntimeError::StoreWorkerFailed)?
-        .map_err(RuntimeError::Store)
     }
 
     /// Runs blocking non-Store work under the same shutdown accounting as Store workers.
@@ -3026,172 +2760,10 @@ impl Runtime {
     }
 }
 
-pub(crate) use transcript_artifacts::write_artifact;
-
-fn empty_turn() -> ProviderTurn {
-    ProviderTurn {
-        text: String::new(),
-        tokens: None,
-        tool_calls: Vec::new(),
-    }
-}
-
-#[allow(
-    clippy::too_many_lines,
-    reason = "Backend-specific argument validation is kept in one exhaustive guard before tool dispatch."
-)]
-fn validate_tool_backend(
-    backend: &ToolBackend,
-    context: &RunContext,
-    call: &ToolCall,
-) -> Result<(), RuntimeError> {
-    let scan_project = match backend {
-        ToolBackend::ProjectGrep { project, .. }
-        | ToolBackend::ProjectGlob { project, .. }
-        | ToolBackend::ProjectListDir { project, .. } => Some(*project),
-        _ => None,
-    };
-    if let Some(project) = scan_project {
-        let arguments = call.arguments();
-        let path_is_valid = arguments.get("path").is_none_or(|path| {
-            path.as_str()
-                .is_some_and(|path| ProjectRelativePath::new(path.to_owned()).is_ok())
-        });
-        let safe_pattern = |field: &str| {
-            arguments
-                .get(field)
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|pattern| {
-                    !pattern.is_empty()
-                        && !Path::new(pattern).is_absolute()
-                        && !pattern.split('/').any(|component| component == "..")
-                        && pattern.len() <= 1024
-                })
-        };
-        let integer_in = |field: &str, minimum: u64, maximum: u64| {
-            arguments.get(field).is_none_or(|value| {
-                value
-                    .as_u64()
-                    .is_some_and(|number| (minimum..=maximum).contains(&number))
-            })
-        };
-        let valid = match backend {
-            ToolBackend::ProjectGrep { .. } => {
-                safe_pattern("pattern")
-                    && arguments.get("glob").is_none_or(|_| safe_pattern("glob"))
-                    && integer_in("context", 0, 10)
-                    && integer_in("head_limit", 1, 250)
-            }
-            ToolBackend::ProjectGlob { .. } => {
-                safe_pattern("pattern") && integer_in("head_limit", 1, 250)
-            }
-            ToolBackend::ProjectListDir { .. } => {
-                integer_in("depth", 1, 5) && integer_in("max_entries", 1, 500)
-            }
-            _ => false,
-        };
-        return if context.scope.project() == project && path_is_valid && valid {
-            Ok(())
-        } else {
-            Err(RuntimeError::InvalidToolArguments)
-        };
-    }
-    if let ToolBackend::BoundedProcess {
-        project,
-        max_input_bytes,
-        ..
-    } = backend
-    {
-        let input = call.arguments()["input"].as_str();
-        return if context.scope.project() == *project
-            && input.is_some_and(|value| value.len() <= *max_input_bytes)
-        {
-            Ok(())
-        } else {
-            Err(RuntimeError::InvalidToolArguments)
-        };
-    }
-    if matches!(backend, ToolBackend::ProjectShell) {
-        return validate_project_shell_arguments(call.arguments());
-    }
-    if let ToolBackend::ProjectApplyPatch { project, root } = backend {
-        return if context.scope.project() == *project
-            && root.is_dir()
-            && call
-                .arguments()
-                .get("patch")
-                .and_then(serde_json::Value::as_str)
-                .is_some()
-        {
-            Ok(())
-        } else {
-            Err(RuntimeError::InvalidToolArguments)
-        };
-    }
-    let (project, is_write) = match backend {
-        ToolBackend::Host(_) | ToolBackend::Skill { .. } => return Ok(()),
-        ToolBackend::ProjectShell => return Err(RuntimeError::InvalidToolArguments),
-        ToolBackend::Mcp { project, .. } => {
-            return if context.scope.project() == *project {
-                Ok(())
-            } else {
-                Err(RuntimeError::InvalidToolArguments)
-            };
-        }
-        ToolBackend::ProjectFileRead { project, .. } => (*project, false),
-        ToolBackend::ProjectFileWrite { project, .. }
-        | ToolBackend::ProjectEdit { project, .. } => (*project, true),
-        ToolBackend::ProjectGrep { .. }
-        | ToolBackend::ProjectGlob { .. }
-        | ToolBackend::ProjectListDir { .. } => unreachable!("handled above"),
-        ToolBackend::ProjectApplyPatch { .. } | ToolBackend::BoundedProcess { .. } => {
-            unreachable!("handled above")
-        }
-    };
-    if context.scope.project() != project
-        || ProjectRelativePath::new(
-            call.arguments()["path"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-        )
-        .is_err()
-    {
-        return Err(RuntimeError::InvalidToolArguments);
-    }
-    if is_write && !matches!(backend, ToolBackend::ProjectEdit { .. }) {
-        if call.arguments()["content"]
-            .as_str()
-            .is_none_or(|content| content.len() > MAX_PROJECT_FILE_BYTES)
-        {
-            return Err(RuntimeError::InvalidToolArguments);
-        }
-        let expected_hash = &call.arguments()["expected_hash"];
-        if !expected_hash.is_null()
-            && expected_hash
-                .as_str()
-                .and_then(|value| ContentHash::new(value.to_owned()).ok())
-                .is_none()
-        {
-            return Err(RuntimeError::InvalidToolArguments);
-        }
-    }
-    if matches!(backend, ToolBackend::ProjectEdit { .. })
-        && (call.arguments()["old_string"]
-            .as_str()
-            .is_none_or(|value| value.is_empty() || value.len() > MAX_PROJECT_FILE_BYTES)
-            || call.arguments()["new_string"]
-                .as_str()
-                .is_none_or(|value| value.len() > MAX_PROJECT_FILE_BYTES)
-            || call
-                .arguments()
-                .get("replace_all")
-                .is_some_and(|value| !value.is_boolean()))
-    {
-        return Err(RuntimeError::InvalidToolArguments);
-    }
-    Ok(())
-}
+pub(crate) use transcript_artifacts::{
+    CheckpointArtifactReadError, read_checkpoint_artifact_beneath, verify_private_artifact_beneath,
+    write_artifact, write_private_artifact_beneath,
+};
 
 fn has_hook_completion(messages: &[Message]) -> bool {
     messages.iter().any(|message| {
@@ -3251,71 +2823,6 @@ async fn close_mcp_sessions(sessions: &[Arc<McpSession>]) -> Result<(), McpError
         }
     }
     first_error.map_or(Ok(()), Err)
-}
-
-fn merge_usage(current: Option<TokenUsage>, next: Option<TokenUsage>) -> Option<TokenUsage> {
-    match (current, next) {
-        (Some(current), Some(next)) => {
-            let cache_write_details = match (current.cache_write_details, next.cache_write_details)
-            {
-                (
-                    Some(CacheWriteDetails::Anthropic {
-                        cache_write_5m: current_short_bucket,
-                        cache_write_1h: current_long_bucket,
-                    }),
-                    Some(CacheWriteDetails::Anthropic {
-                        cache_write_5m: next_short_bucket,
-                        cache_write_1h: next_long_bucket,
-                    }),
-                ) => Some(CacheWriteDetails::Anthropic {
-                    cache_write_5m: merge_optional_count(current_short_bucket, next_short_bucket),
-                    cache_write_1h: merge_optional_count(current_long_bucket, next_long_bucket),
-                }),
-                (
-                    Some(CacheWriteDetails::OpenAi {
-                        cache_write_30m: current_short_bucket,
-                        cache_write_12h: current_long_bucket,
-                    }),
-                    Some(CacheWriteDetails::OpenAi {
-                        cache_write_30m: next_short_bucket,
-                        cache_write_12h: next_long_bucket,
-                    }),
-                ) => Some(CacheWriteDetails::OpenAi {
-                    cache_write_30m: merge_optional_count(current_short_bucket, next_short_bucket),
-                    cache_write_12h: merge_optional_count(current_long_bucket, next_long_bucket),
-                }),
-                (Some(details), None) if next.cache_write == 0 => Some(details),
-                (None, Some(details)) if current.cache_write == 0 => Some(details),
-                _ => None,
-            };
-            Some(TokenUsage {
-                input: current.input.saturating_add(next.input),
-                output: current.output.saturating_add(next.output),
-                cache_read: current.cache_read.saturating_add(next.cache_read),
-                cache_write: current.cache_write.saturating_add(next.cache_write),
-                cache_write_details,
-            })
-        }
-        (Some(current), None) => Some(current),
-        (None, Some(next)) => Some(next),
-        (None, None) => None,
-    }
-}
-
-fn usage_counts_overflow(current: Option<&TokenUsage>, next: Option<&TokenUsage>) -> bool {
-    match (current, next) {
-        (Some(current), Some(next)) => {
-            current.input.checked_add(next.input).is_none()
-                || current.output.checked_add(next.output).is_none()
-                || current.cache_read.checked_add(next.cache_read).is_none()
-                || current.cache_write.checked_add(next.cache_write).is_none()
-        }
-        _ => false,
-    }
-}
-
-fn merge_optional_count(current: Option<u64>, next: Option<u64>) -> Option<u64> {
-    current?.checked_add(next?)
 }
 
 #[cfg(test)]

@@ -18,6 +18,8 @@ use std::{
 };
 use tokio::sync::Notify;
 
+#[path = "tests/context_compaction_runtime.rs"]
+mod context_compaction_runtime;
 #[path = "tests/control_replay.rs"]
 mod control_replay;
 #[path = "tests/generation_routes.rs"]
@@ -30,12 +32,16 @@ mod lifecycle;
 mod process_execution;
 #[path = "tests/process_policy.rs"]
 mod process_policy;
+#[path = "tests/project_file_tools.rs"]
+mod project_file_tools;
 #[path = "tests/project_write_invalid_root.rs"]
 mod project_write_invalid_root;
 #[path = "tests/tool_effects.rs"]
 mod tool_effects;
 #[path = "tests/usage.rs"]
 mod usage;
+#[path = "tests/wake_scheduling.rs"]
+mod wake_scheduling;
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
@@ -1127,6 +1133,28 @@ async fn create_project_and_task(
         .unwrap();
 }
 
+async fn seed_completed_recovery_history(
+    runtime: &Runtime,
+    project: ProjectId,
+    task: TaskId,
+    owner: OwnerFence,
+    count: usize,
+) {
+    let scope = Scope::new(project, None, None).unwrap();
+    runtime
+        .store_call(move |store| {
+            for _ in 0..count {
+                let run = RunId::new();
+                let context = RunContext::new(run, task, scope.clone(), owner, Vec::new());
+                store.begin_run(CommandId::new(), context)?;
+                store.transition_run(CommandId::new(), run, RunState::Completed, owner)?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
 #[path = "tests/hooks_acceptance.rs"]
 mod hooks_acceptance;
 #[path = "tests/stop_human_takeover.rs"]
@@ -1235,6 +1263,167 @@ async fn architect_recovery_allows_new_generation_without_stale_recovery_lease()
 }
 
 #[tokio::test]
+async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let queue_item = QueueItemId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "interrupted-recovery".into(),
+            root: Some(std::env::temp_dir()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "interrupted recovery".into(),
+            queue_item,
+            owner: seat,
+        })
+        .await
+        .unwrap();
+
+    let now = Timestamp::from_utc(chrono::Utc::now());
+    let holder = format!("hull-runtime:{run}");
+    let lease = runtime
+        .acquire_owner(
+            seat,
+            holder,
+            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
+        )
+        .await
+        .unwrap();
+    seed_completed_recovery_history(&runtime, project, task, lease.fence, 10_001).await;
+    let route_source = SourceRevision::new(
+        ProjectRelativePath::new("route.toml").unwrap(),
+        ContentHash::sha256(b"fixture route"),
+    );
+    let context = RunContext::new(
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        lease.fence,
+        vec![route_source.clone()],
+    );
+    let route_snapshot = AttemptRouteSnapshot {
+        provider: "fixture".into(),
+        route: "fixture-route".into(),
+        model: "test-model".into(),
+        source_revision: route_source,
+        credential_ref: None,
+    };
+    runtime
+        .store_call(move |store| {
+            store.begin_run(CommandId::new(), context)?;
+            store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    runtime.reconcile_startup(project, 100).await.unwrap();
+    let snapshot = runtime
+        .store_call(move |store| store.recovery_snapshot(project))
+        .await
+        .unwrap();
+    let recovered_run = snapshot
+        .runs
+        .iter()
+        .find(|record| record.context.run == run)
+        .unwrap();
+    assert_eq!(recovered_run.state, RunState::Interrupted);
+    let recovered_attempt = snapshot
+        .attempts
+        .iter()
+        .find(|record| record.run == run && record.attempt == attempt)
+        .unwrap();
+    assert_eq!(recovered_attempt.state, AttemptState::Interrupted);
+    runtime
+        .acquire_owner(
+            seat,
+            "after-large-history-recovery".into(),
+            Timestamp::from_utc(
+                chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
+            ),
+        )
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn latest_run_for_seat_uses_insertion_order_not_run_id_order() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "latest-run-lookup".into(),
+            root: Some(std::env::temp_dir()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "latest run".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+
+    let now = Timestamp::from_utc(chrono::Utc::now());
+    let lease = runtime
+        .acquire_owner(
+            seat,
+            format!("hull-runtime:{}", RunId::new()),
+            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
+        )
+        .await
+        .unwrap();
+    let scope = Scope::new(project, None, None).unwrap();
+    let inserted_first = RunId::from_uuid(uuid::Uuid::from_u128(u128::MAX));
+    let inserted_last = RunId::from_uuid(uuid::Uuid::from_u128(1));
+    for run in [inserted_first, inserted_last] {
+        let context = RunContext::new(run, task, scope.clone(), lease.fence, Vec::new());
+        runtime
+            .store_call(move |store| store.begin_run(CommandId::new(), context))
+            .await
+            .unwrap();
+    }
+
+    assert_eq!(
+        runtime.latest_run_for_seat(project, seat).await.unwrap(),
+        Some(inserted_last)
+    );
+    assert_eq!(
+        runtime
+            .latest_run_for_seat(project, SeatId::new())
+            .await
+            .unwrap(),
+        None
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn runtime_holds_exclusive_store_coordinator_while_open() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());
@@ -1251,7 +1440,7 @@ async fn runtime_holds_exclusive_store_coordinator_while_open() {
     clippy::too_many_lines,
     reason = "This public Runtime and real SQLite crash-window test verifies staged-file reconciliation and the no-redispatch gate together."
 )]
-async fn startup_reconciles_staged_file_before_blocking_unresolved_effect_dispatch() {
+async fn startup_reconciles_staged_file_before_blocking_paged_unresolved_effect_dispatch() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -1259,8 +1448,7 @@ async fn startup_reconciles_staged_file_before_blocking_unresolved_effect_dispat
     let queue_item = QueueItemId::new();
     let run = RunId::new();
     let attempt = AttemptId::new();
-    let effect = EffectId::new();
-    let tool_call = ToolCallId::new();
+    let effect_count = 101;
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -1328,17 +1516,20 @@ async fn startup_reconciles_staged_file_before_blocking_unresolved_effect_dispat
         .store_call(move |store| {
             store.begin_run(CommandId::new(), context)?;
             store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)?;
-            store.record_effect_intent(
-                CommandId::new(),
-                run,
-                attempt,
-                effect,
-                tool_call,
-                "project.write_file",
-                ContentHash::sha256(b"write arguments"),
-                lease.fence,
-            )?;
-            store.mark_effect_dispatched(CommandId::new(), effect, lease.fence)?;
+            for _ in 0..effect_count {
+                let effect = EffectId::new();
+                store.record_effect_intent(
+                    CommandId::new(),
+                    run,
+                    attempt,
+                    effect,
+                    ToolCallId::new(),
+                    "project.write_file",
+                    ContentHash::sha256(b"write arguments"),
+                    lease.fence,
+                )?;
+                store.mark_effect_dispatched(CommandId::new(), effect, lease.fence)?;
+            }
             store.prepare_staged_write(
                 CommandId::new(),
                 project_root_for_store,
@@ -1354,6 +1545,12 @@ async fn startup_reconciles_staged_file_before_blocking_unresolved_effect_dispat
         })
         .await
         .unwrap();
+
+    let reconciliation = runtime.reconcile_startup(project, 17).await;
+    assert!(matches!(
+        reconciliation,
+        Err(RuntimeError::StartupReconciliationRequired)
+    ));
 
     let result = runtime
         .submit(generate_command(
@@ -1373,457 +1570,40 @@ async fn startup_reconciles_staged_file_before_blocking_unresolved_effect_dispat
         Err(RuntimeError::StartupReconciliationRequired)
     ));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let recovery = runtime
+        .store_call(move |store| store.recovery_snapshot(project))
+        .await
+        .unwrap();
+    assert_eq!(recovery.effects.len(), effect_count);
+    assert!(
+        recovery
+            .effects
+            .iter()
+            .all(|effect| effect.state == hull_store::EffectState::Unknown)
+    );
+    assert_eq!(
+        recovery
+            .runs
+            .iter()
+            .find(|record| record.context.run == run)
+            .unwrap()
+            .state,
+        RunState::Running
+    );
+    assert_eq!(
+        recovery
+            .attempts
+            .iter()
+            .find(|record| record.run == run && record.attempt == attempt)
+            .unwrap()
+            .state,
+        AttemptState::Running
+    );
     assert_eq!(
         fs::read(project_root.join("recovered.txt")).unwrap(),
         b"recovered durable write"
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "This public Runtime journey checks durable wake backoff, human-control gating, concurrent claim exclusion, and delivery as one acceptance flow."
-)]
-async fn public_wake_backoff_is_durable_and_human_control_gates_claim() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = test_runtime(root.path());
-    let project = ProjectId::new();
-    let task = TaskId::new();
-    let source = SeatId::new();
-    let target = SeatId::new();
-    let source_item = QueueItemId::new();
-    let successor_item = QueueItemId::new();
-    runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: "wake-fixture".into(),
-            root: Some(std::env::temp_dir()),
-        })
-        .await
-        .unwrap();
-    runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
-            project,
-            task,
-            title: "wake target".into(),
-            queue_item: source_item,
-            owner: source,
-        })
-        .await
-        .unwrap();
-    let now = Timestamp::from_utc(chrono::Utc::now());
-    let source_expiry =
-        Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
-    let source_holder = "f5b-wake-source".to_owned();
-    let source_lease = runtime
-        .acquire_owner(source, source_holder, source_expiry)
-        .await
-        .unwrap();
-    runtime
-        .store_call(move |store| {
-            store.handoff(
-                CommandId::new(),
-                task,
-                source_item,
-                successor_item,
-                source,
-                target,
-                source_lease.fence,
-            )
-        })
-        .await
-        .unwrap();
-
-    let now = Timestamp::from_utc(chrono::Utc::now());
-    let target_expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1_200));
-    let target_holder = "f5b-wake-target".to_owned();
-    let target_lease = runtime
-        .acquire_owner(target, target_holder.clone(), target_expiry)
-        .await
-        .unwrap();
-    let wake = runtime.pending_wakes_due(project, now, 16).await.unwrap()[0].clone();
-    let backoff = WakeBackoffPolicy {
-        base_delay: chrono::Duration::seconds(5),
-        max_delay: chrono::Duration::seconds(30),
-        max_attempts: 3,
-    };
-    let retry_command = CommandId::new();
-    let retry_at = match runtime
-        .defer_wake_failure(
-            retry_command,
-            wake.clone(),
-            WakeFailure::Transient,
-            now,
-            backoff,
-        )
-        .await
-        .unwrap()
-    {
-        WakeRetryDecision::RetryAt(retry_at) => retry_at,
-        WakeRetryDecision::Stop => panic!("first transient failure should be retried"),
-    };
-    let due = runtime
-        .pending_wakes_due(project, retry_at, 16)
-        .await
-        .unwrap();
-    assert_eq!(due.len(), 1);
-    assert_eq!(due[0].attempts, 1);
-    assert_eq!(due[0].revision, 1);
-    assert_eq!(due[0].last_failure, Some(WakeFailure::Transient));
-
-    let control_expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(600));
-    runtime
-        .set_human_control_lease(
-            CommandId::new(),
-            project,
-            target,
-            0,
-            Some(HumanControlLease {
-                project,
-                seat: target,
-                generation: target_lease.fence.generation,
-                control_revision: 1,
-                expires_at: control_expiry,
-            }),
-        )
-        .await
-        .unwrap();
-    let claim_time = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(400));
-    let claim_expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(700));
-    let claim_command = CommandId::new();
-    assert!(matches!(
-        runtime
-            .claim_wake(
-                claim_command,
-                project,
-                wake.id,
-                "f5b-wake-delivery".into(),
-                claim_time,
-                claim_expiry,
-            )
-            .await,
-        Err(RuntimeError::Store(StoreError::HumanControlActive))
-    ));
-    runtime
-        .set_human_control_lease(CommandId::new(), project, target, 1, None)
-        .await
-        .unwrap();
-    runtime
-        .release_owner(target_lease.fence, target_holder)
-        .await
-        .unwrap();
-    let (first_claim, second_claim) = tokio::join!(
-        runtime.claim_wake(
-            claim_command,
-            project,
-            wake.id,
-            "f5b-wake-delivery-a".into(),
-            claim_time,
-            claim_expiry,
-        ),
-        runtime.claim_wake(
-            CommandId::new(),
-            project,
-            wake.id,
-            "f5b-wake-delivery-b".into(),
-            claim_time,
-            claim_expiry,
-        ),
-    );
-    let claims = [first_claim, second_claim];
-    let successful_claims = claims.iter().filter(|result| result.is_ok()).count();
-    assert_eq!(
-        successful_claims, 1,
-        "one wake must have one occupant; results: {claims:?}"
-    );
-    assert!(claims.iter().any(|result| matches!(
-        result,
-        Err(RuntimeError::Store(StoreError::WakeAlreadyClaimed))
-    )));
-    runtime.mark_wake_delivered(wake.id).await.unwrap();
-    assert_eq!(
-        runtime
-            .pending_wakes_due(project, claim_time, 16)
-            .await
-            .unwrap()
-            .len(),
-        0
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn exhausted_wake_stop_survives_runtime_reopen_and_is_excluded_from_due_work() {
-    let root = tempfile::tempdir().unwrap();
-    let fixture = make_wake_idle_fixture(root.path()).await;
-    let stop_command = CommandId::new();
-    let decision = fixture
-        .runtime
-        .defer_wake_failure(
-            stop_command,
-            fixture.wake.clone(),
-            WakeFailure::Transient,
-            fixture.now,
-            WakeBackoffPolicy {
-                base_delay: chrono::Duration::seconds(5),
-                max_delay: chrono::Duration::seconds(30),
-                max_attempts: 1,
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(decision, WakeRetryDecision::Stop);
-    let history = fixture
-        .runtime
-        .wake_history(fixture.project, 16)
-        .await
-        .unwrap();
-    assert_eq!(history.len(), 1);
-    assert_eq!(history[0].state, WakeState::Stopped);
-    assert_eq!(
-        history[0].stop_reason,
-        Some(WakeStopReason::AttemptsExhausted)
-    );
-    assert_eq!(
-        fixture
-            .runtime
-            .pending_wakes_due(fixture.project, fixture.now, 16)
-            .await
-            .unwrap()
-            .len(),
-        0
-    );
-
-    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    drop(fixture.runtime);
-
-    let reopened = test_runtime(root.path());
-    assert_eq!(
-        reopened
-            .pending_wakes_due(fixture.project, fixture.now, 16)
-            .await
-            .unwrap()
-            .len(),
-        0
-    );
-    let reopened_history = reopened.wake_history(fixture.project, 16).await.unwrap();
-    assert_eq!(reopened_history, history);
-    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-struct WakeIdleFixture {
-    runtime: Runtime,
-    project: ProjectId,
-    target: SeatId,
-    fence: OwnerFence,
-    wake: WakeIntent,
-    now: Timestamp,
-    last_activity: Timestamp,
-    source_revision: SourceRevision,
-    policy: IdlePolicy,
-}
-
-async fn make_wake_idle_fixture(root: &Path) -> WakeIdleFixture {
-    let runtime = test_runtime(root);
-    let project = ProjectId::new();
-    let task = TaskId::new();
-    let source = SeatId::new();
-    let target = SeatId::new();
-    let source_item = QueueItemId::new();
-    let successor_item = QueueItemId::new();
-    runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: "wake-idle-fixture".into(),
-            root: Some(std::env::temp_dir()),
-        })
-        .await
-        .unwrap();
-    runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
-            project,
-            task,
-            title: "wake idle target".into(),
-            queue_item: source_item,
-            owner: source,
-        })
-        .await
-        .unwrap();
-
-    let now = Timestamp::from_utc(chrono::Utc::now());
-    let source_lease = runtime
-        .acquire_owner(
-            source,
-            "wake-idle-source".into(),
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1_200)),
-        )
-        .await
-        .unwrap();
-    runtime
-        .store_call(move |store| {
-            store.handoff(
-                CommandId::new(),
-                task,
-                source_item,
-                successor_item,
-                source,
-                target,
-                source_lease.fence,
-            )
-        })
-        .await
-        .unwrap();
-    let target_lease = runtime
-        .acquire_owner(
-            target,
-            "wake-idle-target".into(),
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1_200)),
-        )
-        .await
-        .unwrap();
-    let target_fence = target_lease.fence;
-    runtime
-        .store_call(move |store| {
-            store.close_queue_item(
-                CommandId::new(),
-                task,
-                successor_item,
-                target,
-                QueueItemCloseReason::Completed,
-                target_fence,
-            )
-        })
-        .await
-        .unwrap();
-
-    let wake = runtime.pending_wakes_due(project, now, 16).await.unwrap()[0].clone();
-    let source_revision = SourceRevision::new(
-        ProjectRelativePath::new("seat.toml").unwrap(),
-        ContentHash::sha256(b"wake idle policy"),
-    );
-    let last_activity = Timestamp::from_utc(now.as_utc() - chrono::Duration::minutes(1));
-    let policy = IdlePolicy {
-        enabled: true,
-        idle_after: chrono::Duration::seconds(10),
-    };
-    WakeIdleFixture {
-        runtime,
-        project,
-        target,
-        fence: target_lease.fence,
-        wake,
-        now,
-        last_activity,
-        source_revision,
-        policy,
-    }
-}
-
-#[tokio::test]
-async fn due_wake_blocks_idle_but_future_backoff_does_not() {
-    let root = tempfile::tempdir().unwrap();
-    let fixture = make_wake_idle_fixture(root.path()).await;
-    assert_eq!(
-        fixture
-            .runtime
-            .reconcile_seat_idle(
-                CommandId::new(),
-                fixture.project,
-                fixture.target,
-                fixture.fence,
-                fixture.source_revision.clone(),
-                fixture.now,
-                Some(fixture.last_activity),
-                fixture.policy,
-                100,
-            )
-            .await
-            .unwrap(),
-        IdleDecision::Awake,
-        "a due wake must block dormancy"
-    );
-
-    let retry_at = match fixture
-        .runtime
-        .defer_wake_failure(
-            CommandId::new(),
-            fixture.wake,
-            WakeFailure::Transient,
-            fixture.now,
-            WakeBackoffPolicy {
-                base_delay: chrono::Duration::seconds(5),
-                max_delay: chrono::Duration::seconds(30),
-                max_attempts: 3,
-            },
-        )
-        .await
-        .unwrap()
-    {
-        WakeRetryDecision::RetryAt(retry_at) => retry_at,
-        WakeRetryDecision::Stop => panic!("first transient failure should be retried"),
-    };
-    assert_eq!(
-        fixture
-            .runtime
-            .pending_wakes_due(fixture.project, fixture.now, 16)
-            .await
-            .unwrap()
-            .len(),
-        0
-    );
-    assert_eq!(
-        fixture
-            .runtime
-            .reconcile_seat_idle(
-                CommandId::new(),
-                fixture.project,
-                fixture.target,
-                fixture.fence,
-                fixture.source_revision.clone(),
-                fixture.now,
-                Some(fixture.last_activity),
-                fixture.policy,
-                100,
-            )
-            .await
-            .unwrap(),
-        IdleDecision::Dormant,
-        "a future-backoff wake must not block dormancy"
-    );
-    assert_eq!(
-        fixture
-            .runtime
-            .pending_wakes_due(fixture.project, retry_at, 16)
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(
-        fixture
-            .runtime
-            .reconcile_seat_idle(
-                CommandId::new(),
-                fixture.project,
-                fixture.target,
-                fixture.fence,
-                fixture.source_revision,
-                retry_at,
-                Some(fixture.last_activity),
-                fixture.policy,
-                100,
-            )
-            .await
-            .unwrap(),
-        IdleDecision::Awake,
-        "a retry due at its boundary must block dormancy again"
-    );
-    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2348,339 +2128,6 @@ async fn unattended_generation_runs_past_twenty_rounds_without_an_explicit_limit
     assert_eq!(tool_calls.load(Ordering::SeqCst), 21);
     assert!(!final_call_had_no_tools.load(Ordering::SeqCst));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "This public-path acceptance test checks staged filesystem writes and durable event ordering end to end."
-)]
-async fn public_project_write_uses_staged_store_protocol_and_returns_before_next_turn() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    fs::create_dir_all(&project_root).unwrap();
-    let provider_calls = Arc::new(AtomicUsize::new(0));
-    let saw_result = Arc::new(AtomicBool::new(false));
-    let project = ProjectId::new();
-    let runtime = test_runtime_with_tools(
-        root.path(),
-        Arc::new(ConfigurableToolProvider {
-            calls: provider_calls.clone(),
-            saw_tool_result: saw_result.clone(),
-            arguments: serde_json::json!({
-                "path": "notes/output.txt",
-                "content": "durable file",
-                "expected_hash": null
-            }),
-            fragment:
-                r#"{"path":"notes/output.txt","content":"durable file","expected_hash":null}"#
-                    .into(),
-        }),
-        vec![ToolRegistration::project_file_write(
-            project,
-            project_root.clone(),
-        )],
-    );
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let run = RunId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
-    runtime
-        .submit(generate_command(
-            CommandId::new(),
-            run,
-            AttemptId::new(),
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "write notes/output.txt",
-            Some(64),
-        ))
-        .await
-        .unwrap();
-
-    assert_eq!(
-        fs::read_to_string(project_root.join("notes/output.txt")).unwrap(),
-        "durable file"
-    );
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
-    assert!(saw_result.load(Ordering::SeqCst));
-    let events = runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap()
-        .events;
-    let proposal = events
-        .iter()
-        .position(|envelope| {
-            matches!(
-                envelope.event,
-                hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 1, .. }
-                    if event_run == run
-            )
-        })
-        .unwrap();
-    let effect_intent = events
-        .iter()
-        .position(|envelope| {
-            matches!(
-                envelope.event,
-                hull_core::DomainEvent::EffectIntent { run: event_run, .. }
-                    if event_run == run
-            )
-        })
-        .unwrap();
-    let file_intent = events
-        .iter()
-        .position(|envelope| {
-            matches!(
-                envelope.event,
-                hull_core::DomainEvent::FileWriteIntent { .. }
-            )
-        })
-        .unwrap();
-    let file_settled = events
-        .iter()
-        .position(|envelope| {
-            matches!(
-                envelope.event,
-                hull_core::DomainEvent::FileWriteSettled {
-                    status: hull_core::FileWriteStatus::Installed,
-                    ..
-                }
-            )
-        })
-        .unwrap();
-    let effect_settled = events
-        .iter()
-        .position(|envelope| matches!(envelope.event, hull_core::DomainEvent::EffectSettled { .. }))
-        .unwrap();
-    let result = events
-        .iter()
-        .position(|envelope| {
-            matches!(
-                envelope.event,
-                hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 2, .. }
-                    if event_run == run
-            )
-        })
-        .unwrap();
-    assert!(proposal < effect_intent);
-    assert!(effect_intent < file_intent);
-    assert!(file_intent < file_settled);
-    assert!(file_settled < effect_settled);
-    assert!(effect_settled < result);
-}
-
-#[tokio::test]
-async fn stale_project_write_hash_does_not_install_or_leave_a_snapshot() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    fs::create_dir_all(&project_root).unwrap();
-    fs::write(project_root.join("notes.txt"), b"current").unwrap();
-    let runtime = test_runtime(root.path());
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let run = RunId::new();
-    let context = runtime
-        .store_call(move |store| {
-            store.create_project(CommandId::new(), project, "Mutation conflict")?;
-            store.create_seat(CommandId::new(), project, seat, "Builder", "builder")?;
-            store.create_task(
-                CommandId::new(),
-                project,
-                task,
-                "Guard a write",
-                QueueItemId::new(),
-                seat,
-            )?;
-            let fence = store
-                .acquire_owner(
-                    seat,
-                    "project-mutation-conflict-test",
-                    Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-                )?
-                .fence;
-            let context = RunContext::new(
-                run,
-                task,
-                Scope::new(project, None, None).unwrap(),
-                fence,
-                Vec::new(),
-            );
-            store.begin_run(CommandId::new(), context.clone())?;
-            Ok(context)
-        })
-        .await
-        .unwrap();
-
-    let result = runtime
-        .write_project_file_for_turn(
-            project,
-            project_root,
-            &super::project_mutation::ProjectMutationContext::new(context.clone(), 1).unwrap(),
-            ProjectRelativePath::new("notes.txt").unwrap(),
-            Some(ContentHash::sha256(b"stale")),
-            b"replacement".to_vec(),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    assert!(result.is_none());
-    assert_eq!(
-        fs::read(root.path().join("project/notes.txt")).unwrap(),
-        b"current"
-    );
-
-    let fence = context.owner;
-    let snapshots = runtime
-        .store_call(move |store| store.project_mutation_snapshots(project, run, seat, 1, fence))
-        .await
-        .unwrap();
-    assert_eq!(snapshots, Vec::new());
-}
-
-#[tokio::test]
-async fn project_edit_accepts_a_read_from_the_same_run_in_the_previous_tool_round() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    fs::create_dir_all(&project_root).unwrap();
-    fs::write(project_root.join("notes.txt"), "before").unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let run = RunId::new();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let saw_read_result = Arc::new(AtomicBool::new(false));
-    let saw_changed_file_error = Arc::new(AtomicBool::new(false));
-    let runtime = test_runtime_with_tools(
-        root.path(),
-        Arc::new(ProjectReadThenEditProvider {
-            calls: calls.clone(),
-            saw_read_result: saw_read_result.clone(),
-            change_file_before_edit: None,
-            saw_changed_file_error: saw_changed_file_error.clone(),
-        }),
-        vec![
-            ToolRegistration::project_file_read(project, project_root.clone()),
-            ToolRegistration::project_edit(project, project_root.clone()),
-        ],
-    );
-    create_project_and_task(&runtime, project, seat, task).await;
-
-    runtime
-        .submit(generate_command(
-            CommandId::new(),
-            run,
-            AttemptId::new(),
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "Replace before with after",
-            Some(32),
-        ))
-        .await
-        .unwrap();
-
-    assert_eq!(calls.load(Ordering::SeqCst), 3);
-    assert!(saw_read_result.load(Ordering::SeqCst));
-    assert!(!saw_changed_file_error.load(Ordering::SeqCst));
-    assert_eq!(
-        fs::read_to_string(project_root.join("notes.txt")).unwrap(),
-        "after"
-    );
-}
-
-#[tokio::test]
-async fn project_edit_rejects_a_file_changed_after_the_authorized_read() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    fs::create_dir_all(&project_root).unwrap();
-    let file_path = project_root.join("notes.txt");
-    fs::write(&file_path, "before").unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let saw_read_result = Arc::new(AtomicBool::new(false));
-    let saw_changed_file_error = Arc::new(AtomicBool::new(false));
-    let runtime = test_runtime_with_tools(
-        root.path(),
-        Arc::new(ProjectReadThenEditProvider {
-            calls: calls.clone(),
-            saw_read_result: saw_read_result.clone(),
-            change_file_before_edit: Some(file_path.clone()),
-            saw_changed_file_error: saw_changed_file_error.clone(),
-        }),
-        vec![
-            ToolRegistration::project_file_read(project, project_root.clone()),
-            ToolRegistration::project_edit(project, project_root.clone()),
-        ],
-    );
-    create_project_and_task(&runtime, project, seat, task).await;
-
-    runtime
-        .submit(generate_command(
-            CommandId::new(),
-            RunId::new(),
-            AttemptId::new(),
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "Edit the file only if it has not changed",
-            Some(32),
-        ))
-        .await
-        .unwrap();
-
-    assert_eq!(calls.load(Ordering::SeqCst), 3);
-    assert!(saw_read_result.load(Ordering::SeqCst));
-    assert!(saw_changed_file_error.load(Ordering::SeqCst));
-    assert_eq!(fs::read_to_string(file_path).unwrap(), "external change");
-}
-
-#[tokio::test]
-async fn public_project_read_returns_bounded_project_content_to_next_turn() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    fs::create_dir_all(project_root.join("docs")).unwrap();
-    fs::write(project_root.join("docs/readme.txt"), "project content").unwrap();
-    let provider_calls = Arc::new(AtomicUsize::new(0));
-    let saw_result = Arc::new(AtomicBool::new(false));
-    let project = ProjectId::new();
-    let runtime = test_runtime_with_tools(
-        root.path(),
-        Arc::new(ConfigurableToolProvider {
-            calls: provider_calls.clone(),
-            saw_tool_result: saw_result.clone(),
-            arguments: serde_json::json!({"path": "docs/readme.txt"}),
-            fragment: r#"{"path":"docs/readme.txt"}"#.into(),
-        }),
-        vec![ToolRegistration::project_file_read(project, project_root)],
-    );
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
-    runtime
-        .submit(generate_command(
-            CommandId::new(),
-            RunId::new(),
-            AttemptId::new(),
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "read docs/readme.txt",
-            Some(32),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
-    assert!(saw_result.load(Ordering::SeqCst));
 }
 
 async fn transcript_path_for_run(
@@ -3391,101 +2838,6 @@ async fn shutdown_waits_for_in_flight_store_worker_before_returning() {
     let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
     drop(runtime);
     drop(reopened);
-}
-
-#[tokio::test]
-async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_restores_them() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    fs::create_dir_all(&project_root).unwrap();
-    let provider_calls = Arc::new(AtomicUsize::new(0));
-    let saw_result = Arc::new(AtomicBool::new(false));
-    let project = ProjectId::new();
-    let patch = "*** Begin Patch\n*** Add File: created.txt\n+from patch\n*** Add File: second.txt\n+second patch\n*** End Patch";
-    let arguments = serde_json::json!({"patch": patch});
-    let runtime = test_runtime_with_tools(
-        root.path(),
-        Arc::new(ConfigurableToolProvider {
-            calls: provider_calls.clone(),
-            saw_tool_result: saw_result.clone(),
-            fragment: serde_json::to_string(&arguments).unwrap(),
-            arguments,
-        }),
-        vec![ToolRegistration::project_apply_patch(
-            project,
-            project_root.clone(),
-        )],
-    );
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: "fixture".into(),
-            root: Some(project_root.clone()),
-        })
-        .await
-        .unwrap();
-    runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
-            project,
-            task,
-            title: "generate".into(),
-            queue_item: QueueItemId::new(),
-            owner: seat,
-        })
-        .await
-        .unwrap();
-
-    runtime
-        .submit(generate_command(
-            CommandId::new(),
-            RunId::new(),
-            AttemptId::new(),
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "create the file with a patch",
-            Some(64),
-        ))
-        .await
-        .unwrap();
-
-    assert_eq!(
-        fs::read_to_string(project_root.join("created.txt")).unwrap(),
-        "from patch\n"
-    );
-    assert_eq!(
-        fs::read_to_string(project_root.join("second.txt")).unwrap(),
-        "second patch\n"
-    );
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
-    assert!(saw_result.load(Ordering::SeqCst));
-    assert_eq!(
-        runtime
-            .latest_project_undo_file_count(project, seat)
-            .await
-            .unwrap(),
-        Some(2)
-    );
-
-    let undo = runtime
-        .undo_latest_project_turn(project, seat, project_root.clone())
-        .await
-        .unwrap();
-    assert_eq!(
-        undo.restored_paths,
-        vec![
-            ProjectRelativePath::new("created.txt").unwrap(),
-            ProjectRelativePath::new("second.txt").unwrap(),
-        ],
-        "undo result: {undo:?}"
-    );
-    assert!(!project_root.join("created.txt").exists());
-    assert!(!project_root.join("second.txt").exists());
 }
 
 #[tokio::test]
