@@ -1237,6 +1237,68 @@ async fn architect_recovery_allows_new_generation_without_stale_recovery_lease()
 }
 
 #[tokio::test]
+async fn latest_run_for_seat_uses_insertion_order_not_run_id_order() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "latest-run-lookup".into(),
+            root: Some(std::env::temp_dir()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "latest run".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+
+    let now = Timestamp::from_utc(chrono::Utc::now());
+    let lease = runtime
+        .acquire_owner(
+            seat,
+            format!("hull-runtime:{}", RunId::new()),
+            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
+        )
+        .await
+        .unwrap();
+    let scope = Scope::new(project, None, None).unwrap();
+    let inserted_first = RunId::from_uuid(uuid::Uuid::from_u128(u128::MAX));
+    let inserted_last = RunId::from_uuid(uuid::Uuid::from_u128(1));
+    for run in [inserted_first, inserted_last] {
+        let context = RunContext::new(run, task, scope.clone(), lease.fence, Vec::new());
+        runtime
+            .store_call(move |store| store.begin_run(CommandId::new(), context))
+            .await
+            .unwrap();
+    }
+
+    assert_eq!(
+        runtime.latest_run_for_seat(project, seat).await.unwrap(),
+        Some(inserted_last)
+    );
+    assert_eq!(
+        runtime
+            .latest_run_for_seat(project, SeatId::new())
+            .await
+            .unwrap(),
+        None
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn runtime_holds_exclusive_store_coordinator_while_open() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());
