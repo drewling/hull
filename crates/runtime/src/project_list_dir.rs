@@ -116,13 +116,13 @@ fn list_dir_sync_with_cursor(
     let walk_cursor = parse_walk_cursor(cursor, &root_identity, scope, depth)?;
     let start_walk_after = walk_cursor.as_ref().map(|state| state.walk_after.clone());
     let replay_batch = walk_cursor.as_ref().is_some_and(|state| state.replay);
-    let shown = walk_cursor
+    let mut shown = walk_cursor
         .as_ref()
         .map_or_else(Vec::new, |state| state.shown.clone());
-    let seen_directories = walk_cursor
+    let mut seen_directories = walk_cursor
         .as_ref()
         .map_or_else(Vec::new, |state| state.seen_directories.clone());
-    let seen_collapsed = walk_cursor
+    let mut seen_collapsed = walk_cursor
         .as_ref()
         .map_or_else(Vec::new, |state| state.seen_collapsed.clone());
     let batch = scan_directory_batch(
