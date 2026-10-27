@@ -10,7 +10,7 @@ Synchronous SQLite authority for operational state. Start at [src/lib.rs](src/li
 | Coherent startup recovery snapshots | [startup_snapshot.rs](src/startup_snapshot.rs) |
 | Coherent work snapshots and atomic wake claims | [work_snapshot.rs](src/work_snapshot.rs), [wake_claim.rs](src/wake_claim.rs) |
 | Transcript artifact commits and sequence queries | [transcript.rs](src/transcript.rs) |
-| Lifecycle, control and roster | [lifecycle.rs](src/lifecycle.rs), [seat_view.rs](src/seat_view.rs) |
+| Lifecycle, human control and roster | [lifecycle.rs](src/lifecycle.rs), [human_control.rs](src/human_control.rs), [seat_view.rs](src/seat_view.rs) |
 | Filesystem intents, staged-write lifecycle and undo | [staged_write.rs](src/staged_write.rs), [project_mutation.rs](src/project_mutation.rs) |
 | Project schema migrations | [migration.rs](src/migration.rs), with subsystem migrations in their owning modules |
 | Decisions, routines and todos | [decision.rs](src/decision.rs), [routine.rs](src/routine.rs), [todo.rs](src/todo.rs) |
