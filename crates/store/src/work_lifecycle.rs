@@ -1,8 +1,8 @@
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent, HandoffQueueRow,
-    MAX_PROJECT_ROSTER_LIMIT, OwnerFence, ProjectId, QueueItemCloseReason, QueueItemId, Scope,
-    SeatId, Store, StoreError, TaskId, Timestamp, WakeId, WorkSnapshot, append_event,
-    attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash,
+    MAX_PROJECT_ROSTER_LIMIT, OwnerFence, ProjectId, ProjectOperationRef, QueueItemCloseReason,
+    QueueItemId, Scope, SeatId, Store, StoreError, TaskId, Timestamp, WakeId, WorkSnapshot,
+    append_event, attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash,
     increment_work_revision, insert_work_evidence, load_work_artifacts, next_aggregate_version,
     parse_id, payload_hash, replay_receipt, save_receipt, task_event_scope, timestamp_text,
     validate_evidence_obligation, validate_fence, validate_handoff_target_membership,
@@ -541,7 +541,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error if the command conflicts with an earlier receipt, the fence or owner is
-    /// invalid, the source is not active, or any database or serialization operation fails.
+    /// invalid, the source is not active, recovery has closed admission, or persistence fails.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub fn handoff(
         &self,
@@ -562,13 +562,109 @@ impl Store {
         if fence.seat != from_owner {
             return Err(StoreError::WrongOwner);
         }
+        let payload_hash = payload_hash(
+            "handoff",
+            &(task, source, successor, from_owner, to_owner, fence),
+        )?;
+        let (project, replay) = self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let scope_row: Option<(String, String)> = transaction
+                .query_row(
+                    "SELECT t.project_id, q.task_id FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE q.id=?1",
+                    [source.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((project_text, task_text)) = scope_row else {
+                return Err(StoreError::QueueItemNotFound);
+            };
+            let project = parse_id::<ProjectId>(&project_text)?;
+            if parse_id::<TaskId>(&task_text)? != task {
+                return Err(StoreError::TaskNotFound);
+            }
+            let replay = replay_receipt(&transaction, command_id, &payload_hash)?;
+            transaction.commit()?;
+            Ok((project, replay))
+        })?;
+        if let Some(receipt) = replay {
+            return Ok(receipt);
+        }
+        let operation = self.begin_project_operation(project)?;
+        let result = self.handoff_with_permit(
+            command_id,
+            task,
+            source,
+            successor,
+            from_owner,
+            to_owner,
+            fence,
+            &operation.as_ref(),
+        );
+        let completion = operation.complete_without_generation(self);
+        match (result, completion) {
+            (Ok(receipt), Ok(())) => Ok(receipt),
+            (Err(error), _) | (Ok(_), Err(error)) => Err(error),
+        }
+    }
+
+    /// Performs a handoff as a dependent transition of an already admitted project operation.
+    ///
+    /// Runtime callers should use this form so the same permit spans the surrounding operation.
+    /// The compatibility [`Store::handoff`] wrapper acquires its own short permit because its
+    /// only side effect is this synchronous transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the operation is invalid or abandoned, the command conflicts with an
+    /// earlier receipt, the fence or owner is invalid, the source is not active, or persistence
+    /// fails.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    pub fn handoff_with_permit(
+        &self,
+        command_id: CommandId,
+        task: TaskId,
+        source: QueueItemId,
+        successor: QueueItemId,
+        from_owner: SeatId,
+        to_owner: SeatId,
+        fence: OwnerFence,
+        operation: &ProjectOperationRef,
+    ) -> Result<CommitReceipt, StoreError> {
+        if source == successor {
+            return Err(StoreError::SelfHandoff);
+        }
+        if from_owner == to_owner {
+            return Err(StoreError::SameOwnerHandoff);
+        }
+        if fence.seat != from_owner {
+            return Err(StoreError::WrongOwner);
+        }
         let wake = WakeId::new();
         let payload_hash = payload_hash(
             "handoff",
             &(task, source, successor, from_owner, to_owner, fence),
         )?;
+        let _operation_use = operation.enter(self, operation.project())?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let scope_row: Option<(String, String)> = transaction
+                .query_row(
+                    "SELECT t.project_id, q.task_id FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE q.id=?1",
+                    [source.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((project_text, task_text)) = scope_row else {
+                return Err(StoreError::QueueItemNotFound);
+            };
+            let project = parse_id::<ProjectId>(&project_text)?;
+            if project != operation.project() {
+                return Err(StoreError::InvalidOperationPermit);
+            }
+            if parse_id::<TaskId>(&task_text)? != task {
+                return Err(StoreError::TaskNotFound);
+            }
             // Receipt identity is checked before source state so retries remain valid after commit.
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
