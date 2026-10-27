@@ -6,6 +6,7 @@ use super::widgets::{
     sidebar_overlay,
 };
 use super::*;
+use crate::shortcuts_view::ShortcutsView;
 
 fn render_titlebar(
     layout: ShellLayout,
@@ -163,6 +164,11 @@ impl Render for AppShell {
         )
         .track_focus(&self.focus_handle)
         .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+            if this.destination == AppDestination::Settings
+                && let Some(shortcuts) = this.shortcuts_view.as_ref()
+            {
+                shortcuts.update(cx, ShortcutsView::cancel_recording_for_pointer_down);
+            }
             this.clear_keyboard_navigation(cx);
         }))
         .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
@@ -170,11 +176,15 @@ impl Render for AppShell {
                 && let Some(shortcuts) = this.shortcuts_view.as_ref()
                 && shortcuts.read(cx).is_recording()
             {
-                shortcuts.update(cx, |view, cx| {
-                    view.intercept_recording_key(event, window, cx);
-                });
-                cx.stop_propagation();
-                return;
+                if event.keystroke.key.eq_ignore_ascii_case("tab") {
+                    shortcuts.update(cx, ShortcutsView::cancel_recording_for_pointer_down);
+                } else {
+                    shortcuts.update(cx, |view, cx| {
+                        view.intercept_recording_key(event, window, cx);
+                    });
+                    cx.stop_propagation();
+                    return;
+                }
             }
             let palette_shortcut = cx.try_global::<KeymapState>().is_some_and(|state| {
                 keymap::matches_state(event, ActionId::OpenCommandPalette, state)
