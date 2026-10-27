@@ -125,6 +125,7 @@ fn inbox_key_routes_respect_row_choice_and_editor_focus() {
         named_action: Some(InboxKeyAction::MoveSelection(1)),
         focus: InboxFocusStop::Choices,
         detail_open: true,
+        choice_key: InboxChoiceKey::Local,
         ..routing_context()
     });
     assert_eq!(choice_j, InboxKeyRoute::LocalChoice);
@@ -132,7 +133,7 @@ fn inbox_key_routes_respect_row_choice_and_editor_focus() {
     let editor_digit = inbox_key_route(InboxKeyRoutingContext {
         focus: InboxFocusStop::Editor,
         detail_open: true,
-        key_is_digit_choice: true,
+        choice_key: InboxChoiceKey::Digit,
         ..routing_context()
     });
     assert_eq!(editor_digit, InboxKeyRoute::PassThrough);
@@ -166,7 +167,7 @@ fn routing_context() -> InboxKeyRoutingContext {
         answer_action: InboxActionAvailability::Unavailable,
         proposal_action: InboxActionAvailability::Unavailable,
         retry_action: InboxActionAvailability::Unavailable,
-        key_is_digit_choice: false,
+        choice_key: InboxChoiceKey::None,
     }
 }
 
@@ -286,6 +287,77 @@ fn named_reject_and_retry_routes_check_their_own_availability() {
             ..routing_context()
         });
         assert_eq!(editor_input, InboxKeyRoute::PassThrough);
+    }
+}
+
+#[test]
+fn local_choice_keys_precede_conflicting_named_actions() {
+    let focused_enter = inbox_key_route(InboxKeyRoutingContext {
+        named_action: Some(InboxKeyAction::AcceptSelected),
+        focus: InboxFocusStop::Choices,
+        detail_open: true,
+        answer_action: InboxActionAvailability::Available,
+        choice_key: InboxChoiceKey::Local,
+        ..routing_context()
+    });
+    assert_eq!(focused_enter, InboxKeyRoute::LocalChoice);
+
+    let choice_digit = inbox_key_route(InboxKeyRoutingContext {
+        named_action: Some(InboxKeyAction::RejectSelected),
+        focus: InboxFocusStop::Choices,
+        detail_open: true,
+        proposal_action: InboxActionAvailability::Available,
+        choice_key: InboxChoiceKey::Digit,
+        ..routing_context()
+    });
+    assert_eq!(choice_digit, InboxKeyRoute::LocalChoice);
+
+    let row_digit = inbox_key_route(InboxKeyRoutingContext {
+        named_action: Some(InboxKeyAction::Retry),
+        focus: InboxFocusStop::Row,
+        detail_open: true,
+        retry_action: InboxActionAvailability::Available,
+        choice_key: InboxChoiceKey::Digit,
+        ..routing_context()
+    });
+    assert_eq!(row_digit, InboxKeyRoute::LocalChoice);
+
+    let row_down = inbox_key_route(InboxKeyRoutingContext {
+        named_action: Some(InboxKeyAction::RejectSelected),
+        focus: InboxFocusStop::Row,
+        detail_open: true,
+        choice_key: InboxChoiceKey::RowNext,
+        ..routing_context()
+    });
+    assert_eq!(
+        row_down,
+        InboxKeyRoute::Action(InboxKeyAction::MoveSelection(1))
+    );
+
+    let row_up = inbox_key_route(InboxKeyRoutingContext {
+        named_action: Some(InboxKeyAction::Retry),
+        focus: InboxFocusStop::Row,
+        detail_open: true,
+        choice_key: InboxChoiceKey::RowPrevious,
+        ..routing_context()
+    });
+    assert_eq!(
+        row_up,
+        InboxKeyRoute::Action(InboxKeyAction::MoveSelection(-1))
+    );
+}
+
+#[test]
+fn held_reject_and_retry_shortcuts_do_not_repeat() {
+    for named_action in [InboxKeyAction::RejectSelected, InboxKeyAction::Retry] {
+        let route = inbox_key_route(InboxKeyRoutingContext {
+            named_action: Some(named_action),
+            input_state: InboxKeyInputState::Held,
+            proposal_action: InboxActionAvailability::Available,
+            retry_action: InboxActionAvailability::Available,
+            ..routing_context()
+        });
+        assert_eq!(route, InboxKeyRoute::PassThrough);
     }
 }
 
@@ -542,6 +614,10 @@ fn rejected_nested_answer_binding_keeps_next_dispatch_intact() {
 }
 
 #[gpui::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Exercises the rendered choice selection and keyboard submission path."
+)]
 fn clicking_an_answer_choice_selects_it_without_submitting(cx: &mut gpui::TestAppContext) {
     use crate::shell::runtime_data::RuntimeProjectData;
     use hull_core::{CommandId, DecisionOptionId, ProjectId};
@@ -605,6 +681,7 @@ fn clicking_an_answer_choice_selects_it_without_submitting(cx: &mut gpui::TestAp
             view.state.inbox_count = crate::decisions::InboxCountState::Ready(1);
             assert!(view.state.select(Some(decision)));
             assert!(view.state.can_answer());
+            view.detail_open = true;
             view.select_answer_choice(decision, 1, window, cx);
         });
     });
@@ -624,6 +701,34 @@ fn clicking_an_answer_choice_selects_it_without_submitting(cx: &mut gpui::TestAp
         )
     });
     assert_eq!(after_click, (Some((decision, 1)), false, true));
+
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_keystrokes("enter");
+    let submitted_choice = window.update(|_, cx| {
+        let view = view.read(cx);
+        view.state
+            .pending_answer
+            .as_ref()
+            .map(|input| (input.answer.payload.clone(), input.answer.selected_option))
+    });
+    assert_eq!(
+        submitted_choice,
+        Some((
+            hull_core::DecisionResponsePayload::Choose {
+                value: hull_core::DecisionValue::Text("Wait for more evidence".into()),
+            },
+            window.update(|_, cx| {
+                view.read(cx)
+                    .state
+                    .selected()
+                    .expect("selected request")
+                    .request
+                    .response_options[1]
+                    .id
+            }),
+        )),
+        "Enter on a focused choice submits that choice rather than the default answer"
+    );
 }
 
 #[gpui::test]

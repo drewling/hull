@@ -95,6 +95,16 @@ enum InboxKeyInputState {
     Held,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum InboxChoiceKey {
+    #[default]
+    None,
+    Digit,
+    Local,
+    RowNext,
+    RowPrevious,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct InboxKeyRoutingContext {
     named_action: Option<InboxKeyAction>,
@@ -104,7 +114,7 @@ struct InboxKeyRoutingContext {
     answer_action: InboxActionAvailability,
     proposal_action: InboxActionAvailability,
     retry_action: InboxActionAvailability,
-    key_is_digit_choice: bool,
+    choice_key: InboxChoiceKey,
 }
 
 fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute {
@@ -116,17 +126,47 @@ fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute {
         answer_action,
         proposal_action,
         retry_action,
-        key_is_digit_choice,
+        choice_key,
     } = context;
-    if named_action == Some(InboxKeyAction::AnswerSelected) {
-        return if focus == InboxFocusStop::Editor {
-            InboxKeyRoute::AnswerManual
-        } else {
-            InboxKeyRoute::AnswerChoice
-        };
-    }
     if focus == InboxFocusStop::Editor {
+        if named_action == Some(InboxKeyAction::AnswerSelected) {
+            return InboxKeyRoute::AnswerManual;
+        }
         return InboxKeyRoute::PassThrough;
+    }
+    if input_state == InboxKeyInputState::Held
+        && matches!(
+            named_action,
+            Some(InboxKeyAction::RejectSelected | InboxKeyAction::Retry)
+        )
+    {
+        return InboxKeyRoute::PassThrough;
+    }
+    if input_state == InboxKeyInputState::Plain
+        && detail_open
+        && focus == InboxFocusStop::Row
+        && matches!(
+            choice_key,
+            InboxChoiceKey::RowNext | InboxChoiceKey::RowPrevious
+        )
+    {
+        return InboxKeyRoute::Action(InboxKeyAction::MoveSelection(
+            if choice_key == InboxChoiceKey::RowNext {
+                1
+            } else {
+                -1
+            },
+        ));
+    }
+    if input_state == InboxKeyInputState::Plain
+        && detail_open
+        && ((focus == InboxFocusStop::Choices && choice_key != InboxChoiceKey::None)
+            || (focus == InboxFocusStop::Row && choice_key == InboxChoiceKey::Digit))
+    {
+        return InboxKeyRoute::LocalChoice;
+    }
+    if named_action == Some(InboxKeyAction::AnswerSelected) {
+        return InboxKeyRoute::AnswerChoice;
     }
     if named_action == Some(InboxKeyAction::Snooze) {
         return InboxKeyRoute::Action(InboxKeyAction::Snooze);
@@ -162,12 +202,6 @@ fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute {
     }
     if input_state != InboxKeyInputState::Plain {
         return InboxKeyRoute::PassThrough;
-    }
-    if detail_open
-        && (focus == InboxFocusStop::Choices
-            || (focus == InboxFocusStop::Row && key_is_digit_choice))
-    {
-        return InboxKeyRoute::LocalChoice;
     }
     named_action.map_or(InboxKeyRoute::Fallback, InboxKeyRoute::Action)
 }
@@ -212,6 +246,18 @@ fn inbox_key_action(key: &str, context: InboxKeyContext) -> InboxKeyAction {
             InboxKeyAction::AcceptSelected
         }
         _ => InboxKeyAction::Unhandled,
+    }
+}
+
+fn inbox_choice_key(focus: InboxFocusStop, key: &str, has_answer_choices: bool) -> InboxChoiceKey {
+    match (focus, key) {
+        (_, "1" | "2") if has_answer_choices => InboxChoiceKey::Digit,
+        (InboxFocusStop::Choices, "j" | "k" | "up" | "down" | "enter") if has_answer_choices => {
+            InboxChoiceKey::Local
+        }
+        (InboxFocusStop::Row, "j" | "down") => InboxChoiceKey::RowNext,
+        (InboxFocusStop::Row, "k" | "up") => InboxChoiceKey::RowPrevious,
+        _ => InboxChoiceKey::None,
     }
 }
 
@@ -674,7 +720,14 @@ impl DecisionsView {
             } else {
                 InboxActionAvailability::Unavailable
             },
-            key_is_digit_choice: matches!(key.as_str(), "1" | "2"),
+            choice_key: if self.detail_open {
+                let has_answer_choices = self.state.selected().is_some_and(|snapshot| {
+                    !detail::answer_choices(&snapshot.request, &self.state.draft).is_empty()
+                });
+                inbox_choice_key(focus, &key, has_answer_choices)
+            } else {
+                InboxChoiceKey::None
+            },
         });
         match route {
             InboxKeyRoute::AnswerManual => {
