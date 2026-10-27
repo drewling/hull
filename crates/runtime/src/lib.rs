@@ -2560,8 +2560,21 @@ impl Runtime {
                 finalization_error.get_or_insert(error);
             }
 
-            if finalization_error.is_none() {
-                operation_owner.complete_generation(self).await?;
+            if finalization_error.is_none()
+                && let Err(error) = operation_owner.complete_generation(self).await
+            {
+                // An uncertain run is deliberately not completable: Store leaves the project
+                // closed for recovery and reports either a non-quiescent run or unresolved work.
+                let durable_uncertainty_blocks_completion = effect_uncertain
+                    && matches!(
+                        &error,
+                        RuntimeError::Store(
+                            StoreError::OperationNotQuiescent | StoreError::RecoveryBlocked
+                        )
+                    );
+                if !durable_uncertainty_blocks_completion {
+                    return Err(error);
+                }
             }
             if was_cancelled && !takeover_finished {
                 return Err(RuntimeError::Provider(ProviderError::Cancelled));
