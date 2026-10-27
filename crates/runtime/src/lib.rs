@@ -887,6 +887,8 @@ struct RuntimeInner {
     terminal_input_queue: Semaphore,
     #[cfg(test)]
     checkpoint_after_write_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    checkpoint_after_verify_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 struct PreToolUseSpec<'a> {
