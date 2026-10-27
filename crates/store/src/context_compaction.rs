@@ -485,13 +485,18 @@ impl Store {
     /// # Errors
     /// Returns a conflict when the observed tip or revision is stale, an invalid-transition error
     /// when the authority is no longer active, `InvalidOperationPermit` when the capability does
-    /// not belong to the input project or Store, or a database/record error on failed persistence.
+    /// not belong to the input project/Store or is bound to another run, or a database/record error
+    /// on failed persistence.
     pub fn invalidate_context_checkpoint(
         &self,
         input: &InvalidateContextCheckpointInput,
         operation: &super::ProjectOperationRef,
     ) -> Result<ContextCheckpointInvalidationReceipt, StoreError> {
-        let _operation_use = operation.enter(self, input.project)?;
+        let _operation_use = if operation.project() == input.project {
+            operation.enter_run(self, input.authority_run)?
+        } else {
+            return Err(StoreError::InvalidOperationPermit);
+        };
         #[cfg(test)]
         tests::checkpoint_operation_pause::wait(input.project);
         if input.owner.seat != input.seat
@@ -534,13 +539,18 @@ impl Store {
     /// # Errors
     /// Returns a conflict for a stale revision, parent, source high-water, or fence, and an
     /// invalid-transition error when the run or attempt is no longer active. Returns
-    /// `InvalidOperationPermit` when the capability does not belong to the input project or Store.
+    /// `InvalidOperationPermit` when the capability does not belong to the input project/Store or
+    /// is bound to another run.
     pub fn admit_context_checkpoint(
         &self,
         input: AdmitContextCheckpointInput,
         operation: &super::ProjectOperationRef,
     ) -> Result<ContextCheckpointAdmission, StoreError> {
-        let _operation_use = operation.enter(self, input.project)?;
+        let _operation_use = if operation.project() == input.project {
+            operation.enter_run(self, input.authority_run)?
+        } else {
+            return Err(StoreError::InvalidOperationPermit);
+        };
         #[cfg(test)]
         tests::checkpoint_operation_pause::wait(input.project);
         if input.owner.seat != input.seat
@@ -1780,6 +1790,30 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_admission_rejects_a_different_run_under_the_same_project_permit() {
+        let running = running_run();
+        let snapshot = running
+            .store
+            .context_transcript_snapshot(running.run)
+            .unwrap();
+        let (other_run, other_attempt) = source_run_with_state(
+            &running,
+            running.project,
+            running.seat,
+            AttemptState::Completed,
+            RunState::Completed,
+        );
+        let mut input = admission_input(&running, 0, &snapshot);
+        input.authority_run = other_run;
+        input.authority_attempt = other_attempt;
+
+        assert!(matches!(
+            admit_checkpoint(&running, input),
+            Err(StoreError::InvalidOperationPermit)
+        ));
+    }
+
+    #[test]
     fn checkpoint_invalidation_replay_validates_authority_run_project_first() {
         let running = running_run();
         let snapshot = running
@@ -1796,6 +1830,28 @@ mod tests {
             CommandId::new(),
         );
         let receipt = invalidate_checkpoint(&running, &input).unwrap();
+
+        let same_project_seat = running.seat;
+        let (same_project_run, same_project_attempt) = source_run_with_state(
+            &running,
+            running.project,
+            same_project_seat,
+            AttemptState::Completed,
+            RunState::Completed,
+        );
+        let mut same_project_authority = input.clone();
+        same_project_authority.authority_run = same_project_run;
+        same_project_authority.authority_attempt = same_project_attempt;
+
+        assert!(matches!(
+            invalidate_checkpoint(&running, &same_project_authority),
+            Err(StoreError::InvalidOperationPermit)
+        ));
+        assert_eq!(
+            invalidate_checkpoint(&running, &input).unwrap(),
+            receipt,
+            "failed same-project run replay must leave the original receipt intact"
+        );
 
         let foreign_project = ProjectId::new();
         let foreign_seat = SeatId::new();
