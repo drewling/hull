@@ -1411,7 +1411,7 @@ async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
             project,
             seat,
             holder,
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
+            Timestamp::from_utc(now.as_utc() + chrono::Duration::days(1)),
         )
         .await
         .unwrap();
