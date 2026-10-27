@@ -1159,6 +1159,46 @@ mod hooks_acceptance;
 mod stop_human_takeover;
 
 #[tokio::test]
+async fn two_runtimes_concurrent_startup_checks_preserve_live_project_admission() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Concurrent recovery check")
+        .unwrap();
+    let first_operation = store.begin_project_operation(project).unwrap();
+    let first = Runtime::new(
+        store.clone(),
+        root.path().join("first-artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let second = Runtime::new(
+        store.clone(),
+        root.path().join("second-artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+
+    let (first_recovery, second_recovery) = tokio::join!(
+        first.reconcile_startup(project, 32),
+        second.reconcile_startup(project, 32),
+    );
+    first_recovery.unwrap();
+    second_recovery.unwrap();
+    let concurrent_operation = store
+        .begin_project_operation(project)
+        .expect("startup checks must not close healthy live admissions");
+
+    drop(concurrent_operation);
+    drop(first_operation);
+    first.shutdown(ShutdownMode::Drain).await.unwrap();
+    second.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn architect_recovery_allows_new_generation_without_stale_recovery_lease() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());

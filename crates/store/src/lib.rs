@@ -29,8 +29,8 @@ mod project_mutation;
 mod project_reads;
 mod project_tree;
 mod project_work;
-mod recovery_gate;
 mod receipts;
+mod recovery_gate;
 mod routine;
 mod schema_migration;
 mod seat_turn;
@@ -63,13 +63,13 @@ pub use project_mutation::{
     ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectMutationSnapshotState,
 };
-pub use recovery_gate::{
-    ProjectOperationPermit, ProjectOperationRef, ProjectOperationUse, ProjectWorkerPermit,
-    ProjectWorkerRef, RecoveryLease, RecoveryRef, RecoveryStart, RecoveryUse,
-};
 pub(crate) use receipts::{
     attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash, payload_hash,
     replay_receipt, save_receipt,
+};
+pub use recovery_gate::{
+    ProjectOperationPermit, ProjectOperationRef, ProjectOperationUse, ProjectWorkerPermit,
+    ProjectWorkerRef, RecoveryLease, RecoveryRef, RecoveryStart, RecoveryUse,
 };
 pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
