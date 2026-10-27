@@ -885,6 +885,8 @@ struct RuntimeInner {
     shell_tasks: Arc<shell::ShellTasks>,
     terminal_input_gate: AsyncMutex<()>,
     terminal_input_queue: Semaphore,
+    #[cfg(test)]
+    checkpoint_after_write_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 struct PreToolUseSpec<'a> {
@@ -3048,10 +3050,7 @@ impl Runtime {
         .await
     }
 
-    async fn store_call_with_runtime_error<T, F>(
-        &self,
-        operation: F,
-    ) -> Result<T, RuntimeError>
+    async fn store_call_with_runtime_error<T, F>(&self, operation: F) -> Result<T, RuntimeError>
     where
         T: Send + 'static,
         F: FnOnce(Store) -> Result<T, RuntimeError> + Send + 'static,

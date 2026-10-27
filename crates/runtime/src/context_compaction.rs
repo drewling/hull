@@ -572,6 +572,17 @@ impl Runtime {
             })
             .await?;
 
+        #[cfg(test)]
+        if let Some(hook) = self
+            .inner
+            .checkpoint_after_write_hook
+            .lock()
+            .expect("checkpoint test hook lock")
+            .take()
+        {
+            hook();
+        }
+
         // Cancellation and checkpoint admission share the run's finalization lock. A cancelled
         // or stale artifact may remain on disk, but only a committed Store admission is loadable.
         let _finalization = finalization.lock().await;
@@ -848,7 +859,8 @@ fn read_admitted_checkpoint_files(
     let mut candidates = Vec::new();
     for admission in admissions {
         let current = checkpoint_relative_path_for_admission(admission)?;
-        let (relative, bytes) = match crate::read_private_artifact_beneath(artifact_root, &current)? {
+        let (relative, bytes) = match crate::read_private_artifact_beneath(artifact_root, &current)?
+        {
             Some(bytes) => (current, bytes),
             None => {
                 let legacy = ProjectRelativePath::new(format!(
@@ -856,7 +868,8 @@ fn read_admitted_checkpoint_files(
                     admission.project, admission.seat, admission.checkpoint_hash
                 ))
                 .map_err(|_| RuntimeError::ContextCheckpointUnavailable)?;
-                let Some(bytes) = crate::read_private_artifact_beneath(artifact_root, &legacy)? else {
+                let Some(bytes) = crate::read_private_artifact_beneath(artifact_root, &legacy)?
+                else {
                     return Err(RuntimeError::ContextCheckpointUnavailable);
                 };
                 (legacy, bytes)
@@ -1496,8 +1509,8 @@ mod tests {
             .expect("internal checkpoint write");
         fs::remove_file(&path).expect("remove admitted-file fixture before symlink");
         let external_file = outside.path().join("checkpoint.json");
-        let legacy_external = ProjectRelativePath::new("checkpoint.json")
-            .expect("valid external fixture path");
+        let legacy_external =
+            ProjectRelativePath::new("checkpoint.json").expect("valid external fixture path");
         crate::write_private_artifact_beneath(outside.path(), &legacy_external, &bytes)
             .expect("external checkpoint write");
         fs::create_dir_all(path.parent().expect("checkpoint parent"))

@@ -246,6 +246,8 @@ impl Runtime {
                 shell_tasks: Arc::new(shell::ShellTasks::default()),
                 terminal_input_gate: AsyncMutex::new(()),
                 terminal_input_queue: Semaphore::new(16),
+                #[cfg(test)]
+                checkpoint_after_write_hook: Mutex::new(None),
             }),
         })
     }
