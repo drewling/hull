@@ -239,6 +239,21 @@ enum CaptureRetryInjection {
     Injected,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ConfirmationFocusState {
+    #[default]
+    Idle,
+    InitialCancelPending,
+    Active,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConfirmationButtonFocus {
+    None,
+    Cancel,
+    Approve,
+}
+
 pub(crate) struct DecisionsView {
     focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,
@@ -246,7 +261,7 @@ pub(crate) struct DecisionsView {
     confirmation_group_focus: FocusHandle,
     confirmation_cancel_focus: FocusHandle,
     confirmation_confirm_focus: FocusHandle,
-    confirmation_focus_pending: bool,
+    confirmation_focus: ConfirmationFocusState,
     choice_selection: Option<(DecisionId, usize)>,
     focus_first_row_pending: bool,
     state: InboxState,
@@ -351,7 +366,7 @@ impl DecisionsView {
             confirmation_group_focus,
             confirmation_cancel_focus,
             confirmation_confirm_focus,
-            confirmation_focus_pending: false,
+            confirmation_focus: ConfirmationFocusState::Idle,
             choice_selection: None,
             focus_first_row_pending: false,
             state: InboxState::default(),
@@ -574,35 +589,7 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.confirmation.is_some() {
-            let cancel_focused = self.confirmation_cancel_focus.is_focused(window);
-            let confirm_focused = self.confirmation_confirm_focus.is_focused(window);
-            let action = confirmation_key_action(
-                &event.keystroke.key.to_ascii_lowercase(),
-                event.is_held,
-                event.keystroke.modifiers.shift,
-                cancel_focused,
-                confirm_focused,
-            );
-            match action {
-                ConfirmationKeyAction::Cancel => self.cancel_confirmation(window, cx),
-                ConfirmationKeyAction::Confirm => {
-                    if let Some(input) = self.confirmation.clone() {
-                        self.begin_submission(input, cx);
-                    }
-                }
-                ConfirmationKeyAction::FocusNext | ConfirmationKeyAction::FocusPrevious => {
-                    crate::focus_trap::cycle_focus_within(
-                        &self.confirmation_group_focus,
-                        &self.confirmation_cancel_focus,
-                        action == ConfirmationKeyAction::FocusPrevious,
-                        window,
-                        cx,
-                    );
-                }
-                ConfirmationKeyAction::Swallow => {}
-            }
-            window.prevent_default();
+        if self.handle_confirmation_key(event, window, cx) {
             return true;
         }
         let keymap = cx.try_global::<crate::keymap::KeymapState>();
@@ -729,6 +716,46 @@ impl DecisionsView {
             }
             InboxKeyAction::Unhandled => false,
         }
+    }
+
+    fn handle_confirmation_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(input) = self.confirmation.as_ref() else {
+            return false;
+        };
+        let focus = if self.confirmation_cancel_focus.is_focused(window) {
+            ConfirmationButtonFocus::Cancel
+        } else if self.confirmation_confirm_focus.is_focused(window) {
+            ConfirmationButtonFocus::Approve
+        } else {
+            ConfirmationButtonFocus::None
+        };
+        let action = confirmation_key_action(
+            &event.keystroke.key.to_ascii_lowercase(),
+            event.is_held,
+            event.keystroke.modifiers.shift,
+            focus,
+        );
+        match action {
+            ConfirmationKeyAction::Cancel => self.cancel_confirmation(window, cx),
+            ConfirmationKeyAction::Confirm => self.begin_submission(input.clone(), cx),
+            ConfirmationKeyAction::FocusNext | ConfirmationKeyAction::FocusPrevious => {
+                crate::focus_trap::cycle_focus_within(
+                    &self.confirmation_group_focus,
+                    &self.confirmation_cancel_focus,
+                    action == ConfirmationKeyAction::FocusPrevious,
+                    window,
+                    cx,
+                );
+            }
+            ConfirmationKeyAction::Swallow => {}
+        }
+        window.prevent_default();
+        true
     }
 
     // Follow the standard macOS form-navigation convention: Tab advances and
@@ -1103,7 +1130,7 @@ impl DecisionsView {
         };
         if requires_answer_confirmation(&input.answer.payload, confirmed) {
             self.confirmation = Some(input);
-            self.confirmation_focus_pending = true;
+            self.confirmation_focus = ConfirmationFocusState::InitialCancelPending;
             cx.notify();
             return;
         }
@@ -1153,7 +1180,7 @@ impl DecisionsView {
     fn begin_submission(&mut self, input: AnswerDecisionInput, cx: &mut Context<Self>) {
         if self.state.begin_answer(input.clone()) {
             self.confirmation = None;
-            self.confirmation_focus_pending = false;
+            self.confirmation_focus = ConfirmationFocusState::Idle;
             self.submit(input, cx);
         } else {
             self.state.error =
@@ -1220,16 +1247,16 @@ impl DecisionsView {
 impl DecisionsView {
     fn cancel_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.confirmation = None;
-        self.confirmation_focus_pending = false;
+        self.confirmation_focus = ConfirmationFocusState::Idle;
         self.row_focus_handle.focus(window, cx);
         cx.notify();
     }
 
     fn focus_confirmation_if_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.confirmation_focus_pending {
+        if self.confirmation_focus != ConfirmationFocusState::InitialCancelPending {
             return;
         }
-        self.confirmation_focus_pending = false;
+        self.confirmation_focus = ConfirmationFocusState::Active;
         self.confirmation_cancel_focus.focus(window, cx);
     }
 }
@@ -1655,13 +1682,16 @@ fn confirmation_key_action(
     key: &str,
     is_held: bool,
     shift: bool,
-    cancel_focused: bool,
-    confirm_focused: bool,
+    focus: ConfirmationButtonFocus,
 ) -> ConfirmationKeyAction {
     match key {
         "escape" => ConfirmationKeyAction::Cancel,
-        "enter" | "space" if !is_held && cancel_focused => ConfirmationKeyAction::Cancel,
-        "enter" | "space" if !is_held && confirm_focused => ConfirmationKeyAction::Confirm,
+        "enter" | "space" if !is_held && focus == ConfirmationButtonFocus::Cancel => {
+            ConfirmationKeyAction::Cancel
+        }
+        "enter" | "space" if !is_held && focus == ConfirmationButtonFocus::Approve => {
+            ConfirmationKeyAction::Confirm
+        }
         "tab" if !is_held && shift => ConfirmationKeyAction::FocusPrevious,
         "tab" if !is_held => ConfirmationKeyAction::FocusNext,
         _ => ConfirmationKeyAction::Swallow,
@@ -1952,39 +1982,39 @@ mod tests {
     #[test]
     fn confirmation_keys_cancel_and_confirm_once_but_ignore_held_enter() {
         assert_eq!(
-            confirmation_key_action("escape", false, false, false, false),
+            confirmation_key_action("escape", false, false, ConfirmationButtonFocus::None),
             ConfirmationKeyAction::Cancel
         );
         assert_eq!(
-            confirmation_key_action("enter", false, false, false, true),
+            confirmation_key_action("enter", false, false, ConfirmationButtonFocus::Approve),
             ConfirmationKeyAction::Confirm
         );
         assert_eq!(
-            confirmation_key_action("enter", false, false, true, false),
+            confirmation_key_action("enter", false, false, ConfirmationButtonFocus::Cancel),
             ConfirmationKeyAction::Cancel
         );
         assert_eq!(
-            confirmation_key_action("space", false, false, true, false),
+            confirmation_key_action("space", false, false, ConfirmationButtonFocus::Cancel),
             ConfirmationKeyAction::Cancel
         );
         assert_eq!(
-            confirmation_key_action("space", false, false, false, true),
+            confirmation_key_action("space", false, false, ConfirmationButtonFocus::Approve),
             ConfirmationKeyAction::Confirm
         );
         assert_eq!(
-            confirmation_key_action("enter", true, false, false, true),
+            confirmation_key_action("enter", true, false, ConfirmationButtonFocus::Approve),
             ConfirmationKeyAction::Swallow
         );
         assert_eq!(
-            confirmation_key_action("j", false, false, false, false),
+            confirmation_key_action("j", false, false, ConfirmationButtonFocus::None),
             ConfirmationKeyAction::Swallow
         );
         assert_eq!(
-            confirmation_key_action("tab", false, false, false, false),
+            confirmation_key_action("tab", false, false, ConfirmationButtonFocus::None),
             ConfirmationKeyAction::FocusNext
         );
         assert_eq!(
-            confirmation_key_action("tab", false, true, false, false),
+            confirmation_key_action("tab", false, true, ConfirmationButtonFocus::None),
             ConfirmationKeyAction::FocusPrevious
         );
     }
