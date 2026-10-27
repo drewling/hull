@@ -4,11 +4,29 @@ use super::{
     Actor, DecisionHistoryCursor, DecisionHistoryPage, DecisionId, DecisionInboxCursor,
     DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor, DecisionOutboxPage,
     DecisionReadContext, EventCursor, EventPage, ProjectEventSubscription, ProjectId,
-    ProjectListPage, ProjectMissionSnapshot, ProjectRoster, Runtime, RuntimeError,
+    ProjectListPage, ProjectMissionSnapshot, ProjectRoster, RunId, Runtime, RuntimeError, SeatId,
     SnapshotWithCursor,
 };
 
 impl Runtime {
+    /// Returns the most recently inserted run for a seat in a project.
+    ///
+    /// This is a targeted lookup for consumers that need one run, not a replacement for the
+    /// bounded startup snapshot or its recovery semantics.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Runtime error if shutdown, Store worker admission, or the Store query fails.
+    pub async fn latest_run_for_seat(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<Option<RunId>, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.latest_run_for_seat(project, seat))
+            .await
+    }
+
     /// Reads a bounded, coherent project roster through the blocking Store boundary.
     ///
     /// # Errors

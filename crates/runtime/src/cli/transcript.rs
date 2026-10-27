@@ -1,6 +1,4 @@
-use super::{
-    CliError, Runtime, STARTUP_LIMIT, TRANSCRIPT_PAGE_BYTES, TRANSCRIPT_PAGE_LIMIT, parse_id,
-};
+use super::{CliError, Runtime, TRANSCRIPT_PAGE_BYTES, TRANSCRIPT_PAGE_LIMIT, parse_id};
 use hull_core::{EventCursor, ProjectId, RunId, SeatId, TranscriptCursor, ViewAvailability};
 use serde_json::{Value, json};
 use std::future::Future;
@@ -27,14 +25,7 @@ pub(super) async fn transcript(
     };
     let run = match active_run {
         Some(run) => Some(run),
-        None => runtime
-            .startup_snapshot(project, STARTUP_LIMIT)
-            .await?
-            .runs
-            .into_iter()
-            .rev()
-            .find(|record| record.context.owner.seat == seat_id)
-            .map(|record| record.context.run),
+        None => runtime.latest_run_for_seat(project, seat_id).await?,
     };
     let Some(run) = run else {
         return Ok(json!({
