@@ -11,11 +11,11 @@ use hull_core::{
     ContentHash, DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
     DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
     DecisionResponsePayload, DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency,
-    DecisionValue, LearningControls, Message, MessageId, ModelProposalReplayKey, ModelScope,
-    ModelSource, ModelSourceId, PinnedAction, ProjectId, ProjectRelativePath, QueueItemId, Role,
-    RunContext, RunId, RunState, Scope, SeatId, SourcePermissions, SourceRevision, SourceStatus,
-    TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus, UserModelProposalId,
-    UserModelRevisionId,
+    DecisionValue, Generation, LearningControls, Message, MessageId, ModelProposalReplayKey,
+    ModelScope, ModelSource, ModelSourceId, PinnedAction, ProjectId, ProjectRelativePath,
+    QueueItemId, Role, RunContext, RunId, RunState, Scope, SeatId, SourcePermissions,
+    SourceRevision, SourceStatus, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent,
+    TodoStatus, UserModelProposalId, UserModelRevisionId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
@@ -397,7 +397,7 @@ async fn seed_resolve_block_fixture(
     };
     let input_bytes = serde_json::to_vec(&input)?;
     let input_ref = ArtifactRef {
-        path: ProjectRelativePath::new("work/resolve-block-input.json")?,
+        path: ProjectRelativePath::new(format!("{project}/work/resolve-block-input.json"))?,
         content_hash: ContentHash::sha256(&input_bytes),
         media_type: Some("application/json".into()),
     };
@@ -436,8 +436,40 @@ async fn seed_resolve_block_fixture(
             reason: Some("Waiting for the PTY session to reconnect".into()),
         })
         .await?;
+    let request = resolve_block_request(project, task, obligation, seat, owner.fence.generation)?;
+    runtime
+        .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(seat),
+            fence: owner.fence,
+            request: request.clone(),
+        }))
+        .await?;
+    runtime
+        .submit(RuntimeCommand::AdvanceDecisionRoute(
+            AdvanceDecisionRouteInput {
+                command_id: CommandId::new(),
+                decision: request.id,
+                expected_revision: DecisionRevision::FIRST,
+                actor: Actor::Seat(seat),
+                fence: Some(owner.fence),
+                user_override_reason: None,
+            },
+        ))
+        .await?;
+    runtime.release_owner(owner.fence, owner_name).await?;
+    Ok(())
+}
+
+fn resolve_block_request(
+    project: ProjectId,
+    task: TaskId,
+    obligation: QueueItemId,
+    seat: SeatId,
+    requester_generation: Generation,
+) -> Result<DecisionRequest, Box<dyn std::error::Error>> {
     let created_at = Timestamp::now();
-    let request = DecisionRequest {
+    Ok(DecisionRequest {
         id: DecisionId::new(),
         revision: DecisionRevision::FIRST,
         scope: Scope::new(project, None, None)?,
@@ -446,7 +478,7 @@ async fn seed_resolve_block_fixture(
             task: Some(task),
             obligation: Some(obligation),
             requester: seat,
-            requester_generation: owner.fence.generation,
+            requester_generation,
         },
         route: vec![
             DecisionRouteHop {
@@ -484,29 +516,7 @@ async fn seed_resolve_block_fixture(
         }],
         evidence: Vec::new(),
         proposal: None,
-    };
-    runtime
-        .submit(RuntimeCommand::CreateDecision(CreateDecisionInput {
-            command_id: CommandId::new(),
-            actor: Actor::Seat(seat),
-            fence: owner.fence,
-            request: request.clone(),
-        }))
-        .await?;
-    runtime
-        .submit(RuntimeCommand::AdvanceDecisionRoute(
-            AdvanceDecisionRouteInput {
-                command_id: CommandId::new(),
-                decision: request.id,
-                expected_revision: DecisionRevision::FIRST,
-                actor: Actor::Seat(seat),
-                fence: Some(owner.fence),
-                user_override_reason: None,
-            },
-        ))
-        .await?;
-    runtime.release_owner(owner.fence, owner_name).await?;
-    Ok(())
+    })
 }
 
 fn capture_route_source() -> Result<SourceRevision, Box<dyn std::error::Error>> {
