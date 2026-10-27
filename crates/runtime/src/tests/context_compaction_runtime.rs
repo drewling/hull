@@ -269,7 +269,7 @@ async fn seed_interrupted_compaction_run(
                 text: "prior durable partial answer".into(),
             }],
         )],
-        true,
+        false,
     )
     .await
 }
@@ -304,8 +304,9 @@ async fn seed_interrupted_compaction_run_with_history(
     let holder = format!("compaction-seed:{run}");
     let now = Timestamp::from_utc(chrono::Utc::now());
     let expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
+    runtime.reconcile_startup(project, 100).await.unwrap();
     let lease = runtime
-        .acquire_owner(seat, holder.clone(), expiry)
+        .acquire_owner(project, seat, holder.clone(), expiry)
         .await
         .unwrap();
     let run_context = RunContext::new(run, task, scope, lease.fence, vec![route_source.clone()]);
@@ -316,15 +317,19 @@ async fn seed_interrupted_compaction_run_with_history(
         source_revision: route_source,
         credential_ref: None,
     };
+    let operation = runtime.begin_project_operation(project).await.unwrap();
+    let operation_ref = operation.reference();
+    let setup_operation_ref = operation_ref.clone();
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), run_context)?;
+            store.begin_run(CommandId::new(), run_context, &setup_operation_ref)?;
             store.start_attempt(
                 CommandId::new(),
                 run,
                 seed_attempt,
                 route_snapshot,
                 lease.fence,
+                &setup_operation_ref,
             )?;
             Ok(())
         })
@@ -339,6 +344,7 @@ async fn seed_interrupted_compaction_run_with_history(
                 u64::try_from(index + 1).unwrap(),
                 message,
                 lease.fence,
+                operation_ref.clone(),
             )
             .await
             .unwrap();
@@ -351,13 +357,21 @@ async fn seed_interrupted_compaction_run_with_history(
                 seed_attempt,
                 AttemptState::Interrupted,
                 lease.fence,
+                &operation_ref,
             )?;
-            store.transition_run(CommandId::new(), run, RunState::Interrupted, lease.fence)?;
-            store.release_owner(lease.fence, &holder)?;
+            store.transition_run(
+                CommandId::new(),
+                run,
+                RunState::Interrupted,
+                lease.fence,
+                &operation_ref,
+            )?;
+            store.release_owner(lease.fence, &holder, &operation_ref)?;
             Ok(())
         })
         .await
         .unwrap();
+    drop(operation);
     runtime.reconcile_startup(project, 100).await.unwrap();
     run
 }
@@ -528,16 +542,6 @@ async fn context_window_rejection_after_tool_dispatch_does_not_replay_or_compact
     let seat = SeatId::new();
     let task = TaskId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Builder".into(),
-            role: "assistant".into(),
-        })
-        .await
-        .unwrap();
 
     let result = runtime
         .submit(RuntimeCommand::Generate {
@@ -621,17 +625,6 @@ async fn context_window_rejection_after_partial_tool_start_does_not_retry() {
     let seat = SeatId::new();
     let task = TaskId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Builder".into(),
-            role: "assistant".into(),
-        })
-        .await
-        .unwrap();
-
     let result = runtime
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
@@ -693,17 +686,6 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     let seat = SeatId::new();
     let task = TaskId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Builder".into(),
-            role: "assistant".into(),
-        })
-        .await
-        .unwrap();
-
     let source_message = Message::new(
         MessageId::new(),
         Role::User,
@@ -789,17 +771,6 @@ async fn cancellation_after_dropped_finalizer_leaves_checkpoint_artifact_unadmit
     let run = RunId::new();
     let attempt = AttemptId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Builder".into(),
-            role: "assistant".into(),
-        })
-        .await
-        .unwrap();
-
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     *runtime.inner.checkpoint_after_verify_hook.lock().unwrap() = Some(Box::new(move || {
@@ -950,17 +921,6 @@ async fn public_generation_does_not_admit_checkpoint_after_published_path_is_swa
     let seat = SeatId::new();
     let task = TaskId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Builder".into(),
-            role: "assistant".into(),
-        })
-        .await
-        .unwrap();
-
     let artifact_root = root.path().join("artifacts");
     let continuity = artifact_root.join(format!("seats/{project}/{seat}/continuity"));
     let moved = continuity.with_file_name("continuity-detached");
@@ -1045,17 +1005,6 @@ async fn post_verify_path_swap_invalidates_unreachable_checkpoint_before_reusing
     let seat = SeatId::new();
     let task = TaskId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Builder".into(),
-            role: "assistant".into(),
-        })
-        .await
-        .unwrap();
-
     let artifact_root = root.path().join("artifacts");
     let continuity = artifact_root.join(format!("seats/{project}/{seat}/continuity"));
     let hook_continuity = continuity.clone();
@@ -1072,6 +1021,39 @@ async fn post_verify_path_swap_invalidates_unreachable_checkpoint_before_reusing
     );
     assert_eq!(calls.load(Ordering::SeqCst), 3, "proposal, summary, answer");
     assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
+
+    let second_task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task: second_task,
+            title: "recover compacted context".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+    let retained_history = (0..18)
+        .map(|index| {
+            Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: format!("retained block {index}: {}", "x".repeat(3_000)),
+                }],
+            )
+        })
+        .collect::<Vec<_>>();
+    let recovery_run = seed_interrupted_compaction_run_with_history(
+        &runtime,
+        project,
+        seat,
+        second_task,
+        retained_history.clone(),
+        false,
+    )
+    .await;
 
     let unreachable_admissions = runtime
         .store_call(move |store| store.context_checkpoint_admissions(project, seat))
@@ -1109,38 +1091,6 @@ async fn post_verify_path_swap_invalidates_unreachable_checkpoint_before_reusing
     std::fs::rename(&detached_root, &artifact_root).expect("restore artifact root");
 
     std::fs::remove_file(&continuity).expect("remove swapped symlink before recovery");
-    let second_task = TaskId::new();
-    runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
-            project,
-            task: second_task,
-            title: "recover compacted context".into(),
-            queue_item: QueueItemId::new(),
-            owner: seat,
-        })
-        .await
-        .unwrap();
-    let retained_history = (0..18)
-        .map(|index| {
-            Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: format!("retained block {index}: {}", "x".repeat(3_000)),
-                }],
-            )
-        })
-        .collect::<Vec<_>>();
-    let recovery_run = seed_interrupted_compaction_run_with_history(
-        &runtime,
-        project,
-        seat,
-        second_task,
-        retained_history.clone(),
-        false,
-    )
-    .await;
     let generation_result = runtime
         .submit(RuntimeCommand::RetryInterrupted {
             command_id: CommandId::new(),

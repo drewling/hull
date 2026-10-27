@@ -36,7 +36,7 @@ fn start_usage_attempt(
     project: ProjectId,
     seat: SeatId,
     fence: OwnerFence,
-) -> (RunId, AttemptId) {
+) -> (RunId, AttemptId, hull_store::ProjectOperationPermit) {
     let task = TaskId::new();
     store
         .create_task(
@@ -53,6 +53,7 @@ fn start_usage_attempt(
         ContentHash::sha256(b"usage projection instructions"),
     );
     let run = RunId::new();
+    let operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -63,6 +64,7 @@ fn start_usage_attempt(
                 fence,
                 vec![source.clone()],
             ),
+            &operation.as_ref(),
         )
         .unwrap();
     let attempt = AttemptId::new();
@@ -79,9 +81,10 @@ fn start_usage_attempt(
                 credential_ref: None,
             },
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
-    (run, attempt)
+    (run, attempt, operation)
 }
 
 #[test]
@@ -174,6 +177,7 @@ fn durable_pause_blocks_generate_admission_without_partial_run_or_event() {
         ContentHash::sha256(b"guarded instructions"),
     );
     let run = RunId::new();
+    let operation = store.begin_project_operation(project).unwrap();
     let result = store.admit_generate(
         CommandId::new(),
         &GeneratePayloadHashV1(ContentHash::sha256(b"guarded Generate payload")),
@@ -185,6 +189,7 @@ fn durable_pause_blocks_generate_admission_without_partial_run_or_event() {
         seat,
         "guarded-admission-test",
         Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+        &operation.as_ref(),
     );
     assert!(matches!(result, Err(StoreError::ControlBlocked)));
     assert_eq!(
@@ -196,6 +201,72 @@ fn durable_pause_blocks_generate_admission_without_partial_run_or_event() {
         store.transcript_page(project, run, None, 1, 1024),
         Err(StoreError::RunNotFound)
     ));
+}
+
+#[test]
+fn durable_pause_blocks_direct_begin_run_admission() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("direct-begin-run.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    create_roster(&store, project, &[seat]);
+    let owner = super::test_acquire_owner(
+        &store,
+        project,
+        seat,
+        "direct-begin-run-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap();
+    let task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Paused direct run",
+            QueueItemId::new(),
+            seat,
+        )
+        .unwrap();
+    store
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            Some(owner.fence.generation),
+            0,
+            DeliveryPolicy::Paused,
+        )
+        .unwrap();
+    let before = store.events_after(project, EventCursor::ZERO, 100).unwrap();
+    let context = RunContext::new(
+        RunId::new(),
+        task,
+        Scope::new(project, None, None).unwrap(),
+        owner.fence,
+        vec![SourceRevision::new(
+            ProjectRelativePath::new("instructions.md").unwrap(),
+            ContentHash::sha256(b"direct paused run"),
+        )],
+    );
+    let operation = store.begin_project_operation(project).unwrap();
+    assert!(matches!(
+        store.begin_run(CommandId::new(), context, &operation.as_ref()),
+        Err(StoreError::ControlBlocked)
+    ));
+    drop(operation);
+    let recovery = match store.begin_project_recovery(project).unwrap() {
+        hull_store::RecoveryStart::Lease(recovery) => recovery,
+        hull_store::RecoveryStart::AlreadyReady => {
+            panic!("abandoned run admission must close the gate")
+        }
+    };
+    recovery.finish(&store).unwrap();
+    assert_eq!(
+        store.events_after(project, EventCursor::ZERO, 100).unwrap(),
+        before
+    );
 }
 
 #[test]
@@ -251,6 +322,7 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
     };
     let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(b"user seat message"));
     let expires_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1));
+    let operation = store.begin_project_operation(project).unwrap();
     let admission = store
         .admit_seat_message(
             command,
@@ -264,6 +336,7 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
             "seat-message-test",
             expires_at,
             &message,
+            &operation.as_ref(),
         )
         .unwrap();
     let SeatMessageAdmission::Held { record, receipt } = admission else {
@@ -277,6 +350,9 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
         Err(StoreError::RunNotFound)
     ));
 
+    operation
+        .complete_without_generation(&store)
+        .expect("held delivery command completes without leaving the project closed");
     store
         .set_seat_delivery_policy(
             CommandId::new(),
@@ -287,6 +363,7 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
             DeliveryPolicy::Automatic,
         )
         .unwrap();
+    let replay_operation = store.begin_project_operation(project).unwrap();
     let replay = store
         .admit_seat_message(
             command,
@@ -300,6 +377,7 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
             "seat-message-test",
             expires_at,
             &message,
+            &replay_operation.as_ref(),
         )
         .unwrap();
     assert_eq!(
@@ -307,6 +385,9 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
         SeatMessageAdmission::Held { record, receipt },
         "replay preserves the original held disposition and receipt"
     );
+    replay_operation
+        .complete_without_generation(&store)
+        .expect("held delivery command completes without leaving the project closed");
 }
 
 #[test]
@@ -317,15 +398,15 @@ fn seat_message_for_busy_seat_is_held_without_creating_another_run() {
     let seat = SeatId::new();
     let store = Store::open(&database).unwrap();
     create_roster(&store, project, &[seat]);
-    let lease = store
-        .acquire_owner(
-            seat,
-            "busy-seat-admission-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-        )
-        .unwrap();
+    let lease = super::test_acquire_owner(
+        &store,
+        project,
+        seat,
+        "busy-seat-admission-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+    )
+    .unwrap();
     let fence = lease.fence;
-    start_usage_attempt(&store, project, seat, fence);
     store
         .set_seat_delivery_policy(
             CommandId::new(),
@@ -336,6 +417,7 @@ fn seat_message_for_busy_seat_is_held_without_creating_another_run() {
             DeliveryPolicy::Automatic,
         )
         .unwrap();
+    let _attempt = start_usage_attempt(&store, project, seat, fence);
 
     let task = TaskId::new();
     store
@@ -366,6 +448,7 @@ fn seat_message_for_busy_seat_is_held_without_creating_another_run() {
         ProjectRelativePath::new("route.json").unwrap(),
         ContentHash::sha256(b"busy seat route"),
     );
+    let operation = store.begin_project_operation(project).unwrap();
     let admission = store
         .admit_seat_message(
             command,
@@ -379,12 +462,16 @@ fn seat_message_for_busy_seat_is_held_without_creating_another_run() {
             "busy-seat-admission-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
             &message,
+            &operation.as_ref(),
         )
         .unwrap();
     let SeatMessageAdmission::Held { record, .. } = admission else {
         panic!("a busy seat should hold the message instead of starting a run");
     };
     assert_eq!(record.reason, HeldDeliveryReason::SeatBusy);
+    operation
+        .complete_without_generation(&store)
+        .expect("held message operation completes without a run");
 
     let connection = rusqlite::Connection::open(&database).unwrap();
     let runs: i64 = connection
@@ -406,6 +493,107 @@ fn seat_message_for_busy_seat_is_held_without_creating_another_run() {
         !proposed_run_exists,
         "held admission must not create its run row"
     );
+}
+
+#[test]
+fn admitted_seat_message_cannot_complete_as_a_no_generation_operation() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    create_roster(&store, project, &[seat]);
+    let task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Admitted seat message",
+            QueueItemId::new(),
+            seat,
+        )
+        .unwrap();
+    store
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            None,
+            0,
+            DeliveryPolicy::Automatic,
+        )
+        .unwrap();
+
+    let command = CommandId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    let message = SeatMessageAdmissionInput {
+        delivery: HeldDeliveryId::new(),
+        expected_generation: None,
+        expected_control_revision: 1,
+        source: HeldDeliverySource {
+            actor: Actor::User,
+            command,
+        },
+        payload: payload(),
+    };
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("route.json").unwrap(),
+        ContentHash::sha256(b"route"),
+    );
+    let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(b"admitted seat message"));
+    let operation = store.begin_project_operation(project).unwrap();
+    let result = store
+        .admit_seat_message(
+            command,
+            &payload_hash,
+            run,
+            attempt,
+            task,
+            &Scope::new(project, None, None).unwrap(),
+            vec![source.clone()],
+            seat,
+            "seat-message-admission-test",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+            &message,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    assert!(matches!(result, SeatMessageAdmission::Admitted(_)));
+    let replay = store
+        .admit_seat_message(
+            command,
+            &payload_hash,
+            run,
+            attempt,
+            task,
+            &Scope::new(project, None, None).unwrap(),
+            vec![source],
+            seat,
+            "seat-message-admission-test",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+            &message,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    assert!(matches!(replay, SeatMessageAdmission::Admitted(_)));
+
+    assert!(matches!(
+        operation.complete_without_generation(&store),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+    let recovery = store.begin_project_recovery(project).unwrap();
+    let hull_store::RecoveryStart::Lease(recovery) = recovery else {
+        panic!("abandoned admitted operation must require recovery");
+    };
+    assert!(matches!(
+        recovery.finish(&store),
+        Err(StoreError::RecoveryBlocked)
+    ));
+    assert!(matches!(
+        store.begin_project_operation(project),
+        Err(StoreError::RecoveryRequired)
+    ));
 }
 
 #[test]
@@ -463,20 +651,22 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
     let seat = SeatId::new();
     let store = Store::open(&database).unwrap();
     create_roster(&store, project, &[seat]);
-    let fence = store
-        .acquire_owner(
-            seat,
-            "usage-projection-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-        )
-        .unwrap()
-        .fence;
+    let fence = super::test_acquire_owner(
+        &store,
+        project,
+        seat,
+        "usage-projection-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+    )
+    .unwrap()
+    .fence;
 
+    let mut operations = Vec::new();
     for (index, (currency, catalog, bucket)) in [("USD", "catalog-b", 5), ("EUR", "catalog-a", 7)]
         .into_iter()
         .enumerate()
     {
-        let (run, attempt) = start_usage_attempt(&store, project, seat, fence);
+        let (run, attempt, operation) = start_usage_attempt(&store, project, seat, fence);
         let usage = UsageRecord {
             report_key: format!("usage-{index}"),
             run,
@@ -505,9 +695,13 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
             status: UsageStatus::ProviderReported,
             terminal_reason: TerminalReason::Completed,
         };
-        store.record_usage(CommandId::new(), usage, fence).unwrap();
+        store
+            .record_usage(CommandId::new(), usage, fence, &operation.as_ref())
+            .unwrap();
+        operations.push(operation);
     }
-    let _missing_usage_attempt = start_usage_attempt(&store, project, seat, fence);
+    let (_, _, missing_usage_operation) = start_usage_attempt(&store, project, seat, fence);
+    operations.push(missing_usage_operation);
 
     let usage = store
         .seat_view_snapshot(project, 10)
@@ -539,6 +733,10 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One pagination scenario verifies a stable high-water cursor while later transcript commits arrive."
+)]
 fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
@@ -560,19 +758,21 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
             seat,
         )
         .unwrap();
-    let fence = store
-        .acquire_owner(
-            seat,
-            "transcript-page-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-        )
-        .unwrap()
-        .fence;
+    let fence = super::test_acquire_owner(
+        &store,
+        project,
+        seat,
+        "transcript-page-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+    )
+    .unwrap()
+    .fence;
     let source = SourceRevision::new(
         ProjectRelativePath::new("instructions.md").unwrap(),
         ContentHash::sha256(b"transcript instructions"),
     );
     let run = RunId::new();
+    let operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -583,6 +783,7 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
                 fence,
                 vec![source],
             ),
+            &operation.as_ref(),
         )
         .unwrap();
 
@@ -593,7 +794,14 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     };
     for sequence in 1..=2 {
         store
-            .commit_transcript(CommandId::new(), run, artifact(sequence), sequence, fence)
+            .commit_transcript(
+                CommandId::new(),
+                run,
+                artifact(sequence),
+                sequence,
+                fence,
+                &operation.as_ref(),
+            )
             .unwrap();
     }
 
@@ -612,8 +820,16 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
         .expect("second record remains in this snapshot");
 
     store
-        .commit_transcript(CommandId::new(), run, artifact(3), 3, fence)
+        .commit_transcript(
+            CommandId::new(),
+            run,
+            artifact(3),
+            3,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
+    drop(operation);
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
@@ -692,7 +908,7 @@ fn policy_command_replays_after_reopen_and_keeps_runtime_effectiveness_unknown()
             0,
             DeliveryPolicy::Automatic
         ),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::RecoveryBlocked)
     ));
 }
 
@@ -892,14 +1108,15 @@ fn active_generation_is_not_equivalent_to_no_occupant() {
     let seat = SeatId::new();
     let store = Store::open(&database).unwrap();
     create_roster(&store, project, &[seat]);
-    let fence = store
-        .acquire_owner(
-            seat,
-            "delivery-control-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-        )
-        .unwrap()
-        .fence;
+    let fence = super::test_acquire_owner(
+        &store,
+        project,
+        seat,
+        "delivery-control-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+    )
+    .unwrap()
+    .fence;
 
     store
         .set_seat_delivery_policy(

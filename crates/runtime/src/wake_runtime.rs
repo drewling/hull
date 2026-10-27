@@ -66,6 +66,7 @@ impl Runtime {
     /// # Errors
     /// Returns an error if a Store or Runtime operation fails after preflight, including when the
     /// wake claim becomes stale or the run cannot be admitted.
+    #[allow(clippy::too_many_lines)]
     pub async fn dispatch_wake(
         &self,
         input: WakeDispatchInput,
@@ -123,9 +124,12 @@ impl Runtime {
             Err(error) => return Err(error),
         };
 
-        let claim = self
+        let operation = self.begin_project_operation(project).await?;
+        let operation_ref = operation.reference();
+        let claim_result = self
             .store_call({
                 let input = input.clone();
+                let operation = operation_ref.clone();
                 move |store| {
                     store.claim_wake(
                         input.claim_command_id,
@@ -134,10 +138,18 @@ impl Runtime {
                         &input.holder,
                         input.now,
                         input.expires_at,
+                        &operation,
                     )
                 }
             })
-            .await?;
+            .await;
+        let claim = match claim_result {
+            Ok(claim) => claim,
+            Err(error) => {
+                let _ = operation.complete_without_generation(self).await;
+                return Err(error);
+            }
+        };
         let wake_admission = hull_store::WakeGenerateAdmission {
             wake: wake_id,
             wake_revision: input.wake.revision,
@@ -165,6 +177,7 @@ impl Runtime {
                 Some(wake_admission),
                 ToolDispatchMode::Enabled,
                 None,
+                Some(operation),
             )
             .await?;
         Ok(WakeDispatchOutcome::Dispatched {
@@ -217,10 +230,26 @@ impl Runtime {
         expires_at: Timestamp,
     ) -> Result<WakeClaim, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| {
-            store.claim_wake(command_id, project, wake, &holder, now, expires_at)
-        })
-        .await
+        let operation = self.begin_project_operation(project).await?;
+        let operation_ref = operation.reference();
+        let result = self
+            .store_call(move |store| {
+                store.claim_wake(
+                    command_id,
+                    project,
+                    wake,
+                    &holder,
+                    now,
+                    expires_at,
+                    &operation_ref,
+                )
+            })
+            .await;
+        let completion = operation.complete_without_generation(self).await;
+        match (result, completion) {
+            (Ok(claim), Ok(())) => Ok(claim),
+            (Err(error), _) | (_, Err(error)) => Err(error),
+        }
     }
 
     /// Marks a wake delivered after its external notification succeeds.
@@ -228,10 +257,19 @@ impl Runtime {
     /// # Errors
     ///
     /// Returns a Store or blocking-worker error if the wake is no longer pending.
-    pub async fn mark_wake_delivered(&self, wake: WakeId) -> Result<(), RuntimeError> {
+    pub async fn mark_wake_delivered(
+        &self,
+        project: ProjectId,
+        wake: WakeId,
+    ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.mark_wake_delivered(wake))
-            .await
+        let operation = self.begin_project_operation(project).await?;
+        let operation_ref = operation.reference();
+        let result = self
+            .store_call(move |store| store.mark_wake_delivered(wake, &operation_ref))
+            .await;
+        let completion = operation.complete_without_generation(self).await;
+        result.and(completion)
     }
 
     /// Persists either a bounded exponential retry time or a durable stopped state for a failed wake.
@@ -254,7 +292,9 @@ impl Runtime {
         let decision =
             lifecycle::decide_wake_retry(now, wake.attempts.saturating_add(1), retryable, policy);
         let _operation = self.begin_public_operation()?;
-        match decision {
+        let operation = self.begin_project_operation(wake.project).await?;
+        let operation_ref = operation.reference();
+        let persistence = match decision {
             WakeRetryDecision::RetryAt(next_attempt_at) => {
                 self.store_call(move |store| {
                     store.defer_wake(
@@ -264,11 +304,13 @@ impl Runtime {
                         wake.revision,
                         next_attempt_at,
                         failure,
+                        &operation_ref,
                     )
                 })
-                .await?;
+                .await
             }
             WakeRetryDecision::Stop => {
+                let operation_ref = operation.reference();
                 self.store_call(move |store| {
                     store.stop_wake(
                         command_id,
@@ -276,11 +318,15 @@ impl Runtime {
                         wake.id,
                         wake.revision,
                         WakeStopReason::AttemptsExhausted,
+                        &operation_ref,
                     )
                 })
-                .await?;
+                .await
             }
-        }
+        };
+        let completion = operation.complete_without_generation(self).await;
+        persistence?;
+        completion?;
         Ok(decision)
     }
 

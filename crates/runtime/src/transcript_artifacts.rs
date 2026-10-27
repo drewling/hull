@@ -5,6 +5,7 @@ use hull_core::{
     ArtifactRef, AttemptId, CommandId, ContentHash, Message, OwnerFence, ProjectId,
     ProjectRelativePath, RunId,
 };
+use hull_store::ProjectOperationRef;
 use std::{
     fs::{self, File, OpenOptions},
     io::Write,
@@ -12,6 +13,7 @@ use std::{
 };
 
 impl Runtime {
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn persist_transcript(
         &self,
         project: ProjectId,
@@ -20,6 +22,7 @@ impl Runtime {
         sequence: u64,
         message: Message,
         fence: OwnerFence,
+        operation: ProjectOperationRef,
     ) -> Result<ArtifactRef, RuntimeError> {
         let bytes = serde_json::to_vec(&message).map_err(artifact_write_cause)?;
         let path = ProjectRelativePath::new(format!(
@@ -37,7 +40,14 @@ impl Runtime {
             media_type: Some("application/json".to_owned()),
         };
         self.store_call(move |store| {
-            store.commit_transcript(CommandId::new(), run, artifact.clone(), sequence, fence)?;
+            store.commit_transcript(
+                CommandId::new(),
+                run,
+                artifact.clone(),
+                sequence,
+                fence,
+                &operation,
+            )?;
             Ok(artifact)
         })
         .await

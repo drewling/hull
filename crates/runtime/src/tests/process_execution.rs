@@ -180,7 +180,10 @@ async fn public_bounded_process_deadline_covers_pipes_held_by_detached_descendan
         started.elapsed() < std::time::Duration::from_secs(10),
         "the configured process deadline must also bound output pipe draining"
     );
-    assert!(matches!(result, Err(RuntimeError::EffectOutcomeUncertain)));
+    assert!(
+        matches!(&result, Err(RuntimeError::EffectOutcomeUncertain)),
+        "unexpected bounded-process result: {result:?}"
+    );
     let events = runtime
         .events_after(project, EventCursor::ZERO)
         .await

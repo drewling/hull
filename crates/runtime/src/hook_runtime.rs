@@ -5,6 +5,7 @@ use super::{
     Timestamp, ToolCall, ToolCallId, ToolOutcome, ToolResult, hook_diagnostic_message, hooks,
     project_shell_environment, tool_outcome_class, tool_schema,
 };
+use hull_store::ProjectOperationRef;
 
 struct HookExecutionSpec<'a> {
     paths: &'a hooks::HookConfigPaths,
@@ -12,6 +13,7 @@ struct HookExecutionSpec<'a> {
     context: &'a RunContext,
     attempt: AttemptId,
     event_input: serde_json::Value,
+    operation: ProjectOperationRef,
 }
 
 struct PreparedHookInvocation {
@@ -50,6 +52,7 @@ impl Runtime {
             mut call,
             sequence,
             cancellation,
+            operation,
         } = spec;
         let config = self.load_hook_config(paths, cancellation.clone()).await?;
         for diagnostic in config.diagnostics {
@@ -62,6 +65,7 @@ impl Runtime {
                 *sequence,
                 message,
                 context.owner,
+                operation.clone(),
             )
             .await?;
         }
@@ -89,6 +93,7 @@ impl Runtime {
                         context,
                         attempt,
                         event_input: input,
+                        operation: operation.clone(),
                     },
                     sequence,
                     cancellation.clone(),
@@ -130,6 +135,7 @@ impl Runtime {
         Ok(Ok(call))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn run_user_prompt_submit_hooks(
         &self,
         paths: hooks::HookConfigPaths,
@@ -138,6 +144,7 @@ impl Runtime {
         mut sequence: u64,
         prompt: String,
         cancellation: CancellationToken,
+        operation: ProjectOperationRef,
     ) -> Result<(Vec<Message>, hooks::BeforeDispatchDecision, u64), RuntimeError> {
         let config = self.load_hook_config(&paths, cancellation.clone()).await?;
         let mut transcript = Vec::new();
@@ -151,6 +158,7 @@ impl Runtime {
                 sequence,
                 message.clone(),
                 context.owner,
+                operation.clone(),
             )
             .await?;
             transcript.push(message);
@@ -173,6 +181,7 @@ impl Runtime {
                         context,
                         attempt,
                         event_input: serde_json::json!({ "prompt": &prompt }),
+                        operation: operation.clone(),
                     },
                     &mut sequence,
                     cancellation.clone(),
@@ -205,17 +214,24 @@ impl Runtime {
                         sequence,
                         diagnostic.clone(),
                         context.owner,
+                        operation.clone(),
                     )
                     .await?;
                     transcript.push(diagnostic);
-                    self.persist_hook_completion(context, attempt, &mut sequence, "failed")
-                        .await?;
+                    self.persist_hook_completion(
+                        context,
+                        attempt,
+                        &mut sequence,
+                        "failed",
+                        operation.clone(),
+                    )
+                    .await?;
                     return Err(RuntimeError::HookFailed);
                 }
             }
         }
         let status = if veto.is_some() { "vetoed" } else { "accepted" };
-        self.persist_hook_completion(context, attempt, &mut sequence, status)
+        self.persist_hook_completion(context, attempt, &mut sequence, status, operation)
             .await?;
         let decision = match veto {
             Some(reason) => hooks::BeforeDispatchDecision::Veto { reason },
@@ -226,6 +242,7 @@ impl Runtime {
         Ok((transcript, decision, sequence))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn run_post_tool_use_hooks(
         &self,
         context: &RunContext,
@@ -234,6 +251,7 @@ impl Runtime {
         tool_outcome: &ToolOutcome,
         sequence: &mut u64,
         cancellation: CancellationToken,
+        operation: ProjectOperationRef,
     ) -> Result<Vec<Message>, RuntimeError> {
         let Some(paths) = self.inner.hook_config_paths.clone() else {
             return Ok(Vec::new());
@@ -248,6 +266,7 @@ impl Runtime {
                 diagnostic.source.label(),
                 diagnostic.message,
                 &mut visible_messages,
+                operation.clone(),
             )
             .await?;
         }
@@ -274,6 +293,7 @@ impl Runtime {
                         context,
                         attempt,
                         event_input,
+                        operation: operation.clone(),
                     },
                     sequence,
                     cancellation.clone(),
@@ -300,6 +320,7 @@ impl Runtime {
                         *sequence,
                         message.clone(),
                         context.owner,
+                        operation.clone(),
                     )
                     .await?;
                     visible_messages.push(message);
@@ -313,6 +334,7 @@ impl Runtime {
                         handler.source.label(),
                         reason,
                         &mut visible_messages,
+                        operation.clone(),
                     )
                     .await?;
                 }
@@ -321,6 +343,7 @@ impl Runtime {
         Ok(visible_messages)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn run_stop_hooks(
         &self,
         paths: &hooks::HookConfigPaths,
@@ -329,6 +352,7 @@ impl Runtime {
         event_input: serde_json::Value,
         sequence: &mut u64,
         cancellation: CancellationToken,
+        operation: ProjectOperationRef,
     ) -> Result<Option<String>, RuntimeError> {
         let config = self.load_hook_config(paths, cancellation.clone()).await?;
         let mut visible_messages = Vec::new();
@@ -340,6 +364,7 @@ impl Runtime {
                 diagnostic.source.label(),
                 diagnostic.message,
                 &mut visible_messages,
+                operation.clone(),
             )
             .await?;
         }
@@ -357,6 +382,7 @@ impl Runtime {
                         context,
                         attempt,
                         event_input: event_input.clone(),
+                        operation: operation.clone(),
                     },
                     sequence,
                     cancellation.clone(),
@@ -375,6 +401,7 @@ impl Runtime {
                         handler.source.label(),
                         reason,
                         &mut visible_messages,
+                        operation.clone(),
                     )
                     .await?;
                 }
@@ -389,6 +416,7 @@ impl Runtime {
                     "Stop hook",
                     "continuation was not admitted because the run was cancelled",
                     &mut visible_messages,
+                    operation.clone(),
                 )
                 .await?;
                 return Ok(None);
@@ -399,6 +427,7 @@ impl Runtime {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn persist_hook_diagnostic(
         &self,
         context: &RunContext,
@@ -407,6 +436,7 @@ impl Runtime {
         source: &'static str,
         reason: &'static str,
         visible_messages: &mut Vec<Message>,
+        operation: ProjectOperationRef,
     ) -> Result<(), RuntimeError> {
         let message = hook_diagnostic_message(source, reason);
         *sequence = sequence.saturating_add(1);
@@ -417,6 +447,7 @@ impl Runtime {
             *sequence,
             message.clone(),
             context.owner,
+            operation,
         )
         .await?;
         visible_messages.push(message);
@@ -446,9 +477,10 @@ impl Runtime {
             context,
             attempt,
             event_input,
+            operation,
         } = spec;
         let invocation = Self::prepare_hook_invocation(paths, handler, context, event_input)?;
-        self.record_hook_invocation(context, attempt, sequence, &invocation)
+        self.record_hook_invocation(context, attempt, sequence, &invocation, operation.clone())
             .await?;
         let outcome = run_bounded_process(
             ProcessRunConfig {
@@ -497,6 +529,7 @@ impl Runtime {
             *sequence,
             result.clone(),
             context.owner,
+            operation,
         )
         .await?;
         Ok((vec![invocation.call_message, result], outcome))
@@ -562,6 +595,7 @@ impl Runtime {
         attempt: AttemptId,
         sequence: &mut u64,
         invocation: &PreparedHookInvocation,
+        operation: ProjectOperationRef,
     ) -> Result<(), RuntimeError> {
         *sequence = sequence.saturating_add(1);
         self.persist_transcript(
@@ -571,6 +605,7 @@ impl Runtime {
             *sequence,
             invocation.call_message.clone(),
             context.owner,
+            operation.clone(),
         )
         .await?;
         let Some(ContentBlock::ToolCall(call)) = invocation.call_message.content().first() else {
@@ -585,6 +620,7 @@ impl Runtime {
         let name = call.name().to_owned();
         let effect_id = invocation.effect_id;
         let call_id = invocation.call_id;
+        let operation_for_intent = operation.clone();
         self.store_call(move |store| {
             store.record_effect_intent(
                 CommandId::new(),
@@ -595,12 +631,13 @@ impl Runtime {
                 &name,
                 arguments_hash,
                 fence,
+                &operation_for_intent,
             )
         })
         .await?;
         self.store_call(move |store| {
             store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
-            store.mark_effect_dispatched(CommandId::new(), effect_id, fence)
+            store.mark_effect_dispatched(CommandId::new(), effect_id, fence, &operation)
         })
         .await?;
         Ok(())
@@ -612,6 +649,7 @@ impl Runtime {
         attempt: AttemptId,
         sequence: &mut u64,
         status: &str,
+        operation: ProjectOperationRef,
     ) -> Result<(), RuntimeError> {
         *sequence = sequence.saturating_add(1);
         let message = Message::new(
@@ -628,6 +666,7 @@ impl Runtime {
             *sequence,
             message,
             context.owner,
+            operation,
         )
         .await?;
         Ok(())
@@ -637,6 +676,7 @@ impl Runtime {
         clippy::too_many_lines,
         reason = "The ordered hook event persists invocation, effect, result, diagnostics, and context as one recovery-aware sequence."
     )]
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn run_session_start_hooks(
         &self,
         paths: hooks::HookConfigPaths,
@@ -645,6 +685,7 @@ impl Runtime {
         matcher: &str,
         mut sequence: u64,
         cancellation: CancellationToken,
+        operation: ProjectOperationRef,
     ) -> Result<(Vec<Message>, u64), RuntimeError> {
         let config = self.load_hook_config(&paths, cancellation.clone()).await?;
         let mut transcript = Vec::new();
@@ -668,6 +709,7 @@ impl Runtime {
                 sequence,
                 message.clone(),
                 context.owner,
+                operation.clone(),
             )
             .await?;
             transcript.push(message);
@@ -724,6 +766,7 @@ impl Runtime {
                 sequence,
                 call_message.clone(),
                 context.owner,
+                operation.clone(),
             )
             .await?;
             let arguments_hash = ContentHash::sha256(
@@ -733,6 +776,7 @@ impl Runtime {
             let run = context.run;
             let fence = context.owner;
             let tool_name = call.name().to_owned();
+            let operation_for_intent = operation.clone();
             self.store_call(move |store| {
                 store.record_effect_intent(
                     CommandId::new(),
@@ -743,13 +787,20 @@ impl Runtime {
                     &tool_name,
                     arguments_hash,
                     fence,
+                    &operation_for_intent,
                 )
             })
             .await?;
             let effect_for_dispatch = effect_id;
+            let operation_for_dispatch = operation.clone();
             self.store_call(move |store| {
                 store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
-                store.mark_effect_dispatched(CommandId::new(), effect_for_dispatch, fence)
+                store.mark_effect_dispatched(
+                    CommandId::new(),
+                    effect_for_dispatch,
+                    fence,
+                    &operation_for_dispatch,
+                )
             })
             .await?;
 
@@ -803,6 +854,7 @@ impl Runtime {
                 sequence,
                 result_message.clone(),
                 context.owner,
+                operation.clone(),
             )
             .await?;
             transcript.push(call_message);
@@ -827,6 +879,7 @@ impl Runtime {
                     sequence,
                     diagnostic.clone(),
                     context.owner,
+                    operation.clone(),
                 )
                 .await?;
                 transcript.push(diagnostic);
@@ -848,6 +901,7 @@ impl Runtime {
                     sequence,
                     message.clone(),
                     context.owner,
+                    operation.clone(),
                 )
                 .await?;
                 transcript.push(message);
@@ -868,6 +922,7 @@ impl Runtime {
             sequence,
             completion,
             context.owner,
+            operation,
         )
         .await?;
         Ok((transcript, sequence))

@@ -327,6 +327,16 @@ async fn setup_runtime(
         .await
         .unwrap();
     runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat: owner,
+            name: "Fallback owner".to_owned(),
+            role: "implementer".to_owned(),
+        })
+        .await
+        .unwrap();
+    runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
             project,
@@ -478,6 +488,16 @@ async fn create_project_and_task(
             project,
             name: project_name.to_owned(),
             root: Some(std::env::temp_dir()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat: owner,
+            name: "Fallback owner".to_owned(),
+            role: "implementer".to_owned(),
         })
         .await
         .unwrap();
@@ -847,6 +867,16 @@ async fn public_runtime_does_not_fallback_after_committing_a_tool_effect() {
         .await
         .unwrap();
     runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat: owner,
+            name: "Effect owner".to_owned(),
+            role: "implementer".to_owned(),
+        })
+        .await
+        .unwrap();
+    runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
             project,
@@ -868,10 +898,13 @@ async fn public_runtime_does_not_fallback_after_committing_a_tool_effect() {
             message_id: MessageId::new(),
         }))
         .await;
-    assert!(matches!(
-        result,
-        Err(RuntimeError::Provider(ProviderError::Transient))
-    ));
+    assert!(
+        matches!(
+            result,
+            Err(RuntimeError::Provider(ProviderError::Transient))
+        ),
+        "expected the primary provider's transient error, got {result:?}"
+    );
     assert_eq!(primary.calls.load(Ordering::SeqCst), 2);
     assert_eq!(secondary.calls.load(Ordering::SeqCst), 0);
     assert_eq!(

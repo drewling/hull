@@ -4,7 +4,8 @@ use hull_core::{
     SeatId, SliceId, SourceRevision, TaskId, Timestamp,
 };
 use hull_store::{
-    CreateMissionInput, CreateSliceInput, CreateWorkInput, GeneratePayloadHashV1, Store, StoreError,
+    CreateMissionInput, CreateSliceInput, CreateWorkInput, GeneratePayloadHashV1, RecoveryStart,
+    Store, StoreError,
 };
 use tempfile::TempDir;
 
@@ -30,6 +31,13 @@ fn create_project_and_owner(store: &Store) -> (ProjectId, SeatId) {
         .create_seat(CommandId::new(), project, owner, "Owner", "worker")
         .unwrap();
     (project, owner)
+}
+
+fn begin_recovery(store: &Store, project: ProjectId) -> hull_store::RecoveryLease {
+    match store.begin_project_recovery(project).unwrap() {
+        RecoveryStart::Lease(lease) => lease,
+        RecoveryStart::AlreadyReady => panic!("dropped operations must close project admission"),
+    }
 }
 
 fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, QueueItemId) {
@@ -98,15 +106,16 @@ fn create_scoped_work(
     (task, item)
 }
 
-fn owner_fence(store: &Store, owner: SeatId) -> OwnerFence {
-    store
-        .acquire_owner(
-            owner,
-            "workflow-owner",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence
+fn owner_fence(store: &Store, project: ProjectId, owner: SeatId) -> OwnerFence {
+    super::test_acquire_owner(
+        store,
+        project,
+        owner,
+        "workflow-owner",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence
 }
 
 #[test]
@@ -202,7 +211,7 @@ fn handoff_keeps_one_chain_and_writes_successor_wake_atomically() {
         )
         .unwrap();
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
     let successor = QueueItemId::new();
     let command = CommandId::new();
     let receipt = store
@@ -380,7 +389,7 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
     let store = Store::open(database(&directory)).unwrap();
     let (project, owner) = create_project_and_owner(&store);
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
     let blocked = store
         .set_obligation_blocked(
             CommandId::new(),
@@ -448,20 +457,21 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
         Err(StoreError::WorkBlocked)
     ));
 
+    let run = RunId::new();
+    let operation = store.begin_project_operation(project).unwrap();
     let run_context = hull_core::RunContext::new(
-        hull_core::RunId::new(),
+        run,
         task,
         Scope::new(project, None, None).unwrap(),
         fence,
         vec![],
     );
     assert!(matches!(
-        store.begin_run(CommandId::new(), run_context),
+        store.begin_run(CommandId::new(), run_context, &operation.as_ref()),
         Err(StoreError::WorkBlocked)
     ));
 
     let admission_events = store.events_after(project, EventCursor::ZERO, 50).unwrap();
-    let run = RunId::new();
     let generated = store.admit_generate(
         CommandId::new(),
         &GeneratePayloadHashV1(ContentHash::sha256(b"blocked Generate")),
@@ -476,6 +486,7 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
         owner,
         "blocked-admission-workflow",
         Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+        &operation.as_ref(),
     );
     assert!(matches!(generated, Err(StoreError::WorkBlocked)));
     assert_eq!(
@@ -498,7 +509,6 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
         ProjectRelativePath::new("instructions.md").unwrap(),
         ContentHash::sha256(b"source"),
     );
-    let run = RunId::new();
     store
         .begin_run(
             CommandId::new(),
@@ -509,6 +519,7 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
                 fence,
                 vec![source_revision.clone()],
             ),
+            &operation.as_ref(),
         )
         .unwrap();
     store
@@ -529,7 +540,14 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
         credential_ref: None,
     };
     assert!(matches!(
-        store.start_attempt(CommandId::new(), run, AttemptId::new(), route, fence),
+        store.start_attempt(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            route,
+            fence,
+            &operation.as_ref(),
+        ),
         Err(StoreError::WorkBlocked)
     ));
     store
@@ -552,6 +570,7 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
                 credential_ref: None,
             },
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     let effect = hull_core::EffectId::new();
@@ -565,6 +584,7 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
             "fixture-tool",
             ContentHash::sha256(b"arguments"),
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     store
@@ -578,7 +598,7 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
         )
         .unwrap();
     assert!(matches!(
-        store.mark_effect_dispatched(CommandId::new(), effect, fence),
+        store.mark_effect_dispatched(CommandId::new(), effect, fence, &operation.as_ref()),
         Err(StoreError::WorkBlocked)
     ));
     assert_eq!(
@@ -597,7 +617,7 @@ fn blocked_handoff_successor_cannot_claim_its_wake() {
         .create_seat(CommandId::new(), project, target, "Target", "worker")
         .unwrap();
     let (task, source) = create_work(&store, project, owner);
-    let source_fence = owner_fence(&store, owner);
+    let source_fence = owner_fence(&store, project, owner);
     let successor = QueueItemId::new();
     store
         .handoff(
@@ -616,7 +636,7 @@ fn blocked_handoff_successor_cannot_claim_its_wake() {
         .into_iter()
         .find(|wake| wake.task == task && wake.target == target)
         .unwrap();
-    let target_fence = owner_fence(&store, target);
+    let target_fence = owner_fence(&store, project, target);
     store
         .set_obligation_blocked(
             CommandId::new(),
@@ -628,7 +648,8 @@ fn blocked_handoff_successor_cannot_claim_its_wake() {
         )
         .unwrap();
     let before_claim = store.events_after(project, EventCursor::ZERO, 50).unwrap();
-    let result = store.claim_wake(
+    let result = super::test_claim_wake(
+        &store,
         CommandId::new(),
         project,
         wake.id,
@@ -651,7 +672,7 @@ fn completed_work_can_be_user_accepted_after_reopen_and_replayed() {
     let store = Store::open(&path).unwrap();
     let (project, owner) = create_project_and_owner(&store);
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
     let evidence = artifact("evidence/result.txt", b"verified result");
     store
         .complete_work_with_evidence(
@@ -727,7 +748,7 @@ fn attach_work_evidence_receipt_preflight_is_read_only_and_payload_bound() {
     let store = Store::open(&path).unwrap();
     let (project, owner) = create_project_and_owner(&store);
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
     let command_id = CommandId::new();
     let evidence_ref = artifact("evidence/attach.txt", b"verified attachment");
 
@@ -799,7 +820,7 @@ fn work_completion_receipt_preflight_is_read_only_and_payload_bound() {
     let store = Store::open(&path).unwrap();
     let (project, owner) = create_project_and_owner(&store);
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
     let command_id = CommandId::new();
     let evidence = vec![artifact("evidence/complete.txt", b"verified completion")];
 
@@ -851,8 +872,9 @@ fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
     let store = Store::open(database(&database_dir)).unwrap();
     let (project, owner) = create_project_and_owner(&store);
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
     let run = RunId::new();
+    let operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -863,6 +885,7 @@ fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
                 fence,
                 vec![],
             ),
+            &operation.as_ref(),
         )
         .unwrap();
     let write_command = CommandId::new();
@@ -877,6 +900,7 @@ fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
             None,
             b"result",
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     let target = project_root.path().join("nested/result.txt");
@@ -893,7 +917,12 @@ fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
         )
         .unwrap();
     assert!(matches!(
-        store.install_staged_write(project_root.path(), write_command, fence),
+        store.install_staged_write(
+            project_root.path(),
+            write_command,
+            fence,
+            &operation.as_ref()
+        ),
         Err(StoreError::WorkBlocked)
     ));
     assert!(!target.exists());
@@ -909,6 +938,7 @@ fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
             None,
             b"blocked",
             fence,
+            &operation.as_ref(),
         ),
         Err(StoreError::WorkBlocked)
     ));
@@ -917,7 +947,12 @@ fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
         .set_obligation_blocked(CommandId::new(), task, item, 2, fence, None)
         .unwrap();
     let installed = store
-        .install_staged_write(project_root.path(), write_command, fence)
+        .install_staged_write(
+            project_root.path(),
+            write_command,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert_eq!(installed.status, hull_core::FileWriteStatus::Installed);
     assert_eq!(std::fs::read(target).unwrap(), b"result");
@@ -952,7 +987,7 @@ fn handoff_rejects_foreign_seat_without_mutation_and_preserves_scope_versions() 
         .unwrap();
     let (mission, slice) = create_mission_and_slice(&store, project);
     let (task, item) = create_scoped_work(&store, project, mission, slice, owner);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
     let command = CommandId::new();
     let successor = QueueItemId::new();
 
@@ -1020,7 +1055,7 @@ fn close_after_blocker_preserves_scope_and_allocates_next_aggregate_version() {
     let (project, owner) = create_project_and_owner(&store);
     let (mission, slice) = create_mission_and_slice(&store, project);
     let (task, item) = create_scoped_work(&store, project, mission, slice, owner);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
     store
         .set_obligation_blocked(
             CommandId::new(),
@@ -1075,7 +1110,7 @@ fn empty_evidence_cannot_complete_or_accept_work() {
     let store = Store::open(database(&directory)).unwrap();
     let (project, owner) = create_project_and_owner(&store);
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
 
     assert!(matches!(
         store.complete_work_with_evidence(CommandId::new(), task, item, 1, fence, Vec::new()),
@@ -1112,7 +1147,7 @@ fn startup_reconcile_skips_blocked_write_and_installs_other_pending_write() {
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
     let (project, owner) = create_project_and_owner(&store);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
     let (blocked_task, blocked_item) = create_work(&store, project, owner);
     let (normal_task, _) = create_work(&store, project, owner);
     let source = SourceRevision::new(
@@ -1121,6 +1156,7 @@ fn startup_reconcile_skips_blocked_write_and_installs_other_pending_write() {
     );
 
     let blocked_run = RunId::new();
+    let blocked_operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -1131,6 +1167,7 @@ fn startup_reconcile_skips_blocked_write_and_installs_other_pending_write() {
                 fence,
                 vec![source.clone()],
             ),
+            &blocked_operation.as_ref(),
         )
         .unwrap();
     let blocked_command = CommandId::new();
@@ -1144,10 +1181,12 @@ fn startup_reconcile_skips_blocked_write_and_installs_other_pending_write() {
             None,
             b"blocked result",
             fence,
+            &blocked_operation.as_ref(),
         )
         .unwrap();
 
     let normal_run = RunId::new();
+    let normal_operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -1158,6 +1197,7 @@ fn startup_reconcile_skips_blocked_write_and_installs_other_pending_write() {
                 fence,
                 vec![source],
             ),
+            &normal_operation.as_ref(),
         )
         .unwrap();
     let normal_command = CommandId::new();
@@ -1171,6 +1211,7 @@ fn startup_reconcile_skips_blocked_write_and_installs_other_pending_write() {
             None,
             b"normal result",
             fence,
+            &normal_operation.as_ref(),
         )
         .unwrap();
     store
@@ -1184,8 +1225,12 @@ fn startup_reconcile_skips_blocked_write_and_installs_other_pending_write() {
         )
         .unwrap();
 
+    drop(blocked_operation);
+    drop(normal_operation);
+    let recovery = begin_recovery(&store, project);
+    let recovery_ref = recovery.as_ref();
     let reconciled = store
-        .reconcile_staged_writes_for_project(&root, project, 10)
+        .reconcile_staged_writes_for_project(&root, project, 10, &recovery_ref)
         .unwrap();
     assert_eq!(reconciled.len(), 1);
     assert_eq!(reconciled[0].command_id, normal_command);
