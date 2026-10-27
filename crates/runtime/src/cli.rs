@@ -229,6 +229,9 @@ async fn open_runtime_inner(
         }
         Err(error) => return Err(error.into()),
     }
+    if let Err(_error) = runtime.ensure_default_project_lead(project).await {
+        eprintln!("Lead team management is unavailable. Ordinary project work can continue.");
+    }
     Ok((runtime, project))
 }
 

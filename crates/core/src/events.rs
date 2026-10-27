@@ -213,6 +213,16 @@ pub enum DomainEvent {
     ProjectRenamed {
         name: String,
     },
+    ProjectLeadDesignated {
+        seat: SeatId,
+    },
+    ProjectLeadTransferred {
+        from: SeatId,
+        to: SeatId,
+    },
+    ProjectLeadRevoked {
+        seat: SeatId,
+    },
     ProjectArchived {
         archived_at: Option<Timestamp>,
     },

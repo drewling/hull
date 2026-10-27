@@ -1,6 +1,6 @@
 use crate::{
-    Actor, CommandId, ContentBlock, CreatePodInput, PodId, ProjectId, Runtime, RuntimeCommand,
-    RuntimeError, SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
+    Actor, CommandId, ContentBlock, CreatePodInput, PodId, ProjectId, RenamePodInput, Runtime,
+    RuntimeCommand, RuntimeError, SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
 };
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -10,6 +10,13 @@ use tokio_util::sync::CancellationToken;
 struct SetSeatPodArguments {
     seat: SeatId,
     pod: Option<PodId>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RenamePodArguments {
+    pod: PodId,
+    name: String,
 }
 
 pub(super) async fn create_pod(
@@ -79,6 +86,39 @@ pub(super) async fn set_seat_pod(
         .await
     {
         Ok(_) => success(format!("Seat {} is now in {assignment}.", arguments.seat)),
+        Err(error) => command_failure(error),
+    }
+}
+
+pub(super) async fn rename_pod(
+    runtime: &Runtime,
+    project: ProjectId,
+    actor: SeatId,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Unknown {
+            reason: "pod rename was admitted but did not start".into(),
+        };
+    }
+    let Ok(arguments) = serde_json::from_value::<RenamePodArguments>(call.arguments().clone())
+    else {
+        return invalid_arguments();
+    };
+    let command_id = CommandId::from_uuid(call.id().as_uuid());
+    let pod = arguments.pod;
+    match runtime
+        .submit(RuntimeCommand::RenamePod(RenamePodInput {
+            command_id,
+            project,
+            pod,
+            name: arguments.name,
+            actor: Actor::Seat(actor),
+        }))
+        .await
+    {
+        Ok(_) => success(format!("Renamed pod {pod}.")),
         Err(error) => command_failure(error),
     }
 }

@@ -25,6 +25,7 @@ mod project_apply_patch;
 mod project_edit;
 mod project_events;
 mod project_file_read;
+mod project_lead;
 mod project_list_dir;
 mod project_mcp_config;
 mod project_mutation;
@@ -114,12 +115,13 @@ pub use hull_store::{
     DecisionOutboxPage, DeleteRoutineInput, EditRoutineInput, EnsureNativeSeatReceipt, EventPage,
     EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput,
     HeldDeliveryPage, ImportedEvidenceSource, ModelSourcePage, ModelSourcePageCursor, PodRecord,
-    ProjectListItem, ProjectListPage, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
-    ProposalTerminalTransition, RecoveryStart, RemoveModelSourceInput, ReplaceSeatTodoPlanInput,
-    RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
-    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatRecord, SeatTurnLimit,
-    SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeIntent,
-    WorkSnapshot,
+    ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, ProjectListItem,
+    ProjectListPage, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
+    ProposalTerminalTransition, RecoveryStart, RemoveModelSourceInput, RenamePodInput,
+    ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState,
+    RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
+    RunRoutineNowOutcome, SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store,
+    StoreError, UserModelSnapshot, WakeIntent, WorkSnapshot,
 };
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
@@ -578,6 +580,7 @@ pub enum RuntimeCommand {
         role: String,
     },
     CreatePod(CreatePodInput),
+    RenamePod(RenamePodInput),
     SetSeatPod(SetSeatPodInput),
     CreateTask {
         command_id: CommandId,
@@ -987,6 +990,7 @@ impl Runtime {
             | RuntimeCommand::ReorderProject { .. }
             | RuntimeCommand::CreateSeat { .. }
             | RuntimeCommand::CreatePod(_)
+            | RuntimeCommand::RenamePod(_)
             | RuntimeCommand::SetSeatPod(_)
             | RuntimeCommand::CreateTask { .. }
             | RuntimeCommand::SetWorkExecutionInput { .. }
@@ -1551,6 +1555,21 @@ impl Runtime {
             let model_name = route.model.clone();
 
             let project = scope.project();
+            let has_project_team_tools = has_tools
+                && self
+                    .inner
+                    .tools
+                    .iter()
+                    .any(|((tool_project, _), registration)| {
+                        (tool_project.is_none() || *tool_project == Some(project))
+                            && registration.backend.requires_project_lead().is_some()
+                    });
+            let project_lead_matches = if has_project_team_tools {
+                self.active_project_lead_matches(project, lease.fence)
+                    .await?
+            } else {
+                false
+            };
             let tool_schemas = self
                 .inner
                 .tools
@@ -1558,6 +1577,9 @@ impl Runtime {
                 .filter(|_| has_tools)
                 .filter(|((tool_project, _), _)| {
                     tool_project.is_none() || *tool_project == Some(project)
+                })
+                .filter(|(_, registration)| {
+                    registration.backend.requires_project_lead().is_none() || project_lead_matches
                 })
                 .map(|(_, registration)| registration)
                 .map(|registration| registration.schema().clone())

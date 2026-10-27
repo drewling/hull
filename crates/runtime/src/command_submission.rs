@@ -55,6 +55,9 @@ impl Runtime {
             RuntimeCommand::CreatePod(input) => {
                 self.store_call(move |store| store.create_pod(input)).await
             }
+            RuntimeCommand::RenamePod(input) => {
+                self.store_call(move |store| store.rename_pod(input)).await
+            }
             RuntimeCommand::SetSeatPod(input) => {
                 self.store_call(move |store| store.set_seat_pod(input))
                     .await
