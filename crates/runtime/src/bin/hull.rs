@@ -72,6 +72,8 @@ async fn run() -> Result<(), (String, bool)> {
         .map(PathBuf::from)
         .map_or_else(cli::default_data_dir, Ok)
         .map_err(|error| (error.to_string(), json_output))?;
+    let _headless_keychain_guard = cli::suppress_keychain_prompts_for_command(&request.command)
+        .map_err(|error| (error.to_string(), json_output))?;
     if let CliCommand::Pipe {
         prompt,
         output_format,

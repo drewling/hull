@@ -1,5 +1,7 @@
 use std::{env, error::Error as StdError, fmt, sync::Arc};
 
+use crate::{ProviderError, ProviderErrorClass};
+
 /// Resolves a local credential reference without exposing the underlying value in diagnostics.
 pub trait CredentialSource: Send + Sync {
     /// Resolve a credential reference into a secret value.
@@ -27,13 +29,17 @@ impl Secret {
 #[derive(Clone)]
 pub struct AuthError {
     source: Option<Arc<dyn StdError + Send + Sync>>,
+    keychain_access_denied: bool,
 }
 
 impl AuthError {
     /// Create a credential lookup error when no underlying error is available.
     #[must_use]
     pub const fn unavailable() -> Self {
-        Self { source: None }
+        Self {
+            source: None,
+            keychain_access_denied: false,
+        }
     }
 
     pub(crate) fn with_source<E>(source: E) -> Self
@@ -42,7 +48,31 @@ impl AuthError {
     {
         Self {
             source: Some(Arc::new(source)),
+            keychain_access_denied: false,
         }
+    }
+
+    pub(crate) fn with_source_and_keychain_access_denied<E>(source: E, denied: bool) -> Self
+    where
+        E: StdError + Send + Sync + 'static,
+    {
+        Self {
+            source: Some(Arc::new(source)),
+            keychain_access_denied: denied,
+        }
+    }
+
+    pub(crate) const fn is_keychain_access_denied(&self) -> bool {
+        self.keychain_access_denied
+    }
+
+    pub(crate) fn into_provider_error(self) -> ProviderError {
+        let class = if self.is_keychain_access_denied() {
+            ProviderErrorClass::KeychainAccessDenied
+        } else {
+            ProviderErrorClass::Authentication
+        };
+        ProviderError::with_source(class, self)
     }
 }
 

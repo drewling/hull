@@ -68,6 +68,18 @@ fn responses_request_maps_effort_and_output_cap() {
 }
 
 #[test]
+fn openai_session_expiry_recommends_keychain_only_for_explicit_access_denial() {
+    assert_eq!(
+        super::map_openai_session_expiry_error(super::OpenAiSiwcError::KeychainDenied).to_string(),
+        "provider credential is unavailable; unlock Keychain or approve Hull access, then retry"
+    );
+    assert_eq!(
+        super::map_openai_session_expiry_error(super::OpenAiSiwcError::Other).to_string(),
+        "provider credential state is unavailable"
+    );
+}
+
+#[test]
 fn only_explicit_context_length_code_maps_to_context_window_error() {
     let nested_code = json!({
         "response": {
