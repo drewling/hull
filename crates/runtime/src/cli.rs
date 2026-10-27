@@ -139,9 +139,13 @@ pub enum CliCommand {
 
 mod args;
 pub use args::{parse_args, usage};
+mod headless_keychain;
 mod mission_history;
 mod pipe;
 mod seat_send;
+pub use headless_keychain::{
+    HeadlessKeychainGuard, suppress_keychain_prompts, suppress_keychain_prompts_for_command,
+};
 #[cfg(test)]
 use pipe::usage_delta;
 pub use pipe::{
