@@ -413,7 +413,7 @@ impl DecisionsView {
                 .id("inbox-answer-editor-events")
                 .w_full()
                 .capture_key_down(cx.listener(|this, event, window, cx| {
-                    if this.handle_inbox_key(event, window, cx) {
+                    if this.handle_inbox_editor_key(event, window, cx) {
                         cx.stop_propagation();
                     }
                 }))
