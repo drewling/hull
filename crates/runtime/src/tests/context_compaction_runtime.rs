@@ -1100,7 +1100,7 @@ async fn post_verify_path_swap_invalidates_unreachable_checkpoint_before_reusing
         .store_call(move |store| store.context_checkpoint_admissions(project, seat))
         .await
         .unwrap();
-    assert!(no_active_admissions.is_empty());
+    assert_eq!(no_active_admissions, Vec::new());
     assert!(
         runtime
             .store_call(move |store| store.context_checkpoint_recovery_required(project, seat))
