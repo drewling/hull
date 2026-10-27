@@ -6,12 +6,19 @@ use super::{
 };
 
 impl Store {
-    /// Sets or revokes a project-scoped human-control lease using an expected revision.
+    /// Sets or revokes the project-scoped human-control pause marker using an expected revision.
+    ///
+    /// Setting a lease pauses selected automatic admissions but does not establish worker
+    /// quiescence or grant exclusive human custody. Revoking the marker can reopen automatic work,
+    /// so it requires a valid counted operation and holds the Ready gate through the durable
+    /// commit. It does not claim quiescence; use the seat-control custody API for that.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::RecoveryRequired`] or [`StoreError::InvalidOperationPermit`] when
-    /// the operation capability is closed or does not match the seat's project. Returns
+    /// the operation capability is closed or does not match the seat's project. Revocation also
+    /// returns [`StoreError::RecoveryRequired`] or [`StoreError::RecoveryInProgress`] if the
+    /// project is not Ready at commit authorization. Returns
     /// [`StoreError::RevisionConflict`] for a stale control revision, [`StoreError::StaleFence`]
     /// for an expired lease or invalid owner generation, or a project/database error.
     #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
@@ -24,12 +31,12 @@ impl Store {
         lease: Option<HumanControlLease>,
         operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
-        let _operation_use = operation.enter(self, project)?;
         let payload_hash = payload_hash(
             "set_human_control_lease",
             &(project, seat, expected_revision, &lease),
         )?;
-        self.with_connection(|connection| {
+        let transition = || {
+            self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let exists: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
@@ -139,6 +146,13 @@ impl Store {
             transaction.commit()?;
             Ok(receipt)
         })
+        };
+        if lease.is_some() {
+            let _operation_use = operation.enter(self, project)?;
+            transition()
+        } else {
+            self.while_ready_operation(operation, project, transition)
+        }
     }
 
     /// Returns a human-control lease only while it is active at `now`.

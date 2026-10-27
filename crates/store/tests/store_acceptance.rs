@@ -311,6 +311,76 @@ fn human_control_receipts_cannot_be_replayed_with_another_project_permit() {
 }
 
 #[test]
+fn human_control_revocation_cannot_reopen_automatic_work_during_recovery() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("human-control-close.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    store
+        .create_project(CommandId::new(), project, "Human control close")
+        .unwrap();
+    ensure_test_seat(&store, project, seat).unwrap();
+    let owner = test_acquire_owner(
+        &store,
+        project,
+        seat,
+        "human-control-owner",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap();
+
+    let lease = HumanControlLease {
+        project,
+        seat,
+        generation: owner.fence.generation,
+        control_revision: 1,
+        expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    };
+    let operation = store.begin_project_operation(project).unwrap();
+    let operation_ref = operation.as_ref();
+    store
+        .set_human_control_lease(
+            CommandId::new(),
+            project,
+            seat,
+            0,
+            Some(lease.clone()),
+            &operation_ref,
+        )
+        .expect("an active operation may add a pause marker");
+
+    drop(operation);
+    let RecoveryStart::Lease(recovery) = store.begin_project_recovery(project).unwrap() else {
+        panic!("abandoned permit should leave a retryable recovery close");
+    };
+    let revoke_command = CommandId::new();
+    assert!(matches!(
+        store.set_human_control_lease(revoke_command, project, seat, 1, None, &operation_ref,),
+        Err(StoreError::RecoveryInProgress)
+    ));
+    assert_eq!(
+        store
+            .human_control_lease(project, seat, Timestamp::now())
+            .unwrap(),
+        Some(lease)
+    );
+
+    recovery.finish(&store).unwrap();
+
+    let retry = store.begin_project_operation(project).unwrap();
+    store
+        .set_human_control_lease(revoke_command, project, seat, 1, None, &retry.as_ref())
+        .expect("the denied command must not have left a receipt");
+    retry.complete_without_generation(&store).unwrap();
+    assert!(
+        store
+            .human_control_lease(project, seat, Timestamp::now())
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn wake_claim_receipts_cannot_be_replayed_with_another_project_permit() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();

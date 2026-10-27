@@ -369,6 +369,64 @@ impl Store {
         result
     }
 
+    /// Runs a transition under a counted operation use while admission remains Ready.
+    ///
+    /// Unlike [`Self::while_exclusive_ready_operation`], this permits other live operations and
+    /// run-bound operations. Use it only for transitions that do not claim quiescence or exclusive
+    /// custody, such as revoking a pause marker. The gate lock remains held through the durable
+    /// transition so recovery cannot close admission between authorization and commit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidOperationPermit`] for a foreign, abandoned, or mismatched
+    /// operation, [`StoreError::RecoveryRequired`] or [`StoreError::RecoveryInProgress`] when the
+    /// project is not Ready, or a database/transition error.
+    pub(crate) fn while_ready_operation<T>(
+        &self,
+        operation: &ProjectOperationRef,
+        project: ProjectId,
+        transition: impl FnOnce() -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        if !Arc::ptr_eq(&self.inner, &operation.inner) || operation.project != project {
+            return Err(StoreError::InvalidOperationPermit);
+        }
+        let mut gate = self.lock_recovery_gate()?;
+        let state = gate
+            .projects
+            .get_mut(&project)
+            .ok_or(StoreError::InvalidOperationPermit)?;
+        if state.admission != AdmissionState::Ready {
+            return Err(if state.recovery.is_some() {
+                StoreError::RecoveryInProgress
+            } else {
+                StoreError::RecoveryRequired
+            });
+        }
+        if state.recovery.is_some() {
+            return Err(StoreError::RecoveryInProgress);
+        }
+        let current = state
+            .operations
+            .get_mut(&operation.token)
+            .filter(|current| current.owner_live)
+            .ok_or(StoreError::InvalidOperationPermit)?;
+        current.in_flight = current
+            .in_flight
+            .checked_add(1)
+            .ok_or(StoreError::RecoveryTokenExhausted)?;
+
+        let result = transition();
+
+        if let Some(current) = gate
+            .projects
+            .get_mut(&project)
+            .and_then(|state| state.operations.get_mut(&operation.token))
+        {
+            current.in_flight = current.in_flight.saturating_sub(1);
+        }
+        result
+    }
+
     /// Completes recovery after verifying the durable dispatch-safety predicate under the same
     /// Store connection serialization used by mutations. The lease is consumed on success.
     ///
