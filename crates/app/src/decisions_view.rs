@@ -1,6 +1,6 @@
 //! Native inbox. Presentation is disposable, every answer goes through Runtime.
 mod detail;
-mod presentation;
+pub(crate) mod presentation;
 mod proposal;
 #[cfg(test)]
 use presentation::option_button_label;

@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn option_button_label(option_label: &str, payload: &DecisionResponsePayload) -> String {
+pub(crate) fn option_button_label(option_label: &str, payload: &DecisionResponsePayload) -> String {
     match payload {
         DecisionResponsePayload::Choose { value } => {
             let value = detail::value_label(value);

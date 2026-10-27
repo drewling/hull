@@ -435,27 +435,30 @@ impl InboxState {
     }
 }
 
-fn answer_receipt_option_label<'a>(
-    option: &'a DecisionOption,
+fn answer_receipt_option_label(
+    option: &DecisionOption,
     payload: &DecisionResponsePayload,
-) -> Option<(&'static str, &'a str)> {
+) -> Option<(&'static str, String)> {
     match payload {
         DecisionResponsePayload::Approve if option.response == DecisionResponseKind::Approve => {
-            Some(("Approved", &option.label))
+            Some(("Approved", option.label.clone()))
         }
         DecisionResponsePayload::Choose { value }
             if option.response == DecisionResponseKind::Choose
                 && choose_value_is_listed(option, value) =>
         {
-            Some(("Answered", &option.label))
+            Some((
+                "Answered",
+                crate::decisions_view::presentation::option_button_label(&option.label, payload),
+            ))
         }
         DecisionResponsePayload::Reject { reason: None }
             if option.response == DecisionResponseKind::Reject =>
         {
-            Some(("Answered", &option.label))
+            Some(("Answered", option.label.clone()))
         }
         DecisionResponsePayload::Defer { .. } if option.response == DecisionResponseKind::Defer => {
-            Some(("Answered", &option.label))
+            Some(("Answered", option.label.clone()))
         }
         _ => None,
     }
@@ -740,6 +743,31 @@ pub(crate) mod tests {
         assert_eq!(
             state.answer_confirmation.as_deref(),
             Some("Answered: Wait for more evidence")
+        );
+    }
+
+    #[test]
+    fn answer_receipt_names_the_selected_allowed_value_button() {
+        let (mut snapshot, mut input) = fixture();
+        let option = &mut snapshot.request.response_options[0];
+        option.label = "Capacity".into();
+        option.constraints = vec![DecisionConstraint::AllowedValues(vec![
+            DecisionValue::Count(4),
+            DecisionValue::Count(2),
+        ])];
+        input.answer.payload = DecisionResponsePayload::Choose {
+            value: DecisionValue::Count(2),
+        };
+
+        let mut state = InboxState::default();
+        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        assert!(state.finish_load(load, Ok(page(vec![snapshot])), false));
+        assert!(state.begin_answer(input.clone()));
+        assert!(state.finish_answer(input.answer.command, Ok(())));
+
+        assert_eq!(
+            state.answer_confirmation.as_deref(),
+            Some("Answered: Capacity 2")
         );
     }
 
