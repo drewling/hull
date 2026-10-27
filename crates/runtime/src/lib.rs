@@ -21,6 +21,7 @@ mod hooks;
 pub mod host_config;
 pub mod lifecycle;
 mod presence;
+mod project_active_work;
 mod project_apply_patch;
 mod project_edit;
 mod project_events;
@@ -78,6 +79,9 @@ pub use hull_providers::{
     ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
     Route, RouteCapabilities, RouteId,
 };
+pub use project_active_work::{
+    ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
+};
 pub use project_events::ProjectEventSubscription;
 pub use project_undo::{ProjectUndoConflict, ProjectUndoResult};
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
@@ -114,7 +118,8 @@ pub use hull_store::{
     DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
     DecisionOutboxPage, DeleteRoutineInput, EditRoutineInput, EnsureNativeSeatReceipt, EventPage,
     EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput,
-    HeldDeliveryPage, ImportedEvidenceSource, ModelSourcePage, ModelSourcePageCursor, PodRecord,
+    HeldDeliveryPage, ImportedEvidenceSource, ModelSourcePage, ModelSourcePageCursor,
+    PendingWorkObligations, PodRecord, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
     ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, ProjectListItem,
     ProjectListPage, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
     ProposalTerminalTransition, RecoveryStart, RemoveModelSourceInput, RenamePodInput,
