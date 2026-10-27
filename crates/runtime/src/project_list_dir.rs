@@ -121,7 +121,6 @@ fn list_dir_sync_with_cursor(
     insert_collapsed_children(&mut tree, &canonical_root, &base, "");
     let mut entries_seen = 0usize;
     let mut walk_cutoff = false;
-    let mut last_walked: Option<String> = None;
     let mut builder = WalkBuilder::new(&base);
     builder
         .hidden(false)
@@ -129,7 +128,7 @@ fn list_dir_sync_with_cursor(
         .require_git(false)
         .max_depth(Some(depth + 1))
         .add_custom_ignore_filename(".agentignore")
-        .sort_by_file_name(|left, right| left.cmp(right))
+        .sort_by_file_name(std::cmp::Ord::cmp)
         .filter_entry(|entry| !is_collapsed_name(entry));
     for entry in builder.build() {
         let Ok(entry) = entry else { continue };
@@ -151,7 +150,7 @@ fn list_dir_sync_with_cursor(
         // already reported by an earlier window and does not count against this one.
         if after_walk
             .as_deref()
-            .is_some_and(|after| relative.as_str() <= after)
+            .is_some_and(|after| walk_order_at_or_before(&relative, after))
         {
             continue;
         }
@@ -160,7 +159,6 @@ fn list_dir_sync_with_cursor(
             walk_cutoff = true;
             break;
         }
-        last_walked = Some(relative.clone());
         let is_directory = kind.is_dir();
         insert(&mut tree, &relative, is_directory, false);
         if is_directory && entry.depth() < depth {
@@ -182,46 +180,14 @@ fn list_dir_sync_with_cursor(
     let mut lines: Vec<_> = page.iter().map(|entry| entry.line.clone()).collect();
     let truncated = entries.len().saturating_sub(end);
     let heading = scope;
-    if walk_cutoff {
-        // The walk stopped at its scan limit: emit a walk-position cursor so the next
-        // window resumes past it, even when this window shows every entry it collected.
-        let walked = last_walked.as_deref().ok_or(ListDirError::Failed)?;
-        let cursor = serde_json::json!({
-            "version": 2,
-            "root": root_identity,
-            "scope": heading,
-            "depth": depth,
-            "walk_after": walked,
-        });
-        let cursor = serde_json::to_string(&cursor).map_err(|_| ListDirError::Failed)?;
-        lines.push(format!("[Continue listing with cursor: {cursor}]"));
-        lines.push("[Directory contents can change between pages; restart without a cursor for a fresh listing.]".into());
-    }
-    if truncated > 0 {
-        if walk_cutoff {
-            lines.push(format!(
-                "[Known entries omitted by display limit: {truncated}; unchecked entries may remain.]"
-            ));
-        } else {
-            lines.push(format!("[{truncated} entries omitted]"));
-        }
-        if !walk_cutoff {
-            let after = page
-                .last()
-                .map(|entry| entry.path.as_str())
-                .ok_or(ListDirError::Failed)?;
-            let cursor = serde_json::json!({
-                "version": 1,
-                "root": root_identity,
-                "scope": heading,
-                "depth": depth,
-                "after": after,
-            });
-            let cursor = serde_json::to_string(&cursor).map_err(|_| ListDirError::Failed)?;
-            lines.push(format!("[Continue listing with cursor: {cursor}]"));
-            lines.push("[Directory contents can change between pages; restart without a cursor for a fresh listing.]".into());
-        }
-    }
+    append_continuation(
+        &mut lines,
+        page,
+        truncated,
+        walk_cutoff,
+        after_walk.is_some(),
+        (&root_identity, heading, depth),
+    )?;
     if walk_cutoff {
         lines.push(format!(
             "[Directory listing incomplete under {heading:?}: traversal stopped at its scan limit; additional entries were not checked.]"
@@ -314,6 +280,8 @@ fn collect_children(
     }
 }
 
+/// Parse a v2 walk-order position. `walk_after` need not name a path that still
+/// exists, since deletion does not invalidate where the next traversal resumes.
 fn parse_walk_cursor(
     cursor: Option<&serde_json::Value>,
     root_identity: &str,
@@ -340,6 +308,95 @@ fn parse_walk_cursor(
     let walk_after = walk_after.ok_or(ListDirError::StaleCursor)?;
     ProjectRelativePath::new(walk_after.to_owned()).map_err(|_| ListDirError::StaleCursor)?;
     Ok(Some(walk_after.to_owned()))
+}
+
+fn walk_cursor_line(
+    root_identity: &str,
+    scope: &str,
+    depth: usize,
+    displayed_path: &str,
+) -> Result<String, ListDirError> {
+    let cursor = serde_json::json!({
+        "version": 2,
+        "root": root_identity,
+        "scope": scope,
+        "depth": depth,
+        "walk_after": displayed_path,
+    });
+    let cursor = serde_json::to_string(&cursor).map_err(|_| ListDirError::Failed)?;
+    Ok(format!("[Continue listing with cursor: {cursor}]"))
+}
+
+fn append_continuation(
+    lines: &mut Vec<String>,
+    page: &[DisplayEntry],
+    truncated: usize,
+    walk_cutoff: bool,
+    has_walk_cursor: bool,
+    cursor_context: (&str, &str, usize),
+) -> Result<(), ListDirError> {
+    const FRESH_LISTING: &str = "[Directory contents can change between pages; restart without a cursor for a fresh listing.]";
+    let (root_identity, scope, depth) = cursor_context;
+    if walk_cutoff {
+        if let Some(displayed) = page.last() {
+            lines.push(walk_cursor_line(
+                root_identity,
+                scope,
+                depth,
+                &displayed.path,
+            )?);
+        } else {
+            lines.push("[No entries were displayed; the scan position was not advanced.]".into());
+        }
+        lines.push(FRESH_LISTING.into());
+    }
+    if truncated > 0 {
+        if walk_cutoff {
+            lines.push(format!(
+                "[Known entries omitted by display limit: {truncated}; unchecked entries may remain.]"
+            ));
+        } else {
+            lines.push(format!("[{truncated} entries omitted]"));
+            if has_walk_cursor {
+                if let Some(displayed) = page.last() {
+                    lines.push(walk_cursor_line(
+                        root_identity,
+                        scope,
+                        depth,
+                        &displayed.path,
+                    )?);
+                }
+            } else {
+                let after = page.last().ok_or(ListDirError::Failed)?.path.as_str();
+                let cursor = serde_json::json!({
+                    "version": 1,
+                    "root": root_identity,
+                    "scope": scope,
+                    "depth": depth,
+                    "after": after,
+                });
+                let cursor = serde_json::to_string(&cursor).map_err(|_| ListDirError::Failed)?;
+                lines.push(format!("[Continue listing with cursor: {cursor}]"));
+                lines.push(FRESH_LISTING.into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The walk is depth-first with byte-sorted siblings, so `a/child` is visited before
+/// `a.txt`. Compare component by component rather than by whole-path bytes.
+fn walk_order_at_or_before(path: &str, after: &str) -> bool {
+    let mut left = path.split('/');
+    let mut right = after.split('/');
+    loop {
+        match (left.next(), right.next()) {
+            (Some(a), Some(b)) if a == b => {}
+            (Some(a), Some(b)) => return a < b,
+            (None, Some(_) | None) => return true,
+            (Some(_), None) => return false,
+        }
+    }
 }
 
 fn parse_cursor(
@@ -537,6 +594,97 @@ mod tests {
             seen, names,
             "every entry appears exactly once across windows"
         );
+    }
+
+    #[test]
+    fn directory_listing_walk_cursor_does_not_skip_nested_siblings_sorting_after_a_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir(temp.path().join("a")).unwrap();
+        fs::write(temp.path().join("a").join("child"), "x").unwrap();
+        fs::write(temp.path().join("a.txt"), "x").unwrap();
+        fs::write(temp.path().join("b.txt"), "x").unwrap();
+
+        // Walk order is a, a/child, a.txt, b.txt; a byte comparison on "a/child" would skip a.txt.
+        let mut seen = Vec::new();
+        let mut cursor: Option<serde_json::Value> = None;
+        for _ in 0..10 {
+            let page =
+                super::list_dir_sync_with_cursor(temp.path(), None, 2, 500, 1, cursor.as_ref())
+                    .unwrap();
+            for name in ["child", "a.txt", "b.txt"] {
+                if page.lines().any(|line| line.trim() == name) {
+                    seen.push(name);
+                }
+            }
+            match page
+                .lines()
+                .find_map(|line| line.strip_prefix("[Continue listing with cursor: "))
+                .and_then(|line| line.strip_suffix(']'))
+            {
+                Some(text) => cursor = serde_json::from_str(text).ok(),
+                None => break,
+            }
+        }
+
+        assert_eq!(seen, ["child", "a.txt", "b.txt"]);
+    }
+
+    #[test]
+    fn directory_listing_walk_cursor_survives_deleting_its_path() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
+            fs::write(temp.path().join(name), "x").unwrap();
+        }
+        // First window stops after a.txt; its walk cursor names a.txt.
+        let first = super::list_dir_sync_with_cursor(temp.path(), None, 2, 500, 1, None).unwrap();
+        let text = first
+            .lines()
+            .find_map(|line| line.strip_prefix("[Continue listing with cursor: "))
+            .and_then(|line| line.strip_suffix(']'))
+            .unwrap();
+        let cursor: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(cursor["walk_after"], "a.txt");
+
+        // Delete the cursor's own path between windows. It records a position in
+        // walk order, not a requirement that the named entry still exists.
+        fs::remove_file(temp.path().join("a.txt")).unwrap();
+        let second = super::list_dir_sync_with_cursor(temp.path(), None, 2, 500, 1, Some(&cursor))
+            .expect("a deleted walk-cursor path must not be reported as stale");
+        assert!(second.lines().any(|line| line.trim() == "b.txt"));
+    }
+
+    #[test]
+    fn directory_listing_rescans_collected_entries_omitted_by_display_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
+            fs::write(temp.path().join(name), "x").unwrap();
+        }
+
+        let mut seen = Vec::new();
+        let mut cursor: Option<serde_json::Value> = None;
+        for window in 0..8 {
+            let page =
+                super::list_dir_sync_with_cursor(temp.path(), None, 2, 1, 2, cursor.as_ref())
+                    .unwrap_or_else(|error| {
+                        panic!("window {window}, cursor {cursor:?}: {error:?}")
+                    });
+            for line in page.lines() {
+                let name = line.trim();
+                if ["a.txt", "b.txt", "c.txt", "d.txt"].contains(&name) {
+                    seen.push(name.to_owned());
+                }
+            }
+            match page
+                .lines()
+                .find_map(|line| line.strip_prefix("[Continue listing with cursor: "))
+                .and_then(|line| line.strip_suffix(']'))
+            {
+                Some(text) => cursor = Some(serde_json::from_str(text).unwrap()),
+                None => break,
+            }
+        }
+
+        assert_eq!(seen, ["a.txt", "b.txt", "c.txt", "d.txt"]);
     }
 
     #[test]
