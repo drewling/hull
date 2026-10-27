@@ -3042,6 +3042,20 @@ impl Runtime {
         T: Send + 'static,
         F: FnOnce(Store) -> Result<T, StoreError> + Send + 'static,
     {
+        self.store_call_with_runtime_error(move |store| {
+            operation(store).map_err(RuntimeError::Store)
+        })
+        .await
+    }
+
+    async fn store_call_with_runtime_error<T, F>(
+        &self,
+        operation: F,
+    ) -> Result<T, RuntimeError>
+    where
+        T: Send + 'static,
+        F: FnOnce(Store) -> Result<T, RuntimeError> + Send + 'static,
+    {
         self.inner
             .in_flight_store_calls
             .fetch_add(1, Ordering::AcqRel);
@@ -3070,7 +3084,6 @@ impl Runtime {
         })
         .await
         .map_err(|_| RuntimeError::StoreWorkerFailed)?
-        .map_err(RuntimeError::Store)
     }
 
     /// Runs blocking non-Store work under the same shutdown accounting as Store workers.
@@ -3192,7 +3205,10 @@ impl Runtime {
     }
 }
 
-pub(crate) use transcript_artifacts::{write_artifact, write_private_artifact_beneath};
+pub(crate) use transcript_artifacts::{
+    read_private_artifact_beneath, verify_private_artifact_beneath, write_artifact,
+    write_private_artifact_beneath,
+};
 
 fn empty_turn() -> ProviderTurn {
     ProviderTurn {

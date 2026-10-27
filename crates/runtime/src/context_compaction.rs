@@ -12,7 +12,6 @@ use hull_providers::{
 };
 use hull_store::{ContextCheckpointAdmission, StoreError};
 use std::{
-    fs,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -567,10 +566,11 @@ impl Runtime {
         let content_hash = ContentHash::sha256(&bytes);
         let relative = checkpoint_relative_path(&checkpoint, &content_hash)?;
         let artifact_root = self.inner.artifact_root.clone();
-        self.blocking_call(move || {
-            crate::write_private_artifact_beneath(&artifact_root, &relative, &bytes)
-        })
-        .await?;
+        let identity = self
+            .blocking_call(move || {
+                crate::write_private_artifact_beneath(&artifact_root, &relative, &bytes)
+            })
+            .await?;
 
         // Cancellation and checkpoint admission share the run's finalization lock. A cancelled
         // or stale artifact may remain on disk, but only a committed Store admission is loadable.
@@ -598,8 +598,21 @@ impl Runtime {
             summary_version: checkpoint.summary_version,
             now: Timestamp::from_utc(chrono::Utc::now()),
         };
-        self.store_call(move |store| store.admit_context_checkpoint(admission_input))
-            .await?;
+        let verify_root = self.inner.artifact_root.clone();
+        let verify_relative = checkpoint_relative_path(&checkpoint, &content_hash)?;
+        let verify_hash = content_hash.clone();
+        self.store_call_with_runtime_error(move |store| {
+            crate::verify_private_artifact_beneath(
+                &verify_root,
+                &verify_relative,
+                &verify_hash,
+                identity,
+            )?;
+            store
+                .admit_context_checkpoint(admission_input)
+                .map_err(RuntimeError::Store)
+        })
+        .await?;
         Ok(CheckpointCandidate {
             checkpoint,
             content_hash,
@@ -832,25 +845,23 @@ fn read_admitted_checkpoint_files(
     artifact_root: &Path,
     admissions: &[ContextCheckpointAdmission],
 ) -> Result<Vec<(ContextCheckpointAdmission, CheckpointCandidate, PathBuf)>, RuntimeError> {
-    if admissions.is_empty() {
-        return Ok(Vec::new());
-    }
-    let canonical_root = match fs::canonicalize(artifact_root) {
-        Ok(root) => root,
-        Err(error) => return Err(checkpoint_read_cause(error)),
-    };
     let mut candidates = Vec::new();
     for admission in admissions {
-        let path = admitted_checkpoint_path(artifact_root, admission)?;
-        let metadata = fs::symlink_metadata(&path).map_err(checkpoint_read_cause)?;
-        if !metadata.file_type().is_file() {
-            return Err(RuntimeError::ContextCheckpointUnavailable);
-        }
-        let canonical_path = fs::canonicalize(&path).map_err(checkpoint_read_cause)?;
-        if !canonical_path.starts_with(&canonical_root) {
-            return Err(RuntimeError::ContextCheckpointUnavailable);
-        }
-        let bytes = fs::read(&canonical_path).map_err(checkpoint_read_cause)?;
+        let current = checkpoint_relative_path_for_admission(admission)?;
+        let (relative, bytes) = match crate::read_private_artifact_beneath(artifact_root, &current)? {
+            Some(bytes) => (current, bytes),
+            None => {
+                let legacy = ProjectRelativePath::new(format!(
+                    "context-compaction/{}/{}/{}.json",
+                    admission.project, admission.seat, admission.checkpoint_hash
+                ))
+                .map_err(|_| RuntimeError::ContextCheckpointUnavailable)?;
+                let Some(bytes) = crate::read_private_artifact_beneath(artifact_root, &legacy)? else {
+                    return Err(RuntimeError::ContextCheckpointUnavailable);
+                };
+                (legacy, bytes)
+            }
+        };
         let content_hash = ContentHash::sha256(&bytes);
         if content_hash != admission.checkpoint_hash {
             return Err(RuntimeError::ContextCheckpointUnavailable);
@@ -866,7 +877,7 @@ fn read_admitted_checkpoint_files(
                 checkpoint,
                 content_hash,
             },
-            canonical_path,
+            artifact_root.join(relative.as_str()),
         ));
     }
     Ok(candidates)
@@ -882,26 +893,6 @@ fn checkpoint_relative_path_for_admission(
         checkpoint_hash = admission.checkpoint_hash,
     ))
     .map_err(|_| RuntimeError::ContextCheckpointUnavailable)
-}
-
-fn admitted_checkpoint_path(
-    artifact_root: &Path,
-    admission: &ContextCheckpointAdmission,
-) -> Result<std::path::PathBuf, RuntimeError> {
-    let relative = checkpoint_relative_path_for_admission(admission)?;
-    let path = artifact_root.join(relative.as_str());
-    match fs::symlink_metadata(&path) {
-        Ok(_) => Ok(path),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let legacy = ProjectRelativePath::new(format!(
-                "context-compaction/{}/{}/{}.json",
-                admission.project, admission.seat, admission.checkpoint_hash
-            ))
-            .map_err(|_| RuntimeError::ContextCheckpointUnavailable)?;
-            Ok(artifact_root.join(legacy.as_str()))
-        }
-        Err(error) => Err(checkpoint_read_cause(error)),
-    }
 }
 
 fn checkpoint_matches_admission(
@@ -1374,9 +1365,9 @@ mod tests {
         let relative = checkpoint_relative_path(&candidate.checkpoint, &candidate.content_hash)
             .expect("valid internal relative path");
         assert!(relative.as_str().starts_with("seats/"));
-        let path = directory.path().join(relative.as_str());
         let bytes = serde_json::to_vec(&candidate.checkpoint).expect("checkpoint serialization");
-        crate::write_artifact(&path, &bytes).expect("immutable checkpoint write");
+        crate::write_private_artifact_beneath(directory.path(), &relative, &bytes)
+            .expect("immutable checkpoint write");
 
         let admission = checkpoint_admission(&candidate, 1);
         let loaded = read_admitted_summary_candidates(directory.path(), &[admission])
@@ -1397,9 +1388,9 @@ mod tests {
             candidate.content_hash
         ))
         .expect("valid legacy relative path");
-        let legacy_path = directory.path().join(legacy_relative.as_str());
         let bytes = serde_json::to_vec(&candidate.checkpoint).expect("checkpoint serialization");
-        crate::write_artifact(&legacy_path, &bytes).expect("legacy immutable checkpoint write");
+        crate::write_private_artifact_beneath(directory.path(), &legacy_relative, &bytes)
+            .expect("legacy immutable checkpoint write");
 
         let loaded = read_admitted_summary_candidates(
             directory.path(),
@@ -1476,9 +1467,9 @@ mod tests {
         let candidate = checkpoint_candidate(project, seat, Generation::FIRST, &history, "summary");
         let relative = checkpoint_relative_path(&candidate.checkpoint, &candidate.content_hash)
             .expect("valid internal relative path");
-        let path = directory.path().join(relative.as_str());
         let bytes = serde_json::to_vec(&candidate.checkpoint).expect("checkpoint serialization");
-        crate::write_artifact(&path, &bytes).expect("orphan artifact write");
+        crate::write_private_artifact_beneath(directory.path(), &relative, &bytes)
+            .expect("orphan artifact write");
 
         let loaded = read_admitted_summary_candidates(directory.path(), &[])
             .expect("orphan artifacts are not recovery candidates");
@@ -1501,8 +1492,14 @@ mod tests {
             .expect("valid internal relative path");
         let path = artifact_root.path().join(relative.as_str());
         let bytes = serde_json::to_vec(&candidate.checkpoint).expect("checkpoint serialization");
+        crate::write_private_artifact_beneath(artifact_root.path(), &relative, &bytes)
+            .expect("internal checkpoint write");
+        fs::remove_file(&path).expect("remove admitted-file fixture before symlink");
         let external_file = outside.path().join("checkpoint.json");
-        crate::write_artifact(&external_file, &bytes).expect("external checkpoint write");
+        let legacy_external = ProjectRelativePath::new("checkpoint.json")
+            .expect("valid external fixture path");
+        crate::write_private_artifact_beneath(outside.path(), &legacy_external, &bytes)
+            .expect("external checkpoint write");
         fs::create_dir_all(path.parent().expect("checkpoint parent"))
             .expect("internal checkpoint directory");
         symlink(&external_file, &path).expect("outside checkpoint symlink");
