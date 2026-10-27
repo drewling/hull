@@ -21,6 +21,8 @@ pub(crate) struct ShortcutsView {
     filter: gpui::Entity<InputState>,
     focus: FocusHandle,
     list_focus: FocusHandle,
+    swap_focus: FocusHandle,
+    cancel_focus: FocusHandle,
     _focus_out: Subscription,
     edit: Option<ShortcutEdit>,
     selected: Option<ActionId>,
@@ -61,8 +63,11 @@ impl ShortcutsView {
         })
         .detach();
         let focus = cx.focus_handle();
-        let focus_out = cx.on_focus_out(&focus, window, |this, _, _, cx| {
-            if this.edit.take().is_some() {
+        let focus_out = cx.on_focus_out(&focus, window, |this, _, window, cx| {
+            let focus_remains_in_conflict =
+                matches!(this.edit, Some(ShortcutEdit::Conflict { .. }))
+                    && (this.swap_focus.is_focused(window) || this.cancel_focus.is_focused(window));
+            if !focus_remains_in_conflict && this.edit.take().is_some() {
                 cx.notify();
             }
         });
@@ -70,6 +75,8 @@ impl ShortcutsView {
             filter,
             focus,
             list_focus: cx.focus_handle().tab_stop(true),
+            swap_focus: cx.focus_handle().tab_stop(true),
+            cancel_focus: cx.focus_handle().tab_stop(true),
             _focus_out: focus_out,
             edit: None,
             selected: None,
@@ -86,6 +93,11 @@ impl ShortcutsView {
         self.notice = None;
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn conflict_focus_handles(&self) -> (FocusHandle, FocusHandle) {
+        (self.swap_focus.clone(), self.cancel_focus.clone())
     }
 
     pub(crate) fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -132,13 +144,34 @@ impl ShortcutsView {
             }
             Some(ShortcutEdit::Conflict { .. }) => {
                 let key = event.keystroke.key.to_ascii_lowercase();
+                let swap_focused = self.swap_focus.is_focused(window);
+                let cancel_focused = self.cancel_focus.is_focused(window);
                 if key == "escape" {
                     self.cancel_edit(cx);
                     cx.stop_propagation();
-                } else if key == "enter" {
-                    self.swap_conflict(cx);
+                } else if key == "tab" {
+                    let target = if event.keystroke.modifiers.shift {
+                        if cancel_focused {
+                            &self.swap_focus
+                        } else {
+                            &self.cancel_focus
+                        }
+                    } else if swap_focused {
+                        &self.cancel_focus
+                    } else {
+                        &self.swap_focus
+                    };
+                    window.focus(target, cx);
+                    window.prevent_default();
                     cx.stop_propagation();
-                } else if !matches!(key.as_str(), "tab" | "space") {
+                } else if matches!(key.as_str(), "enter" | "space") {
+                    if cancel_focused {
+                        self.cancel_edit(cx);
+                    } else if swap_focused || key == "enter" {
+                        self.swap_conflict(cx);
+                    }
+                    cx.stop_propagation();
+                } else {
                     cx.stop_propagation();
                 }
                 return;
@@ -441,7 +474,7 @@ impl Render for ShortcutsView {
         let weak = cx.entity().downgrade();
         let conflicts = keymap.conflicts();
         let conflict_count = conflicts.len();
-        let groups = render_shortcut_groups(self, &keymap, &theme, &weak, cx, &conflicts);
+        let groups = render_shortcut_groups(self, &keymap, &theme, &weak, window, cx, &conflicts);
         let no_results = groups.is_empty();
         let show_global_undo = self.undo_state.is_some()
             && self
@@ -513,6 +546,7 @@ fn render_shortcut_groups(
     keymap: &KeymapState,
     theme: &Theme,
     weak: &gpui::WeakEntity<ShortcutsView>,
+    window: &Window,
     cx: &Context<ShortcutsView>,
     conflicts: &[(ActionId, ActionId)],
 ) -> Vec<gpui::Div> {
@@ -576,6 +610,9 @@ fn render_shortcut_groups(
                 keymap,
                 theme,
                 weak,
+                window,
+                &view.swap_focus,
+                &view.cancel_focus,
             )
             .into_any_element(),
         );
@@ -772,6 +809,9 @@ fn render_row(
     state: &KeymapState,
     theme: &Theme,
     weak: &gpui::WeakEntity<ShortcutsView>,
+    window: &Window,
+    swap_focus: &FocusHandle,
+    cancel_focus: &FocusHandle,
 ) -> impl IntoElement {
     let ShortcutRow {
         binding,
@@ -841,6 +881,7 @@ fn render_row(
                     .text_color(theme.status_error)
                     .child(format!("Used by {other}")),
             )
+            .child(render_conflict_hint(theme))
         })
         .when_some(notice, |this, notice| {
             this.child(
@@ -865,7 +906,25 @@ fn render_row(
         customized,
         theme,
         weak,
+        &ConflictFocus {
+            window,
+            swap: swap_focus,
+            cancel: cancel_focus,
+        },
     )
+}
+
+fn render_conflict_hint(theme: &Theme) -> gpui::Div {
+    div()
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_muted)
+        .child("Enter to swap, Esc to cancel")
+}
+
+struct ConflictFocus<'a> {
+    window: &'a Window,
+    swap: &'a FocusHandle,
+    cancel: &'a FocusHandle,
 }
 
 fn render_row_actions(
@@ -874,6 +933,7 @@ fn render_row_actions(
     customized: bool,
     theme: &Theme,
     weak: &gpui::WeakEntity<ShortcutsView>,
+    focus: &ConflictFocus<'_>,
 ) -> gpui::Stateful<gpui::Div> {
     let id = row.binding.id;
     let recording = matches!(row.edit.as_ref(), Some(ShortcutEdit::Recording(_)));
@@ -906,32 +966,42 @@ fn render_row_actions(
     ));
     if pending_conflict.is_some() {
         let weak_swap = (*weak).clone();
+        let swap = Button::new(format!("shortcut-conflict-swap-{}", id.key()))
+            .label("Swap")
+            .primary()
+            .tab_stop(false)
+            .on_click(move |_, _, cx| {
+                let _ = weak_swap.update(cx, ShortcutsView::swap_conflict);
+                cx.stop_propagation();
+            });
         result = result.child(
             div()
                 .debug_selector(|| format!("shortcut-conflict-swap-{}", id.key()))
-                .child(
-                    Button::new(format!("shortcut-conflict-swap-{}", id.key()))
-                        .label("Swap")
-                        .primary()
-                        .on_click(move |_, _, cx| {
-                            let _ = weak_swap.update(cx, ShortcutsView::swap_conflict);
-                            cx.stop_propagation();
-                        }),
-                ),
+                .child(crate::theme::focus_ring(
+                    swap,
+                    focus.swap,
+                    focus.window,
+                    theme,
+                )),
         );
         let weak_cancel = (*weak).clone();
+        let cancel = Button::new(format!("shortcut-conflict-cancel-{}", id.key()))
+            .label("Cancel")
+            .ghost()
+            .tab_stop(false)
+            .on_click(move |_, _, cx| {
+                let _ = weak_cancel.update(cx, ShortcutsView::cancel_edit);
+                cx.stop_propagation();
+            });
         result = result.child(
             div()
                 .debug_selector(|| format!("shortcut-conflict-cancel-{}", id.key()))
-                .child(
-                    Button::new(format!("shortcut-conflict-cancel-{}", id.key()))
-                        .label("Cancel")
-                        .ghost()
-                        .on_click(move |_, _, cx| {
-                            let _ = weak_cancel.update(cx, ShortcutsView::cancel_edit);
-                            cx.stop_propagation();
-                        }),
-                ),
+                .child(crate::theme::focus_ring(
+                    cancel,
+                    focus.cancel,
+                    focus.window,
+                    theme,
+                )),
         );
     }
     if row.undo && row.edit.is_none() {
