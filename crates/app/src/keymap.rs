@@ -520,7 +520,7 @@ mod tests {
 
         assert_eq!(
             state.set(ActionId::RejectInbox, Some("j".to_owned())),
-            Err("Next".to_owned())
+            Err("Inbox choice and navigation keys are reserved".to_owned())
         );
         assert_eq!(
             state.set(ActionId::RetryInbox, Some("x".to_owned())),
@@ -529,7 +529,7 @@ mod tests {
 
         assert_eq!(
             state.set(ActionId::RetryInbox, Some("j".to_owned())),
-            Err("Next".to_owned())
+            Err("Inbox choice and navigation keys are reserved".to_owned())
         );
     }
 
