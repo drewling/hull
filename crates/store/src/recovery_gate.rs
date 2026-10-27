@@ -192,14 +192,15 @@ impl Store {
         if !exists {
             return Err(StoreError::ProjectNotFound);
         }
-        if let Some(state) = gate.projects.get_mut(&project)
-            && state.admission == AdmissionState::Ready
+        if gate
+            .projects
+            .get(&project)
+            .is_some_and(|state| state.admission == AdmissionState::Ready)
         {
-            if state.operations.is_empty() {
-                return Ok(RecoveryStart::AlreadyReady);
-            }
-            state.admission = AdmissionState::Closing;
-            return Err(StoreError::RecoveryBlocked);
+            // Recovery is also the normal Runtime "ensure ready" path. A healthy project may
+            // have live operations, so only an abandoned permit or explicit shutdown can close
+            // admission. Do not turn a concurrent request into an accidental recovery barrier.
+            return Ok(RecoveryStart::AlreadyReady);
         }
         let token = gate.next_token()?;
         let state = gate.projects.entry(project).or_default();
@@ -792,16 +793,7 @@ mod tests {
             .enter(&store, project)
             .expect("Store call enters before recovery");
 
-        assert!(matches!(
-            store.begin_project_recovery(project),
-            Err(StoreError::RecoveryBlocked)
-        ));
-        let closing_use = reference
-            .enter(&store, project)
-            .expect("already admitted operation may finish while closing");
         drop(permit);
-        assert!(reference.enter(&store, project).is_err());
-        drop(closing_use);
         assert!(matches!(
             store.begin_project_recovery(project),
             Err(StoreError::RecoveryBlocked)
@@ -828,11 +820,6 @@ mod tests {
             .begin_project_operation(project)
             .expect("parent operation is admitted");
         let child = parent.fork_worker().expect("dependent child is counted");
-        assert!(matches!(
-            store.begin_project_recovery(project),
-            Err(StoreError::RecoveryBlocked)
-        ));
-
         drop(parent);
         let child_call = child
             .as_ref()
@@ -985,5 +972,21 @@ mod tests {
             .begin_project_operation(new_project)
             .expect("serialized creation leaves new project ready");
         drop(permit);
+    }
+
+    #[test]
+    fn ensure_recovery_does_not_close_a_ready_project_with_live_operations() {
+        let (_directory, store, project) = store_with_project();
+        let _first_runtime_operation = store
+            .begin_project_operation(project)
+            .expect("first Runtime operation is admitted");
+        assert!(matches!(
+            store.begin_project_recovery(project),
+            Ok(RecoveryStart::AlreadyReady)
+        ));
+        let second_runtime_operation = store
+            .begin_project_operation(project)
+            .expect("concurrent normal admission remains available");
+        drop(second_runtime_operation);
     }
 }
