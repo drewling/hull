@@ -1,5 +1,6 @@
 use hull_core::{ContentBlock, ProjectId, ProjectRelativePath, RunContext, ToolCall, ToolOutcome};
 use ignore::{DirEntry, WalkBuilder};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
@@ -11,6 +12,7 @@ const MAX_DEPTH: usize = 5;
 const MAX_ENTRIES: usize = 500;
 const MAX_VISITED_ENTRIES: usize = 20_000;
 const COLLAPSED_DIRS: [&str; 5] = [".git", "node_modules", "target", "dist", ".venv"];
+const HEX: &[u8; 16] = b"0123456789abcdef";
 
 #[derive(Default)]
 struct Node {
@@ -42,12 +44,28 @@ pub(super) async fn list_dir(
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
     let depth = bounded_limit(args.get("depth"), 2, MAX_DEPTH);
-    let limit = bounded_limit(args.get("max_entries"), MAX_ENTRIES, MAX_ENTRIES);
-    match tokio::task::spawn_blocking(move || list_dir_sync(&root, path.as_deref(), depth, limit))
-        .await
+    let limit = bounded_limit(args.get("max_entries"), MAX_ENTRIES, MAX_ENTRIES).max(1);
+    let cursor = args.get("cursor").cloned();
+    match tokio::task::spawn_blocking(move || {
+        list_dir_sync_with_cursor(
+            &root,
+            path.as_deref(),
+            depth,
+            limit,
+            MAX_VISITED_ENTRIES,
+            cursor.as_ref(),
+        )
+    })
+    .await
     {
         Ok(Ok(text)) => ToolOutcome::Success {
             content: vec![ContentBlock::Text { text }],
+        },
+        Ok(Err(ListDirError::StaleCursor)) => ToolOutcome::Error {
+            code: "list_dir_cursor_stale".into(),
+            message:
+                "directory listing changed or the cursor does not match; restart without a cursor"
+                    .into(),
         },
         _ => ToolOutcome::Error {
             code: "list_dir_failed".into(),
@@ -56,23 +74,45 @@ pub(super) async fn list_dir(
     }
 }
 
+#[cfg(test)]
 fn list_dir_sync(
     root: &Path,
     selected: Option<&str>,
     depth: usize,
     limit: usize,
-) -> Result<String, ()> {
+) -> Result<String, ListDirError> {
     list_dir_sync_with_scan_limit(root, selected, depth, limit, MAX_VISITED_ENTRIES)
 }
 
+#[cfg(test)]
 fn list_dir_sync_with_scan_limit(
     root: &Path,
     selected: Option<&str>,
     depth: usize,
     limit: usize,
     scan_limit: usize,
-) -> Result<String, ()> {
-    let (canonical_root, base) = resolve_base(root, selected)?;
+) -> Result<String, ListDirError> {
+    list_dir_sync_with_cursor(root, selected, depth, limit, scan_limit, None)
+}
+
+#[derive(Debug)]
+enum ListDirError {
+    Failed,
+    StaleCursor,
+}
+
+fn list_dir_sync_with_cursor(
+    root: &Path,
+    selected: Option<&str>,
+    depth: usize,
+    limit: usize,
+    scan_limit: usize,
+    cursor: Option<&serde_json::Value>,
+) -> Result<String, ListDirError> {
+    let (canonical_root, base) = resolve_base(root, selected).map_err(|()| ListDirError::Failed)?;
+    let scope = selected.unwrap_or(".");
+    let root_identity = root_identity(&canonical_root);
+    let after = parse_cursor(cursor, &root_identity, scope, depth)?;
     let mut tree = Node {
         directory: true,
         ..Node::default()
@@ -104,7 +144,10 @@ fn list_dir_sync_with_scan_limit(
         if kind.is_symlink() || !is_confined(&canonical_root, entry.path()) {
             continue;
         }
-        let rel = entry.path().strip_prefix(&base).map_err(|_| ())?;
+        let rel = entry
+            .path()
+            .strip_prefix(&base)
+            .map_err(|_| ListDirError::Failed)?;
         let relative = rel.to_string_lossy().replace('\\', "/");
         let is_directory = kind.is_dir();
         insert(&mut tree, &relative, is_directory, false);
@@ -112,19 +155,21 @@ fn list_dir_sync_with_scan_limit(
             insert_collapsed_children(&mut tree, &canonical_root, entry.path(), &relative);
         }
     }
-    let mut lines = Vec::new();
-    let mut rendered = 0usize;
-    let mut truncated = 0usize;
-    render_children(
-        &tree,
-        0,
-        depth,
-        limit,
-        &mut rendered,
-        &mut truncated,
-        &mut lines,
-    );
-    let heading = selected.unwrap_or(".");
+    let mut entries = Vec::new();
+    collect_children(&tree, 0, depth, "", &mut entries);
+    let start = match after.as_deref() {
+        Some(after) => entries
+            .iter()
+            .position(|entry| entry.path == after)
+            .map(|index| index + 1)
+            .ok_or(ListDirError::StaleCursor)?,
+        None => 0,
+    };
+    let end = start.saturating_add(limit).min(entries.len());
+    let page = &entries[start..end];
+    let mut lines: Vec<_> = page.iter().map(|entry| entry.line.clone()).collect();
+    let truncated = entries.len().saturating_sub(end);
+    let heading = scope;
     if truncated > 0 {
         if walk_cutoff {
             lines.push(format!(
@@ -133,6 +178,20 @@ fn list_dir_sync_with_scan_limit(
         } else {
             lines.push(format!("[{truncated} entries omitted]"));
         }
+        let after = page
+            .last()
+            .map(|entry| entry.path.as_str())
+            .ok_or(ListDirError::Failed)?;
+        let cursor = serde_json::json!({
+            "version": 1,
+            "root": root_identity,
+            "scope": heading,
+            "depth": depth,
+            "after": after,
+        });
+        let cursor = serde_json::to_string(&cursor).map_err(|_| ListDirError::Failed)?;
+        lines.push(format!("[Continue listing with cursor: {cursor}]"));
+        lines.push("[Directory contents can change between pages; restart without a cursor for a fresh listing.]".into());
     }
     if walk_cutoff {
         lines.push(format!(
@@ -140,7 +199,11 @@ fn list_dir_sync_with_scan_limit(
         ));
     }
     Ok(if lines.is_empty() {
-        format!("{heading}/ (empty)")
+        if start > 0 {
+            format!("{heading}/ (end of listing)")
+        } else {
+            format!("{heading}/ (empty)")
+        }
     } else {
         format!("{heading}/\n{}", lines.join("\n"))
     })
@@ -185,14 +248,17 @@ fn insert(root: &mut Node, path: &str, is_directory: bool, collapsed: bool) {
     current.collapsed = collapsed;
 }
 
-fn render_children(
+struct DisplayEntry {
+    path: String,
+    line: String,
+}
+
+fn collect_children(
     node: &Node,
     indent: usize,
     max_depth: usize,
-    max_entries: usize,
-    rendered: &mut usize,
-    truncated: &mut usize,
-    lines: &mut Vec<String>,
+    parent_path: &str,
+    entries: &mut Vec<DisplayEntry>,
 ) {
     let mut children: Vec<_> = node.children.iter().collect();
     children.sort_by(|(left_name, left), (right_name, right)| {
@@ -202,37 +268,58 @@ fn render_children(
             .then_with(|| left_name.cmp(right_name))
     });
     for (name, child) in children {
-        if *rendered >= max_entries {
-            *truncated += displayable_node_count(child, indent, max_depth);
-            continue;
-        }
-        *rendered += 1;
         let suffix = if child.directory { "/" } else { "" };
         let collapsed = if child.collapsed { " [ignored]" } else { "" };
-        lines.push(format!("{}{name}{suffix}{collapsed}", "  ".repeat(indent)));
+        let path = if parent_path.is_empty() {
+            name.clone()
+        } else {
+            format!("{parent_path}/{name}")
+        };
+        entries.push(DisplayEntry {
+            path: path.clone(),
+            line: format!("{}{name}{suffix}{collapsed}", "  ".repeat(indent)),
+        });
         if child.directory && !child.collapsed && indent + 1 < max_depth {
-            render_children(
-                child,
-                indent + 1,
-                max_depth,
-                max_entries,
-                rendered,
-                truncated,
-                lines,
-            );
+            collect_children(child, indent + 1, max_depth, &path, entries);
         }
     }
 }
 
-fn displayable_node_count(node: &Node, indent: usize, max_depth: usize) -> usize {
-    1 + if node.directory && !node.collapsed && indent + 1 < max_depth {
-        node.children
-            .values()
-            .map(|child| displayable_node_count(child, indent + 1, max_depth))
-            .sum()
-    } else {
-        0
+fn parse_cursor(
+    cursor: Option<&serde_json::Value>,
+    root_identity: &str,
+    scope: &str,
+    depth: usize,
+) -> Result<Option<String>, ListDirError> {
+    let Some(cursor) = cursor else {
+        return Ok(None);
+    };
+    let version = cursor.get("version").and_then(serde_json::Value::as_u64);
+    let cursor_root = cursor.get("root").and_then(serde_json::Value::as_str);
+    let cursor_scope = cursor.get("scope").and_then(serde_json::Value::as_str);
+    let cursor_depth = cursor.get("depth").and_then(serde_json::Value::as_u64);
+    let after = cursor.get("after").and_then(serde_json::Value::as_str);
+    if version != Some(1)
+        || cursor_root != Some(root_identity)
+        || cursor_scope != Some(scope)
+        || cursor_depth != u64::try_from(depth).ok()
+        || after.is_none_or(str::is_empty)
+    {
+        return Err(ListDirError::StaleCursor);
     }
+    let after = after.ok_or(ListDirError::StaleCursor)?;
+    ProjectRelativePath::new(after.to_owned()).map_err(|_| ListDirError::StaleCursor)?;
+    Ok(Some(after.to_owned()))
+}
+
+fn root_identity(root: &Path) -> String {
+    let digest = Sha256::digest(root.as_os_str().as_encoded_bytes());
+    let mut identity = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        identity.push(char::from(HEX[usize::from(byte >> 4)]));
+        identity.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    identity
 }
 
 fn resolve_base(root: &Path, selected: Option<&str>) -> Result<(PathBuf, PathBuf), ()> {
@@ -350,5 +437,92 @@ mod tests {
         assert!(output.contains("Directory listing incomplete under \".\""));
         assert!(output.contains("additional entries were not checked"));
         assert!(!output.contains("entries omitted"));
+    }
+
+    #[test]
+    fn directory_listing_continues_after_display_page() {
+        let temp = tempfile::tempdir().unwrap();
+        for index in 0..501 {
+            fs::write(temp.path().join(format!("file-{index:03}.txt")), "content").unwrap();
+        }
+
+        let first =
+            super::list_dir_sync_with_cursor(temp.path(), None, 2, 500, 20_000, None).unwrap();
+
+        assert!(first.contains("file-000.txt"));
+        assert!(first.contains("file-499.txt"));
+        assert!(!first.contains("file-500.txt"));
+        let cursor = first
+            .lines()
+            .find_map(|line| line.strip_prefix("[Continue listing with cursor: "))
+            .and_then(|line| line.strip_suffix(']'))
+            .and_then(|cursor| serde_json::from_str(cursor).ok())
+            .expect("first page includes a parseable continuation cursor");
+
+        let second =
+            super::list_dir_sync_with_cursor(temp.path(), None, 2, 500, 20_000, Some(&cursor))
+                .unwrap();
+
+        assert!(second.contains("file-500.txt"));
+        assert!(!second.contains("file-000.txt"));
+        assert!(!second.contains("Continue listing"));
+    }
+
+    #[test]
+    fn directory_listing_cursor_is_bound_to_scope_and_depth() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("a.txt"), "a").unwrap();
+        fs::write(temp.path().join("b.txt"), "b").unwrap();
+        let cursor = serde_json::json!({
+            "version": 1,
+            "root": super::root_identity(&temp.path().canonicalize().unwrap()),
+            "scope": ".",
+            "depth": 2,
+            "after": "a.txt",
+        });
+
+        assert!(
+            super::list_dir_sync_with_cursor(temp.path(), None, 2, 1, 20_000, Some(&cursor),)
+                .is_ok()
+        );
+        fs::create_dir(temp.path().join("subdir")).unwrap();
+        assert!(matches!(
+            super::list_dir_sync_with_cursor(
+                temp.path(),
+                Some("subdir"),
+                2,
+                1,
+                20_000,
+                Some(&cursor),
+            ),
+            Err(super::ListDirError::StaleCursor)
+        ));
+        assert!(matches!(
+            super::list_dir_sync_with_cursor(temp.path(), None, 1, 1, 20_000, Some(&cursor),),
+            Err(super::ListDirError::StaleCursor)
+        ));
+    }
+
+    #[test]
+    fn directory_listing_cursor_is_bound_to_project_root() {
+        let first_root = tempfile::tempdir().unwrap();
+        let second_root = tempfile::tempdir().unwrap();
+        for root in [first_root.path(), second_root.path()] {
+            fs::write(root.join("a.txt"), "a").unwrap();
+            fs::write(root.join("b.txt"), "b").unwrap();
+        }
+        let first_page =
+            super::list_dir_sync_with_cursor(first_root.path(), None, 2, 1, 20_000, None).unwrap();
+        let cursor = first_page
+            .lines()
+            .find_map(|line| line.strip_prefix("[Continue listing with cursor: "))
+            .and_then(|line| line.strip_suffix(']'))
+            .and_then(|cursor| serde_json::from_str(cursor).ok())
+            .expect("first page includes a parseable continuation cursor");
+
+        assert!(matches!(
+            super::list_dir_sync_with_cursor(second_root.path(), None, 2, 1, 20_000, Some(&cursor),),
+            Err(super::ListDirError::StaleCursor)
+        ));
     }
 }
