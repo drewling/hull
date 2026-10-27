@@ -694,7 +694,7 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
         items: vec![BlockedWorkItem {
             task: Some(requester_task),
             obligation: Some(requester_obligation),
-            scope: request.scope.clone(),
+            scope: request.scope,
             summary: "Resolve the blocked task".into(),
         }],
         summary: "One blocked obligation".into(),

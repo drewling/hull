@@ -74,7 +74,7 @@ async fn replay_of_failed_generate_surfaces_the_persisted_failure() {
             run,
             attempt,
             task,
-            scope.clone(),
+            scope,
             seat,
             message_id,
             "retry must not hide failure",
