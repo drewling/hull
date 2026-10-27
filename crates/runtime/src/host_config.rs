@@ -214,6 +214,8 @@ pub fn host_tool_registrations(
         tools.push(ToolRegistration::skill(PathBuf::from(user_root)));
     }
     tools.push(crate::web_fetch::registration());
+    tools.push(ToolRegistration::project_create_pod(project));
+    tools.push(ToolRegistration::project_set_seat_pod(project));
     tools
 }
 
@@ -849,6 +851,16 @@ mod tests {
         if std::env::var_os("HOME").is_some() {
             assert_eq!(tools[9].schema().name, "skill");
         }
+        assert!(
+            tools
+                .iter()
+                .any(|tool| tool.schema().name == "project.create_pod")
+        );
+        assert!(
+            tools
+                .iter()
+                .any(|tool| tool.schema().name == "project.set_seat_pod")
+        );
     }
 
     #[test]

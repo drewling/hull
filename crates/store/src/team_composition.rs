@@ -1,0 +1,391 @@
+use super::{
+    Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, ProjectId, Scope, SeatId, Store,
+    StoreError, Timestamp, append_event, next_aggregate_version, payload_hash, project_receipt,
+    replay_receipt, save_receipt, validate_seat_membership,
+};
+use hull_core::PodId;
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CreatePodInput {
+    pub command_id: CommandId,
+    pub project: ProjectId,
+    pub pod: PodId,
+    pub name: String,
+    pub actor: Actor,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SetSeatPodInput {
+    pub command_id: CommandId,
+    pub project: ProjectId,
+    pub seat: SeatId,
+    pub pod: Option<PodId>,
+    pub actor: Actor,
+}
+
+impl Store {
+    /// Creates a named pod in one project and records its event and command receipt atomically.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid or duplicate pod name/ID, a missing project, conflicting
+    /// command replay, or persistence failure.
+    pub fn create_pod(&self, input: CreatePodInput) -> Result<CommitReceipt, StoreError> {
+        let hash = payload_hash(
+            "create_pod.v1",
+            &(input.project, input.pod, &input.name, input.actor),
+        )?;
+        let created_at = Timestamp::now();
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
+                return Ok(receipt);
+            }
+            if let Actor::Seat(actor_seat) = input.actor {
+                validate_seat_membership(&transaction, input.project, actor_seat)?;
+            }
+            if !valid_pod_name(&input.name) {
+                return Err(StoreError::InvalidPodName);
+            }
+            let project_exists: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+                [input.project.to_string()],
+                |row| row.get(0),
+            )?;
+            if !project_exists {
+                return Err(StoreError::ProjectNotFound);
+            }
+            let pod_exists: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pods WHERE id=?1)",
+                [input.pod.to_string()],
+                |row| row.get(0),
+            )?;
+            if pod_exists {
+                return Err(StoreError::PodAlreadyExists);
+            }
+            let same_name: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pods WHERE project_id=?1 AND name=?2)",
+                params![input.project.to_string(), input.name],
+                |row| row.get(0),
+            )?;
+            if same_name {
+                return Err(StoreError::PodNameAlreadyExists);
+            }
+            transaction.execute(
+                "INSERT INTO pods(id,project_id,name,created_at) VALUES (?1,?2,?3,?4)",
+                params![
+                    input.pod.to_string(),
+                    input.project.to_string(),
+                    input.name,
+                    timestamp_text(created_at),
+                ],
+            )?;
+            let scope = Scope::new(input.project, None, None)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            let cursor = append_event(
+                &transaction,
+                &scope,
+                AggregateId::Pod(input.pod),
+                next_aggregate_version(&transaction, "pod", &input.pod.to_string())?,
+                input.command_id,
+                input.actor,
+                DomainEvent::PodCreated {
+                    pod: input.pod,
+                    name: input.name,
+                },
+            )?;
+            let receipt = project_receipt(input.command_id, Some(cursor));
+            save_receipt(&transaction, &hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
+    /// Assigns or moves a seat to a project-local pod; None places it in Ungrouped.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the seat or pod is outside the project, the command replay conflicts,
+    /// or persistence fails.
+    pub fn set_seat_pod(&self, input: SetSeatPodInput) -> Result<CommitReceipt, StoreError> {
+        let hash = payload_hash(
+            "set_seat_pod.v1",
+            &(input.project, input.seat, input.pod, input.actor),
+        )?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
+                return Ok(receipt);
+            }
+            if let Actor::Seat(actor_seat) = input.actor {
+                validate_seat_membership(&transaction, input.project, actor_seat)?;
+            }
+            let project_id = input.project.to_string();
+            let seat_project: Option<String> = transaction
+                .query_row(
+                    "SELECT project_id FROM seats WHERE id=?1",
+                    [input.seat.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if seat_project.as_deref() != Some(project_id.as_str()) {
+                return Err(StoreError::SeatNotFound);
+            }
+            if let Some(pod) = input.pod {
+                let pod_project: Option<String> = transaction
+                    .query_row(
+                        "SELECT project_id FROM pods WHERE id=?1",
+                        [pod.to_string()],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if pod_project.as_deref() != Some(project_id.as_str()) {
+                    return Err(StoreError::PodNotFound);
+                }
+            }
+            let current_pod: Option<String> = transaction.query_row(
+                "SELECT pod_id FROM seats WHERE id=?1 AND project_id=?2",
+                params![input.seat.to_string(), input.project.to_string()],
+                |row| row.get(0),
+            )?;
+            let new_pod = input.pod.map(|pod| pod.to_string());
+            if current_pod == new_pod {
+                let receipt = project_receipt(input.command_id, None);
+                save_receipt(&transaction, &hash, &receipt)?;
+                transaction.commit()?;
+                return Ok(receipt);
+            }
+            transaction.execute(
+                "UPDATE seats SET pod_id=?1 WHERE id=?2 AND project_id=?3",
+                params![new_pod, input.seat.to_string(), input.project.to_string()],
+            )?;
+            let scope = Scope::new(input.project, None, None)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            let cursor = append_event(
+                &transaction,
+                &scope,
+                AggregateId::Seat(input.seat),
+                next_aggregate_version(&transaction, "seat", &input.seat.to_string())?,
+                input.command_id,
+                input.actor,
+                DomainEvent::SeatPodChanged {
+                    seat: input.seat,
+                    pod: input.pod,
+                },
+            )?;
+            let receipt = project_receipt(input.command_id, Some(cursor));
+            save_receipt(&transaction, &hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+}
+
+pub(super) fn migrate(connection: &mut rusqlite::Connection) -> Result<(), StoreError> {
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version >= 29 {
+        return Ok(());
+    }
+    if version != 28 {
+        return Err(StoreError::MalformedRecord);
+    }
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+    transaction.execute_batch(
+        "CREATE TABLE pods(
+             id TEXT PRIMARY KEY,
+             project_id TEXT NOT NULL REFERENCES projects(id),
+             name TEXT NOT NULL,
+             created_at TEXT NOT NULL,
+             UNIQUE(project_id,name)
+         );
+         CREATE INDEX pods_by_project_created ON pods(project_id,created_at,id);
+         ALTER TABLE seats ADD COLUMN pod_id TEXT REFERENCES pods(id);
+         CREATE INDEX seats_by_project_pod ON seats(project_id,pod_id,created_at,id);
+         PRAGMA user_version=29;",
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn valid_pod_name(name: &str) -> bool {
+    !name.trim().is_empty() && name.chars().count() <= 128 && !name.chars().any(char::is_control)
+}
+
+fn timestamp_text(timestamp: Timestamp) -> String {
+    timestamp
+        .as_utc()
+        .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "One Store lifecycle test protects command replay, membership transitions, scope rejection, and reopen persistence as a connected contract."
+    )]
+    fn pod_membership_commands_replay_and_persist_project_local_assignments() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("team-composition.sqlite3");
+        let store = Store::open(&database).unwrap();
+        let project = ProjectId::new();
+        let other_project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), project, "Team project")
+            .unwrap();
+        store
+            .create_project(CommandId::new(), other_project, "Other project")
+            .unwrap();
+        let seat = SeatId::new();
+        let other_seat = SeatId::new();
+        store
+            .create_seat(CommandId::new(), project, seat, "Builder", "builder")
+            .unwrap();
+        store
+            .create_seat(
+                CommandId::new(),
+                other_project,
+                other_seat,
+                "Other",
+                "builder",
+            )
+            .unwrap();
+
+        let first_pod = PodId::new();
+        let second_pod = PodId::new();
+        let foreign_pod = PodId::new();
+        let create_first = CreatePodInput {
+            command_id: CommandId::new(),
+            project,
+            pod: first_pod,
+            name: "Core".to_owned(),
+            actor: Actor::Seat(seat),
+        };
+        let first_receipt = store.create_pod(create_first.clone()).unwrap();
+        assert_eq!(store.create_pod(create_first).unwrap(), first_receipt);
+        assert!(matches!(
+            store.create_pod(CreatePodInput {
+                command_id: CommandId::new(),
+                project,
+                pod: PodId::new(),
+                name: "Foreign actor attempt".to_owned(),
+                actor: Actor::Seat(other_seat),
+            }),
+            Err(StoreError::SeatNotFound)
+        ));
+        store
+            .create_pod(CreatePodInput {
+                command_id: CommandId::new(),
+                project,
+                pod: second_pod,
+                name: "Review".to_owned(),
+                actor: Actor::Seat(seat),
+            })
+            .unwrap();
+        store
+            .create_pod(CreatePodInput {
+                command_id: CommandId::new(),
+                project: other_project,
+                pod: foreign_pod,
+                name: "Foreign".to_owned(),
+                actor: Actor::Seat(other_seat),
+            })
+            .unwrap();
+
+        let assign_command = CommandId::new();
+        let assignment = SetSeatPodInput {
+            command_id: assign_command,
+            project,
+            seat,
+            pod: Some(first_pod),
+            actor: Actor::Seat(seat),
+        };
+        let assignment_receipt = store.set_seat_pod(assignment).unwrap();
+        assert_eq!(store.set_seat_pod(assignment).unwrap(), assignment_receipt);
+        assert!(matches!(
+            store.set_seat_pod(SetSeatPodInput {
+                command_id: assign_command,
+                project,
+                seat,
+                pod: Some(second_pod),
+                actor: Actor::Seat(seat),
+            }),
+            Err(StoreError::CommandPayloadConflict)
+        ));
+        assert_eq!(
+            store.project_roster(project, 10).unwrap().seats[0].pod,
+            Some(first_pod)
+        );
+        store
+            .set_seat_pod(SetSeatPodInput {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                pod: Some(second_pod),
+                actor: Actor::Seat(seat),
+            })
+            .unwrap();
+        assert_eq!(
+            store.project_roster(project, 10).unwrap().seats[0].pod,
+            Some(second_pod)
+        );
+        store
+            .set_seat_pod(SetSeatPodInput {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                pod: None,
+                actor: Actor::Seat(seat),
+            })
+            .unwrap();
+        assert!(matches!(
+            store.set_seat_pod(SetSeatPodInput {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                pod: Some(foreign_pod),
+                actor: Actor::Seat(seat),
+            }),
+            Err(StoreError::PodNotFound)
+        ));
+        assert!(matches!(
+            store.set_seat_pod(SetSeatPodInput {
+                command_id: CommandId::new(),
+                project,
+                seat: other_seat,
+                pod: Some(first_pod),
+                actor: Actor::Seat(other_seat),
+            }),
+            Err(StoreError::SeatNotFound)
+        ));
+        assert!(matches!(
+            store.set_seat_pod(SetSeatPodInput {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                pod: Some(first_pod),
+                actor: Actor::Seat(other_seat),
+            }),
+            Err(StoreError::SeatNotFound)
+        ));
+
+        drop(store);
+        let reopened = Store::open(&database).unwrap();
+        let roster = reopened.project_roster(project, 10).unwrap();
+        assert_eq!(roster.pods.len(), 2);
+        assert_eq!(roster.pods[0].id, first_pod);
+        assert_eq!(roster.pods[1].id, second_pod);
+        assert_eq!(roster.seats.len(), 1);
+        assert_eq!(roster.seats[0].pod, None);
+        let other_roster = reopened.project_roster(other_project, 10).unwrap();
+        assert_eq!(other_roster.pods.len(), 1);
+        assert_eq!(other_roster.pods[0].id, foreign_pod);
+        assert_eq!(other_roster.seats[0].pod, None);
+    }
+}
