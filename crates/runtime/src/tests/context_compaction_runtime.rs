@@ -1006,6 +1006,13 @@ async fn post_verify_path_swap_invalidates_unreachable_checkpoint_before_reusing
         .await
         .unwrap();
     assert_eq!(active_admissions.len(), 1);
+    assert!(
+        !runtime
+            .store_call(move |store| store.context_checkpoint_recovery_required(project, seat))
+            .await
+            .unwrap(),
+        "a later admitted, counted reconstruction resolves prior invalidation state"
+    );
     let latest_revision = runtime
         .store_call(move |store| store.context_checkpoint_revision(project, seat))
         .await
@@ -1094,5 +1101,73 @@ async fn post_verify_path_swap_invalidates_unreachable_checkpoint_before_reusing
         .await
         .unwrap();
     assert!(no_active_admissions.is_empty());
+    assert!(
+        runtime
+            .store_call(move |store| store.context_checkpoint_recovery_required(project, seat))
+            .await
+            .unwrap(),
+        "failed reconstruction keeps durable recovery-required state"
+    );
+
+    let retry_task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task: retry_task,
+            title: "retry after unavailable recovery count".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+    let retry_run = seed_interrupted_compaction_run_with_history(
+        &runtime,
+        project,
+        seat,
+        retry_task,
+        (0..18)
+            .map(|index| {
+                Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: format!("retry block {index}: {}", "x".repeat(3_000)),
+                    }],
+                )
+            })
+            .collect(),
+        false,
+    )
+    .await;
+    let retry_provider_calls_before = calls.load(Ordering::SeqCst);
+    let retry_result = runtime
+        .submit(RuntimeCommand::RetryInterrupted {
+            command_id: CommandId::new(),
+            project,
+            run: retry_run,
+            attempt: AttemptId::new(),
+            messages: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "retry only if a fitting projection can be proven".into(),
+                }],
+            )],
+            max_output_tokens: Some(1024),
+        })
+        .await;
+    assert!(
+        matches!(
+            &retry_result,
+            Err(RuntimeError::ContextCheckpointRecoveryRequired)
+        ),
+        "a fresh attempt must remember the durable invalidation: {retry_result:?}"
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        retry_provider_calls_before,
+        "an unavailable initial count after prior invalidation must not dispatch"
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

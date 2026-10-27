@@ -1708,6 +1708,16 @@ impl Runtime {
                     )
                     .await?;
                     let Some(prompt_tokens) = request_count else {
+                        if self
+                            .store_call(move |store| {
+                                store.context_checkpoint_recovery_required(project, owner)
+                            })
+                            .await?
+                        {
+                            provider_error =
+                                Some(RuntimeError::ContextCheckpointRecoveryRequired);
+                            break 'generation_turns;
+                        }
                         if compaction_applied {
                             conversation = full_projection;
                             compaction_applied = false;

@@ -345,6 +345,57 @@ impl Store {
         })
     }
 
+    /// Returns whether checkpoint history has been invalidated without a later valid admission.
+    ///
+    /// Invalidation remains relevant across retries even when there is no active checkpoint,
+    /// because a future request must not dispatch an uncounted reconstruction of that history.
+    ///
+    /// # Errors
+    /// Returns `SeatNotFound` for a seat outside the project or a database error.
+    pub fn context_checkpoint_recovery_required(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            let belongs: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1 AND project_id=?2)",
+                params![seat.to_string(), project.to_string()],
+                |row| row.get(0),
+            )?;
+            if !belongs {
+                return Err(StoreError::SeatNotFound);
+            }
+            connection
+                .query_row(
+                    "SELECT EXISTS(
+                         SELECT 1
+                           FROM context_compaction_checkpoint_invalidations
+                          WHERE project_id=?1 AND seat_id=?2
+                     ) AND NOT EXISTS(
+                         SELECT 1
+                           FROM context_compaction_checkpoints checkpoint
+                          WHERE checkpoint.project_id=?1 AND checkpoint.seat_id=?2
+                            AND checkpoint.revision > (
+                                SELECT MAX(root_revision)
+                                  FROM context_compaction_checkpoint_invalidations
+                                 WHERE project_id=?1 AND seat_id=?2
+                            )
+                            AND NOT EXISTS (
+                                SELECT 1
+                                  FROM context_compaction_checkpoint_invalidations invalidation
+                                 WHERE invalidation.project_id=checkpoint.project_id
+                                   AND invalidation.seat_id=checkpoint.seat_id
+                                   AND invalidation.checkpoint_revision=checkpoint.revision
+                            )
+                     )",
+                    params![project.to_string(), seat.to_string()],
+                    |row| row.get(0),
+                )
+                .map_err(StoreError::from)
+        })
+    }
+
     /// Returns the highest revision ever admitted, including rows later invalidated.
     ///
     /// # Errors
