@@ -336,9 +336,9 @@ fn run_reporting_writers_validate_project_before_replaying_receipts() {
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "One transaction scenario verifies transcript sequence, release, fence handoff, replay, and cursor behavior together."
+    reason = "One transaction scenario verifies transcript receipts before and after owner release and handoff."
 )]
-fn transcript_sequence_is_unique_and_original_run_fence_survives_terminal_handoff() {
+fn transcript_sequence_is_unique_and_original_run_fence_survives_release_and_handoff() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
@@ -349,38 +349,6 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_terminal_handof
     store
         .begin_run(CommandId::new(), context, &operation.as_ref())
         .unwrap();
-    store
-        .transition_run(
-            CommandId::new(),
-            run,
-            RunState::Completed,
-            original_fence,
-            &operation.as_ref(),
-        )
-        .unwrap();
-    let source = store.snapshot(project).unwrap().tasks[0].queue_items[0].id;
-    let successor_seat = SeatId::new();
-    super::ensure_test_seat(&store, project, successor_seat).unwrap();
-    store
-        .handoff(
-            CommandId::new(),
-            task,
-            source,
-            QueueItemId::new(),
-            owner,
-            successor_seat,
-            original_fence,
-        )
-        .unwrap();
-    let successor_fence = store
-        .acquire_owner(
-            store.snapshot(project).unwrap().tasks[0].queue_items[1].owner,
-            "successor",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-            &operation.as_ref(),
-        )
-        .unwrap()
-        .fence;
 
     let artifact = ArtifactRef {
         path: ProjectRelativePath::new("transcript.md").unwrap(),
@@ -399,6 +367,70 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_terminal_handof
         )
         .unwrap();
     assert!(receipt.first_cursor.is_some());
+    release_owner(&store, project, original_fence, "replay-test-owner");
+    assert_eq!(
+        store
+            .commit_transcript(
+                command,
+                run,
+                artifact.clone(),
+                1,
+                original_fence,
+                &operation.as_ref(),
+            )
+            .unwrap(),
+        receipt
+    );
+    let second_artifact = ArtifactRef {
+        path: ProjectRelativePath::new("transcript-2.md").unwrap(),
+        content_hash: ContentHash::sha256(b"late transcript after release"),
+        media_type: Some("text/markdown".into()),
+    };
+    let second_receipt = store
+        .commit_transcript(
+            CommandId::new(),
+            run,
+            second_artifact.clone(),
+            2,
+            original_fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    assert!(second_receipt.first_cursor > receipt.first_cursor);
+
+    let reacquired_fence = store
+        .acquire_owner(
+            owner,
+            "replacement-owner",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            &operation.as_ref(),
+        )
+        .unwrap()
+        .fence;
+    assert!(reacquired_fence.generation.get() > original_fence.generation.get());
+    let source = store.snapshot(project).unwrap().tasks[0].queue_items[0].id;
+    let successor_seat = SeatId::new();
+    super::ensure_test_seat(&store, project, successor_seat).unwrap();
+    store
+        .handoff(
+            CommandId::new(),
+            task,
+            source,
+            QueueItemId::new(),
+            owner,
+            successor_seat,
+            reacquired_fence,
+        )
+        .unwrap();
+    let successor_fence = store
+        .acquire_owner(
+            successor_seat,
+            "successor",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            &operation.as_ref(),
+        )
+        .unwrap()
+        .fence;
     assert!(matches!(
         store.commit_transcript(
             CommandId::new(),
@@ -410,6 +442,7 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_terminal_handof
         ),
         Err(StoreError::WrongOwner)
     ));
+
     assert_eq!(
         store
             .commit_transcript(
@@ -434,23 +467,22 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_terminal_handof
         )
         .unwrap();
     assert!(identical_new_command.first_cursor.is_none());
-    release_owner(&store, project, successor_fence, "successor");
-    let second_artifact = ArtifactRef {
-        path: ProjectRelativePath::new("transcript-2.md").unwrap(),
+    let third_artifact = ArtifactRef {
+        path: ProjectRelativePath::new("transcript-3.md").unwrap(),
         content_hash: ContentHash::sha256(b"late transcript after handoff"),
         media_type: Some("text/markdown".into()),
     };
-    let second_receipt = store
+    let third_receipt = store
         .commit_transcript(
             CommandId::new(),
             run,
-            second_artifact.clone(),
-            2,
+            third_artifact.clone(),
+            3,
             original_fence,
             &operation.as_ref(),
         )
         .unwrap();
-    assert!(second_receipt.first_cursor > receipt.first_cursor);
+    assert!(third_receipt.first_cursor > second_receipt.first_cursor);
     let before_conflict = store.snapshot(project).unwrap().cursor;
     assert!(matches!(
         store.commit_transcript(
@@ -468,7 +500,7 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_terminal_handof
         Err(StoreError::CommandPayloadConflict)
     ));
     assert_eq!(store.snapshot(project).unwrap().cursor, before_conflict);
-    assert_eq!(store.transcripts_for_run(run).unwrap().len(), 2);
+    assert_eq!(store.transcripts_for_run(run).unwrap().len(), 3);
     drop(operation);
     drop(store);
 
@@ -486,13 +518,18 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_terminal_handof
                 sequence: 2,
                 artifact: second_artifact,
             },
+            hull_store::TranscriptRecord {
+                run,
+                sequence: 3,
+                artifact: third_artifact,
+            },
         ]
     );
     assert_eq!(
         reopened.events_after(project, EventCursor::ZERO, 100).unwrap().events.iter()
             .filter(|envelope| matches!(envelope.event, hull_core::DomainEvent::TranscriptCommitted { run: event_run, .. } if event_run == run))
             .count(),
-        2,
+        3,
     );
 }
 
