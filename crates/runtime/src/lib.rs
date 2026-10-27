@@ -1569,12 +1569,11 @@ impl Runtime {
                 conversation.push(agents_message.clone());
             }
             let hook_call_ids = hook_runtime::hook_audit_call_ids(&transcript_history);
-            let projected_transcript = transcript_history
-                .iter()
-                .filter(|message| !generation_activation::is_default_seat_system_message(message))
-                .filter(|message| !hook_runtime::is_hook_audit_message(message, &hook_call_ids))
-                .cloned()
-                .collect::<Vec<_>>();
+            let projected_transcript =
+                generation_activation::transcript_without_builtin_prompt(&transcript_history)
+                    .into_iter()
+                    .filter(|message| !hook_runtime::is_hook_audit_message(message, &hook_call_ids))
+                    .collect::<Vec<_>>();
             conversation.extend(projected_transcript.iter().cloned());
             let mut transcript_sequence = prior_transcript_sequence;
             let configured_limit = if seat_message.is_some() {
