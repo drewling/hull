@@ -481,6 +481,11 @@ impl AppShell {
                     .cloned()
             });
             if let (Some(data), Some(runtime_seat)) = (self.runtime_data.clone(), runtime_seat) {
+                let role = self
+                    .project_home
+                    .as_ref()
+                    .and_then(|home| home.role_for_seat(runtime_seat.project, runtime_seat.seat))
+                    .map(str::to_owned);
                 let target_changed = self.seat_view_target.is_none_or(|target| {
                     target.project != runtime_seat.project
                         || target.seat != runtime_seat.seat
@@ -518,10 +523,12 @@ impl AppShell {
                     if theme_changed {
                         view.update(cx, |view, cx| view.set_theme(theme, cx));
                     }
+                    view.update(cx, |view, cx| view.set_role(role.clone(), cx));
                 } else {
                     let view = cx.new(|cx| {
                         SeatViewEntity::new(data, target, runtime_seat.clone(), theme, window, cx)
                     });
+                    view.update(cx, |view, cx| view.set_role(role.clone(), cx));
                     let _ = self
                         .seat_control_subscription
                         .replace(seat_control_feedback::observe_seat_view(&view, cx));
