@@ -216,7 +216,12 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     };
     let estimated_command = CommandId::new();
     let estimated_receipt = store
-        .record_usage(estimated_command, estimated.clone(), fence)
+        .record_usage(
+            estimated_command,
+            estimated.clone(),
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert!(estimated_receipt.first_cursor.is_some());
     store.release_owner(fence, "recovery-test").unwrap();
@@ -239,23 +244,38 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     });
     reported.status = hull_core::UsageStatus::ProviderReported;
     let reported_receipt = store
-        .record_usage(CommandId::new(), reported.clone(), fence)
+        .record_usage(
+            CommandId::new(),
+            reported.clone(),
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert!(reported_receipt.first_cursor > estimated_receipt.first_cursor);
 
     assert_eq!(
         store
-            .record_usage(estimated_command, estimated, fence)
+            .record_usage(estimated_command, estimated, fence, &operation.as_ref())
             .unwrap(),
         estimated_receipt,
         "same command replays its original receipt after a later usage revision"
     );
     assert!(matches!(
-        store.record_usage(CommandId::new(), reported.clone(), newer_lease.fence),
+        store.record_usage(
+            CommandId::new(),
+            reported.clone(),
+            newer_lease.fence,
+            &operation.as_ref(),
+        ),
         Err(StoreError::WrongOwner)
     ));
     let duplicate = store
-        .record_usage(CommandId::new(), reported.clone(), fence)
+        .record_usage(
+            CommandId::new(),
+            reported.clone(),
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert!(duplicate.first_cursor.is_none());
     assert!(matches!(
@@ -266,7 +286,8 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
                 downgraded.status = hull_core::UsageStatus::Estimated;
                 downgraded
             },
-            fence
+            fence,
+            &operation.as_ref(),
         ),
         Err(StoreError::UsageConflict)
     ));
@@ -278,7 +299,8 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
                 invalid_unknown.status = hull_core::UsageStatus::Unknown;
                 invalid_unknown
             },
-            fence
+            fence,
+            &operation.as_ref(),
         ),
         Err(StoreError::UsageConflict)
     ));
@@ -289,12 +311,22 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     unknown.cost = None;
     unknown.status = hull_core::UsageStatus::Unknown;
     let unknown_receipt = store
-        .record_usage(CommandId::new(), unknown.clone(), fence)
+        .record_usage(
+            CommandId::new(),
+            unknown.clone(),
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert!(unknown_receipt.first_cursor.is_some());
     assert!(
         store
-            .record_usage(CommandId::new(), unknown.clone(), fence)
+            .record_usage(
+                CommandId::new(),
+                unknown.clone(),
+                fence,
+                &operation.as_ref()
+            )
             .unwrap()
             .first_cursor
             .is_none()
@@ -309,7 +341,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     unknown.status = hull_core::UsageStatus::Estimated;
     assert!(
         store
-            .record_usage(CommandId::new(), unknown, fence)
+            .record_usage(CommandId::new(), unknown, fence, &operation.as_ref())
             .unwrap()
             .first_cursor
             .is_some()
@@ -400,7 +432,14 @@ fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
     };
 
     let receipt = store
-        .commit_transcript(command, run, artifact.clone(), 1, fence)
+        .commit_transcript(
+            command,
+            run,
+            artifact.clone(),
+            1,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert!(receipt.first_cursor.is_some());
     assert_eq!(
@@ -446,12 +485,20 @@ fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
             },
             2,
             successor_fence,
+            &operation.as_ref(),
         ),
         Err(StoreError::WrongOwner)
     ));
 
     let replayed = store
-        .commit_transcript(command, run, artifact.clone(), 1, fence)
+        .commit_transcript(
+            command,
+            run,
+            artifact.clone(),
+            1,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert_eq!(replayed, receipt);
     assert!(matches!(
@@ -465,6 +512,7 @@ fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
             },
             1,
             fence,
+            &operation.as_ref(),
         ),
         Err(StoreError::CommandPayloadConflict)
     ));
@@ -479,6 +527,7 @@ fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
             },
             1,
             fence,
+            &operation.as_ref(),
         ),
         Err(StoreError::CommandPayloadConflict)
     ));
@@ -532,6 +581,7 @@ fn transcript_commit_uses_immutable_run_fence_after_release_and_handoff() {
             first_artifact.clone(),
             1,
             original_fence,
+            &operation.as_ref(),
         )
         .unwrap();
 
@@ -545,7 +595,8 @@ fn transcript_commit_uses_immutable_run_fence_after_release_and_handoff() {
                 run,
                 first_artifact.clone(),
                 1,
-                original_fence
+                original_fence,
+                &operation.as_ref(),
             )
             .unwrap(),
         first_receipt
@@ -559,7 +610,14 @@ fn transcript_commit_uses_immutable_run_fence_after_release_and_handoff() {
         media_type: Some("text/markdown".to_owned()),
     };
     store
-        .commit_transcript(CommandId::new(), run, second_artifact, 2, original_fence)
+        .commit_transcript(
+            CommandId::new(),
+            run,
+            second_artifact,
+            2,
+            original_fence,
+            &operation.as_ref(),
+        )
         .unwrap();
 
     let current_lease = store
@@ -577,6 +635,7 @@ fn transcript_commit_uses_immutable_run_fence_after_release_and_handoff() {
                 first_artifact.clone(),
                 1,
                 original_fence,
+                &operation.as_ref(),
             )
             .unwrap(),
         first_receipt
@@ -602,7 +661,14 @@ fn transcript_commit_uses_immutable_run_fence_after_release_and_handoff() {
         media_type: Some("text/markdown".to_owned()),
     };
     store
-        .commit_transcript(CommandId::new(), run, third_artifact, 3, original_fence)
+        .commit_transcript(
+            CommandId::new(),
+            run,
+            third_artifact,
+            3,
+            original_fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert_eq!(store.transcripts_for_run(run).unwrap().len(), 3);
 }

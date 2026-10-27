@@ -480,6 +480,7 @@ fn seed_transcript(
         )?
         .fence;
     let run = RunId::new();
+    let operation = store.begin_project_operation(project)?;
     store.begin_run(
         CommandId::new(),
         RunContext::new(
@@ -492,6 +493,7 @@ fn seed_transcript(
                 ContentHash::sha256(b"capture seed instructions"),
             )],
         ),
+        &operation.as_ref(),
     )?;
     for (sequence, (role, text)) in (0_u64..).zip(TRANSCRIPT) {
         let message = Message::new(
@@ -516,6 +518,7 @@ fn seed_transcript(
             },
             sequence,
             fence,
+            &operation.as_ref(),
         )?;
     }
     let items = capture_seed_todo_items(stress_fixture);

@@ -227,15 +227,24 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One transaction scenario verifies usage upgrades, idempotent replay, and attempt-fence authority together."
+)]
 fn usage_deduplicates_and_upgrades_report_revision_after_takeover() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (old_fence, run, attempt, _operation) = start_attempt(&store, project, owner);
+    let (old_fence, run, attempt, operation) = start_attempt(&store, project, owner);
     let initial = usage(project, owner, run, attempt);
     let first = store
-        .record_usage(CommandId::new(), initial.clone(), old_fence)
+        .record_usage(
+            CommandId::new(),
+            initial.clone(),
+            old_fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert!(first.first_cursor.is_some());
 
@@ -255,19 +264,34 @@ fn usage_deduplicates_and_upgrades_report_revision_after_takeover() {
     unknown.tokens = None;
     unknown.status = UsageStatus::Unknown;
     let unknown_receipt = store
-        .record_usage(CommandId::new(), unknown.clone(), old_fence)
+        .record_usage(
+            CommandId::new(),
+            unknown.clone(),
+            old_fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert!(unknown_receipt.first_cursor.is_some());
     assert!(
         store
-            .record_usage(CommandId::new(), unknown.clone(), old_fence)
+            .record_usage(
+                CommandId::new(),
+                unknown.clone(),
+                old_fence,
+                &operation.as_ref()
+            )
             .unwrap()
             .first_cursor
             .is_none()
     );
     unknown.status = UsageStatus::Estimated;
     let upgraded_unknown = store
-        .record_usage(CommandId::new(), unknown.clone(), old_fence)
+        .record_usage(
+            CommandId::new(),
+            unknown.clone(),
+            old_fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert!(upgraded_unknown.first_cursor.is_some());
 
@@ -281,11 +305,16 @@ fn usage_deduplicates_and_upgrades_report_revision_after_takeover() {
         cache_write_details: None,
     });
     let reported_receipt = store
-        .record_usage(CommandId::new(), reported.clone(), old_fence)
+        .record_usage(
+            CommandId::new(),
+            reported.clone(),
+            old_fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert!(reported_receipt.first_cursor.is_some());
     assert!(matches!(
-        store.record_usage(CommandId::new(), reported, new_fence),
+        store.record_usage(CommandId::new(), reported, new_fence, &operation.as_ref(),),
         Err(StoreError::WrongOwner)
     ));
 
@@ -319,6 +348,59 @@ fn usage_deduplicates_and_upgrades_report_revision_after_takeover() {
 }
 
 #[test]
+fn run_reporting_writers_validate_project_before_replaying_receipts() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let foreign_project = create_project(&store);
+    let run_project = create_project(&store);
+    let foreign_operation = store.begin_project_operation(foreign_project).unwrap();
+    let owner = SeatId::new();
+    let (fence, run, attempt, operation) = start_attempt(&store, run_project, owner);
+
+    let usage_command = CommandId::new();
+    let usage = usage(run_project, owner, run, attempt);
+    store
+        .record_usage(usage_command, usage.clone(), fence, &operation.as_ref())
+        .unwrap();
+    assert!(matches!(
+        store.record_usage(usage_command, usage, fence, &foreign_operation.as_ref(),),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+
+    let transcript_command = CommandId::new();
+    let artifact = ArtifactRef {
+        path: ProjectRelativePath::new("transcript/0.json").unwrap(),
+        content_hash: ContentHash::sha256(b"transcript"),
+        media_type: Some("application/json".into()),
+    };
+    store
+        .commit_transcript(
+            transcript_command,
+            run,
+            artifact.clone(),
+            0,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    assert!(matches!(
+        store.commit_transcript(
+            transcript_command,
+            run,
+            artifact,
+            0,
+            fence,
+            &foreign_operation.as_ref(),
+        ),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One transaction scenario verifies transcript sequence, fence handoff, replay, and cursor behavior together."
+)]
 fn transcript_sequence_is_unique_and_original_run_fence_survives_terminal_handoff() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
@@ -367,21 +449,49 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_terminal_handof
     };
     let command = CommandId::new();
     let receipt = store
-        .commit_transcript(command, run, artifact.clone(), 1, original_fence)
+        .commit_transcript(
+            command,
+            run,
+            artifact.clone(),
+            1,
+            original_fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert!(receipt.first_cursor.is_some());
     assert!(matches!(
-        store.commit_transcript(CommandId::new(), run, artifact.clone(), 1, successor_fence,),
+        store.commit_transcript(
+            CommandId::new(),
+            run,
+            artifact.clone(),
+            1,
+            successor_fence,
+            &operation.as_ref(),
+        ),
         Err(StoreError::WrongOwner)
     ));
     assert_eq!(
         store
-            .commit_transcript(command, run, artifact.clone(), 1, original_fence)
+            .commit_transcript(
+                command,
+                run,
+                artifact.clone(),
+                1,
+                original_fence,
+                &operation.as_ref(),
+            )
             .unwrap(),
         receipt
     );
     let identical_new_command = store
-        .commit_transcript(CommandId::new(), run, artifact.clone(), 1, original_fence)
+        .commit_transcript(
+            CommandId::new(),
+            run,
+            artifact.clone(),
+            1,
+            original_fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert!(identical_new_command.first_cursor.is_none());
     let before_conflict = store.snapshot(project).unwrap().cursor;
@@ -396,6 +506,7 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_terminal_handof
             },
             1,
             original_fence,
+            &operation.as_ref(),
         ),
         Err(StoreError::CommandPayloadConflict)
     ));

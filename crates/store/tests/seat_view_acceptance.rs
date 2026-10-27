@@ -481,7 +481,6 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
         .enumerate()
     {
         let (run, attempt, operation) = start_usage_attempt(&store, project, seat, fence);
-        operations.push(operation);
         let usage = UsageRecord {
             report_key: format!("usage-{index}"),
             run,
@@ -510,7 +509,10 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
             status: UsageStatus::ProviderReported,
             terminal_reason: TerminalReason::Completed,
         };
-        store.record_usage(CommandId::new(), usage, fence).unwrap();
+        store
+            .record_usage(CommandId::new(), usage, fence, &operation.as_ref())
+            .unwrap();
+        operations.push(operation);
     }
     let (_, _, missing_usage_operation) = start_usage_attempt(&store, project, seat, fence);
     operations.push(missing_usage_operation);
@@ -545,6 +547,10 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One pagination scenario verifies a stable high-water cursor while later transcript commits arrive."
+)]
 fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
@@ -601,7 +607,14 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     };
     for sequence in 1..=2 {
         store
-            .commit_transcript(CommandId::new(), run, artifact(sequence), sequence, fence)
+            .commit_transcript(
+                CommandId::new(),
+                run,
+                artifact(sequence),
+                sequence,
+                fence,
+                &operation.as_ref(),
+            )
             .unwrap();
     }
 
@@ -620,7 +633,14 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
         .expect("second record remains in this snapshot");
 
     store
-        .commit_transcript(CommandId::new(), run, artifact(3), 3, fence)
+        .commit_transcript(
+            CommandId::new(),
+            run,
+            artifact(3),
+            3,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     drop(operation);
     drop(store);
