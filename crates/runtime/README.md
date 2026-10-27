@@ -18,6 +18,7 @@ One async facade and harness for the desktop app and headless `hull` CLI. Start 
 | Runtime project read projections and event cursor pages | [runtime_read.rs](src/runtime_read.rs), public methods remain on `Runtime` |
 | Direct Store command submission and project/input validation | [command_submission.rs](src/command_submission.rs), routed by `Runtime::submit` |
 | Provider usage aggregation and observed rate-limit snapshots | [provider_usage.rs](src/provider_usage.rs), snapshot types remain re-exported at the crate root |
+| Provider stream event assembly and tool-call reconstruction | [provider_stream.rs](src/provider_stream.rs), called by Runtime generation |
 | Runtime admission, cancellation, and shutdown | [runtime_lifecycle.rs](src/runtime_lifecycle.rs), public methods remain on `Runtime` |
 | Human-control leases, owner fencing and idle reconciliation | [runtime_control.rs](src/runtime_control.rs) |
 | Startup snapshots, staged-write recovery and interrupted-run reconciliation | [startup_reconciliation.rs](src/startup_reconciliation.rs) |
