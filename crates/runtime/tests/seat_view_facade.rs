@@ -1,10 +1,11 @@
 use futures_util::stream;
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash, ControlHolderId,
-    DeliveryGuardState, DeliveryPolicy, EventCursor, Generation, HeldDeliveryDisposition,
-    HeldDeliveryId, HeldDeliveryReason, HeldDeliveryRetirementReason, HeldDeliverySource, Message,
-    MessageId, ProjectId, ProjectRelativePath, QueueItemId, QuiescenceState, Role, RunContext,
-    RunId, Scope, SeatControlOutcome, SeatId, SourceRevision, TaskId, Timestamp, ViewAvailability,
+    Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, CommandId, ContentBlock, ContentHash,
+    ControlHolderId, DeliveryGuardState, DeliveryPolicy, EventCursor, Generation,
+    HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason, HeldDeliveryRetirementReason,
+    HeldDeliverySource, Message, MessageId, ProjectId, ProjectRelativePath, QueueItemId,
+    QuiescenceState, Role, RunContext, RunId, Scope, SeatControlOutcome, SeatId, SourceRevision,
+    TaskId, Timestamp, ViewAvailability,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
@@ -128,6 +129,11 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         .unwrap()
         .fence;
     let run = RunId::new();
+    let attempt = AttemptId::new();
+    let source_revision = SourceRevision::new(
+        ProjectRelativePath::new("instructions.md").unwrap(),
+        ContentHash::sha256(b"runtime transcript instructions"),
+    );
     store
         .begin_run(
             CommandId::new(),
@@ -136,14 +142,28 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
                 task,
                 Scope::new(project, None, None).unwrap(),
                 fence,
-                vec![SourceRevision::new(
-                    ProjectRelativePath::new("instructions.md").unwrap(),
-                    ContentHash::sha256(b"runtime transcript instructions"),
-                )],
+                vec![source_revision.clone()],
             ),
             &operation.as_ref(),
         )
         .unwrap();
+    store
+        .start_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            AttemptRouteSnapshot {
+                provider: "fixture".into(),
+                route: "fixture-route".into(),
+                model: "fixture-model".into(),
+                source_revision,
+                credential_ref: None,
+            },
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    operation.bind_generation(run, attempt).unwrap();
     let artifact = |sequence| {
         let message = Message::new(
             MessageId::new(),
@@ -255,6 +275,16 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
             hull_store::StoreError::ProjectNotFound
         ))
     ));
+    store
+        .transition_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            hull_core::AttemptState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
     store
         .transition_run(
             CommandId::new(),
@@ -1309,5 +1339,73 @@ async fn runtime_takeover_does_not_issue_lease_until_active_generate_drains() {
         .unwrap();
     assert_eq!(acquired.status.outcome, SeatControlOutcome::Acquired);
     assert!(acquired.lease.is_some());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn runtime_takeover_records_and_replays_blocked_for_non_generation_store_permit() {
+    let directory = TempDir::new().unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let runtime = Runtime::new(
+        store.clone(),
+        directory.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    create_project_and_seat(&runtime, project, seat).await;
+
+    let holder = ControlHolderId::new();
+    let request = CommandId::new();
+    runtime
+        .request_seat_control(request, project, seat, None, 0, Actor::User, holder)
+        .await
+        .unwrap();
+
+    // This permit is deliberately outside Runtime's active Generate map, like routine and other
+    // non-generation Store operations that still make a quiescent takeover unsafe.
+    let permit = store.begin_project_operation(project).unwrap();
+    let command = CommandId::new();
+    let blocked = runtime
+        .acquire_seat_control(
+            command,
+            request,
+            project,
+            seat,
+            None,
+            1,
+            Actor::User,
+            holder,
+        )
+        .await
+        .unwrap();
+    assert_eq!(blocked.status.outcome, SeatControlOutcome::Blocked);
+    assert_eq!(
+        blocked.status.reason,
+        Some(hull_core::SeatControlReason::ExecutionInFlight)
+    );
+    assert!(blocked.lease.is_none());
+
+    // The blocked receipt remains authoritative after the permit drains. Retrying the same
+    // command cannot turn the earlier conservative result into a lease.
+    drop(permit);
+    let replay = runtime
+        .acquire_seat_control(
+            command,
+            request,
+            project,
+            seat,
+            None,
+            1,
+            Actor::User,
+            holder,
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay.status, blocked.status);
+    assert!(replay.lease.is_none());
+
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

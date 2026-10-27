@@ -9,6 +9,7 @@ use hull_providers::{
     CapabilityAvailability, CredentialRef, ProviderFuture, ProviderId, ProviderRateLimitWindow,
     RateLimitWindowKind, RouteCapabilities, RouteId,
 };
+use rusqlite::{Connection, params};
 use std::{
     collections::BTreeSet,
     sync::{
@@ -1147,68 +1148,74 @@ async fn create_project_and_task(
         .unwrap();
 }
 
-async fn seed_completed_recovery_history(
-    runtime: &Runtime,
+fn seed_completed_recovery_history(
+    database: &Path,
     project: ProjectId,
+    seat: SeatId,
     task: TaskId,
     owner: OwnerFence,
     count: usize,
 ) {
     let scope = Scope::new(project, None, None).unwrap();
-    runtime
-        .store_call(move |store| {
-            for _ in 0..count {
-                let run = RunId::new();
-                let attempt = AttemptId::new();
-                let source_revision = SourceRevision::new(
-                    ProjectRelativePath::new("route.toml").unwrap(),
-                    ContentHash::sha256(b"recovery history fixture"),
-                );
-                let context = RunContext::new(
-                    run,
-                    task,
-                    scope.clone(),
-                    owner,
-                    vec![source_revision.clone()],
-                );
-                let operation = store.begin_project_operation(project)?;
-                store.begin_run(CommandId::new(), context, &operation.as_ref())?;
-                store.start_attempt(
-                    CommandId::new(),
-                    run,
-                    attempt,
-                    AttemptRouteSnapshot {
-                        provider: "fixture".into(),
-                        route: "fixture-route".into(),
-                        model: "test-model".into(),
-                        source_revision,
-                        credential_ref: None,
-                    },
-                    owner,
-                    &operation.as_ref(),
-                )?;
-                operation.bind_generation(run, attempt)?;
-                store.transition_attempt(
-                    CommandId::new(),
-                    run,
-                    attempt,
-                    AttemptState::Completed,
-                    owner,
-                    &operation.as_ref(),
-                )?;
-                store.transition_run(
-                    CommandId::new(),
-                    run,
-                    RunState::Completed,
-                    owner,
-                    &operation.as_ref(),
-                )?;
-                operation.complete_generation(&store)?;
-            }
-            Ok(())
-        })
-        .await
-        .unwrap();
+    let source_revision = SourceRevision::new(
+        ProjectRelativePath::new("route.toml").unwrap(),
+        ContentHash::sha256(b"recovery history fixture"),
+    );
+    let route = AttemptRouteSnapshot {
+        provider: "fixture".into(),
+        route: "fixture-route".into(),
+        model: "test-model".into(),
+        source_revision: source_revision.clone(),
+        credential_ref: None,
+    };
+    // These immutable completed runs and attempts only cross the recovery scan limit. Seed them
+    // after closing Store so the test avoids tens of thousands of unrelated writer transactions.
+    let mut connection = Connection::open(database).unwrap();
+    let transaction = connection.transaction().unwrap();
+    {
+        let mut runs = transaction
+            .prepare(
+                "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation)
+                 VALUES(?1,?2,?3,?4,'completed',?5,?6)",
+            )
+            .unwrap();
+        let mut attempts = transaction
+            .prepare(
+                "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation)
+                 VALUES(?1,?2,'completed',?3,?4,?5)",
+            )
+            .unwrap();
+        for _ in 0..count {
+            let run = RunId::new();
+            let attempt = AttemptId::new();
+            let context = RunContext::new(
+                run,
+                task,
+                scope.clone(),
+                owner,
+                vec![source_revision.clone()],
+            );
+            runs.execute(params![
+                run.to_string(),
+                project.to_string(),
+                task.to_string(),
+                serde_json::to_string(&context).unwrap(),
+                seat.to_string(),
+                i64::try_from(owner.generation.get()).unwrap(),
+            ])
+            .unwrap();
+            attempts
+                .execute(params![
+                    run.to_string(),
+                    attempt.to_string(),
+                    serde_json::to_string(&route).unwrap(),
+                    seat.to_string(),
+                    i64::try_from(owner.generation.get()).unwrap(),
+                ])
+                .unwrap();
+        }
+    }
+    transaction.commit().unwrap();
 }
 
 #[path = "tests/hooks_acceptance.rs"]
@@ -1415,7 +1422,19 @@ async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
         )
         .await
         .unwrap();
-    seed_completed_recovery_history(&runtime, project, task, lease.fence, 10_001).await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    seed_completed_recovery_history(
+        &root.path().join("store.sqlite"),
+        project,
+        seat,
+        task,
+        lease.fence,
+        10_001,
+    );
+    let runtime = test_runtime(root.path());
+    runtime.reconcile_startup(project, 100).await.unwrap();
+
     let route_source = SourceRevision::new(
         ProjectRelativePath::new("route.toml").unwrap(),
         ContentHash::sha256(b"fixture route"),
@@ -1453,6 +1472,9 @@ async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
         .unwrap();
 
     drop(operation);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let runtime = test_runtime(root.path());
     runtime.reconcile_startup(project, 100).await.unwrap();
     let snapshot = runtime
         .store_call(move |store| store.recovery_snapshot(project))
@@ -1527,57 +1549,7 @@ async fn latest_run_for_seat_uses_insertion_order_not_run_id_order() {
     let inserted_first = RunId::from_uuid(uuid::Uuid::from_u128(u128::MAX));
     let inserted_last = RunId::from_uuid(uuid::Uuid::from_u128(1));
     for run in [inserted_first, inserted_last] {
-        let attempt = AttemptId::new();
-        let source_revision = SourceRevision::new(
-            ProjectRelativePath::new("route.toml").unwrap(),
-            ContentHash::sha256(b"latest run fixture"),
-        );
-        let context = RunContext::new(
-            run,
-            task,
-            scope.clone(),
-            lease.fence,
-            vec![source_revision.clone()],
-        );
-        let operation = runtime.begin_project_operation(project).await.unwrap();
-        let operation_ref = operation.reference();
-        runtime
-            .store_call(move |store| {
-                store.begin_run(CommandId::new(), context, &operation_ref)?;
-                store.start_attempt(
-                    CommandId::new(),
-                    run,
-                    attempt,
-                    AttemptRouteSnapshot {
-                        provider: "fixture".into(),
-                        route: "fixture-route".into(),
-                        model: "test-model".into(),
-                        source_revision,
-                        credential_ref: None,
-                    },
-                    lease.fence,
-                    &operation_ref,
-                )?;
-                store.transition_attempt(
-                    CommandId::new(),
-                    run,
-                    attempt,
-                    AttemptState::Completed,
-                    lease.fence,
-                    &operation_ref,
-                )?;
-                store.transition_run(
-                    CommandId::new(),
-                    run,
-                    RunState::Completed,
-                    lease.fence,
-                    &operation_ref,
-                )
-            })
-            .await
-            .unwrap();
-        operation.bind_generation(run, attempt).unwrap();
-        operation.complete_generation(&runtime).await.unwrap();
+        seed_completed_run(&runtime, project, task, scope.clone(), lease.fence, run).await;
     }
 
     assert_eq!(
@@ -1592,6 +1564,61 @@ async fn latest_run_for_seat_uses_insertion_order_not_run_id_order() {
         None
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+async fn seed_completed_run(
+    runtime: &Runtime,
+    project: ProjectId,
+    task: TaskId,
+    scope: Scope,
+    fence: OwnerFence,
+    run: RunId,
+) {
+    let attempt = AttemptId::new();
+    let source_revision = SourceRevision::new(
+        ProjectRelativePath::new("route.toml").unwrap(),
+        ContentHash::sha256(b"latest run fixture"),
+    );
+    let context = RunContext::new(run, task, scope, fence, vec![source_revision.clone()]);
+    let operation = runtime.begin_project_operation(project).await.unwrap();
+    let operation_ref = operation.reference();
+    runtime
+        .store_call(move |store| {
+            store.begin_run(CommandId::new(), context, &operation_ref)?;
+            store.start_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                AttemptRouteSnapshot {
+                    provider: "fixture".into(),
+                    route: "fixture-route".into(),
+                    model: "test-model".into(),
+                    source_revision,
+                    credential_ref: None,
+                },
+                fence,
+                &operation_ref,
+            )?;
+            store.transition_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                AttemptState::Completed,
+                fence,
+                &operation_ref,
+            )?;
+            store.transition_run(
+                CommandId::new(),
+                run,
+                RunState::Completed,
+                fence,
+                &operation_ref,
+            )
+        })
+        .await
+        .unwrap();
+    operation.bind_generation(run, attempt).unwrap();
+    operation.complete_generation(runtime).await.unwrap();
 }
 
 #[tokio::test]

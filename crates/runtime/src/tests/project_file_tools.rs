@@ -123,18 +123,14 @@ async fn public_project_write_uses_staged_store_protocol_and_returns_before_next
     assert!(effect_settled < result);
 }
 
-#[tokio::test]
-async fn stale_project_write_hash_does_not_install_or_leave_a_snapshot() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    fs::create_dir_all(&project_root).unwrap();
-    fs::write(project_root.join("notes.txt"), b"current").unwrap();
-    let runtime = test_runtime(root.path());
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let run = RunId::new();
-    let attempt = AttemptId::new();
+async fn seed_project_mutation_conflict_run(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+    run: RunId,
+    attempt: AttemptId,
+) -> (RunContext, crate::project_operation::ProjectOperationOwner) {
     let (context, permit) = runtime
         .store_call(move |store| {
             store.create_project(CommandId::new(), project, "Mutation conflict")?;
@@ -167,7 +163,7 @@ async fn stale_project_write_hash_does_not_install_or_leave_a_snapshot() {
                 )],
             );
             store.begin_run(CommandId::new(), context.clone(), &operation.as_ref())?;
-            let source = SourceRevision::new(
+            let source_revision = SourceRevision::new(
                 ProjectRelativePath::new("route.toml").unwrap(),
                 ContentHash::sha256(b"fixture route"),
             );
@@ -179,7 +175,7 @@ async fn stale_project_write_hash_does_not_install_or_leave_a_snapshot() {
                     provider: "fixture".into(),
                     route: "fixture-route".into(),
                     model: "test-model".into(),
-                    source_revision: source,
+                    source_revision,
                     credential_ref: None,
                 },
                 fence,
@@ -190,7 +186,26 @@ async fn stale_project_write_hash_does_not_install_or_leave_a_snapshot() {
         })
         .await
         .unwrap();
-    let operation = crate::project_operation::ProjectOperationOwner::new(permit);
+    (
+        context,
+        crate::project_operation::ProjectOperationOwner::new(permit, project),
+    )
+}
+
+#[tokio::test]
+async fn stale_project_write_hash_does_not_install_or_leave_a_snapshot() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::write(project_root.join("notes.txt"), b"current").unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    let (context, operation) =
+        seed_project_mutation_conflict_run(&runtime, project, seat, task, run, attempt).await;
     let operation_ref = operation.reference();
 
     let result = runtime

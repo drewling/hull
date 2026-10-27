@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 pub(super) struct ProjectOperationOwner {
     permit: Arc<Mutex<Option<ProjectOperationPermit>>>,
     reference: ProjectOperationRef,
+    project: ProjectId,
 }
 
 impl Runtime {
@@ -19,21 +20,26 @@ impl Runtime {
         let permit = self
             .store_call(move |store| store.begin_project_operation(project))
             .await?;
-        Ok(ProjectOperationOwner::new(permit))
+        Ok(ProjectOperationOwner::new(permit, project))
     }
 }
 
 impl ProjectOperationOwner {
-    pub(super) fn new(permit: ProjectOperationPermit) -> Self {
+    pub(super) fn new(permit: ProjectOperationPermit, project: ProjectId) -> Self {
         let reference = permit.as_ref();
         Self {
             permit: Arc::new(Mutex::new(Some(permit))),
             reference,
+            project,
         }
     }
 
     pub(super) fn reference(&self) -> ProjectOperationRef {
         self.reference.clone()
+    }
+
+    pub(super) const fn project(&self) -> ProjectId {
+        self.project
     }
 
     pub(super) fn bind_generation(

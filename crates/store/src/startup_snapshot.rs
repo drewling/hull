@@ -905,7 +905,7 @@ mod tests {
             }]
         );
         assert!(snapshot.unsettled_effect_runs.is_empty());
-        assert_generation_retry_snapshot_selection(fixture);
+        assert_generation_retry_snapshot_selection(&fixture);
         let next_snapshot = fixture
             .store
             .startup_recovery_snapshot(fixture.project, 17, 10_000)

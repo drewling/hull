@@ -757,6 +757,75 @@ fn seat_control_acquisition_serializes_with_project_operation_admission() {
 }
 
 #[test]
+fn quiescent_takeover_retry_stays_blocked_if_permit_drains_before_status_retry() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("control-drained-retry.sqlite3")).unwrap();
+    let (project, seat) = create_control_seat(&store);
+    let holder = ControlHolderId::new();
+    let runtime_epoch = CommandId::new();
+    let request = CommandId::new();
+    store
+        .request_seat_control(
+            request,
+            RequestSeatControlInput {
+                project,
+                seat,
+                expected_generation: None,
+                expected_control_revision: 0,
+                actor: Actor::User,
+                holder,
+                runtime_epoch,
+            },
+        )
+        .unwrap();
+    let operation = store.begin_project_operation(project).unwrap();
+    let command = CommandId::new();
+    let quiescent_input = AcquireSeatControlInput {
+        project,
+        seat,
+        request,
+        expected_generation: None,
+        expected_control_revision: 1,
+        actor: Actor::User,
+        holder,
+        runtime_epoch,
+        lease_hash: ContentHash::sha256(b"drained retry cannot issue a lease"),
+        runtime_quiescent: true,
+    };
+
+    assert!(matches!(
+        store.acquire_seat_control(command, quiescent_input.clone()),
+        Err(StoreError::RecoveryBlocked)
+    ));
+    operation.complete_without_generation(&store).unwrap();
+
+    let status_input = AcquireSeatControlInput {
+        runtime_quiescent: false,
+        ..quiescent_input.clone()
+    };
+    let blocked = store
+        .acquire_seat_control(command, status_input)
+        .expect("the status-only retry records conservative Blocked after drain");
+    assert_eq!(blocked.status.outcome, SeatControlOutcome::Blocked);
+    assert_eq!(
+        blocked.status.reason,
+        Some(SeatControlReason::ExecutionInFlight)
+    );
+    assert!(!blocked.lease_valid);
+
+    let events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
+    let replay = store
+        .acquire_seat_control(command, quiescent_input)
+        .expect("the retry receipt replays even when its original quiescent bit differs");
+    assert_eq!(replay.status, blocked.status);
+    assert!(!replay.lease_valid);
+    assert_eq!(
+        store.events_after(project, EventCursor::ZERO, 100).unwrap(),
+        events
+    );
+}
+
+#[test]
 fn seat_control_handback_needs_a_live_ready_project_permit() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("control-release.sqlite3")).unwrap();

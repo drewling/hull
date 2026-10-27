@@ -303,6 +303,9 @@ impl Runtime {
     {
         self.reconcile_project_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
             .await?;
+        // Callers hold a RuntimeOperationGuard from their public entry point, before this closure
+        // can acquire its Store permit. Keeping registration there avoids a shutdown race without
+        // starting a nested admission after shutdown has begun.
         self.store_call(move |store| {
             let permit = store.begin_project_operation(project)?;
             let result = action(&store, &permit.as_ref());
