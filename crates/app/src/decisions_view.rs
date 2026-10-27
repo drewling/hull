@@ -237,7 +237,9 @@ fn proposal_action_is_available(
     can_answer && !transition_pending && !transition_in_flight
 }
 
-pub(crate) struct InboxCountInvalidated;
+pub(crate) struct InboxCountInvalidated {
+    pub snoozed_count: usize,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CaptureRetryInjection {
@@ -528,6 +530,9 @@ impl DecisionsView {
                 "Snoozed for this session. It returns on restart.",
                 Instant::now(),
             );
+            cx.emit(InboxCountInvalidated {
+                snoozed_count: self.state.snoozed.len(),
+            });
             cx.notify();
         }
     }
@@ -537,6 +542,9 @@ impl DecisionsView {
             self.snoozed_toast = None;
             self.notices.toast = None;
             self.select(id, window, cx);
+            cx.emit(InboxCountInvalidated {
+                snoozed_count: self.state.snoozed.len(),
+            });
             cx.notify();
         }
     }
@@ -1055,7 +1063,9 @@ impl DecisionsView {
                         this.state.finish_answer(command, Ok(()));
                         this.notices
                             .confirm_action("Answer recorded", Instant::now());
-                        cx.emit(InboxCountInvalidated);
+                        cx.emit(InboxCountInvalidated {
+                            snoozed_count: this.state.snoozed.len(),
+                        });
                         this.reload(false, cx);
                     }
                     Err(AnswerSubmissionError::Rejected(reason)) => {
@@ -1262,12 +1272,13 @@ fn footer_can_answer(
     request: &hull_core::DecisionRequest,
     draft: &str,
     proposal_actionable: bool,
+    choice_selected: bool,
 ) -> bool {
     if !draft.trim().is_empty() {
         return manual_answer_payload(request, draft).is_some();
     }
     let choices = detail::answer_choices(request, "");
-    !choices.is_empty() && (choices.len() == 1 || proposal_actionable)
+    !choices.is_empty() && (choices.len() == 1 || proposal_actionable || choice_selected)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
