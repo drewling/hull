@@ -1,5 +1,8 @@
 //! Inbox presentation state. Runtime remains the authority for every durable fact.
-use hull_core::{Actor, CommandId, DecisionId, DecisionSnapshot, DecisionState, ProjectId, SeatId};
+use hull_core::{
+    Actor, CommandId, DecisionConstraint, DecisionId, DecisionOption, DecisionResponseKind,
+    DecisionResponsePayload, DecisionSnapshot, DecisionState, DecisionValue, ProjectId, SeatId,
+};
 use hull_runtime::{
     AnswerDecisionInput, DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage,
 };
@@ -393,11 +396,6 @@ impl InboxState {
                     return false;
                 };
                 let id = input.answer.decision;
-                let selected_option = input.answer.selected_option;
-                let is_approval = matches!(
-                    &input.answer.payload,
-                    hull_core::DecisionResponsePayload::Approve
-                );
                 self.selection_after_removal = self
                     .ordered_visible_ids()
                     .iter()
@@ -406,22 +404,18 @@ impl InboxState {
                     self.rows
                         .iter()
                         .find(|row| row.request.id == id)
+                        .and_then(|row| {
+                            row.request
+                                .response_options
+                                .iter()
+                                .find(|option| option.id == input.answer.selected_option)
+                                .and_then(|option| {
+                                    answer_receipt_option_label(option, &input.answer.payload)
+                                })
+                        })
                         .map_or_else(
                             || "Answer recorded".to_owned(),
-                            |row| {
-                                row.request
-                                    .response_options
-                                    .iter()
-                                    .find(|option| option.id == selected_option)
-                                    .map_or_else(
-                                        || "Answer recorded".to_owned(),
-                                        |option| {
-                                            let action =
-                                                if is_approval { "Approved" } else { "Answered" };
-                                            format!("{action}: {}", option.label)
-                                        },
-                                    )
-                            },
+                            |(action, label)| format!("{action}: {label}"),
                         ),
                 );
                 self.drafts.remove(&id);
@@ -438,6 +432,45 @@ impl InboxState {
             }
         }
         true
+    }
+}
+
+fn answer_receipt_option_label<'a>(
+    option: &'a DecisionOption,
+    payload: &DecisionResponsePayload,
+) -> Option<(&'static str, &'a str)> {
+    match payload {
+        DecisionResponsePayload::Approve if option.response == DecisionResponseKind::Approve => {
+            Some(("Approved", &option.label))
+        }
+        DecisionResponsePayload::Choose { value }
+            if option.response == DecisionResponseKind::Choose
+                && choose_value_is_listed(option, value) =>
+        {
+            Some(("Answered", &option.label))
+        }
+        DecisionResponsePayload::Reject { reason: None }
+            if option.response == DecisionResponseKind::Reject =>
+        {
+            Some(("Answered", &option.label))
+        }
+        DecisionResponsePayload::Defer { .. } if option.response == DecisionResponseKind::Defer => {
+            Some(("Answered", &option.label))
+        }
+        _ => None,
+    }
+}
+
+fn choose_value_is_listed(option: &DecisionOption, value: &DecisionValue) -> bool {
+    match option.constraints.iter().find_map(|constraint| {
+        if let DecisionConstraint::AllowedValues(values) = constraint {
+            Some(values)
+        } else {
+            None
+        }
+    }) {
+        Some(values) => values.contains(value),
+        None => matches!(value, DecisionValue::Text(text) if text == &option.label),
     }
 }
 
@@ -613,7 +646,7 @@ pub(crate) mod tests {
                 origin: AnswerOrigin::Manual,
                 selected_option: option,
                 payload: DecisionResponsePayload::Choose {
-                    value: DecisionValue::Text("keep".into()),
+                    value: DecisionValue::Text("Keep".into()),
                 },
                 proposal: None,
                 model_proposal: None,
@@ -693,6 +726,9 @@ pub(crate) mod tests {
             constraints: vec![],
             action: None,
         });
+        input.answer.payload = DecisionResponsePayload::Choose {
+            value: DecisionValue::Text("Wait for more evidence".into()),
+        };
         input.answer.selected_option = selected_option;
 
         let mut state = InboxState::default();
@@ -742,7 +778,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn typed_answer_without_a_matching_option_uses_a_neutral_receipt() {
+    fn typed_resolve_block_answer_with_option_present_uses_a_neutral_receipt() {
         let (mut snapshot, mut input) = fixture();
         let decision = snapshot.request.id;
         snapshot.request.question_kind = DecisionQuestionKind::ResolveBlock;
@@ -756,7 +792,6 @@ pub(crate) mod tests {
         let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
         assert!(state.finish_load(load, Ok(page(vec![snapshot])), false));
         assert!(state.begin_answer(input.clone()));
-        state.rows[0].request.response_options.clear();
         assert!(state.finish_answer(input.answer.command, Ok(())));
 
         assert_eq!(
@@ -764,6 +799,24 @@ pub(crate) mod tests {
             Some("Answer recorded")
         );
         assert_eq!(state.rows[0].request.id, decision);
+    }
+
+    #[test]
+    fn typed_choose_answer_with_option_present_uses_a_neutral_receipt() {
+        let (snapshot, mut input) = fixture();
+        input.answer.payload = DecisionResponsePayload::Choose {
+            value: DecisionValue::Text("A custom direction".into()),
+        };
+        let mut state = InboxState::default();
+        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        assert!(state.finish_load(load, Ok(page(vec![snapshot])), false));
+        assert!(state.begin_answer(input.clone()));
+        assert!(state.finish_answer(input.answer.command, Ok(())));
+
+        assert_eq!(
+            state.answer_confirmation.as_deref(),
+            Some("Answer recorded")
+        );
     }
 
     #[test]
