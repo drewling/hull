@@ -4,6 +4,8 @@ use gpui_component::Selectable;
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn project_list_rows(
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
     projects: &[hull_runtime::ProjectListItem],
     selected_project: Option<hull_core::ProjectId>,
     loading: bool,
@@ -188,6 +190,8 @@ pub(super) fn project_list_rows(
         if is_current_project {
             let current_home = project_home.filter(|home| home.project == project_id);
             rows = rows.child(project_sidebar_tree(
+                window,
+                cx,
                 current_home,
                 seats,
                 sidebar_width,
@@ -402,7 +406,10 @@ pub(super) fn project_list_rows(
     rows
 }
 
+#[allow(clippy::too_many_arguments)]
 fn project_sidebar_tree(
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
     home: Option<&crate::project_home::ProjectHomeModel>,
     seats: &[AppSeat],
     sidebar_width: f32,
@@ -423,7 +430,9 @@ fn project_sidebar_tree(
         .flex()
         .flex_col()
         .child(needs_you_sidebar_section(home, theme, shell))
-        .child(mission_sidebar_section(home, theme, selection, shell))
+        .child(mission_sidebar_section(
+            window, cx, home, theme, selection, shell,
+        ))
         .child(seats_sidebar_section(
             home,
             seats,
@@ -481,6 +490,8 @@ fn needs_you_sidebar_section(
 }
 
 fn mission_sidebar_section(
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
     home: &crate::project_home::ProjectHomeModel,
     theme: &Theme,
     selection: &SidebarSelection,
@@ -503,6 +514,21 @@ fn mission_sidebar_section(
                 theme,
             ));
             for mission in &snapshot.missions {
+                let mission_element_id = format!("sidebar-mission-focus-{}", mission.id);
+                let mission_focus = window
+                    .use_keyed_state(mission_element_id.clone(), cx, |_, cx| cx.focus_handle())
+                    .read(cx)
+                    .clone();
+                let first_slice_focus = mission.slices.first().map(|slice| {
+                    window
+                        .use_keyed_state(
+                            format!("sidebar-slice-focus-{}", slice.id),
+                            cx,
+                            |_, cx| cx.focus_handle(),
+                        )
+                        .read(cx)
+                        .clone()
+                });
                 let mission_selected = matches!(
                     selection.destination,
                     super::AppDestination::ProjectScope(scope)
@@ -515,10 +541,20 @@ fn mission_sidebar_section(
                     mission.needs_you_count,
                     !mission.slices.is_empty(),
                     mission_selected,
+                    &mission_focus,
+                    first_slice_focus,
                     theme,
                     shell,
                 ));
                 for slice in &mission.slices {
+                    let slice_focus = window
+                        .use_keyed_state(
+                            format!("sidebar-slice-focus-{}", slice.id),
+                            cx,
+                            |_, cx| cx.focus_handle(),
+                        )
+                        .read(cx)
+                        .clone();
                     let slice_selected = matches!(
                         selection.destination,
                         super::AppDestination::ProjectScope(scope)
@@ -532,6 +568,8 @@ fn mission_sidebar_section(
                         &slice.name,
                         slice.needs_you_count,
                         slice_selected,
+                        &slice_focus,
+                        mission_focus.clone(),
                         theme,
                         shell,
                     ));
@@ -551,13 +589,18 @@ fn mission_sidebar_row(
     needs_you_count: u64,
     has_slices: bool,
     selected: bool,
+    focus: &gpui::FocusHandle,
+    first_slice_focus: Option<gpui::FocusHandle>,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     let scope = hull_core::Scope::new(project, Some(mission), None).ok();
     let weak = shell.clone();
-    Button::new(format!("sidebar-mission-{mission}"))
+    let weak_keyboard = shell.clone();
+    let button_focus = (*focus).clone();
+    let button = Button::new(format!("sidebar-mission-{mission}"))
         .ghost()
+        .tab_stop(false)
         .selected(selected)
         .w_full()
         .h(px(SEAT_ROW_HEIGHT))
@@ -568,9 +611,6 @@ fn mission_sidebar_row(
         .text_size(px(META_SIZE))
         .text_color(theme.text)
         .accessibility_label(format!("Mission {name}"))
-        .on_key_down(move |event, window, cx| {
-            sidebar_tree_key_down(event, window, cx, has_slices, false);
-        })
         .child(
             h_flex()
                 .w_full()
@@ -582,10 +622,39 @@ fn mission_sidebar_row(
                 }),
         )
         .when_some(scope, |button, scope| {
-            button.on_click(move |_, _, cx| {
+            button.on_click(move |_, window, cx| {
+                button_focus.focus(window, cx);
                 let _ = weak.update(cx, |shell, cx| shell.open_project_scope(scope, cx));
             })
+        });
+    div()
+        .track_focus(focus)
+        .tab_stop(true)
+        .w_full()
+        .on_key_down(move |event, window, cx| {
+            if event.is_held {
+                return;
+            }
+            match event.keystroke.key.as_str() {
+                "up" => window.focus_prev(cx),
+                "down" => window.focus_next(cx),
+                "right" if has_slices => {
+                    if let Some(first_slice_focus) = &first_slice_focus {
+                        first_slice_focus.focus(window, cx);
+                    }
+                }
+                "enter" | "return" => {
+                    if let Ok(scope) = hull_core::Scope::new(project, Some(mission), None) {
+                        let _ = weak_keyboard
+                            .update(cx, |shell, cx| shell.open_project_scope(scope, cx));
+                    }
+                }
+                _ => return,
+            }
+            window.prevent_default();
+            cx.stop_propagation();
         })
+        .child(button)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -596,13 +665,18 @@ fn slice_sidebar_row(
     name: &str,
     needs_you_count: u64,
     selected: bool,
+    focus: &gpui::FocusHandle,
+    parent_focus: gpui::FocusHandle,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     let scope = hull_core::Scope::new(project, Some(mission), Some(slice)).ok();
     let weak = shell.clone();
-    Button::new(format!("sidebar-slice-{slice}"))
+    let weak_keyboard = shell.clone();
+    let button_focus = (*focus).clone();
+    let button = Button::new(format!("sidebar-slice-{slice}"))
         .ghost()
+        .tab_stop(false)
         .selected(selected)
         .w_full()
         .h(px(SEAT_ROW_HEIGHT - 2.))
@@ -613,9 +687,6 @@ fn slice_sidebar_row(
         .text_size(px(LABEL_SIZE))
         .text_color(theme.text_muted)
         .accessibility_label(format!("Slice {name}"))
-        .on_key_down(move |event, window, cx| {
-            sidebar_tree_key_down(event, window, cx, false, true);
-        })
         .child(
             h_flex()
                 .w_full()
@@ -627,10 +698,35 @@ fn slice_sidebar_row(
                 }),
         )
         .when_some(scope, |button, scope| {
-            button.on_click(move |_, _, cx| {
+            button.on_click(move |_, window, cx| {
+                button_focus.focus(window, cx);
                 let _ = weak.update(cx, |shell, cx| shell.open_project_scope(scope, cx));
             })
+        });
+    div()
+        .track_focus(focus)
+        .tab_stop(true)
+        .w_full()
+        .on_key_down(move |event, window, cx| {
+            if event.is_held {
+                return;
+            }
+            match event.keystroke.key.as_str() {
+                "up" => window.focus_prev(cx),
+                "down" => window.focus_next(cx),
+                "left" => parent_focus.focus(window, cx),
+                "enter" | "return" => {
+                    if let Ok(scope) = hull_core::Scope::new(project, Some(mission), Some(slice)) {
+                        let _ = weak_keyboard
+                            .update(cx, |shell, cx| shell.open_project_scope(scope, cx));
+                    }
+                }
+                _ => return,
+            }
+            window.prevent_default();
+            cx.stop_propagation();
         })
+        .child(button)
 }
 
 fn seats_sidebar_section(
@@ -745,41 +841,6 @@ fn sidebar_tree_group_heading(
         .when_some(count.filter(|count| *count > 0), |this, count| {
             this.child(sidebar_tree_count(count, theme))
         })
-}
-
-fn sidebar_tree_key_down(
-    event: &gpui::KeyDownEvent,
-    window: &mut Window,
-    cx: &mut gpui::App,
-    has_children: bool,
-    has_parent: bool,
-) {
-    if event.is_held {
-        return;
-    }
-    let moved = match event.keystroke.key.as_str() {
-        "up" => {
-            window.focus_prev(cx);
-            true
-        }
-        "down" => {
-            window.focus_next(cx);
-            true
-        }
-        "left" if has_parent => {
-            window.focus_prev(cx);
-            true
-        }
-        "right" if has_children => {
-            window.focus_next(cx);
-            true
-        }
-        _ => false,
-    };
-    if moved {
-        window.prevent_default();
-        cx.stop_propagation();
-    }
 }
 
 fn sidebar_tree_count(count: impl std::fmt::Display, theme: &Theme) -> impl IntoElement {

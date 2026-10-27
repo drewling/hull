@@ -39,6 +39,8 @@ pub(super) fn new_work_started_notice(notice: &str, theme: &Theme) -> impl IntoE
     reason = "Passes the complete existing sidebar state once into the overlay composition."
 )]
 pub(super) fn sidebar_overlay(
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
     snapshot: &AppSnapshot,
     projects: &[hull_runtime::ProjectListItem],
     selected_project: Option<hull_core::ProjectId>,
@@ -64,6 +66,8 @@ pub(super) fn sidebar_overlay(
         .border_r_1()
         .border_color(theme.border_strong)
         .child(sidebar(
+            window,
+            cx,
             SIDEBAR_WIDTH,
             false,
             snapshot,
@@ -189,6 +193,8 @@ pub(super) fn consume_palette_enter_key_up(is_enter: bool, latched: &mut bool) -
     reason = "Keeps ordered sidebar sections and their destination-specific visibility together."
 )]
 pub(super) fn sidebar(
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
     width: f32,
     narrow: bool,
     snapshot: &AppSnapshot,
@@ -232,6 +238,8 @@ pub(super) fn sidebar(
                 inbox_count,
             ))
             .child(project_list_rows(
+                window,
+                cx,
                 projects,
                 selected_project,
                 project_list_loading,
@@ -256,6 +264,8 @@ pub(super) fn sidebar(
                 inbox_count,
             ))
             .child(project_list_rows(
+                window,
+                cx,
                 projects,
                 selected_project,
                 project_list_loading,
@@ -288,6 +298,8 @@ pub(super) fn sidebar(
                 inbox_count,
             ))
             .child(project_list_rows(
+                window,
+                cx,
                 projects,
                 selected_project,
                 project_list_loading,
