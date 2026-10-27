@@ -623,7 +623,7 @@ impl ComposerPill {
             order.push(self.props.focus_handles.seat.clone());
         }
         match self.voice_state {
-            VoiceControlState::Hidden => {}
+            VoiceControlState::Hidden | VoiceControlState::Cancelling => {}
             VoiceControlState::Ready | VoiceControlState::Failed => {
                 if self.handlers.voice_record.is_some() {
                     order.push(self.props.focus_handles.voice.clone());
@@ -634,7 +634,6 @@ impl ComposerPill {
                     order.push(self.props.focus_handles.voice_cancel.clone());
                 }
             }
-            VoiceControlState::Cancelling => {}
             VoiceControlState::Recording => {
                 if self.handlers.voice_cancel.is_some() {
                     order.push(self.props.focus_handles.voice_cancel.clone());
@@ -690,6 +689,37 @@ impl ComposerPill {
                 handler(event, window, cx);
             }
         })
+    }
+
+    fn error_view(
+        error: Option<String>,
+        retry: Option<KeyListener>,
+        theme: &Theme,
+        id_prefix: &str,
+    ) -> Option<impl IntoElement> {
+        let error = error?;
+        let retry_id = format!("{id_prefix}.retry");
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(spacing::XS))
+                .text_size(px(META_SIZE))
+                .text_color(theme.status_error)
+                .child(error)
+                .when_some(retry, |this, handler| {
+                    this.child(
+                        Button::new(retry_id.clone())
+                            .accessibility_id(retry_id)
+                            .label("Retry")
+                            .small()
+                            .ghost()
+                            .rounded(px(CONTROL_RADIUS))
+                            .text_color(theme.text_muted)
+                            .on_click(move |event, window, cx| handler(event, window, cx)),
+                    )
+                }),
+        )
     }
 }
 
@@ -768,28 +798,13 @@ impl RenderOnce for ComposerPill {
 
         pill = pill.child(toolbar);
 
-        if let Some(error) = self.props.error {
-            pill = pill.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(spacing::XS))
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.status_error)
-                    .child(error)
-                    .when_some(self.handlers.retry, |this, handler| {
-                        this.child(
-                            Button::new(id("retry"))
-                                .accessibility_id(id("retry"))
-                                .label("Retry")
-                                .small()
-                                .ghost()
-                                .rounded(px(CONTROL_RADIUS))
-                                .text_color(theme.text_muted)
-                                .on_click(move |event, window, cx| handler(event, window, cx)),
-                        )
-                    }),
-            );
+        if let Some(error) = Self::error_view(
+            self.props.error,
+            self.handlers.retry,
+            &theme,
+            &self.props.id_prefix,
+        ) {
+            pill = pill.child(error);
         }
 
         pill = Self::attach_focus_handlers(
