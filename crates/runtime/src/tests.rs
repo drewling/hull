@@ -1190,13 +1190,7 @@ fn seed_completed_recovery_history(
         for _ in 0..count {
             let run = RunId::new();
             let attempt = AttemptId::new();
-            let context = RunContext::new(
-                run,
-                task,
-                scope.clone(),
-                owner,
-                vec![source_revision.clone()],
-            );
+            let context = RunContext::new(run, task, scope, owner, vec![source_revision.clone()]);
             runs.execute(params![
                 run.to_string(),
                 project.to_string(),
@@ -1551,7 +1545,7 @@ async fn latest_run_for_seat_uses_insertion_order_not_run_id_order() {
     let inserted_first = RunId::from_uuid(uuid::Uuid::from_u128(u128::MAX));
     let inserted_last = RunId::from_uuid(uuid::Uuid::from_u128(1));
     for run in [inserted_first, inserted_last] {
-        seed_completed_run(&runtime, project, task, scope.clone(), lease.fence, run).await;
+        seed_completed_run(&runtime, project, task, scope, lease.fence, run).await;
     }
 
     assert_eq!(
@@ -2036,7 +2030,7 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
             run,
             attempt,
             task,
-            scope.clone(),
+            scope,
             seat,
             message_id,
             "echo hello",
@@ -2166,7 +2160,7 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
             run,
             attempt,
             task,
-            scope.clone(),
+            scope,
             seat,
             message_id,
             "echo hello",
@@ -2709,7 +2703,7 @@ async fn public_generate_replay_returns_original_receipt_without_lease_leak() {
             run,
             attempt,
             task,
-            scope.clone(),
+            scope,
             seat,
             message_id,
             "same request",
@@ -2736,7 +2730,7 @@ async fn public_generate_replay_returns_original_receipt_without_lease_leak() {
             run,
             attempt,
             task,
-            scope.clone(),
+            scope,
             seat,
             message_id,
             "same request",
@@ -2757,7 +2751,7 @@ async fn public_generate_replay_returns_original_receipt_without_lease_leak() {
             run,
             attempt,
             task,
-            scope.clone(),
+            scope,
             seat,
             message_id,
             "changed request",
@@ -2780,7 +2774,7 @@ async fn public_generate_replay_returns_original_receipt_without_lease_leak() {
             run,
             attempt,
             task,
-            scope.clone(),
+            scope,
             seat,
             message_id,
             "same request",
@@ -3150,7 +3144,7 @@ async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file
             input: CreateWorkInput {
                 command_id: CommandId::new(),
                 task,
-                scope: scope.clone(),
+                scope,
                 title: "Implement a workflow".into(),
                 outcome: "A durable, reviewable result".into(),
                 done_condition: "Evidence is attached and accepted".into(),
