@@ -29,7 +29,7 @@ D7 is blocked pending a verified Hull-journal-only collection with authentic own
 - The prior 38-lineage count has no verified source/selector mapping. Older local proof manifests disagree at 54-57 lineages and declare mixed owner/session-log sources, so they were not used.
 - Owner: main-lead to designate an approved Hull-journal source with authentic owner answers. Next: core-qa builds the manifest and scores when eligible records exist. Keep the 50-lineage minimum and do not create labels or mix sources.
 - The Runtime holdout test is mechanics-only, not a selector or scorer. It requires a fixed 2026-10-20 cutoff and counts distinct items with recorded answers. The approved rubric selects whole-session lineages chronologically, using the latest max(50, ceil(30% of available lineages)) and a stable lineage-ID tie-break. Do not treat the mechanics test as selector or accuracy evidence.
-- Import preview remains unbuilt in the app. Answer history still lacks confidence and undo data for the full “Answered for you” design.
+- Import preview is now available inline in the existing What Hull has learned surface. The native file chooser supports local text, Markdown and versioned JSONL, preview stays read-only, structured decisions start unselected, plain text remains preview-only, and explicit adoption rechecks files and commits through Runtime. Selection, learning-off, loading, error, cancel and success states are shown; App tests cover tab traversal into and past Import. Light/dark release captures show the inline Import decisions card; designer regrade remains pending.
 - Proposal Inbox visual regrade remains outstanding. The 2026-10-26 A5 release captures cover fixed-footer states in light/dark, plus single- and two-choice keyboard selection and submission. Native designer regrade of the keyboard follow-up and answer-editor digit typing check remain open.
 - No real Luna low run has yet exercised proposal generation through the signed release CLI. The previous real Luna proof covers rewrite only. Do not make a real provider call or trigger a Keychain prompt from this work; schedule it from an approved signed build with stable Keychain approval.
 - Independent review/merge and DECISIONS.md acceptance proof remain outstanding for the slice.
@@ -41,5 +41,5 @@ Keep the 50 scorable-lineage bar. The previously reported 38-lineage set is not 
 ## Next, in order
 
 1. BLOCKED. Owner: main-lead to designate an approved Hull-journal source with authentic owner decisions. Then core-qa builds the manifest and scores under D7; retain the 50-lineage minimum and do not label or use mixed sources.
-2. Finish app import preview and the tracked Runtime update task, then complete designer regrade for proposal Inbox states with edit and long-proposal captures.
+2. Finish the tracked Runtime update task, then complete designer regrade for proposal Inbox states with edit and long-proposal captures.
 3. Schedule the real Luna proposal smoke from an approved signed build; complete independent review and DECISIONS.md proof.

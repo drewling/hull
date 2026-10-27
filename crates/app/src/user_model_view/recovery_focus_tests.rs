@@ -127,6 +127,14 @@ fn tab_past_update(host: &Entity<PageHost>, window: &mut VisualTestContext) -> F
     })
 }
 
+fn tab_past_import(host: &Entity<PageHost>, window: &mut VisualTestContext) {
+    window.update(|window, cx| {
+        let import = host.read(cx).view.read(cx).import_focus.clone();
+        assert!(import.is_focused(window), "Tab from Update reaches Import");
+    });
+    window.simulate_keystrokes("tab");
+}
+
 /// Shift-Tab from the recovery control goes back to Update.
 fn assert_shift_tab_returns_to_update(host: &Entity<PageHost>, window: &mut VisualTestContext) {
     window.simulate_keystrokes("shift-tab");
@@ -166,6 +174,7 @@ fn tab_from_update_reaches_retry_when_loading_failed(test_cx: &mut gpui::TestApp
     assert_shift_tab_returns_to_update(&host, window);
 
     tab_past_update(&host, window);
+    tab_past_import(&host, window);
     press_enter(window);
     wait_until(&host, window, |view| view.bundle.is_some());
     window.update(|_, cx| {
@@ -212,6 +221,7 @@ fn tab_from_update_reaches_go_to_inbox_when_nothing_is_learned(test_cx: &mut gpu
     });
 
     tab_past_update(&host, window);
+    tab_past_import(&host, window);
     press_enter(window);
     assert_eq!(window.update(|_, cx| host.read(cx).inbox_opened), 1);
 

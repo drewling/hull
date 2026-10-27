@@ -44,14 +44,19 @@ mod tests {
     use super::super::tests::block_on_without_tokio;
     use super::*;
     use hull_core::{
-        Actor, CommandId, ContentHash, OwnerFence, ProjectRelativePath, RunContext, RunId, Scope,
-        SourceRevision, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
+        Actor, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash, OwnerFence,
+        ProjectRelativePath, RunContext, RunId, RunState, Scope, SourceRevision, TaskId, Timestamp,
+        TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
     };
     use hull_runtime::{ReplaceSeatTodoPlanInput, Store};
     use std::{fs, path::PathBuf};
     use uuid::Uuid;
 
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "This test exercises the complete Store-backed todo round trip across a Runtime restart."
+    )]
     fn seat_view_data_reads_a_persisted_plan_through_runtime() {
         let root: PathBuf = std::env::temp_dir().join(format!("hull-seat-todo-{}", Uuid::now_v7()));
         fs::create_dir_all(&root).unwrap();
@@ -61,14 +66,22 @@ mod tests {
         drop(setup_host);
         let seat = SeatId::new();
         let store = Store::open(root.join("hull.sqlite")).unwrap();
+        if let hull_runtime::RecoveryStart::Lease(lease) =
+            store.begin_project_recovery(project).unwrap()
+        {
+            lease.finish(&store).unwrap();
+        }
         store
             .create_seat(CommandId::new(), project, seat, "Builder", "implementer")
             .unwrap();
+        let operation = store.begin_project_operation(project).unwrap();
+        let operation_ref = operation.as_ref();
         let fence = store
             .acquire_owner(
                 seat,
                 "seat-todo-view-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
+                &operation_ref,
             )
             .unwrap()
             .fence;
@@ -84,6 +97,10 @@ mod tests {
             )
             .unwrap();
         let run = RunId::new();
+        let source_revision = SourceRevision::new(
+            ProjectRelativePath::new("plan.md").unwrap(),
+            ContentHash::sha256(b"saved plan"),
+        );
         store
             .begin_run(
                 CommandId::new(),
@@ -92,11 +109,27 @@ mod tests {
                     task,
                     Scope::new(project, None, None).unwrap(),
                     fence,
-                    vec![SourceRevision::new(
-                        ProjectRelativePath::new("plan.md").unwrap(),
-                        ContentHash::sha256(b"saved plan"),
-                    )],
+                    vec![source_revision.clone()],
                 ),
+                &operation_ref,
+            )
+            .unwrap();
+        let attempt = AttemptId::new();
+        operation.bind_generation(run, attempt).unwrap();
+        store
+            .start_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                AttemptRouteSnapshot {
+                    provider: "fixture".into(),
+                    route: "fixture-route".into(),
+                    model: "fixture-model".into(),
+                    source_revision,
+                    credential_ref: None,
+                },
+                fence,
+                &operation_ref,
             )
             .unwrap();
         let items = vec![
@@ -128,6 +161,27 @@ mod tests {
             })
             .unwrap()
             .plan;
+        store
+            .transition_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                AttemptState::Completed,
+                fence,
+                &operation_ref,
+            )
+            .unwrap();
+        store
+            .transition_run(
+                CommandId::new(),
+                run,
+                RunState::Completed,
+                fence,
+                &operation_ref,
+            )
+            .unwrap();
+        operation.complete_generation(&store).unwrap();
+        drop(operation_ref);
         drop(store);
 
         let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host restarts");

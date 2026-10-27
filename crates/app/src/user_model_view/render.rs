@@ -47,6 +47,7 @@ impl Render for UserModelView {
             .child(self.render_notice(&theme))
             .children(self.render_status_lines(&theme))
             .children(self.render_forget_confirmation(&theme, cx))
+            .child(self.render_import_panel(&theme, window, cx))
             .children(self.render_body(&theme, window, cx));
         div()
             .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {

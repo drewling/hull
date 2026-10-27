@@ -114,8 +114,8 @@ pub use hull_store::{
     HeldDeliveryCursor, HeldDeliveryInput, HeldDeliveryPage, ImportedEvidenceSource,
     ModelSourcePage, ModelSourcePageCursor, ProjectListItem, ProjectListPage,
     ProjectMissionSnapshot, ProjectRecord, ProjectRoster, ProposalTerminalTransition,
-    RemoveModelSourceInput, ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput, RoutineLastRun,
-    RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
+    RecoveryStart, RemoveModelSourceInput, ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput,
+    RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
     RunRoutineNowInput, RunRoutineNowOutcome, SeatTurnLimit, SetRoutinePausedInput, Store,
     StoreError, UserModelSnapshot, WakeIntent, WorkSnapshot,
 };
