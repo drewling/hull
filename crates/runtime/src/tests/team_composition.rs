@@ -154,6 +154,13 @@ fn text_response() -> ProviderStream {
     ]))
 }
 
+fn team_tools(project: ProjectId) -> Vec<ToolRegistration> {
+    vec![
+        ToolRegistration::project_create_pod(project),
+        ToolRegistration::project_set_seat_pod(project),
+    ]
+}
+
 #[tokio::test]
 async fn agent_can_create_pods_move_a_seat_and_leave_it_ungrouped() {
     let root = tempfile::tempdir().unwrap();
@@ -165,21 +172,15 @@ async fn agent_can_create_pods_move_a_seat_and_leave_it_ungrouped() {
     let observed_runtime = Arc::new(Mutex::new(None));
     let observations = Arc::new(Mutex::new(Vec::new()));
     let run = RunId::new();
-    let runtime = test_runtime_with_tools(
-        root.path(),
-        Arc::new(TeamCompositionProvider {
-            calls: provider_calls.clone(),
-            saw_tool_result: saw_tool_result.clone(),
-            runtime: observed_runtime.clone(),
-            observations: observations.clone(),
-            project,
-            seat,
-        }),
-        vec![
-            ToolRegistration::project_create_pod(project),
-            ToolRegistration::project_set_seat_pod(project),
-        ],
-    );
+    let provider = Arc::new(TeamCompositionProvider {
+        calls: provider_calls.clone(),
+        saw_tool_result: saw_tool_result.clone(),
+        runtime: observed_runtime.clone(),
+        observations: observations.clone(),
+        project,
+        seat,
+    });
+    let runtime = test_runtime_with_tools(root.path(), provider.clone(), team_tools(project));
     runtime
         .submit(RuntimeCommand::CreateProject {
             command_id: CommandId::new(),
@@ -242,6 +243,23 @@ async fn agent_can_create_pods_move_a_seat_and_leave_it_ungrouped() {
     assert_eq!(provider_calls.load(Ordering::SeqCst), 6);
     assert!(saw_tool_result.load(Ordering::SeqCst));
 
+    assert_team_snapshots_preserve_runtime_ownership(&observations, seat);
+    verify_team_composition_replay_and_reopen(
+        root.path(),
+        runtime,
+        provider,
+        observed_runtime,
+        project,
+        seat,
+        roster,
+    )
+    .await;
+}
+
+fn assert_team_snapshots_preserve_runtime_ownership(
+    observations: &Mutex<Vec<TeamSnapshot>>,
+    seat: SeatId,
+) {
     let observations = observations.lock().unwrap();
     assert_eq!(observations.len(), 6);
     let (expected_owners, expected_leases, expected_lifecycle) = &observations[0];
@@ -251,4 +269,47 @@ async fn agent_can_create_pods_move_a_seat_and_leave_it_ungrouped() {
     assert!(observations.iter().all(|(owners, leases, lifecycle)| {
         owners == expected_owners && leases == expected_leases && lifecycle == expected_lifecycle
     }));
+}
+
+async fn verify_team_composition_replay_and_reopen(
+    root: &Path,
+    runtime: Runtime,
+    provider: Arc<TeamCompositionProvider>,
+    observed_runtime: Arc<Mutex<Option<Runtime>>>,
+    project: ProjectId,
+    seat: SeatId,
+    roster: hull_store::ProjectRoster,
+) {
+    let builders = &roster.pods[0];
+    // The agent tool derives both identities from the same call UUID, so this resubmits its command.
+    let replay_create = || {
+        RuntimeCommand::CreatePod(CreatePodInput {
+            command_id: CommandId::from_uuid(builders.id.as_uuid()),
+            project,
+            pod: builders.id,
+            name: builders.name.clone(),
+            actor: Actor::Seat(seat),
+        })
+    };
+    let original_receipt = runtime.submit(replay_create()).await.unwrap();
+    let replayed_receipt = runtime.submit(replay_create()).await.unwrap();
+    assert_eq!(original_receipt, replayed_receipt);
+    assert_eq!(
+        runtime
+            .project_roster(project, 20)
+            .await
+            .unwrap()
+            .pods
+            .len(),
+        2
+    );
+
+    *observed_runtime.lock().unwrap() = None;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+    let reopened = test_runtime_with_tools(root, provider, team_tools(project));
+    let persisted = reopened.project_roster(project, 20).await.unwrap();
+    assert_eq!(persisted.pods, roster.pods);
+    assert_eq!(persisted.seats[0].pod, None);
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
