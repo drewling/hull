@@ -37,6 +37,8 @@ mod routine_scheduler_task;
 mod routines;
 mod runtime_builder;
 mod runtime_control;
+mod runtime_lifecycle;
+mod runtime_read;
 mod seat_view;
 mod shell;
 mod skill_tool;
@@ -74,6 +76,7 @@ pub use project_undo::{ProjectUndoConflict, ProjectUndoResult};
 pub use routine_scheduler_task::SchedulerClock;
 pub use routines::AuthoredRoutineInput;
 pub use routines::RoutineNextRunPreview;
+pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
 pub use seat_view::{
     ControlLease, DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatControlAcquisition,
     SeatMessageDelivery, SeatMessageExecution, SubmitHeldDeliveryInput, TranscriptContentPage,
@@ -744,19 +747,6 @@ impl Drop for StoreCallGuard {
     }
 }
 
-struct RuntimeOperationGuard {
-    inner: Arc<RuntimeInner>,
-}
-
-impl Drop for RuntimeOperationGuard {
-    fn drop(&mut self) {
-        self.inner
-            .active_public_operations
-            .fetch_sub(1, Ordering::AcqRel);
-        self.inner.changed.notify_waiters();
-    }
-}
-
 struct LeaseHeartbeat {
     stop: CancellationToken,
     task: Option<JoinHandle<()>>,
@@ -1200,22 +1190,6 @@ impl Runtime {
         .await
     }
 
-    /// Reads a bounded, coherent project roster through the blocking Store boundary.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store error if the project is absent or the requested limit is invalid, and a
-    /// Runtime error if shutdown or Store worker admission prevents the read.
-    pub async fn project_roster(
-        &self,
-        project: ProjectId,
-        limit: usize,
-    ) -> Result<ProjectRoster, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.project_roster(project, limit))
-            .await
-    }
-
     /// Discovers the project's command and skill shortcuts from the shared on-disk registry.
     ///
     /// The project root comes from the durable project record, so callers cannot accidentally
@@ -1236,85 +1210,6 @@ impl Runtime {
             user_root,
             &skills,
         ))
-    }
-
-    /// Reads a bounded page of projects, ordered by active status and explicit order.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store error if the page limit or offset is invalid, and a Runtime error if
-    /// shutdown or Store worker admission prevents the read.
-    pub async fn list_projects(
-        &self,
-        offset: usize,
-        limit: usize,
-    ) -> Result<ProjectListPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.list_projects(offset, limit))
-            .await
-    }
-
-    /// Reads one bounded decision inbox page for the host-authorized local-user context.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store error for an invalid page/cursor or missing authorized project, and a
-    /// Runtime error if shutdown or Store worker admission prevents the read.
-    pub async fn decision_inbox_page(
-        &self,
-        context: &DecisionReadContext,
-        filter: DecisionInboxFilter,
-        cursor: Option<DecisionInboxCursor>,
-        limit: usize,
-    ) -> Result<DecisionInboxPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let projects = context.authorized_projects.clone();
-        self.store_call(move |store| {
-            store.decision_inbox_page(Actor::User, &projects, filter, cursor, limit)
-        })
-        .await
-    }
-
-    /// Reads one bounded, project-scoped decision event history page.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store error for an invalid page/cursor, an unauthorized project, or a missing
-    /// decision, and a Runtime error if shutdown or Store worker admission prevents the read.
-    pub async fn decision_history_page(
-        &self,
-        context: &DecisionReadContext,
-        project: ProjectId,
-        decision: DecisionId,
-        cursor: Option<DecisionHistoryCursor>,
-        limit: usize,
-    ) -> Result<DecisionHistoryPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let projects = context.authorized_projects.clone();
-        self.store_call(move |store| {
-            store.decision_history_page(Actor::User, &projects, project, decision, cursor, limit)
-        })
-        .await
-    }
-
-    /// Reads one bounded metadata-only notification page for the host-authorized local-user context.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store error for an invalid page/cursor or missing authorized project, and a
-    /// Runtime error if shutdown or Store worker admission prevents the read.
-    pub async fn decision_outbox_page(
-        &self,
-        context: &DecisionReadContext,
-        cursor: Option<DecisionOutboxCursor>,
-        limit: usize,
-    ) -> Result<DecisionOutboxPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let projects = context.authorized_projects.clone();
-        self.store_call(move |store| {
-            store.decision_outbox_page(Actor::User, &projects, cursor, limit)
-        })
-        .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1559,34 +1454,6 @@ impl Runtime {
         .await
     }
 
-    /// Returns the Store's coherent project task snapshot and durable cursor.
-    ///
-    /// Run/attempt lifecycle is represented by durable events and is not promoted to the full
-    /// Slice04 `SeatViewSnapshot` contract by this initial Runtime API.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store or blocking-worker error if the project snapshot cannot be read.
-    pub async fn snapshot(&self, project: ProjectId) -> Result<SnapshotWithCursor, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.snapshot(project)).await
-    }
-
-    /// Returns the coherent mission and slice tree used by the project sidebar.
-    /// Counts include only open decisions routed to the user at the returned project cursor.
-    ///
-    /// # Errors
-    ///
-    /// Returns a runtime error if the project is missing or its persisted snapshot cannot be read.
-    pub async fn project_mission_snapshot(
-        &self,
-        project: ProjectId,
-    ) -> Result<ProjectMissionSnapshot, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.project_mission_snapshot(project))
-            .await
-    }
-
     /// Returns documented rate-limit headers observed on OAuth responses, with Unknown windows
     /// for configured OAuth routes that have not returned usable headers yet. Route configuration
     /// is non-secret metadata; this read never checks the Keychain or other credential storage.
@@ -1639,209 +1506,6 @@ impl Runtime {
                 .then_with(|| left.route_id.as_str().cmp(right.route_id.as_str()))
         });
         Ok(snapshots)
-    }
-
-    /// Reads a bounded page of durable events strictly after `cursor`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store or blocking-worker error if the event page cannot be read.
-    pub async fn events_after(
-        &self,
-        project: ProjectId,
-        cursor: EventCursor,
-    ) -> Result<EventPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.events_after(project, cursor, 1_000))
-            .await
-    }
-
-    /// Subscribes to durable project events strictly after a snapshot's cursor.
-    ///
-    /// The subscription polls the durable journal and returns ordered, project-scoped pages. It
-    /// therefore catches up after missed notifications, reconnects, and Runtime restarts. Pages
-    /// remain pending until the consumer acknowledges them after applying their events. Drop the
-    /// subscription to stop waiting, and persist the last applied cursor with consumer state.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RuntimeError::ShuttingDown`] if Runtime no longer accepts public operations.
-    pub fn subscribe_project_events(
-        &self,
-        project: ProjectId,
-        after: EventCursor,
-    ) -> Result<ProjectEventSubscription, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        Ok(ProjectEventSubscription::new(self.clone(), project, after))
-    }
-
-    /// Stops new work, cancels or drains active generations, waits for all admitted Store calls
-    /// and their blocking workers to finish, then closes Runtime-owned MCP sessions.
-    ///
-    /// After success, Runtime has joined every admitted Store worker and released its Store handle.
-    /// The coordinator may be reopened while Runtime clones still exist, provided the caller has
-    /// dropped any separately held Store clone.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store or blocking-worker error if cancellation persistence or active-run
-    /// bookkeeping fails, or an MCP shutdown error if a session cannot close.
-    pub async fn shutdown(&self, mode: ShutdownMode) -> Result<ShutdownReport, RuntimeError> {
-        {
-            let _admission = self
-                .inner
-                .admission_gate
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            self.inner.shutting_down.store(true, Ordering::Release);
-        }
-        self.stop_routine_scheduler().await?;
-        let mut cancelled = 0;
-        loop {
-            let changed = self.inner.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-
-            if mode == ShutdownMode::CancelActive {
-                let active = self
-                    .inner
-                    .active
-                    .lock()
-                    .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                    .iter()
-                    .map(|(run, active)| (*run, active.clone()))
-                    .collect::<Vec<_>>();
-                for (run, active) in active {
-                    if active.cancellation_committed.load(Ordering::Acquire)
-                        || active.terminal_persisted.load(Ordering::Acquire)
-                    {
-                        continue;
-                    }
-                    let finalization = active.finalization.clone();
-                    let _finalization = finalization.lock().await;
-                    let active = self
-                        .inner
-                        .active
-                        .lock()
-                        .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                        .get(&run)
-                        .cloned()
-                        .filter(|active| Arc::ptr_eq(&active.finalization, &finalization));
-                    let Some(active) = active else {
-                        continue;
-                    };
-                    if active.cancellation_committed.load(Ordering::Acquire)
-                        || active.terminal_persisted.load(Ordering::Acquire)
-                    {
-                        continue;
-                    }
-                    if let Err(error) = self.cancel_persisted(run, &active).await {
-                        self.wait_for_store_calls().await;
-                        return Err(error);
-                    }
-                    cancelled += 1;
-                }
-            }
-
-            let active_empty = self
-                .inner
-                .active
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                .is_empty();
-            let reservations_empty = self
-                .inner
-                .reservations
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                .is_empty();
-            let operations_finished =
-                self.inner.active_public_operations.load(Ordering::Acquire) == 0;
-            if active_empty && reservations_empty && operations_finished {
-                break;
-            }
-            changed.await;
-        }
-        let still_running = self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .len();
-        self.wait_for_store_calls().await;
-        self.inner.shell_tasks.shutdown().await;
-        self.shutdown_terminals().await?;
-        close_mcp_sessions(&self.inner.mcp_sessions)
-            .await
-            .map_err(|_| RuntimeError::McpShutdown)?;
-        let store = self
-            .inner
-            .store
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .take();
-        drop(store);
-        Ok(ShutdownReport {
-            cancelled,
-            still_running,
-        })
-    }
-
-    async fn cancel(
-        &self,
-        command_id: CommandId,
-        run: RunId,
-    ) -> Result<CommandReceipt, RuntimeError> {
-        let initial_active = self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .get(&run)
-            .cloned()
-            .ok_or(RuntimeError::RunNotActive)?;
-        let finalization = initial_active.finalization.clone();
-        let _finalization = finalization.lock().await;
-        let active = self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .get(&run)
-            .cloned()
-            .filter(|active| Arc::ptr_eq(&active.finalization, &finalization))
-            .ok_or(RuntimeError::RunNotActive)?;
-        self.cancel_persisted_with_id(command_id, run, &active)
-            .await
-    }
-
-    async fn cancel_persisted(&self, run: RunId, active: &ActiveRun) -> Result<(), RuntimeError> {
-        self.cancel_persisted_with_id(CommandId::new(), run, active)
-            .await
-            .map(|_| ())
-    }
-
-    async fn cancel_persisted_with_id(
-        &self,
-        command_id: CommandId,
-        run: RunId,
-        active: &ActiveRun,
-    ) -> Result<CommandReceipt, RuntimeError> {
-        let fence = active.fence;
-        let attempt = active.attempt;
-        let receipt = self
-            .store_call(move |store| {
-                if let Some(attempt) = attempt {
-                    store.cancel_run_attempt(command_id, run, attempt, fence)
-                } else {
-                    store.transition_run(command_id, run, RunState::Cancelled, fence)
-                }
-            })
-            .await?;
-        active.cancellation_committed.store(true, Ordering::Release);
-        active.terminal_persisted.store(true, Ordering::Release);
-        active.cancellation.cancel();
-        Ok(receipt)
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -3263,36 +2927,6 @@ impl Runtime {
         })
         .await
         .map_err(|_| RuntimeError::StoreWorkerFailed)?
-    }
-
-    fn begin_public_operation(&self) -> Result<RuntimeOperationGuard, RuntimeError> {
-        let _admission = self
-            .inner
-            .admission_gate
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        if self.inner.shutting_down.load(Ordering::Acquire) {
-            return Err(RuntimeError::ShuttingDown);
-        }
-        self.inner
-            .active_public_operations
-            .fetch_add(1, Ordering::AcqRel);
-        let guard = RuntimeOperationGuard {
-            inner: self.inner.clone(),
-        };
-        Ok(guard)
-    }
-
-    async fn wait_for_store_calls(&self) {
-        loop {
-            let changed = self.inner.store_calls_changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            if self.inner.in_flight_store_calls.load(Ordering::Acquire) == 0 {
-                break;
-            }
-            changed.await;
-        }
     }
 
     async fn run_terminal_state(
