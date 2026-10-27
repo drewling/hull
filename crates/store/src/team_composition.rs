@@ -825,6 +825,6 @@ mod tests {
             ),
             Err(StoreError::ProjectLeadUnavailable)
         ));
-        assert!(store.project_roster(project, 10).unwrap().pods.is_empty());
+        assert_eq!(store.project_roster(project, 10).unwrap().pods, Vec::new());
     }
 }
