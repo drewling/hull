@@ -1789,6 +1789,7 @@ fn handoff_is_atomic_ordered_and_replayable_after_source_closes() {
             first_owner,
         )
         .unwrap();
+    assert_eq!(store.project_for_queue_item(source).unwrap(), project);
     let initial_cursor = create_receipt.last_cursor.unwrap();
     let lease = acquire_owner(
         &store,
@@ -1861,6 +1862,7 @@ fn handoff_is_atomic_ordered_and_replayable_after_source_closes() {
 
     drop(store);
     let reopened = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    assert_eq!(reopened.project_for_queue_item(source).unwrap(), project);
     let replayed = reopened
         .handoff(
             command_id,

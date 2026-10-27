@@ -11,6 +11,29 @@ use super::{
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 impl Store {
+    /// Resolves the project that owns one queue item without changing admission state.
+    ///
+    /// Runtime uses this lookup to reconcile a project before submitting a handoff command whose
+    /// input is queue-item scoped. The handoff transaction still revalidates the source scope.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::QueueItemNotFound`] when the item does not exist, or a database or
+    /// record-decoding error when the lookup cannot be completed.
+    pub fn project_for_queue_item(&self, item: QueueItemId) -> Result<ProjectId, StoreError> {
+        self.with_connection(|connection| {
+            let project_text: Option<String> = connection
+                .query_row(
+                    "SELECT t.project_id FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE q.id=?1",
+                    [item.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let project_text = project_text.ok_or(StoreError::QueueItemNotFound)?;
+            parse_id::<ProjectId>(&project_text)
+        })
+    }
+
     /// Changes the blocker on one active work obligation with queue-version compare-and-swap.
     ///
     /// # Errors
