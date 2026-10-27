@@ -292,6 +292,13 @@ impl KeymapState {
 
         let previous = self.overrides.clone();
         let previous_chord = self.chord(id).map(str::to_owned);
+        if previous_chord
+            .as_deref()
+            .and_then(|chord| Keystroke::parse(chord).ok())
+            .is_some_and(|chord| inbox_local_key_conflict(expected_conflict, &chord))
+        {
+            return Err("Inbox choice and navigation keys are reserved".to_owned());
+        }
         self.set_override(id, Some(chord));
         self.set_override(expected_conflict, previous_chord);
         if let Err(error) = self.persist() {
@@ -555,6 +562,13 @@ mod tests {
                 "up".to_owned(),
                 ActionId::AcceptInbox
             ),
+            Err("Inbox choice and navigation keys are reserved".to_owned())
+        );
+        state
+            .set(ActionId::AcceptInbox, Some("1".to_owned()))
+            .expect("a non-destructive action can use a choice digit");
+        assert_eq!(
+            state.swap(ActionId::AcceptInbox, "x".to_owned(), ActionId::RejectInbox),
             Err("Inbox choice and navigation keys are reserved".to_owned())
         );
         assert!(inbox_local_key_conflict(ActionId::RetryInbox, &up));
