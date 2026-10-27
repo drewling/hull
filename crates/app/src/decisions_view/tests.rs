@@ -91,7 +91,7 @@ fn inbox_shortcut_mapping_preserves_native_tab_handling() {
     let (first, _) = crate::decisions::tests::fixture();
     let (mut selected, _) = crate::decisions::tests::fixture();
     selected.request.question = "Selected question".into();
-    selected.request.scope = first.request.scope.clone();
+    selected.request.scope = first.request.scope;
     let selected_id = selected.request.id;
     let mut state = InboxState::default();
     state.rows = vec![first, selected];
@@ -794,7 +794,7 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
             snapshot.request.scope =
                 hull_core::Scope::new(project, None, None).expect("project scope");
             let (mut other, _) = crate::decisions::tests::fixture();
-            other.request.scope = snapshot.request.scope.clone();
+            other.request.scope = snapshot.request.scope;
             other.request.question = "Another pending question".into();
             snapshot.request.question_kind = DecisionQuestionKind::ApproveAction;
             snapshot.request.response_options[0].response = DecisionResponseKind::Approve;
@@ -974,7 +974,7 @@ fn narrow_inbox_keeps_root_focus_for_j_then_k_in_detail(test_cx: &mut gpui::Test
 
     let (first, _) = crate::decisions::tests::fixture();
     let (mut second, _) = crate::decisions::tests::fixture();
-    second.request.scope = first.request.scope.clone();
+    second.request.scope = first.request.scope;
     let first_id = first.request.id;
     let second_id = second.request.id;
     let mut state = InboxState::default();
@@ -999,7 +999,7 @@ fn narrow_inbox_keeps_root_focus_for_j_then_k_in_detail(test_cx: &mut gpui::Test
 fn inbox_focus_targets_the_first_visible_needs_you_row() {
     let (first, _) = crate::decisions::tests::fixture();
     let (mut second, _) = crate::decisions::tests::fixture();
-    second.request.scope = first.request.scope.clone();
+    second.request.scope = first.request.scope;
     let first_id = first.request.id;
     let mut state = InboxState::default();
     state.rows = vec![first, second];

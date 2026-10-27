@@ -512,7 +512,7 @@ async fn work_create(
             input: CreateWorkInput {
                 command_id: CommandId::new(),
                 task,
-                scope: scope.clone(),
+                scope,
                 title: title.clone(),
                 outcome: prompt.to_owned(),
                 done_condition: "The requested work is complete and verified.".into(),

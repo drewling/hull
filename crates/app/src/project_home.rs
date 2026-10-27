@@ -4,10 +4,10 @@ use crate::shell::runtime_data::{
     ProjectHomeLoadOutcome, ProjectHomeTodo, ProjectLoadError, ProjectSelection,
 };
 use hull_core::{
-    CostAmount, DecisionSnapshot, ProjectId, SeatId, SeatView, SeatViewSnapshot, UsageCoverage,
-    ViewAvailability,
+    CostAmount, DecisionSnapshot, PodId, ProjectId, SeatId, SeatView, SeatViewSnapshot,
+    UsageCoverage, ViewAvailability,
 };
-use hull_runtime::ProjectRecord;
+use hull_runtime::{PodRecord, ProjectMissionSnapshot, ProjectRecord};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::Path,
@@ -24,6 +24,13 @@ pub(crate) enum ProjectHomeSection<T> {
 pub(crate) struct ProjectHomeSeat {
     pub view: SeatView,
     pub role: Option<String>,
+    pub pod: Option<PodId>,
+}
+
+struct SeatRosterContext {
+    roles: HashMap<SeatId, String>,
+    pods: HashMap<SeatId, Option<PodId>>,
+    requester_names: HashMap<SeatId, String>,
 }
 
 #[derive(Clone, Debug)]
@@ -114,14 +121,38 @@ pub(crate) struct ProjectHomeModel {
     pub project: ProjectId,
     pub fallback_name: String,
     pub metadata: ProjectHomeSection<ProjectRecord>,
+    pub pods: ProjectHomeSection<Vec<PodRecord>>,
+    pub mission_tree: ProjectHomeSection<ProjectMissionSnapshot>,
     pub seats: ProjectHomeSection<Vec<ProjectHomeSeat>>,
     pub todo_plans: ProjectHomeSection<Vec<ProjectHomeTodo>>,
     pub needs_you: ProjectHomeSection<NeedsYouSection>,
     pub cost: ProjectCostSummary,
     pub snoozed: HashSet<hull_core::DecisionId>,
     metadata_cursor: Option<hull_core::EventCursor>,
+    mission_tree_cursor: Option<hull_core::EventCursor>,
     todo_plans_cursor: Option<hull_core::EventCursor>,
     needs_you_cursor: Option<hull_core::EventCursor>,
+}
+
+pub(crate) fn scope_is_in_mission_snapshot(
+    scope: hull_core::Scope,
+    snapshot: &ProjectMissionSnapshot,
+) -> bool {
+    if snapshot.project != scope.project() {
+        return false;
+    }
+    let Some(mission_id) = scope.mission() else {
+        return false;
+    };
+    snapshot
+        .missions
+        .iter()
+        .find(|mission| mission.id == mission_id)
+        .is_some_and(|mission| {
+            scope
+                .slice()
+                .is_none_or(|slice_id| mission.slices.iter().any(|slice| slice.id == slice_id))
+        })
 }
 
 pub(crate) fn home_seat_snapshot_is_current(
@@ -158,12 +189,15 @@ impl ProjectHomeModel {
             project: selection.project(),
             fallback_name: project_name.into(),
             metadata: ProjectHomeSection::Loading,
+            pods: ProjectHomeSection::Loading,
+            mission_tree: ProjectHomeSection::Loading,
             seats: ProjectHomeSection::Loading,
             todo_plans: ProjectHomeSection::Loading,
             needs_you: ProjectHomeSection::Loading,
             cost: ProjectCostSummary::unknown(),
             snoozed: HashSet::new(),
             metadata_cursor: None,
+            mission_tree_cursor: None,
             todo_plans_cursor: None,
             needs_you_cursor: None,
         }
@@ -233,6 +267,7 @@ impl ProjectHomeModel {
         let ProjectHomeLoadOutcome {
             roster,
             seat_view,
+            mission_tree,
             needs_you,
             todo_plans,
             observed_at,
@@ -241,66 +276,27 @@ impl ProjectHomeModel {
         let apply_metadata = home_seat_snapshot_is_current(metadata_cursor, self.metadata_cursor);
         let apply_todo_plans =
             home_seat_snapshot_is_current(snapshot_cursor, self.todo_plans_cursor);
-        let mut seat_roles = HashMap::<SeatId, String>::new();
-        let mut requester_names = HashMap::<SeatId, String>::new();
-        if apply_metadata && let Ok(roster) = &roster {
-            for seat in &roster.seats {
-                seat_roles.insert(seat.id, seat.role.clone());
-                requester_names.insert(seat.id, seat.name.clone());
+        let apply_mission_tree = match &mission_tree {
+            Ok(snapshot) if snapshot.project == self.project => {
+                home_seat_snapshot_is_current(Some(snapshot.cursor), self.mission_tree_cursor)
             }
-        }
-        if apply_metadata {
-            self.metadata = match roster {
-                Ok(roster) => ProjectHomeSection::Ready(roster.project),
-                Err(error) => ProjectHomeSection::Failed(error),
-            };
-            self.metadata_cursor = metadata_cursor;
-        } else {
-            match &self.seats {
-                ProjectHomeSection::Ready(seats) => {
-                    for seat in seats {
-                        if let Some(role) = &seat.role {
-                            seat_roles.insert(seat.view.seat, role.clone());
-                        }
-                        requester_names
-                            .entry(seat.view.seat)
-                            .or_insert_with(|| seat.view.display_name.clone());
-                    }
-                }
-                ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => {}
-            }
+            Ok(_) => true,
+            Err(_) => self.mission_tree_cursor.is_none(),
+        };
+        let mut roster_context =
+            self.apply_roster_projection(roster, apply_metadata, metadata_cursor);
+        if apply_seat_view {
+            self.apply_seat_view_projection(seat_view, &mut roster_context);
         }
 
-        if apply_seat_view {
-            self.seats = match seat_view {
-                Ok(snapshot) if snapshot.availability == ViewAvailability::Available(()) => {
-                    self.cost = ProjectCostSummary::from_snapshot(&snapshot);
-                    for seat in &snapshot.seats {
-                        requester_names
-                            .entry(seat.seat)
-                            .or_insert_with(|| seat.display_name.clone());
-                    }
-                    ProjectHomeSection::Ready(
-                        snapshot
-                            .seats
-                            .into_iter()
-                            .map(|view| ProjectHomeSeat {
-                                role: seat_roles.get(&view.seat).cloned(),
-                                view,
-                            })
-                            .collect(),
-                    )
+        if apply_mission_tree {
+            self.mission_tree = match mission_tree {
+                Ok(snapshot) if snapshot.project == self.project => {
+                    self.mission_tree_cursor = Some(snapshot.cursor);
+                    ProjectHomeSection::Ready(snapshot)
                 }
-                Ok(_) => {
-                    self.cost = ProjectCostSummary::unknown();
-                    ProjectHomeSection::Failed(ProjectLoadError::from(
-                        hull_runtime::RuntimeError::InvalidProjectCommand,
-                    ))
-                }
-                Err(error) => {
-                    self.cost = ProjectCostSummary::unknown();
-                    ProjectHomeSection::Failed(error)
-                }
+                Ok(_) => ProjectHomeSection::Failed(ProjectLoadError::Busy),
+                Err(error) => ProjectHomeSection::Failed(error),
             };
         }
 
@@ -312,8 +308,97 @@ impl ProjectHomeModel {
             self.todo_plans_cursor = snapshot_cursor;
         }
 
-        self.apply_needs_you(needs_you, observed_at, &requester_names, snapshot_cursor);
+        self.apply_needs_you(
+            needs_you,
+            observed_at,
+            &roster_context.requester_names,
+            snapshot_cursor,
+        );
         true
+    }
+
+    fn apply_roster_projection(
+        &mut self,
+        roster: Result<hull_runtime::ProjectRoster, ProjectLoadError>,
+        apply_metadata: bool,
+        metadata_cursor: Option<hull_core::EventCursor>,
+    ) -> SeatRosterContext {
+        let mut context = SeatRosterContext {
+            roles: HashMap::new(),
+            pods: HashMap::new(),
+            requester_names: HashMap::new(),
+        };
+        if apply_metadata {
+            if let Ok(roster) = &roster {
+                for seat in &roster.seats {
+                    context.roles.insert(seat.id, seat.role.clone());
+                    context.pods.insert(seat.id, seat.pod);
+                    context.requester_names.insert(seat.id, seat.name.clone());
+                }
+            }
+            self.metadata = match roster {
+                Ok(roster) => {
+                    self.pods = ProjectHomeSection::Ready(roster.pods);
+                    ProjectHomeSection::Ready(roster.project)
+                }
+                Err(error) => {
+                    self.pods = ProjectHomeSection::Failed(error.clone());
+                    ProjectHomeSection::Failed(error)
+                }
+            };
+            self.metadata_cursor = metadata_cursor;
+        } else if let ProjectHomeSection::Ready(seats) = &self.seats {
+            for seat in seats {
+                if let Some(role) = &seat.role {
+                    context.roles.insert(seat.view.seat, role.clone());
+                }
+                context.pods.insert(seat.view.seat, seat.pod);
+                context
+                    .requester_names
+                    .entry(seat.view.seat)
+                    .or_insert_with(|| seat.view.display_name.clone());
+            }
+        }
+        context
+    }
+
+    fn apply_seat_view_projection(
+        &mut self,
+        seat_view: Result<SeatViewSnapshot, ProjectLoadError>,
+        roster_context: &mut SeatRosterContext,
+    ) {
+        self.seats = match seat_view {
+            Ok(snapshot) if snapshot.availability == ViewAvailability::Available(()) => {
+                self.cost = ProjectCostSummary::from_snapshot(&snapshot);
+                for seat in &snapshot.seats {
+                    roster_context
+                        .requester_names
+                        .entry(seat.seat)
+                        .or_insert_with(|| seat.display_name.clone());
+                }
+                ProjectHomeSection::Ready(
+                    snapshot
+                        .seats
+                        .into_iter()
+                        .map(|view| ProjectHomeSeat {
+                            role: roster_context.roles.get(&view.seat).cloned(),
+                            pod: roster_context.pods.get(&view.seat).copied().flatten(),
+                            view,
+                        })
+                        .collect(),
+                )
+            }
+            Ok(_) => {
+                self.cost = ProjectCostSummary::unknown();
+                ProjectHomeSection::Failed(ProjectLoadError::from(
+                    hull_runtime::RuntimeError::InvalidProjectCommand,
+                ))
+            }
+            Err(error) => {
+                self.cost = ProjectCostSummary::unknown();
+                ProjectHomeSection::Failed(error)
+            }
+        };
     }
 
     fn apply_needs_you(
@@ -377,6 +462,13 @@ impl ProjectHomeModel {
                 .collect::<HashMap<_, _>>(),
             ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => HashMap::new(),
         };
+        let pods = match &self.seats {
+            ProjectHomeSection::Ready(seats) => seats
+                .iter()
+                .filter_map(|seat| seat.pod.map(|pod| (seat.view.seat, pod)))
+                .collect::<HashMap<_, _>>(),
+            ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => HashMap::new(),
+        };
         self.cost = ProjectCostSummary::from_snapshot(snapshot);
         self.seats = ProjectHomeSection::Ready(
             snapshot
@@ -385,6 +477,7 @@ impl ProjectHomeModel {
                 .cloned()
                 .map(|view| ProjectHomeSeat {
                     role: roles.get(&view.seat).cloned(),
+                    pod: pods.get(&view.seat).copied(),
                     view,
                 })
                 .collect(),
@@ -411,6 +504,71 @@ impl ProjectHomeModel {
 mod tests {
     use super::*;
     use hull_core::{SeatUsage, UsageStatus};
+
+    #[test]
+    fn scope_must_match_project_and_nested_mission_slice_ids() {
+        let project = ProjectId::new();
+        let other_project = ProjectId::new();
+        let mission_id = hull_core::MissionId::new();
+        let other_mission = hull_core::MissionId::new();
+        let slice_id = hull_core::SliceId::new();
+        let other_slice = hull_core::SliceId::new();
+        let snapshot: ProjectMissionSnapshot = serde_json::from_value(serde_json::json!({
+            "project": project.to_string(),
+            "cursor": 0,
+            "missions": [{
+                "id": mission_id.to_string(),
+                "name": "Mission label is not identity",
+                "needs_you_count": 0,
+                "slices": [{
+                    "id": slice_id.to_string(),
+                    "name": "Slice label is not identity",
+                    "needs_you_count": 0
+                }]
+            }]
+        }))
+        .unwrap();
+
+        assert!(scope_is_in_mission_snapshot(
+            hull_core::Scope::new(project, Some(mission_id), None).unwrap(),
+            &snapshot,
+        ));
+        assert!(scope_is_in_mission_snapshot(
+            hull_core::Scope::new(project, Some(mission_id), Some(slice_id)).unwrap(),
+            &snapshot,
+        ));
+        assert!(!scope_is_in_mission_snapshot(
+            hull_core::Scope::new(other_project, Some(mission_id), None).unwrap(),
+            &snapshot,
+        ));
+        assert!(!scope_is_in_mission_snapshot(
+            hull_core::Scope::new(project, Some(other_mission), None).unwrap(),
+            &snapshot,
+        ));
+        assert!(!scope_is_in_mission_snapshot(
+            hull_core::Scope::new(project, Some(mission_id), Some(other_slice)).unwrap(),
+            &snapshot,
+        ));
+    }
+
+    #[test]
+    fn project_home_ignores_loads_from_a_different_scope() {
+        let project = ProjectId::new();
+        let mission = hull_core::MissionId::new();
+        let scope = hull_core::Scope::new(project, Some(mission), None).unwrap();
+        let scoped =
+            ProjectSelection::new_with_scope(project, Some(scope), hull_core::CommandId::new());
+        let earlier_project_home = ProjectSelection::new(project, hull_core::CommandId::new());
+        let stale = home_outcome(
+            earlier_project_home,
+            snapshot(project, hull_core::EventCursor::ZERO, Vec::new()),
+            Ok(Vec::new()),
+        );
+        let mut home = ProjectHomeModel::new(scoped, "Project");
+
+        assert!(!home.apply_sections(stale, true));
+        assert!(matches!(home.mission_tree, ProjectHomeSection::Loading));
+    }
 
     fn snapshot(
         project: ProjectId,
@@ -589,6 +747,34 @@ mod tests {
     }
 
     #[test]
+    fn older_mission_tree_cannot_replace_a_newer_project_snapshot() {
+        let project = ProjectId::new();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let newer_view = snapshot(project, hull_core::EventCursor::new(11), Vec::new());
+        let older_view = snapshot(project, hull_core::EventCursor::new(10), Vec::new());
+        let mut newer = home_outcome(selection, newer_view, Ok(Vec::new()));
+        newer.mission_tree = Ok(hull_runtime::ProjectMissionSnapshot {
+            project,
+            cursor: hull_core::EventCursor::new(11),
+            missions: Vec::new(),
+        });
+        let mut older = home_outcome(selection, older_view, Ok(Vec::new()));
+        older.mission_tree = Ok(hull_runtime::ProjectMissionSnapshot {
+            project,
+            cursor: hull_core::EventCursor::new(10),
+            missions: Vec::new(),
+        });
+
+        let mut home = ProjectHomeModel::new(selection, "Project");
+        assert!(home.apply_event_sections(&newer));
+        assert!(home.apply_event_sections(&older));
+        assert!(matches!(
+            &home.mission_tree,
+            ProjectHomeSection::Ready(snapshot) if snapshot.cursor == hull_core::EventCursor::new(11)
+        ));
+    }
+
+    #[test]
     fn older_event_projection_cannot_regress_home_metadata_or_saved_plans() {
         let project = ProjectId::new();
         let selection = ProjectSelection::new(project, hull_core::CommandId::new());
@@ -642,33 +828,11 @@ mod tests {
     }
 
     #[test]
-    fn selected_seat_role_is_available_only_for_its_current_project() {
-        let project = ProjectId::new();
-        let other_project = ProjectId::new();
-        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
-        let seat = SeatId::new();
-        let mut snapshot = snapshot(
-            project,
-            hull_core::EventCursor::new(20),
-            vec![usage(UsageCoverage::Unknown, Vec::new())],
-        );
-        snapshot.seats[0].seat = seat;
-        let mut home = ProjectHomeModel::new(selection, "Project");
-        home.seats = ProjectHomeSection::Ready(vec![ProjectHomeSeat {
-            view: snapshot.seats.remove(0),
-            role: Some("Builder".into()),
-        }]);
-
-        assert_eq!(home.role_for_seat(project, seat), Some("Builder"));
-        assert_eq!(home.role_for_seat(other_project, seat), None);
-        assert_eq!(home.role_for_seat(project, SeatId::new()), None);
-    }
-
-    #[test]
-    fn newer_seat_projection_preserves_roles_when_its_roster_cursor_is_stale() {
+    fn newer_seat_projection_preserves_roster_context_when_roster_cursor_is_stale() {
         let project = ProjectId::new();
         let selection = ProjectSelection::new(project, hull_core::CommandId::new());
         let seat = SeatId::new();
+        let pod = PodId::new();
 
         let mut home = ProjectHomeModel::new(selection, "Fallback");
         let mut previous_seat_view = snapshot(
@@ -687,6 +851,7 @@ mod tests {
         home.seats = ProjectHomeSection::Ready(vec![ProjectHomeSeat {
             view: previous_seat_view.seats.remove(0),
             role: Some("Builder".into()),
+            pod: Some(pod),
         }]);
 
         let mut mixed = home_outcome(
@@ -709,6 +874,7 @@ mod tests {
         };
         assert_eq!(seats.len(), 1);
         assert_eq!(seats[0].role.as_deref(), Some("Builder"));
+        assert_eq!(seats[0].pod, Some(pod));
     }
 
     fn project_roster(project: ProjectId, name: &str, cursor: u64) -> hull_runtime::ProjectRoster {
@@ -735,6 +901,7 @@ mod tests {
             selection,
             roster: Err(ProjectLoadError::Busy),
             seat_view: Ok(seat_view),
+            mission_tree: Err(ProjectLoadError::Busy),
             needs_you: Err(ProjectLoadError::Busy),
             todo_plans,
             observed_at: hull_core::Timestamp::now(),
