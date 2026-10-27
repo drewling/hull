@@ -1,5 +1,6 @@
 use hull_core::{ContentBlock, ProjectId, ProjectRelativePath, RunContext, ToolCall, ToolOutcome};
 use ignore::{DirEntry, WalkBuilder};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
@@ -109,7 +110,8 @@ fn list_dir_sync_with_cursor(
 ) -> Result<String, ListDirError> {
     let (canonical_root, base) = resolve_base(root, selected).map_err(|()| ListDirError::Failed)?;
     let scope = selected.unwrap_or(".");
-    let after = parse_cursor(cursor, scope, depth)?;
+    let root_identity = root_identity(&canonical_root);
+    let after = parse_cursor(cursor, &root_identity, scope, depth)?;
     let mut tree = Node {
         directory: true,
         ..Node::default()
@@ -181,6 +183,7 @@ fn list_dir_sync_with_cursor(
             .ok_or(ListDirError::Failed)?;
         let cursor = serde_json::json!({
             "version": 1,
+            "root": root_identity,
             "scope": heading,
             "depth": depth,
             "after": after,
@@ -283,6 +286,7 @@ fn collect_children(
 
 fn parse_cursor(
     cursor: Option<&serde_json::Value>,
+    root_identity: &str,
     scope: &str,
     depth: usize,
 ) -> Result<Option<String>, ListDirError> {
@@ -290,10 +294,12 @@ fn parse_cursor(
         return Ok(None);
     };
     let version = cursor.get("version").and_then(serde_json::Value::as_u64);
+    let cursor_root = cursor.get("root").and_then(serde_json::Value::as_str);
     let cursor_scope = cursor.get("scope").and_then(serde_json::Value::as_str);
     let cursor_depth = cursor.get("depth").and_then(serde_json::Value::as_u64);
     let after = cursor.get("after").and_then(serde_json::Value::as_str);
     if version != Some(1)
+        || cursor_root != Some(root_identity)
         || cursor_scope != Some(scope)
         || cursor_depth != u64::try_from(depth).ok()
         || after.is_none_or(str::is_empty)
@@ -303,6 +309,17 @@ fn parse_cursor(
     let after = after.ok_or(ListDirError::StaleCursor)?;
     ProjectRelativePath::new(after.to_owned()).map_err(|_| ListDirError::StaleCursor)?;
     Ok(Some(after.to_owned()))
+}
+
+fn root_identity(root: &Path) -> String {
+    let digest = Sha256::digest(root.as_os_str().as_encoded_bytes());
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut identity = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        identity.push(char::from(HEX[usize::from(byte >> 4)]));
+        identity.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    identity
 }
 
 fn resolve_base(root: &Path, selected: Option<&str>) -> Result<(PathBuf, PathBuf), ()> {
@@ -458,6 +475,7 @@ mod tests {
         fs::write(temp.path().join("b.txt"), "b").unwrap();
         let cursor = serde_json::json!({
             "version": 1,
+            "root": super::root_identity(&temp.path().canonicalize().unwrap()),
             "scope": ".",
             "depth": 2,
             "after": "a.txt",
@@ -481,6 +499,29 @@ mod tests {
         ));
         assert!(matches!(
             super::list_dir_sync_with_cursor(temp.path(), None, 1, 1, 20_000, Some(&cursor),),
+            Err(super::ListDirError::StaleCursor)
+        ));
+    }
+
+    #[test]
+    fn directory_listing_cursor_is_bound_to_project_root() {
+        let first_root = tempfile::tempdir().unwrap();
+        let second_root = tempfile::tempdir().unwrap();
+        for root in [first_root.path(), second_root.path()] {
+            fs::write(root.join("a.txt"), "a").unwrap();
+            fs::write(root.join("b.txt"), "b").unwrap();
+        }
+        let first_page =
+            super::list_dir_sync_with_cursor(first_root.path(), None, 2, 1, 20_000, None).unwrap();
+        let cursor = first_page
+            .lines()
+            .find_map(|line| line.strip_prefix("[Continue listing with cursor: "))
+            .and_then(|line| line.strip_suffix(']'))
+            .and_then(|cursor| serde_json::from_str(cursor).ok())
+            .expect("first page includes a parseable continuation cursor");
+
+        assert!(matches!(
+            super::list_dir_sync_with_cursor(second_root.path(), None, 2, 1, 20_000, Some(&cursor),),
             Err(super::ListDirError::StaleCursor)
         ));
     }
