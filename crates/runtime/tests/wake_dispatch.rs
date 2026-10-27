@@ -294,7 +294,7 @@ async fn wake_dispatch_uses_authored_input_and_claimed_owner_fence() {
     assert!(received[0].content().iter().any(|block| matches!(
         block,
         ContentBlock::Text { text }
-            if text.contains("Never do any of these without asking the user first")
+            if text.contains("Avoid irreversible harm outside the project")
     )));
     let after = h
         .runtime
