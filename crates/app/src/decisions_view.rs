@@ -1225,16 +1225,12 @@ impl DecisionsView {
         cx.notify();
     }
 
-    fn schedule_confirmation_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn focus_confirmation_if_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.confirmation_focus_pending {
             return;
         }
         self.confirmation_focus_pending = false;
-        cx.on_next_frame(window, |this, window, cx| {
-            if this.confirmation.is_some() {
-                this.confirmation_cancel_focus.focus(window, cx);
-            }
-        });
+        self.confirmation_cancel_focus.focus(window, cx);
     }
 }
 
@@ -1472,7 +1468,7 @@ impl Render for DecisionsView {
             false,
         );
         self.schedule_pending_row_focus(window, cx);
-        self.schedule_confirmation_focus(window, cx);
+        self.focus_confirmation_if_pending(window, cx);
         let tabs = self.render_tabs(&theme, cx);
         let list = self.render_list(window, &theme, cx);
         let detail = self.render_detail(window, &theme, cx);
@@ -1661,14 +1657,14 @@ fn confirmation_key_action(
     shift: bool,
     cancel_focused: bool,
     confirm_focused: bool,
-) -> Option<ConfirmationKeyAction> {
+) -> ConfirmationKeyAction {
     match key {
-        "escape" => Some(ConfirmationKeyAction::Cancel),
-        "enter" | "space" if !is_held && cancel_focused => Some(ConfirmationKeyAction::Cancel),
-        "enter" | "space" if !is_held && confirm_focused => Some(ConfirmationKeyAction::Confirm),
-        "tab" if !is_held && shift => Some(ConfirmationKeyAction::FocusPrevious),
-        "tab" if !is_held => Some(ConfirmationKeyAction::FocusNext),
-        _ => Some(ConfirmationKeyAction::Swallow),
+        "escape" => ConfirmationKeyAction::Cancel,
+        "enter" | "space" if !is_held && cancel_focused => ConfirmationKeyAction::Cancel,
+        "enter" | "space" if !is_held && confirm_focused => ConfirmationKeyAction::Confirm,
+        "tab" if !is_held && shift => ConfirmationKeyAction::FocusPrevious,
+        "tab" if !is_held => ConfirmationKeyAction::FocusNext,
+        _ => ConfirmationKeyAction::Swallow,
     }
 }
 
@@ -1957,39 +1953,39 @@ mod tests {
     fn confirmation_keys_cancel_and_confirm_once_but_ignore_held_enter() {
         assert_eq!(
             confirmation_key_action("escape", false, false, false, false),
-            Some(ConfirmationKeyAction::Cancel)
+            ConfirmationKeyAction::Cancel
         );
         assert_eq!(
             confirmation_key_action("enter", false, false, false, true),
-            Some(ConfirmationKeyAction::Confirm)
+            ConfirmationKeyAction::Confirm
         );
         assert_eq!(
             confirmation_key_action("enter", false, false, true, false),
-            Some(ConfirmationKeyAction::Cancel)
+            ConfirmationKeyAction::Cancel
         );
         assert_eq!(
             confirmation_key_action("space", false, false, true, false),
-            Some(ConfirmationKeyAction::Cancel)
+            ConfirmationKeyAction::Cancel
         );
         assert_eq!(
             confirmation_key_action("space", false, false, false, true),
-            Some(ConfirmationKeyAction::Confirm)
+            ConfirmationKeyAction::Confirm
         );
         assert_eq!(
             confirmation_key_action("enter", true, false, false, true),
-            Some(ConfirmationKeyAction::Swallow)
+            ConfirmationKeyAction::Swallow
         );
         assert_eq!(
             confirmation_key_action("j", false, false, false, false),
-            Some(ConfirmationKeyAction::Swallow)
+            ConfirmationKeyAction::Swallow
         );
         assert_eq!(
             confirmation_key_action("tab", false, false, false, false),
-            Some(ConfirmationKeyAction::FocusNext)
+            ConfirmationKeyAction::FocusNext
         );
         assert_eq!(
             confirmation_key_action("tab", false, true, false, false),
-            Some(ConfirmationKeyAction::FocusPrevious)
+            ConfirmationKeyAction::FocusPrevious
         );
     }
 
@@ -2248,6 +2244,7 @@ mod tests {
             (true, false, true),
             "plain Enter on the focused Approve row must not submit"
         );
+        window.update(|window, cx| window.draw(cx).clear(cx));
         window.run_until_parked();
         assert!(
             window.update(|window, cx| {
@@ -2279,6 +2276,7 @@ mod tests {
         assert_eq!(cancel_enter, (true, false, true));
 
         window.simulate_keystrokes("enter");
+        window.update(|window, cx| window.draw(cx).clear(cx));
         window.run_until_parked();
         assert!(
             window.update(|window, cx| {
@@ -2297,12 +2295,14 @@ mod tests {
         assert_eq!(cancel_space, (true, false, true));
 
         window.simulate_keystrokes("enter");
+        window.update(|window, cx| window.draw(cx).clear(cx));
         window.run_until_parked();
         window.simulate_keystrokes("escape");
         assert!(window.update(|_, cx| view.read(cx).confirmation.is_none()));
         assert!(!window.update(|_, cx| view.read(cx).state.answer_in_flight));
 
         window.simulate_keystrokes("enter");
+        window.update(|window, cx| window.draw(cx).clear(cx));
         window.run_until_parked();
         window.simulate_keystrokes("tab");
         assert!(
