@@ -535,7 +535,7 @@ impl DecisionsView {
             cx.notify();
             return;
         };
-        self.choose(option.id, payload, true, cx);
+        self.choose(option.id, payload, false, cx);
     }
 
     fn handle_inbox_key(
@@ -578,6 +578,32 @@ impl DecisionsView {
         } else {
             InboxFocusStop::Other
         });
+        if let Some(action) = confirmation_key_action(
+            &key,
+            event.is_held,
+            event.keystroke.modifiers.shift,
+            self.confirmation.is_some(),
+        ) {
+            match action {
+                ConfirmationKeyAction::Cancel => {
+                    self.confirmation = None;
+                    window.prevent_default();
+                    cx.notify();
+                    return true;
+                }
+                ConfirmationKeyAction::Confirm => {
+                    if let Some(input) = self.confirmation.clone() {
+                        self.begin_submission(input, cx);
+                    }
+                    window.prevent_default();
+                    return true;
+                }
+                ConfirmationKeyAction::FocusNext => window.focus_next(cx),
+                ConfirmationKeyAction::FocusPrevious => window.focus_prev(cx),
+            }
+            window.prevent_default();
+            return true;
+        }
         if self.handle_inbox_tab_key(event, focus, window, cx) {
             return true;
         }
@@ -1568,6 +1594,44 @@ fn option_payloads(
     }
 }
 
+fn footer_can_answer(
+    request: &hull_core::DecisionRequest,
+    draft: &str,
+    proposal_actionable: bool,
+) -> bool {
+    if !draft.trim().is_empty() {
+        return manual_answer_payload(request, draft).is_some();
+    }
+    let choices = detail::answer_choices(request, "");
+    !choices.is_empty() && (choices.len() == 1 || proposal_actionable)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConfirmationKeyAction {
+    Cancel,
+    Confirm,
+    FocusNext,
+    FocusPrevious,
+}
+
+fn confirmation_key_action(
+    key: &str,
+    is_held: bool,
+    shift: bool,
+    has_confirmation: bool,
+) -> Option<ConfirmationKeyAction> {
+    if !has_confirmation {
+        return None;
+    }
+    match key {
+        "escape" => Some(ConfirmationKeyAction::Cancel),
+        "enter" if !is_held => Some(ConfirmationKeyAction::Confirm),
+        "tab" if shift => Some(ConfirmationKeyAction::FocusPrevious),
+        "tab" => Some(ConfirmationKeyAction::FocusNext),
+        _ => None,
+    }
+}
+
 fn manual_answer_payload(
     request: &hull_core::DecisionRequest,
     draft: &str,
@@ -1828,6 +1892,46 @@ mod tests {
                     value: DecisionValue::Text("1".into())
                 }
             ))
+        );
+    }
+
+    #[test]
+    fn valid_manual_draft_enables_footer_for_multi_choice_without_proposal() {
+        let (mut snapshot, _) = crate::decisions::tests::fixture();
+        let mut second = snapshot.request.response_options[0].clone();
+        second.id = DecisionOptionId::new();
+        second.label = "Use another value".into();
+        snapshot.request.response_options.push(second);
+
+        assert!(footer_can_answer(&snapshot.request, "My answer", false));
+        assert!(!footer_can_answer(&snapshot.request, "", false));
+        assert!(footer_can_answer(&snapshot.request, "", true));
+
+        snapshot.request.response_options[0].response = DecisionResponseKind::ResolveBlock;
+        snapshot.request.response_options.truncate(1);
+        assert!(!footer_can_answer(&snapshot.request, "  \n", false));
+        assert!(footer_can_answer(&snapshot.request, "Resolved", false));
+    }
+
+    #[test]
+    fn confirmation_keys_cancel_and_confirm_once_but_ignore_held_enter() {
+        assert_eq!(
+            confirmation_key_action("escape", false, false, true),
+            Some(ConfirmationKeyAction::Cancel)
+        );
+        assert_eq!(
+            confirmation_key_action("enter", false, false, true),
+            Some(ConfirmationKeyAction::Confirm)
+        );
+        assert_eq!(confirmation_key_action("enter", true, false, true), None);
+        assert_eq!(confirmation_key_action("enter", false, false, false), None);
+        assert_eq!(
+            confirmation_key_action("tab", false, false, true),
+            Some(ConfirmationKeyAction::FocusNext)
+        );
+        assert_eq!(
+            confirmation_key_action("tab", false, true, true),
+            Some(ConfirmationKeyAction::FocusPrevious)
         );
     }
 
