@@ -85,6 +85,13 @@ impl EnvCredentialSource {
             variable: "OPENAI_API_KEY",
         }
     }
+
+    #[must_use]
+    pub const fn openrouter() -> Self {
+        Self {
+            variable: "OPENROUTER_API_KEY",
+        }
+    }
 }
 
 impl CredentialSource for EnvCredentialSource {
