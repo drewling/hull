@@ -436,6 +436,8 @@ impl Store {
             return Err(StoreError::InvalidOperationPermit);
         }
         let _run_use = operation.enter_run(self, intent.run)?;
+        #[cfg(test)]
+        staged_write_install_pause::wait(operation.project(), intent.run);
         self.install_staged_write_internal(
             project_root.as_ref(),
             command_id,
@@ -878,5 +880,284 @@ impl Store {
             transaction.commit()?;
             Ok(record)
         })
+    }
+}
+
+#[cfg(test)]
+mod staged_write_install_pause {
+    use super::{ProjectId, RunId};
+    use std::sync::{Mutex, mpsc};
+
+    struct Pause {
+        project: ProjectId,
+        run: RunId,
+        entered: mpsc::Sender<()>,
+        resume: mpsc::Receiver<()>,
+    }
+
+    static PAUSE: Mutex<Option<Pause>> = Mutex::new(None);
+
+    pub(super) struct Reset(ProjectId, RunId);
+
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            if let Ok(mut pause) = PAUSE.lock()
+                && pause
+                    .as_ref()
+                    .is_some_and(|pause| pause.project == self.0 && pause.run == self.1)
+            {
+                *pause = None;
+            }
+        }
+    }
+
+    pub(super) fn arm(
+        project: ProjectId,
+        run: RunId,
+        entered: mpsc::Sender<()>,
+        resume: mpsc::Receiver<()>,
+    ) -> Reset {
+        *PAUSE.lock().expect("pause hook lock") = Some(Pause {
+            project,
+            run,
+            entered,
+            resume,
+        });
+        Reset(project, run)
+    }
+
+    pub(super) fn wait(project: ProjectId, run: RunId) {
+        let pause = {
+            let mut slot = PAUSE.lock().expect("pause hook lock");
+            if slot
+                .as_ref()
+                .is_some_and(|pause| pause.project == project && pause.run == run)
+            {
+                slot.take()
+            } else {
+                None
+            }
+        };
+        if let Some(pause) = pause {
+            let _ = pause.entered.send(());
+            let _ = pause.resume.recv();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::staged_write_install_pause;
+    use super::*;
+    use crate::RecoveryStart;
+    use hull_core::{
+        CommandId, ContentHash, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId,
+        RunContext, RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
+    };
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    struct PreparedInstall {
+        _directory: tempfile::TempDir,
+        store: Store,
+        root: std::path::PathBuf,
+        project: ProjectId,
+        run: RunId,
+        fence: OwnerFence,
+        permit: super::super::recovery_gate::ProjectOperationPermit,
+        operation: ProjectOperationRef,
+        command: CommandId,
+    }
+
+    fn prepared_install() -> PreparedInstall {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let database = directory.path().join("store.sqlite3");
+        let root = directory.path().join("project");
+        std::fs::create_dir_all(&root).expect("project root");
+        let store = Store::open(database).expect("store opens");
+        let project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), project, "Paused installer")
+            .expect("project is created");
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        store
+            .create_task(
+                CommandId::new(),
+                project,
+                task,
+                "Install a staged file",
+                QueueItemId::new(),
+                seat,
+            )
+            .expect("task is created");
+        let fence: OwnerFence = store
+            .acquire_owner(
+                seat,
+                "paused-installer",
+                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+            )
+            .expect("owner is acquired")
+            .fence;
+        let run = RunId::new();
+        let context = RunContext::new(
+            run,
+            task,
+            Scope::new(project, None, None).expect("project scope"),
+            fence,
+            vec![SourceRevision::new(
+                ProjectRelativePath::new("instructions.md").expect("source path"),
+                ContentHash::sha256(b"instructions"),
+            )],
+        );
+        let permit = store
+            .begin_project_operation(project)
+            .expect("operation is admitted");
+        let operation = permit.as_ref();
+        store
+            .begin_run(CommandId::new(), context, &operation)
+            .expect("run is recorded");
+        let command = CommandId::new();
+        store
+            .prepare_staged_write(
+                command,
+                &root,
+                project,
+                run,
+                ProjectRelativePath::new("result.txt").expect("target path"),
+                None,
+                b"staged bytes",
+                fence,
+                &operation,
+            )
+            .expect("intent and stage file are created");
+
+        PreparedInstall {
+            _directory: directory,
+            store,
+            root,
+            project,
+            run,
+            fence,
+            permit,
+            operation,
+            command,
+        }
+    }
+
+    #[test]
+    fn abandoned_install_worker_keeps_recovery_closed_until_the_store_call_returns() {
+        let PreparedInstall {
+            _directory,
+            store,
+            root,
+            project,
+            run,
+            fence,
+            permit,
+            operation,
+            command,
+            ..
+        } = prepared_install();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (resume_tx, resume_rx) = mpsc::channel();
+        let _reset = staged_write_install_pause::arm(project, run, entered_tx, resume_rx);
+        let store_for_worker = store.clone();
+        let root_for_worker = root.clone();
+        let worker_operation = operation.clone();
+        let (finished_tx, finished_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let result = store_for_worker
+                .install_staged_write(&root_for_worker, command, fence, &worker_operation)
+                .map(|_| ())
+                .map_err(|error| error.to_string());
+            let _ = finished_tx.send(result);
+        });
+
+        entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("installer reaches the pause after acquiring its counted use");
+        drop(permit);
+        assert!(matches!(
+            store.begin_project_recovery(project),
+            Err(StoreError::RecoveryBlocked)
+        ));
+
+        // Dropping the thread handle models a cancelled caller. The synchronous Store call still
+        // owns its counted use, so recovery cannot mistake the detached worker for quiescent.
+        drop(worker);
+        resume_tx.send(()).expect("release installer");
+        finished_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("installer returns and drops its counted use")
+            .expect("install completes using its admitted use");
+        assert_eq!(
+            std::fs::read(root.join("result.txt")).expect("installed file"),
+            b"staged bytes"
+        );
+
+        let recovery = store
+            .begin_project_recovery(project)
+            .expect("recovery may retry after the worker returns");
+        let RecoveryStart::Lease(recovery) = recovery else {
+            panic!("abandoned operation must leave admission closed for recovery");
+        };
+        drop(recovery);
+        assert!(matches!(
+            store.install_staged_write(&root, command, fence, &operation),
+            Err(StoreError::InvalidOperationPermit)
+        ));
+    }
+
+    #[test]
+    fn staged_write_receipts_cannot_be_replayed_through_another_project_permit() {
+        let PreparedInstall {
+            _directory,
+            store,
+            root,
+            project: _,
+            run,
+            fence,
+            permit,
+            operation,
+            command,
+        } = prepared_install();
+        store
+            .install_staged_write(&root, command, fence, &operation)
+            .expect("original project installs its staged write");
+
+        let foreign_project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), foreign_project, "Foreign project")
+            .expect("foreign project is created");
+        let foreign_permit = store
+            .begin_project_operation(foreign_project)
+            .expect("foreign operation is admitted");
+        let foreign_operation = foreign_permit.as_ref();
+
+        assert!(matches!(
+            store.prepare_staged_write(
+                command,
+                &root,
+                foreign_project,
+                run,
+                ProjectRelativePath::new("result.txt").expect("target path"),
+                None,
+                b"staged bytes",
+                fence,
+                &foreign_operation,
+            ),
+            Err(StoreError::InvalidOperationPermit)
+        ));
+        assert!(matches!(
+            store.install_staged_write(&root, command, fence, &foreign_operation),
+            Err(StoreError::InvalidOperationPermit)
+        ));
+
+        drop((foreign_permit, permit));
+        assert_eq!(
+            std::fs::read(root.join("result.txt")).expect("installed file remains"),
+            b"staged bytes"
+        );
     }
 }
