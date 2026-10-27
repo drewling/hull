@@ -731,3 +731,124 @@ fn remove_operation(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hull_core::{CommandId, ProjectId};
+
+    fn store_with_project() -> (tempfile::TempDir, Store, ProjectId) {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let store =
+            Store::open(directory.path().join("recovery-gate.sqlite3")).expect("store opens");
+        let project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), project, "Gate test")
+            .expect("project is created");
+        (directory, store, project)
+    }
+
+    #[test]
+    fn abandoned_operation_invalidates_closing_gate_until_store_calls_drain() {
+        let (_directory, store, project) = store_with_project();
+        let permit = store
+            .begin_project_operation(project)
+            .expect("operation is admitted");
+        let reference = permit.as_ref();
+        let in_flight = reference
+            .enter(&store, project)
+            .expect("Store call enters before recovery");
+
+        assert!(matches!(
+            store.begin_project_recovery(project),
+            Err(StoreError::RecoveryBlocked)
+        ));
+        let closing_use = reference
+            .enter(&store, project)
+            .expect("already admitted operation may finish while closing");
+        drop(permit);
+        assert!(reference.enter(&store, project).is_err());
+        drop(closing_use);
+        assert!(matches!(
+            store.begin_project_recovery(project),
+            Err(StoreError::RecoveryBlocked)
+        ));
+
+        drop(in_flight);
+        let RecoveryStart::Lease(lease) = store
+            .begin_project_recovery(project)
+            .expect("recovery can retry after the last Store call drains")
+        else {
+            panic!("closing project must yield a recovery lease");
+        };
+        lease.finish(&store).expect("safe project reopens");
+        assert!(matches!(
+            store.begin_project_recovery(project),
+            Ok(RecoveryStart::AlreadyReady)
+        ));
+    }
+
+    #[test]
+    fn child_worker_keeps_project_closed_after_parent_abandons() {
+        let (_directory, store, project) = store_with_project();
+        let parent = store
+            .begin_project_operation(project)
+            .expect("parent operation is admitted");
+        let child = parent.fork_worker().expect("dependent child is counted");
+        assert!(matches!(
+            store.begin_project_recovery(project),
+            Err(StoreError::RecoveryBlocked)
+        ));
+
+        drop(parent);
+        let child_call = child
+            .as_ref()
+            .enter(&store, project)
+            .expect("existing child may finish while project is closing");
+        drop(child);
+        assert!(matches!(
+            store.begin_project_recovery(project),
+            Err(StoreError::RecoveryBlocked)
+        ));
+        drop(child_call);
+
+        let RecoveryStart::Lease(lease) = store
+            .begin_project_recovery(project)
+            .expect("recovery waits for the child and abandoned parent to drain")
+        else {
+            panic!("closing project must yield a recovery lease");
+        };
+        lease.finish(&store).expect("safe project reopens");
+    }
+
+    #[test]
+    fn dropped_recovery_lease_cannot_be_replaced_until_its_calls_drain() {
+        let (_directory, store, project) = store_with_project();
+        let RecoveryStart::Lease(lease) = store
+            .begin_project_recovery(project)
+            .expect("first recovery owns the lease")
+        else {
+            panic!("new project is not ready");
+        };
+        let reference = lease.as_ref();
+        let in_flight = reference
+            .enter(&store, project)
+            .expect("recovery Store call starts");
+        drop(lease);
+
+        assert!(matches!(
+            store.begin_project_recovery(project),
+            Err(StoreError::RecoveryInProgress)
+        ));
+        assert!(reference.enter(&store, project).is_err());
+        drop(in_flight);
+
+        let RecoveryStart::Lease(retry) = store
+            .begin_project_recovery(project)
+            .expect("a dropped recovery lease becomes retryable after calls drain")
+        else {
+            panic!("abandoned lease must not mark the project ready");
+        };
+        retry.finish(&store).expect("safe project reopens");
+    }
+}
