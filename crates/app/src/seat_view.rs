@@ -996,19 +996,21 @@ mod tests {
             .clone()
             .expect("seat view was created with the focus harness");
         test_cx.update(|window, cx| window.draw(cx).clear(cx));
-        view.update_in(test_cx, |view, _, cx| view.take_control(cx));
+        test_cx.simulate_input("hello");
         test_cx
             .condition(&view, |view, _| {
                 view.control_request
                     .is_some_and(|request| request.request_id.is_some())
             })
             .await;
-
-        view.update_in(test_cx, |view, window, cx| {
-            view.editor.update(cx, |editor, editor_cx| {
-                editor.set_value("Keep this draft", window, editor_cx);
-            });
+        test_cx.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).editor.read(cx).value(),
+                "hello",
+                "typing into the focused composer preserves the unsent draft"
+            );
         });
+
         view.update_in(test_cx, |view, window, cx| {
             view.editor.read(cx).focus_handle(cx).focus(window, cx);
         });
@@ -1017,8 +1019,8 @@ mod tests {
             let draft = view.read(cx).editor.read(cx).value();
             assert_eq!(
                 draft.trim(),
-                "Keep this draft",
-                "pending-control Enter keeps the draft content and newline semantics"
+                "hello",
+                "pending-control Enter keeps the typed draft and newline semantics"
             );
             assert_eq!(
                 provider_calls.load(Ordering::SeqCst),
@@ -1050,7 +1052,7 @@ mod tests {
         test_cx.update(|_, cx| {
             assert_eq!(
                 view.read(cx).editor.read(cx).value().trim(),
-                "Keep this draft",
+                "hello",
                 "Tab navigation never inserts indentation into the inline draft"
             );
         });
