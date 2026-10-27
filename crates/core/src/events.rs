@@ -229,6 +229,10 @@ pub enum DomainEvent {
         pod: crate::PodId,
         name: String,
     },
+    PodRenamed {
+        pod: crate::PodId,
+        name: String,
+    },
     SeatPodChanged {
         seat: SeatId,
         pod: Option<crate::PodId>,
