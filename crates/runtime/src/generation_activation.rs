@@ -1,7 +1,7 @@
 use crate::{
-    ActiveRun, ActiveRunGuard, DEFAULT_SEAT_SYSTEM_PROMPT, GenerateOutcome, LeaseHeartbeat,
-    ProviderRegistration, Route, RunAdmitted, RunReservation, Runtime, RuntimeError,
-    ToolDispatchMode, UserModelRewriteDispatchPin,
+    ActiveRun, ActiveRunGuard, DEFAULT_SEAT_SYSTEM_PROMPT, GenerateOutcome,
+    LEGACY_SEAT_SYSTEM_PROMPT, LeaseHeartbeat, ProviderRegistration, Route, RunAdmitted,
+    RunReservation, Runtime, RuntimeError, ToolDispatchMode, UserModelRewriteDispatchPin,
     generation_admission::{self, AdmissionResult, PreparedGenerationAdmission},
     generation_payload::GenerateInnerInput,
     generation_setup::PreparedGenerationRoutes,
@@ -202,12 +202,7 @@ async fn activate_prepared(
 fn default_system_message(transcript_history: &[Message]) -> (Message, bool) {
     let message = transcript_history
         .iter()
-        .find(|message| {
-            message.role() == Role::System
-                && message.content().iter().any(|block| {
-                    matches!(block, ContentBlock::Text { text } if text == DEFAULT_SEAT_SYSTEM_PROMPT)
-                })
-        })
+        .find(|message| is_single_text_system_message(message, DEFAULT_SEAT_SYSTEM_PROMPT))
         .cloned()
         .unwrap_or_else(|| {
             Message::new(
@@ -222,6 +217,24 @@ fn default_system_message(transcript_history: &[Message]) -> (Message, bool) {
         .iter()
         .any(|candidate| candidate.id() == message.id());
     (message, persisted)
+}
+
+pub(super) fn is_default_seat_system_message(message: &Message) -> bool {
+    is_single_text_system_message(message, DEFAULT_SEAT_SYSTEM_PROMPT)
+        || is_single_text_system_message(message, LEGACY_SEAT_SYSTEM_PROMPT)
+}
+
+fn is_single_text_system_message(message: &Message, expected_text: &str) -> bool {
+    message.role() == Role::System
+        && matches!(message.content(), [ContentBlock::Text { text }] if text == expected_text)
+}
+
+pub(super) fn transcript_without_builtin_prompt(transcript_history: &[Message]) -> Vec<Message> {
+    transcript_history
+        .iter()
+        .filter(|message| !is_default_seat_system_message(message))
+        .cloned()
+        .collect()
 }
 
 fn reserve_run(runtime: &Runtime, run: RunId) -> Result<RunReservation, RuntimeError> {
@@ -388,4 +401,76 @@ fn register_active_run(
         active_guard,
         heartbeat,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        default_system_message, is_default_seat_system_message, transcript_without_builtin_prompt,
+    };
+    use crate::{DEFAULT_SEAT_SYSTEM_PROMPT, LEGACY_SEAT_SYSTEM_PROMPT};
+    use hull_core::{ContentBlock, Message, MessageId, Role};
+
+    #[test]
+    fn legacy_ask_first_prompt_is_replaced() {
+        let legacy = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: LEGACY_SEAT_SYSTEM_PROMPT.to_owned(),
+            }],
+        );
+
+        let (current, persisted) = default_system_message(std::slice::from_ref(&legacy));
+
+        assert!(!persisted);
+        assert!(is_default_seat_system_message(&legacy));
+        assert!(is_default_seat_system_message(&current));
+        assert!(current.content().iter().any(|block| matches!(
+            block,
+            ContentBlock::Text { text } if text == DEFAULT_SEAT_SYSTEM_PROMPT
+        )));
+    }
+
+    #[test]
+    fn builtin_prompt_filter_preserves_mixed_system_and_user_messages() {
+        let legacy = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: LEGACY_SEAT_SYSTEM_PROMPT.to_owned(),
+            }],
+        );
+        let mixed_system = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![
+                ContentBlock::Text {
+                    text: DEFAULT_SEAT_SYSTEM_PROMPT.to_owned(),
+                },
+                ContentBlock::Text {
+                    text: "Keep this separate system context".to_owned(),
+                },
+            ],
+        );
+        let mixed_user = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: LEGACY_SEAT_SYSTEM_PROMPT.to_owned(),
+            }],
+        );
+
+        let history = [legacy.clone(), mixed_system.clone(), mixed_user.clone()];
+        let (current, persisted) = default_system_message(&history);
+        let projected = transcript_without_builtin_prompt(&history);
+
+        assert!(!persisted);
+        assert_ne!(current.id(), mixed_system.id());
+        assert_eq!(projected.len(), 2);
+        assert_eq!(projected[0].id(), mixed_system.id());
+        assert_eq!(projected[1].id(), mixed_user.id());
+        assert!(!is_default_seat_system_message(&mixed_system));
+        assert!(!is_default_seat_system_message(&mixed_user));
+    }
 }
