@@ -12,9 +12,10 @@ use hull_core::{
     DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
     DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue,
     LearningControls, Message, MessageId, ModelProposalReplayKey, ModelScope, ModelSource,
-    ModelSourceId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState,
-    Scope, SeatId, SourcePermissions, SourceRevision, SourceStatus, TaskId, Timestamp, TodoItem,
-    TodoItemId, TodoPlanContent, TodoStatus, UserModelProposalId, UserModelRevisionId,
+    ModelSourceId, PinnedAction, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext,
+    RunId, RunState, Scope, SeatId, SourcePermissions, SourceRevision, SourceStatus, TaskId,
+    Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus, UserModelProposalId,
+    UserModelRevisionId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
@@ -185,42 +186,98 @@ const QUESTIONS: &[(&str, &str, &[&str])] = &[
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
-    let (proposal_fixture, todo_fixture, todo_stress_fixture, undo_fixture, root) = match first {
-        Some(arg) if arg == "--proposal-fixture" => {
-            (true, false, false, None, args.next().map(PathBuf::from))
-        }
-        Some(arg) if arg == "--todo-fixture" => {
-            (false, true, false, None, args.next().map(PathBuf::from))
-        }
-        Some(arg) if arg == "--todo-stress-fixture" => {
-            (false, true, true, None, args.next().map(PathBuf::from))
-        }
+    let (
+        proposal_fixture,
+        todo_fixture,
+        todo_stress_fixture,
+        single_option_fixture,
+        undo_fixture,
+        approve_fixture,
+        root,
+    ) = match first {
+        Some(arg) if arg == "--proposal-fixture" => (
+            true,
+            false,
+            false,
+            false,
+            None,
+            false,
+            args.next().map(PathBuf::from),
+        ),
+        Some(arg) if arg == "--single-option-proposal-fixture" => (
+            true,
+            false,
+            false,
+            true,
+            None,
+            false,
+            args.next().map(PathBuf::from),
+        ),
+        Some(arg) if arg == "--todo-fixture" => (
+            false,
+            true,
+            false,
+            false,
+            None,
+            false,
+            args.next().map(PathBuf::from),
+        ),
+        Some(arg) if arg == "--todo-stress-fixture" => (
+            false,
+            true,
+            true,
+            false,
+            None,
+            false,
+            args.next().map(PathBuf::from),
+        ),
         Some(arg) if arg == "--undo-success-fixture" => (
             false,
             false,
             false,
+            false,
             Some(UndoFixtureMode::Success),
+            false,
             args.next().map(PathBuf::from),
         ),
         Some(arg) if arg == "--undo-conflict-fixture" => (
             false,
             false,
             false,
+            false,
             Some(UndoFixtureMode::Conflict),
+            false,
             args.next().map(PathBuf::from),
         ),
-        Some(arg) => (false, false, false, None, Some(PathBuf::from(arg))),
-        None => (false, false, false, None, None),
+        Some(arg) if arg == "--approve-fixture" => (
+            false,
+            false,
+            false,
+            false,
+            None,
+            true,
+            args.next().map(PathBuf::from),
+        ),
+        Some(arg) => (
+            false,
+            false,
+            false,
+            false,
+            None,
+            false,
+            Some(PathBuf::from(arg)),
+        ),
+        None => (false, false, false, false, None, false, None),
     };
     if args.next().is_some() {
         eprintln!(
-            "usage: capture_seed [--proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture] <empty-scratch-dir>"
+            "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture] <empty-scratch-dir>"
         );
         return ExitCode::from(2);
     }
     let Some(root) = root else {
         eprintln!(
-            "usage: capture_seed [--proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture] <empty-scratch-dir>"
+            "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture] <empty-scratch-dir>"
         );
         return ExitCode::from(2);
     };
@@ -234,7 +291,9 @@ fn main() -> ExitCode {
         proposal_fixture,
         todo_fixture,
         todo_stress_fixture,
+        single_option_fixture,
         undo_fixture,
+        approve_fixture,
     )) {
         Ok(summary) => {
             println!("{summary}");
@@ -252,7 +311,9 @@ async fn seed(
     proposal_fixture: bool,
     todo_fixture: bool,
     todo_stress_fixture: bool,
+    single_option_fixture: bool,
     undo_fixture: Option<UndoFixtureMode>,
+    approve_fixture: bool,
 ) -> Result<String, Box<dyn std::error::Error>> {
     fs::create_dir_all(root)?;
     let project = ProjectId::new();
@@ -288,7 +349,13 @@ async fn seed(
     let questions = if todo_fixture {
         Vec::new()
     } else {
-        seed_questions(&store, project, &seat_ids)?
+        seed_questions(
+            &store,
+            project,
+            &seat_ids,
+            single_option_fixture,
+            approve_fixture,
+        )?
     };
     if proposal_fixture {
         Box::pin(seed_proposals(&runtime, project, route_source, &questions)).await?;
@@ -913,6 +980,8 @@ fn seed_questions(
     store: &Store,
     project: ProjectId,
     seat_ids: &[(&str, SeatId)],
+    single_option_fixture: bool,
+    approve_fixture: bool,
 ) -> Result<Vec<(DecisionRequest, SeatId)>, Box<dyn std::error::Error>> {
     let mut requests = Vec::new();
     for (asker, question, options) in QUESTIONS {
@@ -920,8 +989,56 @@ fn seed_questions(
             .iter()
             .find_map(|(name, id)| (name == asker).then_some(*id))
             .ok_or("question asker is not a seeded seat")?;
+        let options = if single_option_fixture
+            && *question == "How should we balance a reversible rollout with missing cost data?"
+        {
+            &options[..1]
+        } else {
+            options
+        };
         requests.push((
-            seed_question(store, project, seat, asker, question, options)?,
+            seed_question(
+                store,
+                project,
+                seat,
+                asker,
+                question,
+                options,
+                DecisionQuestionKind::Choose,
+                DecisionResponseKind::Choose,
+                None,
+            )?,
+            seat,
+        ));
+    }
+    if approve_fixture {
+        let (asker, seat) = seat_ids
+            .iter()
+            .find(|(name, _)| *name == "Reviewer")
+            .copied()
+            .ok_or("approval fixture needs a Reviewer seat")?;
+        let path = ProjectRelativePath::new("src/worker.rs")?;
+        let hash = ContentHash::sha256(b"capture-only exact action fixture");
+        let action = PinnedAction {
+            artifact: ArtifactRef {
+                path: path.clone(),
+                content_hash: hash.clone(),
+                media_type: Some("text/plain".into()),
+            },
+            source_revision: SourceRevision::new(path, hash),
+        };
+        requests.push((
+            seed_question(
+                store,
+                project,
+                seat,
+                asker,
+                "Approve the exact capture fixture action?",
+                &["Apply the pinned change"],
+                DecisionQuestionKind::ApproveAction,
+                DecisionResponseKind::Approve,
+                Some(action),
+            )?,
             seat,
         ));
     }
@@ -936,6 +1053,9 @@ fn seed_question(
     asker: &str,
     question: &str,
     options: &[&str],
+    question_kind: DecisionQuestionKind,
+    response_kind: DecisionResponseKind,
+    action: Option<PinnedAction>,
 ) -> Result<DecisionRequest, Box<dyn std::error::Error>> {
     let holder = format!("capture-seed-{asker}");
     let fence = store
@@ -977,16 +1097,16 @@ fn seed_question(
             items: Vec::new(),
             summary: String::new(),
         },
-        question_kind: DecisionQuestionKind::Choose,
+        question_kind,
         question: question.into(),
         response_options: options
             .iter()
             .map(|label| DecisionOption {
                 id: DecisionOptionId::new(),
-                response: DecisionResponseKind::Choose,
+                response: response_kind,
                 label: (*label).into(),
                 constraints: Vec::new(),
-                action: None,
+                action: action.clone(),
             })
             .collect(),
         evidence: Vec::new(),
