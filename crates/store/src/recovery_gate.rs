@@ -659,10 +659,12 @@ impl ProjectOperationPermit {
 
     /// Completes an operation whose run-scoped admission was rejected before durable work began.
     ///
-    /// `enter_run` binds the requested run before a Store transaction so competing calls cannot
-    /// race admission. If that transaction rejects, this method permits cleanup only when the
-    /// durable database independently proves that the named run is absent or fully quiescent.
-    /// It is not a substitute for completing an admitted generation.
+    /// The first `enter_run` binds the requested run before a Store transaction so competing
+    /// calls cannot race admission. A cancelled caller may reach cleanup before a queued blocking
+    /// Store closure entered, so the durable check also accepts an unbound operation. If the
+    /// transaction rejected, this method permits cleanup only when the database independently
+    /// proves that the named run is absent or fully quiescent. It is not a substitute for
+    /// completing an admitted generation.
     ///
     /// # Errors
     ///
@@ -685,7 +687,9 @@ impl ProjectOperationPermit {
                 .and_then(|state| state.operations.get(&self.token))
                 .filter(|operation| operation.owner_live)
                 .ok_or(StoreError::InvalidOperationPermit)?;
-            if operation.run != Some(run) || operation.generation.is_some() {
+            if operation.run.is_some_and(|bound_run| bound_run != run)
+                || operation.generation.is_some()
+            {
                 return Err(StoreError::InvalidOperationPermit);
             }
             if operation.in_flight != 0 || operation.children != 0 {
@@ -1309,6 +1313,28 @@ mod tests {
             .expect("successful cleanup leaves ordinary admission available");
         next.complete_without_generation(&store)
             .expect("empty operation completes");
+    }
+
+    #[test]
+    fn queued_run_admission_cannot_enter_after_rejected_admission_cleanup() {
+        let (_directory, store, project) = store_with_project();
+        let permit = store
+            .begin_project_operation(project)
+            .expect("operation is admitted");
+        let reference = permit.as_ref();
+        let run = hull_core::RunId::new();
+
+        permit
+            .complete_rejected_run_admission(&store, run)
+            .expect("absent run proves queued closure did not commit work");
+        assert!(matches!(
+            reference.enter_run(&store, run),
+            Err(StoreError::InvalidOperationPermit)
+        ));
+        assert!(matches!(
+            store.begin_project_recovery(project),
+            Ok(RecoveryStart::AlreadyReady)
+        ));
     }
 
     #[test]
