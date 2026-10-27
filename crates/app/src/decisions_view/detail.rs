@@ -753,7 +753,7 @@ pub(super) fn answer_choices(
                     (
                         option.id,
                         payload.clone(),
-                        option_button_label(&option.label, &payload),
+                        super::presentation::option_button_label(&option.label, &payload),
                     )
                 })
                 .collect::<Vec<_>>()
