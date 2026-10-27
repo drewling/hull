@@ -161,6 +161,7 @@ pub(crate) enum VoiceControlState {
     Hidden,
     Ready,
     Starting,
+    Cancelling,
     Recording,
     Transcribing,
     Draft,
@@ -567,6 +568,7 @@ impl ComposerPill {
             )
             .into_iter()
             .collect::<Vec<_>>(),
+            VoiceControlState::Cancelling => Vec::new(),
             VoiceControlState::Recording => {
                 let cancel = make_button(
                     "voice-cancel",
@@ -632,6 +634,7 @@ impl ComposerPill {
                     order.push(self.props.focus_handles.voice_cancel.clone());
                 }
             }
+            VoiceControlState::Cancelling => {}
             VoiceControlState::Recording => {
                 if self.handlers.voice_cancel.is_some() {
                     order.push(self.props.focus_handles.voice_cancel.clone());
@@ -700,6 +703,7 @@ impl RenderOnce for ComposerPill {
             matches!(
                 self.voice_state,
                 VoiceControlState::Starting
+                    | VoiceControlState::Cancelling
                     | VoiceControlState::Recording
                     | VoiceControlState::Transcribing
             ),
@@ -739,6 +743,7 @@ impl RenderOnce for ComposerPill {
                             || matches!(
                                 self.voice_state,
                                 VoiceControlState::Starting
+                                    | VoiceControlState::Cancelling
                                     | VoiceControlState::Recording
                                     | VoiceControlState::Transcribing
                             ),

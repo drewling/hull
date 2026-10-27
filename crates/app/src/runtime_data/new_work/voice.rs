@@ -16,6 +16,7 @@ const MONITOR_INTERVAL: Duration = Duration::from_millis(250);
 pub(super) enum VoiceState {
     Idle,
     Starting,
+    CancellingStart,
     Recording {
         session: VoiceSessionId,
         started: Instant,
@@ -43,6 +44,12 @@ impl NewWorkComposer {
             VoiceState::Starting => (
                 VoiceControlState::Starting,
                 Some("Preparing local transcription and microphone…".to_owned()),
+            ),
+            VoiceState::CancellingStart => (
+                VoiceControlState::Cancelling,
+                Some(
+                    "Canceling voice startup. The microphone may briefly activate while startup stops; any captured audio will be discarded.".to_owned(),
+                ),
             ),
             VoiceState::Recording { started, .. } => {
                 let seconds = started.elapsed().as_secs().min(MAX_RECORDING.as_secs());
@@ -122,27 +129,53 @@ impl NewWorkComposer {
                         .unwrap_or(false);
                     if !accepted {
                         let _ = data.cancel_voice_capture(session).await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.finish_cancelled_start(attempt, cx);
+                        });
                     }
                 }
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        let current = this
+                        let same_attempt = this
                             .voice_context
                             .as_ref()
-                            .is_some_and(|context| context.attempt == attempt)
-                            && matches!(this.voice_state, VoiceState::Starting);
-                        if !current {
+                            .is_some_and(|context| context.attempt == attempt);
+                        if !same_attempt {
                             return;
                         }
-                        this.voice_context = None;
-                        this.voice_state = VoiceState::Failed;
-                        this.status.error = Some(voice_error_message(&error));
+                        if matches!(this.voice_state, VoiceState::CancellingStart) {
+                            this.finish_cancelled_start(attempt, cx);
+                        } else if matches!(this.voice_state, VoiceState::Starting) {
+                            this.voice_context = None;
+                            this.voice_state = VoiceState::Failed;
+                            this.status.error = Some(voice_error_message(&error));
+                        } else {
+                            return;
+                        }
                         cx.notify();
                     });
                 }
             }
         })
         .detach();
+    }
+
+    fn finish_cancelled_start(&mut self, attempt: u64, cx: &mut Context<Self>) {
+        let is_current = self
+            .voice_context
+            .as_ref()
+            .is_some_and(|context| context.attempt == attempt)
+            && matches!(self.voice_state, VoiceState::CancellingStart);
+        if !is_current {
+            return;
+        }
+        self.voice_context = None;
+        self.voice_state = VoiceState::Failed;
+        self.status.error = Some(
+            "Voice startup stopped. Any captured audio was discarded; your typed text is unchanged."
+                .to_owned(),
+        );
+        cx.notify();
     }
 
     fn start_voice_monitor(
@@ -271,7 +304,21 @@ impl NewWorkComposer {
     }
 
     pub(super) fn cancel_voice_capture(&mut self, cx: &mut Context<Self>) {
-        if let Some(context) = &self.voice_context {
+        if matches!(self.voice_state, VoiceState::CancellingStart) {
+            return;
+        }
+        let starting_cancellation = self.voice_context.as_ref().and_then(|context| {
+            matches!(self.voice_state, VoiceState::Starting).then(|| context.cancellation.clone())
+        });
+        if let Some(cancellation) = &starting_cancellation {
+            cancellation.cancel();
+            if cancellation.capture_start_was_admitted() {
+                self.voice_state = VoiceState::CancellingStart;
+                self.status.error = None;
+                cx.notify();
+                return;
+            }
+        } else if let Some(context) = &self.voice_context {
             context.cancellation.cancel();
         }
         let session = match self.voice_state {
@@ -328,7 +375,21 @@ impl NewWorkComposer {
     }
 
     pub(super) fn invalidate_voice(&mut self, cx: &mut Context<Self>) {
-        if let Some(context) = &self.voice_context {
+        if matches!(self.voice_state, VoiceState::CancellingStart) {
+            return;
+        }
+        let starting_cancellation = self.voice_context.as_ref().and_then(|context| {
+            matches!(self.voice_state, VoiceState::Starting).then(|| context.cancellation.clone())
+        });
+        if let Some(cancellation) = &starting_cancellation {
+            cancellation.cancel();
+            if cancellation.capture_start_was_admitted() {
+                self.voice_state = VoiceState::CancellingStart;
+                self.status.error = None;
+                cx.notify();
+                return;
+            }
+        } else if let Some(context) = &self.voice_context {
             context.cancellation.cancel();
         }
         let session = match self.voice_state {
@@ -354,7 +415,10 @@ impl NewWorkComposer {
     pub(super) fn invalidate_voice_for_text_change(&mut self, cx: &mut Context<Self>) {
         if matches!(
             self.voice_state,
-            VoiceState::Starting | VoiceState::Recording { .. } | VoiceState::Transcribing { .. }
+            VoiceState::Starting
+                | VoiceState::CancellingStart
+                | VoiceState::Recording { .. }
+                | VoiceState::Transcribing { .. }
         ) {
             self.invalidate_voice(cx);
             self.status.error = Some(
