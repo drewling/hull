@@ -113,7 +113,8 @@ impl AppShell {
             });
             self.inbox_subscription = Some(cx.subscribe(
                 &inbox,
-                |shell, _inbox, _: &crate::decisions_view::InboxCountInvalidated, cx| {
+                |shell, _inbox, event: &crate::decisions_view::InboxCountInvalidated, cx| {
+                    shell.inbox_snoozed_count = event.snoozed_count;
                     shell.refresh_inbox_count(cx);
                 },
             ));
