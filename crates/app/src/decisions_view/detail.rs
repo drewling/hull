@@ -407,13 +407,22 @@ impl DecisionsView {
                     .child("OR ANSWER YOURSELF"),
             );
         }
-        content = content
-            .child(div().w_full().text_size(px(META_SIZE)).child("Your answer"))
-            .child(
-                Textarea::new(&self.editor)
-                    .w_full()
-                    .h(px(INBOX_ANSWER_INPUT_HEIGHT)),
-            );
+        content = content.child(div().w_full().text_size(px(META_SIZE)).child("Your answer"));
+        content = content.child(
+            div()
+                .id("inbox-answer-editor-events")
+                .w_full()
+                .capture_key_down(cx.listener(|this, event, window, cx| {
+                    if this.handle_inbox_key(event, window, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(
+                    Textarea::new(&self.editor)
+                        .w_full()
+                        .h(px(INBOX_ANSWER_INPUT_HEIGHT)),
+                ),
+        );
         content = Self::render_action_artifacts(content, request, theme);
         content
     }
@@ -452,7 +461,7 @@ impl DecisionsView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let choices = answer_choices(request, &self.state.draft);
+        let choices = answer_choices(request, "");
         if choices.is_empty() {
             return content;
         }
@@ -639,14 +648,20 @@ pub(super) fn handle_choice_key(
     window: &mut Window,
     cx: &mut Context<DecisionsView>,
 ) -> bool {
-    if event.is_held {
+    if event.is_held
+        || event.keystroke.modifiers.platform
+        || event.keystroke.modifiers.control
+        || event.keystroke.modifiers.alt
+        || event.keystroke.modifiers.shift
+        || this.editor.read(cx).focus_handle(cx).is_focused(window)
+    {
         return false;
     }
     let Some(snapshot) = this.state.selected() else {
         return false;
     };
     let decision_id = snapshot.request.id;
-    let choices = answer_choices(&snapshot.request, &this.state.draft);
+    let choices = answer_choices(&snapshot.request, "");
     if choices.is_empty() {
         return false;
     }
