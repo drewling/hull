@@ -72,6 +72,7 @@ pub use lifecycle::OwnerLease;
 pub(crate) use lifecycle::{
     has_lifecycle_blockers, parse_seat_lifecycle_state, seat_lifecycle_state_text,
 };
+/// Bounded project-scoped Active-work candidates and their durable read cursor.
 pub use project_active_work::{
     MAX_PROJECT_ACTIVE_WORK_ITEMS, PendingWorkObligations, ProjectActiveWorkCandidate,
     ProjectActiveWorkPage,
