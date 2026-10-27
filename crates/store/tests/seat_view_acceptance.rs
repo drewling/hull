@@ -255,7 +255,14 @@ fn durable_pause_blocks_direct_begin_run_admission() {
         store.begin_run(CommandId::new(), context, &operation.as_ref()),
         Err(StoreError::ControlBlocked)
     ));
-    operation.complete_without_generation(&store).unwrap();
+    drop(operation);
+    let recovery = match store.begin_project_recovery(project).unwrap() {
+        hull_store::RecoveryStart::Lease(recovery) => recovery,
+        hull_store::RecoveryStart::AlreadyReady => {
+            panic!("abandoned run admission must close the gate")
+        }
+    };
+    recovery.finish(&store).unwrap();
     assert_eq!(
         store.events_after(project, EventCursor::ZERO, 100).unwrap(),
         before
