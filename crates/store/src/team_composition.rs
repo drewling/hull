@@ -16,6 +16,15 @@ pub struct CreatePodInput {
     pub actor: Actor,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RenamePodInput {
+    pub command_id: CommandId,
+    pub project: ProjectId,
+    pub pod: PodId,
+    pub name: String,
+    pub actor: Actor,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SetSeatPodInput {
     pub command_id: CommandId,
@@ -93,6 +102,80 @@ impl Store {
                 input.command_id,
                 input.actor,
                 DomainEvent::PodCreated {
+                    pod: input.pod,
+                    name: input.name,
+                },
+            )?;
+            let receipt = project_receipt(input.command_id, Some(cursor));
+            save_receipt(&transaction, &hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
+    /// Renames a project-local pod and records its event and command receipt atomically.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the pod is outside the project, the name is invalid or already used
+    /// in the project, the command replay conflicts, or persistence fails.
+    pub fn rename_pod(&self, input: RenamePodInput) -> Result<CommitReceipt, StoreError> {
+        let hash = payload_hash(
+            "rename_pod.v1",
+            &(input.project, input.pod, &input.name, input.actor),
+        )?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
+                return Ok(receipt);
+            }
+            if let Actor::Seat(actor_seat) = input.actor {
+                validate_seat_membership(&transaction, input.project, actor_seat)?;
+            }
+            if !valid_pod_name(&input.name) {
+                return Err(StoreError::InvalidPodName);
+            }
+            let project_id = input.project.to_string();
+            let pod_id = input.pod.to_string();
+            let current_name: Option<String> = transaction
+                .query_row(
+                    "SELECT name FROM pods WHERE id=?1 AND project_id=?2",
+                    params![pod_id, project_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(current_name) = current_name else {
+                return Err(StoreError::PodNotFound);
+            };
+            if current_name == input.name {
+                let receipt = project_receipt(input.command_id, None);
+                save_receipt(&transaction, &hash, &receipt)?;
+                transaction.commit()?;
+                return Ok(receipt);
+            }
+            let same_name: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pods WHERE project_id=?1 AND name=?2 AND id<>?3)",
+                params![project_id, input.name, pod_id],
+                |row| row.get(0),
+            )?;
+            if same_name {
+                return Err(StoreError::PodNameAlreadyExists);
+            }
+            transaction.execute(
+                "UPDATE pods SET name=?1 WHERE id=?2 AND project_id=?3",
+                params![input.name, pod_id, project_id],
+            )?;
+            let scope = Scope::new(input.project, None, None)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            let cursor = append_event(
+                &transaction,
+                &scope,
+                AggregateId::Pod(input.pod),
+                next_aggregate_version(&transaction, "pod", &input.pod.to_string())?,
+                input.command_id,
+                input.actor,
+                DomainEvent::PodRenamed {
                     pod: input.pod,
                     name: input.name,
                 },
@@ -224,6 +307,37 @@ fn timestamp_text(timestamp: Timestamp) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn create_project_with_seat(
+        store: &Store,
+        project_name: &str,
+        seat_name: &str,
+        role: &str,
+    ) -> (ProjectId, SeatId) {
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, project_name)
+            .unwrap();
+        store
+            .create_seat(CommandId::new(), project, seat, seat_name, role)
+            .unwrap();
+        (project, seat)
+    }
+
+    fn create_test_pod(store: &Store, project: ProjectId, seat: SeatId, name: &str) -> PodId {
+        let pod = PodId::new();
+        store
+            .create_pod(CreatePodInput {
+                command_id: CommandId::new(),
+                project,
+                pod,
+                name: name.to_owned(),
+                actor: Actor::Seat(seat),
+            })
+            .unwrap();
+        pod
+    }
 
     #[test]
     #[allow(
@@ -387,5 +501,136 @@ mod tests {
         assert_eq!(other_roster.pods.len(), 1);
         assert_eq!(other_roster.pods[0].id, foreign_pod);
         assert_eq!(other_roster.seats[0].pod, None);
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "One Store lifecycle test protects rename atomicity, replay/no-op receipts, project scope, and the emitted event contract."
+    )]
+    fn pod_rename_is_project_scoped_and_replay_safe() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
+        let (project, seat) = create_project_with_seat(&store, "Team project", "Lead", "lead");
+        let (other_project, other_seat) =
+            create_project_with_seat(&store, "Other project", "Other", "worker");
+        let pod = create_test_pod(&store, project, seat, "Core");
+        let _duplicate_name_pod = create_test_pod(&store, project, seat, "Review");
+        let foreign_pod = create_test_pod(&store, other_project, other_seat, "Foreign");
+
+        let command_id = CommandId::new();
+        let rename = RenamePodInput {
+            command_id,
+            project,
+            pod,
+            name: "Platform".to_owned(),
+            actor: Actor::Seat(seat),
+        };
+        let receipt = store.rename_pod(rename.clone()).unwrap();
+        assert!(receipt.first_cursor.is_some());
+        assert_eq!(receipt.last_cursor, receipt.first_cursor);
+        assert_eq!(store.rename_pod(rename.clone()).unwrap(), receipt);
+        assert!(matches!(
+            store.rename_pod(RenamePodInput {
+                name: "Changed payload".to_owned(),
+                ..rename.clone()
+            }),
+            Err(StoreError::CommandPayloadConflict)
+        ));
+        assert!(matches!(
+            store.rename_pod(RenamePodInput {
+                command_id: CommandId::new(),
+                name: "Review".to_owned(),
+                ..rename.clone()
+            }),
+            Err(StoreError::PodNameAlreadyExists)
+        ));
+        assert!(matches!(
+            store.rename_pod(RenamePodInput {
+                command_id: CommandId::new(),
+                name: "  \n".to_owned(),
+                ..rename.clone()
+            }),
+            Err(StoreError::InvalidPodName)
+        ));
+        assert!(matches!(
+            store.rename_pod(RenamePodInput {
+                command_id: CommandId::new(),
+                project,
+                pod: foreign_pod,
+                name: "Moved across projects".to_owned(),
+                actor: Actor::Seat(seat),
+            }),
+            Err(StoreError::PodNotFound)
+        ));
+        assert!(matches!(
+            store.rename_pod(RenamePodInput {
+                command_id: CommandId::new(),
+                actor: Actor::Seat(other_seat),
+                ..rename.clone()
+            }),
+            Err(StoreError::SeatNotFound)
+        ));
+
+        let no_op = store
+            .rename_pod(RenamePodInput {
+                command_id: CommandId::new(),
+                ..rename
+            })
+            .unwrap();
+        assert_eq!(no_op.first_cursor, None);
+        assert_eq!(no_op.last_cursor, None);
+        let roster = store.project_roster(project, 10).unwrap();
+        assert_eq!(
+            roster
+                .pods
+                .iter()
+                .find(|record| record.id == pod)
+                .unwrap()
+                .name,
+            "Platform"
+        );
+
+        let events = store
+            .events_after(project, hull_core::EventCursor::ZERO, 20)
+            .unwrap();
+        let rename_events: Vec<_> = events
+            .events
+            .iter()
+            .filter(|event| {
+                event.aggregate == AggregateId::Pod(pod)
+                    && matches!(
+                        &event.event,
+                        DomainEvent::PodRenamed { pod: event_pod, name }
+                            if *event_pod == pod && name == "Platform"
+                    )
+            })
+            .collect();
+        assert_eq!(rename_events.len(), 1);
+        assert_eq!(rename_events[0].aggregate_version, 2);
+        assert_eq!(rename_events[0].correlation, command_id);
+        assert_eq!(rename_events[0].cursor, receipt.first_cursor.unwrap());
+        assert_eq!(rename_events[0].actor, Actor::Seat(seat));
+        assert_eq!(
+            rename_events[0]
+                .scope
+                .project_scope()
+                .map(hull_core::Scope::project),
+            Some(project)
+        );
+
+        drop(store);
+        let reopened = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
+        assert_eq!(
+            reopened
+                .project_roster(project, 10)
+                .unwrap()
+                .pods
+                .iter()
+                .find(|record| record.id == pod)
+                .unwrap()
+                .name,
+            "Platform"
+        );
     }
 }

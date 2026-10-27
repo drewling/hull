@@ -120,7 +120,7 @@ use seat_view::{
     current_control_revision, seat_message_hold_reason, timestamp_text,
     validate_expected_generation, validate_project_seat,
 };
-pub use team_composition::{CreatePodInput, SetSeatPodInput};
+pub use team_composition::{CreatePodInput, RenamePodInput, SetSeatPodInput};
 pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
 pub use user_model::{
     AdoptImportedEvidenceInput, CorrectUserModelEvidenceInput, EvidenceEpisodePage,
