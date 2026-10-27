@@ -659,6 +659,9 @@ impl Runtime {
         let mut repairs = 0;
         loop {
             ensure_not_cancelled(&cancellation)?;
+            let recovery_required = self
+                .store_call(move |store| store.context_checkpoint_recovery_required(project, seat))
+                .await?;
             let admissions = self
                 .store_call(move |store| store.context_checkpoint_admissions(project, seat))
                 .await?;
@@ -687,7 +690,7 @@ impl Runtime {
                     return Ok(CheckpointState {
                         candidate: select_checkpoint_candidate(candidates, &history, project, seat),
                         revision,
-                        repaired: repairs > 0,
+                        repaired: repairs > 0 || recovery_required,
                     });
                 }
                 Err(AdmittedCheckpointReadFailure::Unavailable(error)) => return Err(error),
