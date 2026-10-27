@@ -521,16 +521,6 @@ async fn stop_continuation_respects_the_terminal_unattended_turn_limit() {
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Builder".into(),
-            role: "assistant".into(),
-        })
-        .await
-        .unwrap();
-    runtime
         .set_seat_turn_limit(seat, SeatTurnLimit::Limited(1))
         .await
         .unwrap();
@@ -588,16 +578,6 @@ async fn stop_continuation_is_not_admitted_after_cancellation_during_the_hook() 
     let task = TaskId::new();
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Builder".into(),
-            role: "assistant".into(),
-        })
-        .await
-        .unwrap();
     let generation = {
         let runtime = runtime.clone();
         tokio::spawn(async move {
@@ -676,16 +656,6 @@ async fn terminal_harness_shutdown_does_not_admit_a_stop_continuation() {
     let task = TaskId::new();
     let run = RunId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Builder".into(),
-            role: "assistant".into(),
-        })
-        .await
-        .unwrap();
     let generation = {
         let runtime = runtime.clone();
         tokio::spawn(async move {

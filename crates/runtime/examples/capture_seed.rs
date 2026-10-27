@@ -421,6 +421,7 @@ async fn seed_resolve_block_fixture(
     let owner_name = "capture-seed-resolve-block".to_owned();
     let owner = runtime
         .acquire_owner(
+            project,
             seat,
             owner_name.clone(),
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
@@ -457,7 +458,9 @@ async fn seed_resolve_block_fixture(
             },
         ))
         .await?;
-    runtime.release_owner(owner.fence, owner_name).await?;
+    runtime
+        .release_owner(project, owner.fence, owner_name)
+        .await?;
     Ok(())
 }
 
@@ -612,11 +615,13 @@ fn seed_transcript(
     stress_fixture: bool,
     undo_fixture: Option<UndoFixtureMode>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let operation = store.begin_project_operation(project)?;
     let fence = store
         .acquire_owner(
             seat,
             "capture-seed",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+            &operation.as_ref(),
         )?
         .fence;
     let run = RunId::new();
@@ -632,6 +637,7 @@ fn seed_transcript(
                 ContentHash::sha256(b"capture seed instructions"),
             )],
         ),
+        &operation.as_ref(),
     )?;
     for (sequence, (role, text)) in (0_u64..).zip(TRANSCRIPT) {
         let message = Message::new(
@@ -656,6 +662,7 @@ fn seed_transcript(
             },
             sequence,
             fence,
+            &operation.as_ref(),
         )?;
     }
     let items = capture_seed_todo_items(stress_fixture);
@@ -671,7 +678,14 @@ fn seed_transcript(
     })?;
     if let Some(mode) = undo_fixture {
         seed_undo_mutation_round(store, root, project, seat, run, fence, mode)?;
-        store.transition_run(CommandId::new(), run, RunState::Completed, fence)?;
+        store.transition_run(
+            CommandId::new(),
+            run,
+            RunState::Completed,
+            fence,
+            &operation.as_ref(),
+        )?;
+        operation.complete_generation(store)?;
     }
     Ok(())
 }
@@ -1215,11 +1229,13 @@ fn seed_question(
         action,
     } = fixture;
     let holder = format!("capture-seed-{asker}");
+    let operation = store.begin_project_operation(project)?;
     let fence = store
         .acquire_owner(
             seat,
             &holder,
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+            &operation.as_ref(),
         )?
         .fence;
     let created_at = Timestamp::from_utc(chrono::Utc::now());
@@ -1284,6 +1300,7 @@ fn seed_question(
         fence: Some(fence),
         user_override_reason: None,
     })?;
-    store.release_owner(fence, &holder)?;
+    store.release_owner(fence, &holder, &operation.as_ref())?;
+    operation.complete_without_generation(store)?;
     Ok(request)
 }

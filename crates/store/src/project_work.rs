@@ -192,7 +192,9 @@ impl Store {
             payload_hash("create_project", &(project, &name))?
         };
         let created_at = Timestamp::now();
-        self.with_connection(|connection| {
+        let mut gate = self.lock_recovery_gate()?;
+        let mut created = false;
+        let receipt = self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
@@ -215,6 +217,7 @@ impl Store {
                     sort_order
                 ],
             )?;
+            created = true;
             let scope = Scope::new(project, None, None).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let root = root.map(Path::to_path_buf);
             let cursor = append_event(
@@ -239,7 +242,11 @@ impl Store {
             save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
-        })
+        })?;
+        if created {
+            gate.mark_new_project_ready(project)?;
+        }
+        Ok(receipt)
     }
 
     /// Reads a bounded project list in active-first, persisted order.

@@ -32,6 +32,7 @@ mod project_reads;
 mod project_tree;
 mod project_work;
 mod receipts;
+mod recovery_gate;
 mod routine;
 mod run_state;
 mod schema_migration;
@@ -76,6 +77,10 @@ pub use project_mutation::{
 pub(crate) use receipts::{
     attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash, payload_hash,
     replay_receipt, save_receipt,
+};
+pub use recovery_gate::{
+    ProjectOperationPermit, ProjectOperationRef, ProjectOperationUse, ProjectWorkerPermit,
+    ProjectWorkerRef, RecoveryLease, RecoveryRef, RecoveryStart, RecoveryUse,
 };
 pub(crate) use run_state::{
     attempt_state_text, load_run_context, load_unsettled_effects, parse_attempt_state,
@@ -146,6 +151,20 @@ pub enum StoreError {
     Serialization(#[from] serde_json::Error),
     #[error("database mutex was poisoned")]
     Poisoned,
+    #[error("project recovery is required before new work can be admitted")]
+    RecoveryRequired,
+    #[error("project recovery is blocked by active work or unresolved durable state")]
+    RecoveryBlocked,
+    #[error("another Runtime currently owns project recovery")]
+    RecoveryInProgress,
+    #[error("operation permit does not authorize this Store, project, or operation")]
+    InvalidOperationPermit,
+    #[error("recovery lease does not authorize this Store or project")]
+    InvalidRecoveryLease,
+    #[error("operation or worker has not reached quiescence")]
+    OperationNotQuiescent,
+    #[error("recovery token space is exhausted")]
+    RecoveryTokenExhausted,
     #[error("command ID was previously used with a different payload")]
     CommandPayloadConflict,
     #[error("project does not exist")]
@@ -349,6 +368,7 @@ pub struct Store {
 
 struct StoreInner {
     connection: Mutex<Connection>,
+    recovery_gate: Mutex<recovery_gate::RecoveryGate>,
     _coordinator_lock: File,
     path: PathBuf,
 }
@@ -806,6 +826,7 @@ impl Store {
         owner: SeatId,
         holder: &str,
         expires_at: Timestamp,
+        operation: &ProjectOperationRef,
     ) -> Result<GenerateAdmission, StoreError> {
         self.admit_generate_inner(
             command_id,
@@ -821,6 +842,7 @@ impl Store {
             None,
             None,
             None,
+            operation,
         )
         .and_then(expect_generate_admission)
     }
@@ -844,6 +866,7 @@ impl Store {
         owner: SeatId,
         expires_at: Timestamp,
         held: &WakeGenerateAdmission,
+        operation: &ProjectOperationRef,
     ) -> Result<GenerateAdmission, StoreError> {
         self.admit_generate_inner(
             command_id,
@@ -859,6 +882,7 @@ impl Store {
             None,
             Some(held),
             None,
+            operation,
         )
         .and_then(expect_generate_admission)
     }
@@ -885,6 +909,7 @@ impl Store {
         holder: &str,
         expires_at: Timestamp,
         held: &seat_view::HeldGenerateAdmission,
+        operation: &ProjectOperationRef,
     ) -> Result<GenerateAdmission, StoreError> {
         self.admit_generate_inner(
             command_id,
@@ -900,6 +925,7 @@ impl Store {
             Some(held),
             None,
             None,
+            operation,
         )
         .and_then(expect_generate_admission)
     }
@@ -923,6 +949,7 @@ impl Store {
         holder: &str,
         expires_at: Timestamp,
         message: &SeatMessageAdmissionInput,
+        operation: &ProjectOperationRef,
     ) -> Result<SeatMessageAdmission, StoreError> {
         if message.source.actor != Actor::User || message.source.command != command_id {
             return Err(StoreError::InvalidTransition);
@@ -941,6 +968,7 @@ impl Store {
             None,
             None,
             Some(message),
+            operation,
         )
     }
 
@@ -960,10 +988,32 @@ impl Store {
         held: Option<&seat_view::HeldGenerateAdmission>,
         wake: Option<&WakeGenerateAdmission>,
         seat_message: Option<&SeatMessageAdmissionInput>,
+        operation: &ProjectOperationRef,
     ) -> Result<SeatMessageAdmission, StoreError> {
+        if scope.project() != operation.project() {
+            return Err(StoreError::InvalidOperationPermit);
+        }
+        let _operation_use = if seat_message.is_some() {
+            operation.enter(self, scope.project())?
+        } else {
+            operation.enter_run(self, run)?
+        };
         let receipt_hash = payload_hash("runtime.generate.v1", &external_payload_hash)?;
-        self.with_connection(|connection| {
+        let admission = self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let project_text: Option<String> = transaction
+                .query_row(
+                    "SELECT project_id FROM tasks WHERE id=?1",
+                    [task.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(project_text) = project_text else {
+                return Err(StoreError::TaskNotFound);
+            };
+            if parse_id::<ProjectId>(&project_text)? != scope.project() {
+                return Err(StoreError::ProjectNotFound);
+            }
             if let Some(receipt) = replay_receipt::<CommitReceipt>(
                 &transaction,
                 command_id,
@@ -1003,6 +1053,7 @@ impl Store {
                 {
                     return Err(StoreError::CommandPayloadConflict);
                 }
+                execution::validate_operation_run(&transaction, run, operation.project())?;
                 let context = load_run_context(&transaction, run)?;
                 transaction.commit()?;
                 return Ok(SeatMessageAdmission::Admitted(GenerateAdmission {
@@ -1062,19 +1113,6 @@ impl Store {
                 return Err(StoreError::StaleFence);
             }
 
-            let project_text: Option<String> = transaction
-                .query_row(
-                    "SELECT project_id FROM tasks WHERE id=?1",
-                    [task.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let Some(project_text) = project_text else {
-                return Err(StoreError::TaskNotFound);
-            };
-            if parse_id::<ProjectId>(&project_text)? != scope.project() {
-                return Err(StoreError::ProjectNotFound);
-            }
             if let Some(message) = &seat_message {
                 validate_project_seat(&transaction, scope.project(), owner)?;
                 if message.source.actor != Actor::User || message.source.command != command_id {
@@ -1388,7 +1426,15 @@ impl Store {
                 attempt,
                 newly_admitted: true,
             }))
-        })
+        })?;
+        if matches!(admission, SeatMessageAdmission::Admitted(_)) {
+            // The durable run may already be committed. Bind before returning it to the caller so
+            // complete_without_generation cannot release this operation as a held-message path.
+            // If the owner was abandoned while the synchronous Store call was in flight, binding
+            // fails and the abandoned permit keeps the project closed for recovery.
+            operation.bind_generation(run, attempt)?;
+        }
+        Ok(admission)
     }
 
     /// Atomically admits a fresh Generate command as a retry of an interrupted run.
@@ -1402,6 +1448,7 @@ impl Store {
     /// Returns [`StoreError::CommandPayloadConflict`] when the command ID is already bound to a
     /// different payload, [`StoreError::InvalidTransition`] if the run is not retryable, or a
     /// fence/database error if the retry cannot be committed.
+    #[allow(clippy::too_many_arguments)]
     pub fn admit_interrupted_generate(
         &self,
         command_id: CommandId,
@@ -1410,11 +1457,14 @@ impl Store {
         attempt: AttemptId,
         route: &AttemptRouteSnapshot,
         fence: OwnerFence,
+        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
+        let _operation_use = operation.enter_run(self, run)?;
         let receipt_hash = payload_hash("runtime.generate.v1", external_payload_hash)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            execution::validate_operation_run(&transaction, run, operation.project())?;
             if let Some(receipt) =
                 replay_receipt::<CommitReceipt>(&transaction, command_id, &receipt_hash)?
             {
@@ -1500,8 +1550,14 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::WakeNotEligible`] for an unavailable wake,
-    /// [`StoreError::WakeAlreadyClaimed`] for an active claim, or a database/serialization error.
+    /// Returns [`StoreError::RecoveryRequired`] or [`StoreError::InvalidOperationPermit`] when the
+    /// operation capability is closed, stale, or scoped to another project. Returns
+    /// [`StoreError::WakeNotEligible`] for an unavailable wake, [`StoreError::WakeAlreadyClaimed`]
+    /// for an active claim, or a database/serialization error.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep the established wake-claim inputs together with the explicit project-operation capability."
+    )]
     pub fn claim_wake(
         &self,
         command_id: CommandId,
@@ -1510,11 +1566,24 @@ impl Store {
         holder: &str,
         now: Timestamp,
         expires_at: Timestamp,
+        operation: &ProjectOperationRef,
     ) -> Result<WakeClaim, StoreError> {
+        let _operation_use = operation.enter(self, project)?;
         let payload_hash = payload_hash("claim_wake", &(project, wake, holder, now, expires_at))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let wake_project: Option<String> = transaction
+                .query_row(
+                    "SELECT project_id FROM wake_intents WHERE id=?1",
+                    [wake.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let wake_project = wake_project.ok_or(StoreError::WakeNotEligible)?;
+            if parse_id::<ProjectId>(&wake_project)? != project {
+                return Err(StoreError::InvalidOperationPermit);
+            }
             if let Some(receipt) =
                 replay_receipt::<WakeClaimCommandReceipt>(&transaction, command_id, &payload_hash)?
             {
@@ -1543,7 +1612,9 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns a project, fence, revision-conflict, serialization, or database error.
+    /// Returns [`StoreError::RecoveryRequired`] or [`StoreError::InvalidOperationPermit`] for an
+    /// unavailable or incorrectly scoped operation permit, or a project, fence, revision-conflict,
+    /// serialization, or database error.
     #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
     pub fn set_seat_lifecycle(
         &self,
@@ -1555,6 +1626,7 @@ impl Store {
         last_activity_utc: Timestamp,
         source_revision: SourceRevision,
         fence: OwnerFence,
+        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
         self.set_seat_lifecycle_inner(
             command_id,
@@ -1566,6 +1638,7 @@ impl Store {
             source_revision,
             fence,
             None,
+            operation,
         )
     }
 
@@ -1573,7 +1646,9 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::RevisionConflict`] for stale lifecycle, event-cursor, or control
+    /// Returns [`StoreError::RecoveryRequired`] or [`StoreError::InvalidOperationPermit`] for an
+    /// unavailable or incorrectly scoped operation permit. Returns
+    /// [`StoreError::RevisionConflict`] for stale lifecycle, event-cursor, or control
     /// revisions; [`StoreError::LifecycleBlocked`] when dormancy has active blockers; or an owner,
     /// serialization, or database error.
     #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
@@ -1588,6 +1663,7 @@ impl Store {
         source_revision: SourceRevision,
         fence: OwnerFence,
         preconditions: LifecyclePreconditions,
+        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
         self.set_seat_lifecycle_inner(
             command_id,
@@ -1599,6 +1675,7 @@ impl Store {
             source_revision,
             fence,
             Some(preconditions),
+            operation,
         )
     }
 
@@ -1618,7 +1695,9 @@ impl Store {
         source_revision: SourceRevision,
         fence: OwnerFence,
         preconditions: Option<LifecyclePreconditions>,
+        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
+        let _operation_use = operation.enter(self, project)?;
         let payload_hash = if let Some(preconditions) = &preconditions {
             payload_hash(
                 "set_seat_lifecycle_checked",
@@ -1649,6 +1728,24 @@ impl Store {
         };
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let project_exists: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+                [project.to_string()],
+                |row| row.get(0),
+            )?;
+            if !project_exists {
+                return Err(StoreError::ProjectNotFound);
+            }
+            let seat_project: Option<String> = transaction
+                .query_row(
+                    "SELECT project_id FROM seats WHERE id=?1",
+                    [seat.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if seat_project.as_deref() != Some(project.to_string().as_str()) {
+                return Err(StoreError::InvalidOperationPermit);
+            }
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
@@ -1659,14 +1756,6 @@ impl Store {
                 .as_ref()
                 .map_or_else(Timestamp::now, |value| value.now);
             validate_fence_at(&transaction, fence, now.as_utc())?;
-            let project_exists: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
-                [project.to_string()],
-                |row| row.get(0),
-            )?;
-            if !project_exists {
-                return Err(StoreError::ProjectNotFound);
-            }
             let stored_revision: Option<i64> = transaction
                 .query_row(
                     "SELECT revision FROM seat_lifecycle WHERE project_id=?1 AND seat_id=?2",
@@ -1753,8 +1842,14 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::WakeNotEligible`] for a missing/terminal wake,
+    /// Returns [`StoreError::RecoveryRequired`] or [`StoreError::InvalidOperationPermit`] for an
+    /// unavailable or incorrectly scoped operation permit. Returns
+    /// [`StoreError::WakeNotEligible`] for a missing/terminal wake,
     /// [`StoreError::RevisionConflict`] for a stale retry revision, or a database error.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep the established wake-retry inputs together with the explicit project-operation capability."
+    )]
     pub fn defer_wake(
         &self,
         command_id: CommandId,
@@ -1763,13 +1858,26 @@ impl Store {
         expected_revision: u64,
         next_attempt_at: Timestamp,
         failure: WakeFailure,
+        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
+        let _operation_use = operation.enter(self, project)?;
         let payload_hash = payload_hash(
             "defer_wake",
             &(project, wake, expected_revision, next_attempt_at, failure),
         )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let wake_project: Option<String> = transaction
+                .query_row(
+                    "SELECT project_id FROM wake_intents WHERE id=?1",
+                    [wake.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let wake_project = wake_project.ok_or(StoreError::WakeNotEligible)?;
+            if parse_id::<ProjectId>(&wake_project)? != project {
+                return Err(StoreError::InvalidOperationPermit);
+            }
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
@@ -1824,8 +1932,14 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::RevisionConflict`] for a stale wake revision,
+    /// Returns [`StoreError::RecoveryRequired`] or [`StoreError::InvalidOperationPermit`] for an
+    /// unavailable or incorrectly scoped operation permit. Returns
+    /// [`StoreError::RevisionConflict`] for a stale wake revision,
     /// [`StoreError::WakeNotEligible`] for a missing or non-pending wake, or a database/record error.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep the established wake-stop inputs together with the explicit project-operation capability."
+    )]
     pub fn stop_wake(
         &self,
         command_id: CommandId,
@@ -1833,10 +1947,23 @@ impl Store {
         wake: WakeId,
         expected_revision: u64,
         reason: WakeStopReason,
+        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
+        let _operation_use = operation.enter(self, project)?;
         let payload_hash = payload_hash("stop_wake", &(project, wake, expected_revision, reason))?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let wake_project: Option<String> = transaction
+                .query_row(
+                    "SELECT project_id FROM wake_intents WHERE id=?1",
+                    [wake.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let wake_project = wake_project.ok_or(StoreError::WakeNotEligible)?;
+            if parse_id::<ProjectId>(&wake_project)? != project {
+                return Err(StoreError::InvalidOperationPermit);
+            }
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
@@ -1918,8 +2045,16 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error if the wake is not pending or the database is unavailable.
-    pub fn mark_wake_delivered(&self, wake: WakeId) -> Result<(), StoreError> {
+    /// Returns [`StoreError::RecoveryRequired`] or [`StoreError::InvalidOperationPermit`] for an
+    /// unavailable or incorrectly scoped operation permit, or an error if the wake is not pending
+    /// or the database is unavailable.
+    pub fn mark_wake_delivered(
+        &self,
+        wake: WakeId,
+        operation: &ProjectOperationRef,
+    ) -> Result<(), StoreError> {
+        let project = operation.project();
+        let _operation_use = operation.enter(self, project)?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let project: String = transaction.query_row(
@@ -1928,6 +2063,9 @@ impl Store {
                 |row| row.get(0),
             )?;
             let project = parse_id::<ProjectId>(&project)?;
+            if project != operation.project() {
+                return Err(StoreError::InvalidOperationPermit);
+            }
             let changed = transaction.execute("UPDATE wake_intents SET state='delivered', attempts=attempts+1 WHERE id=?1 AND state='pending' AND stop_reason IS NULL", [wake.to_string()])?;
             if changed != 1 { return Err(StoreError::MalformedRecord); }
             routine::occurrence_delivered(&transaction, project, wake, Timestamp::now())?;
@@ -1940,8 +2078,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns a typed store error if the run, attempt, fence, or effect transition is invalid, or
-    /// if persistence fails.
+    /// Returns a typed store error if the operation permit, run, attempt, fence, or effect
+    /// transition is invalid, or if persistence fails.
     #[allow(clippy::too_many_arguments)]
     pub fn record_effect_intent(
         &self,
@@ -1953,7 +2091,9 @@ impl Store {
         tool_name: &str,
         arguments_hash: ContentHash,
         fence: OwnerFence,
+        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
+        let _operation_use = operation.enter_run(self, run)?;
         let payload_hash = payload_hash(
             "record_effect_intent",
             &(
@@ -1968,6 +2108,7 @@ impl Store {
         )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            execution::validate_operation_run(&transaction, run, operation.project())?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
@@ -2015,20 +2156,32 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::EffectNotFound`] for an unknown effect,
-    /// [`StoreError::InvalidTransition`] for a non-running run/attempt, or a fence/database error.
+    /// [`StoreError::InvalidTransition`] for a non-running run/attempt, or a permit, fence, or
+    /// database error.
     pub fn mark_effect_dispatched(
         &self,
         command_id: CommandId,
         effect: EffectId,
         fence: OwnerFence,
+        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
+        let run = self.with_connection(|connection| {
+            let run: Option<String> = connection
+                .query_row(
+                    "SELECT run_id FROM effects WHERE effect_id=?1",
+                    [effect.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(run) = run else {
+                return Err(StoreError::EffectNotFound);
+            };
+            parse_id::<RunId>(&run)
+        })?;
+        let _operation_use = operation.enter_run(self, run)?;
         let payload_hash = payload_hash("mark_effect_dispatched", &(effect, fence))?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
-            validate_fence(&transaction, fence)?;
             let row: Option<(String, String, String)> = transaction
                 .query_row(
                     "SELECT e.run_id,e.attempt_id,e.state FROM effects e WHERE e.effect_id=?1",
@@ -2038,6 +2191,11 @@ impl Store {
                 .optional()?;
             let Some((run, attempt, state)) = row else { return Err(StoreError::EffectNotFound); };
             let run = parse_id::<RunId>(&run)?;
+            execution::validate_operation_run(&transaction, run, operation.project())?;
+            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            validate_fence(&transaction, fence)?;
             if state != "intent" { return Err(StoreError::InvalidTransition); }
             let project = validate_run_owner_fence(&transaction, run, fence)?;
             seat_view::ensure_automatic_admission(

@@ -315,7 +315,9 @@ async fn measure_cell(
         let seat = *seat;
         let holder = format!("f6-{state}-{seat}");
         let expires = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(120));
-        let lease = runtime.acquire_owner(seat, holder.clone(), expires).await?;
+        let lease = runtime
+            .acquire_owner(project, seat, holder.clone(), expires)
+            .await?;
         let decision = runtime
             .reconcile_seat_idle(
                 CommandId::new(),
@@ -340,7 +342,7 @@ async fn measure_cell(
         if decision != expected {
             return Err(format!("expected {expected:?}, got {decision:?}").into());
         }
-        runtime.release_owner(lease.fence, holder).await?;
+        runtime.release_owner(project, lease.fence, holder).await?;
     }
 
     runtime.shutdown(ShutdownMode::Drain).await?;

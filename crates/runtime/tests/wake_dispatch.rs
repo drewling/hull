@@ -171,6 +171,7 @@ async fn harness(with_input: bool) -> Harness {
     let holder = "wake-test-first-owner".to_owned();
     let first_owner = runtime
         .acquire_owner(
+            project,
             first_seat,
             holder.clone(),
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
@@ -190,7 +191,7 @@ async fn harness(with_input: bool) -> Harness {
         .await
         .unwrap();
     runtime
-        .release_owner(first_owner.fence, holder)
+        .release_owner(project, first_owner.fence, holder)
         .await
         .unwrap();
     let wake = runtime
@@ -265,7 +266,7 @@ async fn missing_execution_input_is_unavailable_before_wake_claim() {
         .await
         .unwrap();
     h.runtime
-        .release_owner(claim.lease.fence, input.holder)
+        .release_owner(h.project, claim.lease.fence, input.holder)
         .await
         .unwrap();
     h.runtime

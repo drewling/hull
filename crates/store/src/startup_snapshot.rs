@@ -906,7 +906,6 @@ mod tests {
         );
         assert!(snapshot.unsettled_effect_runs.is_empty());
         assert_generation_retry_snapshot_selection(&fixture);
-
         let next_snapshot = fixture
             .store
             .startup_recovery_snapshot(fixture.project, 17, 10_000)
@@ -1042,13 +1041,18 @@ mod tests {
             })
             .unwrap();
 
+        let operation = store
+            .begin_project_operation(project)
+            .expect("project operation is admitted");
         let lease = store
             .acquire_owner(
                 seat,
                 "recovery-scan-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+                &operation.as_ref(),
             )
             .unwrap();
+        operation.complete_without_generation(&store).unwrap();
         let owner = lease.fence;
         let running_attempt = AttemptId::new();
         let route = fixture_route();
@@ -1160,10 +1164,11 @@ mod tests {
                 triggered = true;
                 let writer_store = writer_store.clone();
                 let run = RunId::new();
+                let project = fixture.project;
                 let context = RunContext::new(
                     run,
                     fixture.task,
-                    Scope::new(fixture.project, None, None).unwrap(),
+                    Scope::new(project, None, None).unwrap(),
                     fixture.owner,
                     Vec::new(),
                 );
@@ -1171,7 +1176,14 @@ mod tests {
                 let writer_finished = writer_finished.clone();
                 writer = Some(thread::spawn(move || {
                     writer_started.send(()).unwrap();
-                    let result = writer_store.begin_run(CommandId::new(), context);
+                    let result =
+                        writer_store
+                            .begin_project_operation(project)
+                            .and_then(|operation| {
+                                writer_store
+                                    .begin_run(CommandId::new(), context, &operation.as_ref())
+                                    .map(|_| operation)
+                            });
                     writer_finished.send((run, result.is_ok())).unwrap();
                 }));
                 started_rx.recv_timeout(Duration::from_secs(2)).unwrap();

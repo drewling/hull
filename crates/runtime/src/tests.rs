@@ -9,6 +9,7 @@ use hull_providers::{
     CapabilityAvailability, CredentialRef, ProviderFuture, ProviderId, ProviderRateLimitWindow,
     RateLimitWindowKind, RouteCapabilities, RouteId,
 };
+use rusqlite::{Connection, params};
 use std::{
     collections::BTreeSet,
     sync::{
@@ -1105,6 +1106,19 @@ async fn test_runtime_with_hooks_and_tools(
     .unwrap()
 }
 
+async fn create_test_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) {
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "fixture seat".into(),
+            role: "worker".into(),
+        })
+        .await
+        .unwrap();
+}
+
 async fn create_project_and_task(
     runtime: &Runtime,
     project: ProjectId,
@@ -1120,6 +1134,7 @@ async fn create_project_and_task(
         })
         .await
         .unwrap();
+    create_test_seat(runtime, project, seat).await;
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
@@ -1133,26 +1148,74 @@ async fn create_project_and_task(
         .unwrap();
 }
 
-async fn seed_completed_recovery_history(
-    runtime: &Runtime,
+fn seed_completed_recovery_history(
+    database: &Path,
     project: ProjectId,
+    seat: SeatId,
     task: TaskId,
     owner: OwnerFence,
     count: usize,
 ) {
     let scope = Scope::new(project, None, None).unwrap();
-    runtime
-        .store_call(move |store| {
-            for _ in 0..count {
-                let run = RunId::new();
-                let context = RunContext::new(run, task, scope.clone(), owner, Vec::new());
-                store.begin_run(CommandId::new(), context)?;
-                store.transition_run(CommandId::new(), run, RunState::Completed, owner)?;
-            }
-            Ok(())
-        })
-        .await
-        .unwrap();
+    let source_revision = SourceRevision::new(
+        ProjectRelativePath::new("route.toml").unwrap(),
+        ContentHash::sha256(b"recovery history fixture"),
+    );
+    let route = AttemptRouteSnapshot {
+        provider: "fixture".into(),
+        route: "fixture-route".into(),
+        model: "test-model".into(),
+        source_revision: source_revision.clone(),
+        credential_ref: None,
+    };
+    // These immutable completed runs and attempts only cross the recovery scan limit. Seed them
+    // after closing Store so the test avoids tens of thousands of unrelated writer transactions.
+    let mut connection = Connection::open(database).unwrap();
+    let transaction = connection.transaction().unwrap();
+    {
+        let mut runs = transaction
+            .prepare(
+                "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation)
+                 VALUES(?1,?2,?3,?4,'completed',?5,?6)",
+            )
+            .unwrap();
+        let mut attempts = transaction
+            .prepare(
+                "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation)
+                 VALUES(?1,?2,'completed',?3,?4,?5)",
+            )
+            .unwrap();
+        for _ in 0..count {
+            let run = RunId::new();
+            let attempt = AttemptId::new();
+            let context = RunContext::new(
+                run,
+                task,
+                scope.clone(),
+                owner,
+                vec![source_revision.clone()],
+            );
+            runs.execute(params![
+                run.to_string(),
+                project.to_string(),
+                task.to_string(),
+                serde_json::to_string(&context).unwrap(),
+                seat.to_string(),
+                i64::try_from(owner.generation.get()).unwrap(),
+            ])
+            .unwrap();
+            attempts
+                .execute(params![
+                    run.to_string(),
+                    attempt.to_string(),
+                    serde_json::to_string(&route).unwrap(),
+                    seat.to_string(),
+                    i64::try_from(owner.generation.get()).unwrap(),
+                ])
+                .unwrap();
+        }
+    }
+    transaction.commit().unwrap();
 }
 
 #[path = "tests/hooks_acceptance.rs"]
@@ -1161,6 +1224,47 @@ mod hooks_acceptance;
 mod stop_human_takeover;
 
 #[tokio::test]
+async fn two_runtimes_concurrent_startup_checks_preserve_live_project_admission() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Concurrent recovery check")
+        .unwrap();
+    let first_operation = store.begin_project_operation(project).unwrap();
+    let first = Runtime::new(
+        store.clone(),
+        root.path().join("first-artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let second = Runtime::new(
+        store.clone(),
+        root.path().join("second-artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+
+    let (first_recovery, second_recovery) = tokio::join!(
+        first.reconcile_startup(project, 32),
+        second.reconcile_startup(project, 32),
+    );
+    first_recovery.unwrap();
+    second_recovery.unwrap();
+    let concurrent_operation = store
+        .begin_project_operation(project)
+        .expect("startup checks must not close healthy live admissions");
+
+    drop(concurrent_operation);
+    drop(first_operation);
+    first.shutdown(ShutdownMode::Drain).await.unwrap();
+    second.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn architect_recovery_allows_new_generation_without_stale_recovery_lease() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());
@@ -1179,6 +1283,7 @@ async fn architect_recovery_allows_new_generation_without_stale_recovery_lease()
         })
         .await
         .unwrap();
+    create_test_seat(&runtime, project, seat).await;
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
@@ -1195,6 +1300,7 @@ async fn architect_recovery_allows_new_generation_without_stale_recovery_lease()
     let holder = format!("hull-runtime:{run}");
     let lease = runtime
         .acquire_owner(
+            project,
             seat,
             holder,
             Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
@@ -1219,15 +1325,25 @@ async fn architect_recovery_allows_new_generation_without_stale_recovery_lease()
         source_revision: route_source,
         credential_ref: None,
     };
+    let operation = runtime.begin_project_operation(project).await.unwrap();
+    let operation_ref = operation.reference();
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), context)?;
-            store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)?;
+            store.begin_run(CommandId::new(), context, &operation_ref)?;
+            store.start_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                route_snapshot,
+                lease.fence,
+                &operation_ref,
+            )?;
             Ok(())
         })
         .await
         .unwrap();
 
+    drop(operation);
     runtime.reconcile_startup(project, 100).await.unwrap();
     let snapshot = runtime.startup_snapshot(project, 100).await.unwrap();
     let recovered_run = snapshot
@@ -1263,6 +1379,7 @@ async fn architect_recovery_allows_new_generation_without_stale_recovery_lease()
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime(root.path());
@@ -1281,6 +1398,7 @@ async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
         })
         .await
         .unwrap();
+    create_test_seat(&runtime, project, seat).await;
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
@@ -1297,13 +1415,26 @@ async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
     let holder = format!("hull-runtime:{run}");
     let lease = runtime
         .acquire_owner(
+            project,
             seat,
             holder,
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
+            Timestamp::from_utc(now.as_utc() + chrono::Duration::days(1)),
         )
         .await
         .unwrap();
-    seed_completed_recovery_history(&runtime, project, task, lease.fence, 10_001).await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    seed_completed_recovery_history(
+        &root.path().join("store.sqlite"),
+        project,
+        seat,
+        task,
+        lease.fence,
+        10_001,
+    );
+    let runtime = test_runtime(root.path());
+    runtime.reconcile_startup(project, 100).await.unwrap();
+
     let route_source = SourceRevision::new(
         ProjectRelativePath::new("route.toml").unwrap(),
         ContentHash::sha256(b"fixture route"),
@@ -1322,15 +1453,28 @@ async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
         source_revision: route_source,
         credential_ref: None,
     };
+    let operation = runtime.begin_project_operation(project).await.unwrap();
+    let operation_ref = operation.reference();
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), context)?;
-            store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)?;
+            store.begin_run(CommandId::new(), context, &operation_ref)?;
+            store.start_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                route_snapshot,
+                lease.fence,
+                &operation_ref,
+            )?;
             Ok(())
         })
         .await
         .unwrap();
 
+    drop(operation);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let runtime = test_runtime(root.path());
     runtime.reconcile_startup(project, 100).await.unwrap();
     let snapshot = runtime
         .store_call(move |store| store.recovery_snapshot(project))
@@ -1350,6 +1494,7 @@ async fn startup_recovery_scans_large_history_and_interrupts_stale_attempt() {
     assert_eq!(recovered_attempt.state, AttemptState::Interrupted);
     runtime
         .acquire_owner(
+            project,
             seat,
             "after-large-history-recovery".into(),
             Timestamp::from_utc(
@@ -1377,6 +1522,7 @@ async fn latest_run_for_seat_uses_insertion_order_not_run_id_order() {
         })
         .await
         .unwrap();
+    create_test_seat(&runtime, project, seat).await;
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
@@ -1392,6 +1538,7 @@ async fn latest_run_for_seat_uses_insertion_order_not_run_id_order() {
     let now = Timestamp::from_utc(chrono::Utc::now());
     let lease = runtime
         .acquire_owner(
+            project,
             seat,
             format!("hull-runtime:{}", RunId::new()),
             Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
@@ -1402,11 +1549,7 @@ async fn latest_run_for_seat_uses_insertion_order_not_run_id_order() {
     let inserted_first = RunId::from_uuid(uuid::Uuid::from_u128(u128::MAX));
     let inserted_last = RunId::from_uuid(uuid::Uuid::from_u128(1));
     for run in [inserted_first, inserted_last] {
-        let context = RunContext::new(run, task, scope.clone(), lease.fence, Vec::new());
-        runtime
-            .store_call(move |store| store.begin_run(CommandId::new(), context))
-            .await
-            .unwrap();
+        seed_completed_run(&runtime, project, task, scope.clone(), lease.fence, run).await;
     }
 
     assert_eq!(
@@ -1421,6 +1564,61 @@ async fn latest_run_for_seat_uses_insertion_order_not_run_id_order() {
         None
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+async fn seed_completed_run(
+    runtime: &Runtime,
+    project: ProjectId,
+    task: TaskId,
+    scope: Scope,
+    fence: OwnerFence,
+    run: RunId,
+) {
+    let attempt = AttemptId::new();
+    let source_revision = SourceRevision::new(
+        ProjectRelativePath::new("route.toml").unwrap(),
+        ContentHash::sha256(b"latest run fixture"),
+    );
+    let context = RunContext::new(run, task, scope, fence, vec![source_revision.clone()]);
+    let operation = runtime.begin_project_operation(project).await.unwrap();
+    let operation_ref = operation.reference();
+    runtime
+        .store_call(move |store| {
+            store.begin_run(CommandId::new(), context, &operation_ref)?;
+            store.start_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                AttemptRouteSnapshot {
+                    provider: "fixture".into(),
+                    route: "fixture-route".into(),
+                    model: "test-model".into(),
+                    source_revision,
+                    credential_ref: None,
+                },
+                fence,
+                &operation_ref,
+            )?;
+            store.transition_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                AttemptState::Completed,
+                fence,
+                &operation_ref,
+            )?;
+            store.transition_run(
+                CommandId::new(),
+                run,
+                RunState::Completed,
+                fence,
+                &operation_ref,
+            )
+        })
+        .await
+        .unwrap();
+    operation.bind_generation(run, attempt).unwrap();
+    operation.complete_generation(runtime).await.unwrap();
 }
 
 #[tokio::test]
@@ -1471,6 +1669,7 @@ async fn startup_reconciles_staged_file_before_blocking_paged_unresolved_effect_
         })
         .await
         .unwrap();
+    create_test_seat(&runtime, project, seat).await;
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
@@ -1487,6 +1686,7 @@ async fn startup_reconciles_staged_file_before_blocking_paged_unresolved_effect_
     let holder = format!("f5b-startup-recovery:{run}");
     let lease = runtime
         .acquire_owner(
+            project,
             seat,
             holder,
             Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
@@ -1514,8 +1714,16 @@ async fn startup_reconciles_staged_file_before_blocking_paged_unresolved_effect_
     let project_root_for_store = project_root.clone();
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), context)?;
-            store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)?;
+            let operation = store.begin_project_operation(project)?;
+            store.begin_run(CommandId::new(), context, &operation.as_ref())?;
+            store.start_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                route_snapshot,
+                lease.fence,
+                &operation.as_ref(),
+            )?;
             for _ in 0..effect_count {
                 let effect = EffectId::new();
                 store.record_effect_intent(
@@ -1527,8 +1735,14 @@ async fn startup_reconciles_staged_file_before_blocking_paged_unresolved_effect_
                     "project.write_file",
                     ContentHash::sha256(b"write arguments"),
                     lease.fence,
+                    &operation.as_ref(),
                 )?;
-                store.mark_effect_dispatched(CommandId::new(), effect, lease.fence)?;
+                store.mark_effect_dispatched(
+                    CommandId::new(),
+                    effect,
+                    lease.fence,
+                    &operation.as_ref(),
+                )?;
             }
             store.prepare_staged_write(
                 CommandId::new(),
@@ -1540,6 +1754,7 @@ async fn startup_reconciles_staged_file_before_blocking_paged_unresolved_effect_
                 None,
                 b"recovered durable write",
                 lease.fence,
+                &operation.as_ref(),
             )?;
             Ok(())
         })
@@ -2025,16 +2240,6 @@ async fn configured_seat_turn_limit_runs_one_tools_off_landing_call() {
     let task = TaskId::new();
     create_project_and_task(&runtime, project, seat, task).await;
     runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Builder".into(),
-            role: "assistant".into(),
-        })
-        .await
-        .unwrap();
-    runtime
         .set_seat_turn_limit(seat, SeatTurnLimit::Limited(1))
         .await
         .unwrap();
@@ -2097,16 +2302,6 @@ async fn unattended_generation_runs_past_twenty_rounds_without_an_explicit_limit
     let seat = SeatId::new();
     let task = TaskId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Builder".into(),
-            role: "assistant".into(),
-        })
-        .await
-        .unwrap();
     assert_eq!(runtime.seat_turn_limit(seat).await.unwrap(), None);
 
     let result = runtime
@@ -2192,6 +2387,7 @@ async fn runtime_exposes_skill_metadata_then_loads_the_body_on_request() {
         })
         .await
         .unwrap();
+    create_test_seat(&runtime, project, seat).await;
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
@@ -2318,6 +2514,7 @@ async fn runtime_command_registry_expands_context_safely_and_reports_name_collis
         })
         .await
         .unwrap();
+    create_test_seat(&runtime, project, seat).await;
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
@@ -2966,6 +3163,7 @@ async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file
     let first_holder = "workflow-first-owner".to_owned();
     let first_owner = runtime
         .acquire_owner(
+            project,
             first_seat,
             first_holder.clone(),
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
@@ -2986,12 +3184,13 @@ async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file
         .await
         .unwrap();
     runtime
-        .release_owner(first_owner.fence, first_holder)
+        .release_owner(project, first_owner.fence, first_holder)
         .await
         .unwrap();
     let second_holder = "workflow-second-owner".to_owned();
     let second_owner = runtime
         .acquire_owner(
+            project,
             second_seat,
             second_holder.clone(),
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
@@ -3077,7 +3276,7 @@ async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file
         hull_store::QueueItemState::Completed
     );
     runtime
-        .release_owner(second_owner.fence, second_holder)
+        .release_owner(project, second_owner.fence, second_holder)
         .await
         .unwrap();
     assert!(matches!(
@@ -3262,6 +3461,7 @@ async fn scheduler_admits_a_due_routine_once_and_advances_its_projection() {
     let holder = "routine-scheduler-test-target".to_owned();
     let owner = runtime
         .acquire_owner(
+            project,
             seat,
             holder.clone(),
             Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(20)),
@@ -3291,7 +3491,10 @@ async fn scheduler_admits_a_due_routine_once_and_advances_its_projection() {
         .await
         .unwrap();
     assert_eq!(dormant, crate::lifecycle::IdleDecision::Dormant);
-    runtime.release_owner(owner.fence, holder).await.unwrap();
+    runtime
+        .release_owner(project, owner.fence, holder)
+        .await
+        .unwrap();
     let now = Timestamp::now();
 
     let authored = runtime

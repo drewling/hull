@@ -320,7 +320,7 @@ pub async fn run_foreground(
                     for seat in snapshot.seats {
                         let expires = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(30));
                         let Ok(lease) = runtime
-                            .acquire_owner(seat.seat, holder.clone(), expires)
+                            .acquire_owner(project, seat.seat, holder.clone(), expires)
                             .await
                         else {
                             continue;
@@ -331,7 +331,7 @@ pub async fn run_foreground(
                             idle_policy, STARTUP_LIMIT,
                         ).await;
                         if matches!(decision, Ok(crate::lifecycle::IdleDecision::Dormant)) {
-                            let _ = runtime.release_owner(lease.fence, holder.clone()).await;
+                            let _ = runtime.release_owner(project, lease.fence, holder.clone()).await;
                         }
                     }
                 }

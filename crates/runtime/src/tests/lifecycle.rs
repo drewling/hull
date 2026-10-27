@@ -19,11 +19,12 @@ async fn public_startup_snapshot_human_lease_and_idle_lifecycle_are_coherent() {
         })
         .await
         .unwrap();
+    create_test_seat(&runtime, project, seat).await;
     let now = Timestamp::from_utc(chrono::Utc::now());
     let expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
     let holder = "f5b-idle-test".to_owned();
     let owner = runtime
-        .acquire_owner(seat, holder.clone(), expiry)
+        .acquire_owner(project, seat, holder.clone(), expiry)
         .await
         .unwrap();
     let human_expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(120));
@@ -101,7 +102,10 @@ async fn public_startup_snapshot_human_lease_and_idle_lifecycle_are_coherent() {
             .iter()
             .any(|lease| { lease.seat == seat && lease.revoked && lease.expires_at.is_none() })
     );
-    runtime.release_owner(owner.fence, holder).await.unwrap();
+    runtime
+        .release_owner(project, owner.fence, holder)
+        .await
+        .unwrap();
     let after_release = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(1));
     assert!(matches!(
         runtime.validate_owner(owner.fence, after_release).await,
@@ -109,6 +113,7 @@ async fn public_startup_snapshot_human_lease_and_idle_lifecycle_are_coherent() {
     ));
     let resumed = runtime
         .acquire_owner(
+            project,
             seat,
             "f5b-idle-resumed".into(),
             Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(2 * OWNER_LEASE_SECONDS)),
@@ -135,9 +140,11 @@ async fn reconcile_idle_rejects_a_released_owner_without_mutating_lifecycle() {
         })
         .await
         .unwrap();
+    create_test_seat(&runtime, project, seat).await;
     let now = Timestamp::from_utc(chrono::Utc::now());
     let lease = runtime
         .acquire_owner(
+            project,
             seat,
             "stale-idle-fence-test".into(),
             Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(60)),
@@ -145,7 +152,7 @@ async fn reconcile_idle_rejects_a_released_owner_without_mutating_lifecycle() {
         .await
         .unwrap();
     runtime
-        .release_owner(lease.fence, "stale-idle-fence-test".into())
+        .release_owner(project, lease.fence, "stale-idle-fence-test".into())
         .await
         .unwrap();
     let now = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(1));
@@ -198,9 +205,11 @@ async fn reconcile_idle_rejects_a_released_owner_on_the_noop_path() {
         })
         .await
         .unwrap();
+    create_test_seat(&runtime, project, seat).await;
     let now = Timestamp::from_utc(chrono::Utc::now());
     let lease = runtime
         .acquire_owner(
+            project,
             seat,
             "stale-idle-noop-fence-test".into(),
             Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(60)),
@@ -237,7 +246,7 @@ async fn reconcile_idle_rejects_a_released_owner_on_the_noop_path() {
     let previous_revision = before.seats[0].revision;
     assert_eq!(previous_state, SeatLifecycleState::Awake);
     runtime
-        .release_owner(lease.fence, "stale-idle-noop-fence-test".into())
+        .release_owner(project, lease.fence, "stale-idle-noop-fence-test".into())
         .await
         .unwrap();
 
