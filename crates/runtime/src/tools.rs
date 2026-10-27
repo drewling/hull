@@ -377,11 +377,12 @@ impl ToolRegistration {
                         "type": "object",
                         "properties": {
                             "version": {"type": "integer", "enum": [1]},
+                            "root": {"type": "string"},
                             "scope": {"type": "string"},
                             "depth": {"type": "integer"},
                             "after": {"type": "string"}
                         },
-                        "required": ["version", "scope", "depth", "after"],
+                        "required": ["version", "root", "scope", "depth", "after"],
                         "additionalProperties": false
                     }
                 },
