@@ -693,7 +693,7 @@ impl ComposerPill {
 
     fn error_view(
         error: Option<String>,
-        retry: Option<KeyListener>,
+        retry: Option<Listener>,
         theme: &Theme,
         id_prefix: &str,
     ) -> Option<impl IntoElement> {
