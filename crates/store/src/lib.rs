@@ -28,6 +28,7 @@ mod persistence;
 mod project_mutation;
 mod project_tree;
 mod project_work;
+mod recovery_gate;
 mod routine;
 mod schema_migration;
 mod seat_turn;
@@ -55,6 +56,10 @@ pub use lifecycle::OwnerLease;
 pub use project_mutation::{
     ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectMutationSnapshotState,
+};
+pub use recovery_gate::{
+    ProjectOperationPermit, ProjectOperationRef, ProjectOperationUse, ProjectWorkerPermit,
+    ProjectWorkerRef, RecoveryLease, RecoveryRef, RecoveryStart, RecoveryUse,
 };
 pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
@@ -120,6 +125,20 @@ pub enum StoreError {
     Serialization(#[from] serde_json::Error),
     #[error("database mutex was poisoned")]
     Poisoned,
+    #[error("project recovery is required before new work can be admitted")]
+    RecoveryRequired,
+    #[error("project recovery is blocked by active work or unresolved durable state")]
+    RecoveryBlocked,
+    #[error("another Runtime currently owns project recovery")]
+    RecoveryInProgress,
+    #[error("operation permit does not authorize this Store, project, or operation")]
+    InvalidOperationPermit,
+    #[error("recovery lease does not authorize this Store or project")]
+    InvalidRecoveryLease,
+    #[error("operation or worker has not reached quiescence")]
+    OperationNotQuiescent,
+    #[error("recovery token space is exhausted")]
+    RecoveryTokenExhausted,
     #[error("command ID was previously used with a different payload")]
     CommandPayloadConflict,
     #[error("project does not exist")]
@@ -323,6 +342,7 @@ pub struct Store {
 
 struct StoreInner {
     connection: Mutex<Connection>,
+    recovery_gate: Mutex<recovery_gate::RecoveryGate>,
     _coordinator_lock: File,
     path: PathBuf,
 }
