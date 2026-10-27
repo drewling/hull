@@ -191,7 +191,7 @@ impl KeymapState {
         Self::load_from_path(keymap_path())
     }
 
-    fn load_from_path(file_path: PathBuf) -> Self {
+    pub(crate) fn load_from_path(file_path: PathBuf) -> Self {
         let mut state = Self::with_path(file_path);
         let content = match fs::read_to_string(&state.file_path) {
             Ok(content) => content,
@@ -220,35 +220,69 @@ impl KeymapState {
     }
 
     pub(crate) fn is_customized(&self, id: ActionId) -> bool {
-        self.overrides.contains_key(id.key())
+        self.chord(id) != binding(id).map(|item| item.chord)
     }
 
     pub(crate) fn set(&mut self, id: ActionId, chord: Option<String>) -> Result<(), String> {
         if let Some(ref chord) = chord {
             let parsed_chord = Keystroke::parse(chord)
                 .map_err(|_| "That key combination cannot be used".to_owned())?;
-            if let Some(conflict) = ACTION_BINDINGS.iter().find(|item| {
-                item.id != id
-                    && contexts_overlap(
-                        item.context,
-                        binding(id).map_or("", |binding| binding.context),
-                    )
-                    && self
-                        .chord(item.id)
-                        .and_then(|existing| Keystroke::parse(existing).ok())
-                        .as_ref()
-                        == Some(&parsed_chord)
-            }) {
-                return Err(conflict.label.to_owned());
+            if let Some(conflict) = self.conflicting_action(id, &parsed_chord) {
+                let conflict = binding(conflict).map_or("Unknown action", |item| item.label);
+                return Err(conflict.to_owned());
             }
         }
         let previous = self.overrides.clone();
-        self.overrides.insert(id.key().to_owned(), chord);
+        self.set_override(id, chord);
         if let Err(error) = self.persist() {
             self.overrides = previous;
             return Err(error);
         }
         Ok(())
+    }
+
+    pub(crate) fn conflicting_action(&self, id: ActionId, chord: &Keystroke) -> Option<ActionId> {
+        ACTION_BINDINGS.iter().find_map(|item| {
+            (item.id != id
+                && binding(id).is_some_and(|target| contexts_overlap(item.context, target.context))
+                && self
+                    .chord(item.id)
+                    .and_then(|existing| Keystroke::parse(existing).ok())
+                    .as_ref()
+                    == Some(chord))
+            .then_some(item.id)
+        })
+    }
+
+    pub(crate) fn swap(
+        &mut self,
+        id: ActionId,
+        chord: String,
+        expected_conflict: ActionId,
+    ) -> Result<(), String> {
+        let parsed_chord = Keystroke::parse(&chord)
+            .map_err(|_| "That key combination cannot be used".to_owned())?;
+        if self.conflicting_action(id, &parsed_chord) != Some(expected_conflict) {
+            return Err("The shortcut conflict changed. Record the shortcut again.".to_owned());
+        }
+
+        let previous = self.overrides.clone();
+        let previous_chord = self.chord(id).map(str::to_owned);
+        self.set_override(id, Some(chord));
+        self.set_override(expected_conflict, previous_chord);
+        if let Err(error) = self.persist() {
+            self.overrides = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn set_override(&mut self, id: ActionId, chord: Option<String>) {
+        if chord.as_deref() == binding(id).map(|item| item.chord) {
+            self.overrides.remove(id.key());
+        } else {
+            self.overrides.insert(id.key().to_owned(), chord);
+        }
     }
 
     pub(crate) fn reset(&mut self, id: ActionId) -> Result<(), String> {
@@ -281,7 +315,9 @@ impl KeymapState {
     }
 
     pub(crate) fn customized(&self) -> bool {
-        !self.overrides.is_empty()
+        ACTION_BINDINGS
+            .iter()
+            .any(|item| self.is_customized(item.id))
     }
 
     pub(crate) fn conflicts(&self) -> Vec<(ActionId, ActionId)> {
@@ -451,6 +487,8 @@ mod tests {
     fn nested_inbox_bindings_conflict_without_blocking_new_work() {
         let directory = tempfile::tempdir().expect("temporary keymap directory");
         let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
+        let j = Keystroke::parse("j").expect("j parses");
+        let cmd_enter = Keystroke::parse("secondary-enter").expect("Cmd+Enter parses");
 
         assert_eq!(
             state.set(ActionId::AnswerInbox, Some("j".to_owned())),
@@ -460,6 +498,24 @@ mod tests {
             state.set(ActionId::AnswerInbox, Some("enter".to_owned())),
             Err("Accept".to_owned())
         );
+        assert_eq!(
+            state.conflicting_action(ActionId::AnswerInbox, &j),
+            Some(ActionId::NextInbox)
+        );
+        assert_eq!(
+            state.conflicting_action(ActionId::AnswerInbox, &cmd_enter),
+            None
+        );
+        assert!(
+            state
+                .swap(ActionId::AnswerInbox, "j".to_owned(), ActionId::NextInbox)
+                .is_ok()
+        );
+        assert_eq!(state.chord(ActionId::AnswerInbox), Some("j"));
+        assert_eq!(state.chord(ActionId::NextInbox), Some("secondary-enter"));
+        assert!(state.conflicts().is_empty());
+
+        state.restore_defaults().expect("restore keymap defaults");
         state
             .overrides
             .insert(ActionId::AnswerInbox.key().to_owned(), Some("j".to_owned()));
@@ -516,6 +572,50 @@ mod tests {
         assert_eq!(state.chord(ActionId::ToggleSidebar), None);
         let loaded = KeymapState::load_from_path(path);
         assert_eq!(loaded.chord(ActionId::ToggleSidebar), None);
+    }
+
+    #[test]
+    fn swapping_a_conflict_moves_the_previous_chord_and_persists_both() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let path = directory.path().join("keymap.json");
+        let mut state = KeymapState::with_path(path.clone());
+        state
+            .set(ActionId::OpenSettings, Some("secondary-p".to_owned()))
+            .expect("customize the target shortcut");
+
+        state
+            .swap(
+                ActionId::OpenSettings,
+                "secondary-k".to_owned(),
+                ActionId::OpenCommandPalette,
+            )
+            .expect("swap with the command palette shortcut");
+
+        assert_eq!(state.chord(ActionId::OpenSettings), Some("secondary-k"));
+        assert_eq!(
+            state.chord(ActionId::OpenCommandPalette),
+            Some("secondary-p")
+        );
+        assert_eq!(state.conflicts(), Vec::new());
+        let reloaded = KeymapState::load_from_path(path);
+        assert_eq!(reloaded.chord(ActionId::OpenSettings), Some("secondary-k"));
+        assert_eq!(
+            reloaded.chord(ActionId::OpenCommandPalette),
+            Some("secondary-p")
+        );
+    }
+
+    #[test]
+    fn a_binding_equal_to_its_default_is_not_customized() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
+
+        state
+            .set(ActionId::OpenSettings, Some("secondary-,".to_owned()))
+            .expect("record the current default");
+
+        assert!(!state.is_customized(ActionId::OpenSettings));
+        assert!(!state.customized());
     }
 
     #[test]
