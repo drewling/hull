@@ -10,4 +10,4 @@ Planned, not started. After 03b and core-impl's Pod entity plus mission/slice pr
 
 ## Acceptance gaps
 
-All SPEC boxes remain unchecked. Pod/mission projection prerequisites, missing rename/definition/compensation facades and real lead behavior need implementation evidence. Operator staffing is completed in 05. After 04 and 05 are built, design-architect reports the architecture diff as a review, not a gate.
+All SPEC boxes remain unchecked. Readable workspace-backed mission/slice/team definitions, their revision references and safe file/SQLite reconciliation remain unimplemented in the inspected creation flow; see [workspace-backed intent](SPEC.md#workspace-backed-intent) and coordinate Pod/mission projection owners. Pod/mission projection prerequisites, missing rename/definition/compensation facades and real lead behavior need implementation evidence. Operator staffing is completed in 05. After 04 and 05 are built, design-architect reports the architecture diff as a review, not a gate.
