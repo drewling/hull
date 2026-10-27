@@ -498,6 +498,22 @@ impl ProjectHomeModel {
             ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
         }
     }
+
+    pub(crate) fn has_visible_project_identity(&self) -> bool {
+        let ProjectHomeSection::Ready(project) = &self.metadata else {
+            return false;
+        };
+        if project.id != self.project || project.name.trim().is_empty() {
+            return false;
+        }
+        matches!(
+            &self.seats,
+            ProjectHomeSection::Ready(seats)
+                if seats.iter().any(|seat| {
+                    seat.view.project == self.project && !seat.view.display_name.trim().is_empty()
+                })
+        )
+    }
 }
 
 #[cfg(test)]
@@ -875,6 +891,40 @@ mod tests {
         assert_eq!(seats.len(), 1);
         assert_eq!(seats[0].role.as_deref(), Some("Builder"));
         assert_eq!(seats[0].pod, Some(pod));
+    }
+
+    #[test]
+    fn visible_project_identity_requires_matching_ready_metadata_and_named_seat() {
+        let project = ProjectId::new();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let mut home = ProjectHomeModel::new(selection, "Fallback");
+        assert!(!home.has_visible_project_identity());
+
+        home.metadata = ProjectHomeSection::Ready(ProjectRecord {
+            id: project,
+            name: "Launch Fixture".to_owned(),
+            root: None,
+            created_at: None,
+        });
+        let mut seat = snapshot(
+            project,
+            hull_core::EventCursor::ZERO,
+            vec![usage(UsageCoverage::Unknown, Vec::new())],
+        )
+        .seats
+        .remove(0);
+        seat.display_name = "Launch Seat".to_owned();
+        home.seats = ProjectHomeSection::Ready(vec![ProjectHomeSeat {
+            view: seat,
+            role: Some("builder".to_owned()),
+            pod: None,
+        }]);
+        assert!(home.has_visible_project_identity());
+
+        if let ProjectHomeSection::Ready(seats) = &mut home.seats {
+            seats[0].view.display_name.clear();
+        }
+        assert!(!home.has_visible_project_identity());
     }
 
     fn project_roster(project: ProjectId, name: &str, cursor: u64) -> hull_runtime::ProjectRoster {
