@@ -61,7 +61,9 @@ pub(crate) use events::{
 };
 pub(crate) use human_control::ensure_no_project_human_control;
 pub use lifecycle::OwnerLease;
-pub(crate) use lifecycle::has_lifecycle_blockers;
+pub(crate) use lifecycle::{
+    has_lifecycle_blockers, parse_seat_lifecycle_state, seat_lifecycle_state_text,
+};
 pub use project_mutation::{
     ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectMutationSnapshotState,
@@ -2238,15 +2240,6 @@ fn parse_wake_stop_reason(value: &str) -> Result<WakeStopReason, StoreError> {
     }
 }
 
-fn parse_seat_lifecycle_state(value: &str) -> Result<SeatLifecycleState, StoreError> {
-    match value {
-        "awake" => Ok(SeatLifecycleState::Awake),
-        "idle_pending" => Ok(SeatLifecycleState::IdlePending),
-        "dormant" => Ok(SeatLifecycleState::Dormant),
-        _ => Err(StoreError::MalformedRecord),
-    }
-}
-
 fn wake_failure_text(failure: WakeFailure) -> &'static str {
     match failure {
         WakeFailure::Transient => "transient",
@@ -2263,14 +2256,6 @@ fn parse_wake_failure(value: &str) -> Result<WakeFailure, StoreError> {
         "stale_owner" => Ok(WakeFailure::StaleOwner),
         "cancelled" => Ok(WakeFailure::Cancelled),
         _ => Err(StoreError::MalformedRecord),
-    }
-}
-
-fn seat_lifecycle_state_text(state: SeatLifecycleState) -> &'static str {
-    match state {
-        SeatLifecycleState::Awake => "awake",
-        SeatLifecycleState::IdlePending => "idle_pending",
-        SeatLifecycleState::Dormant => "dormant",
     }
 }
 
