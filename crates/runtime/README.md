@@ -10,6 +10,7 @@ One async facade and harness for the desktop app and headless `hull` CLI. Start 
 | Tool registration and schemas | [tools.rs](src/tools.rs), [tool_schema.rs](src/tool_schema.rs) |
 | Seat control and terminal | [seat_view.rs](src/seat_view.rs), [terminal.rs](src/terminal.rs) |
 | Bounded project file reads | [project_file_read.rs](src/project_file_read.rs), [project_edit.rs](src/project_edit.rs) |
+| Project search and skipped-file disclosures | [project_search.rs](src/project_search.rs) |
 | Routines and todos | [routines.rs](src/routines.rs), [routine_scheduler.rs](src/routine_scheduler.rs), [todo.rs](src/todo.rs) |
 | Authored context and extensions | [skills.rs](src/skills.rs), [skill_tool.rs](src/skill_tool.rs), [commands.rs](src/commands.rs), [hooks.rs](src/hooks.rs) |
 | Runtime construction and initialization | [runtime_builder.rs](src/runtime_builder.rs) |
@@ -22,7 +23,7 @@ One async facade and harness for the desktop app and headless `hull` CLI. Start 
 | Generation replay and durable admission | [generation_admission.rs](src/generation_admission.rs) |
 | Generation admission through active-run activation | [generation_activation.rs](src/generation_activation.rs) |
 | Hook execution, configuration loading and audit | [hook_runtime.rs](src/hook_runtime.rs) |
-| Tool authorization, admission, execution and settlement | [tool_dispatch.rs](src/tool_dispatch.rs) |
+| Tool authorization, backend validation, dispatch admission, execution and settlement | [tool_dispatch.rs](src/tool_dispatch.rs) |
 | Runtime integration tests, hook lifecycle, wake scheduling and project file tools | [tests.rs](src/tests.rs), [tests/hooks.rs](src/tests/hooks.rs), [tests/wake_scheduling.rs](src/tests/wake_scheduling.rs), [tests/project_file_tools.rs](src/tests/project_file_tools.rs) |
 | Bounded process launch, output drainage and process-group cleanup | [bounded_process.rs](src/bounded_process.rs) |
 | Transcript history and durable artifact persistence | [transcript_artifacts.rs](src/transcript_artifacts.rs) |
