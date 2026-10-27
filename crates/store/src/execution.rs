@@ -606,7 +606,7 @@ impl Store {
     }
 }
 
-fn validate_operation_run(
+pub(crate) fn validate_operation_run(
     transaction: &rusqlite::Transaction<'_>,
     run: RunId,
     project: ProjectId,

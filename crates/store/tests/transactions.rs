@@ -675,10 +675,11 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
             "write_file",
             ContentHash::sha256(b"arguments"),
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     store
-        .mark_effect_dispatched(CommandId::new(), effect, fence)
+        .mark_effect_dispatched(CommandId::new(), effect, fence, &operation.as_ref())
         .unwrap();
 
     let active = store.recovery_snapshot(project).unwrap();
@@ -758,6 +759,7 @@ fn cancelled_run_cannot_dispatch_an_admitted_effect() {
             "send_message",
             ContentHash::sha256(b"args"),
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     store
@@ -765,7 +767,7 @@ fn cancelled_run_cannot_dispatch_an_admitted_effect() {
         .unwrap();
 
     assert!(matches!(
-        store.mark_effect_dispatched(CommandId::new(), effect, fence),
+        store.mark_effect_dispatched(CommandId::new(), effect, fence, &operation.as_ref()),
         Err(StoreError::InvalidTransition)
     ));
     let recovery = store.recovery_snapshot(project).unwrap();
@@ -973,6 +975,80 @@ fn ordinary_run_transitions_validate_project_before_replaying_receipts() {
             fence,
             &foreign_operation.as_ref(),
         ),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+}
+
+#[test]
+fn effect_admissions_validate_project_before_replaying_receipts() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let foreign_project = create_project(&store);
+    let run_project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context, operation) = create_run(&store, run_project, owner);
+    let foreign_operation = store.begin_project_operation(foreign_project).unwrap();
+    let run = context.run;
+    let attempt = hull_core::AttemptId::new();
+    let route = hull_core::AttemptRouteSnapshot {
+        provider: "test-provider".to_owned(),
+        route: "test-route".to_owned(),
+        model: "test-model".to_owned(),
+        source_revision: context.sources[0].clone(),
+        credential_ref: None,
+    };
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
+    store
+        .start_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            route,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+
+    let effect = hull_core::EffectId::new();
+    let call = hull_core::ToolCallId::new();
+    let arguments_hash = ContentHash::sha256(b"effect arguments");
+    let intent_command = CommandId::new();
+    store
+        .record_effect_intent(
+            intent_command,
+            run,
+            attempt,
+            effect,
+            call,
+            "test-tool",
+            arguments_hash.clone(),
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    assert!(matches!(
+        store.record_effect_intent(
+            intent_command,
+            run,
+            attempt,
+            effect,
+            call,
+            "test-tool",
+            arguments_hash,
+            fence,
+            &foreign_operation.as_ref(),
+        ),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+
+    let dispatch_command = CommandId::new();
+    store
+        .mark_effect_dispatched(dispatch_command, effect, fence, &operation.as_ref())
+        .unwrap();
+    assert!(matches!(
+        store.mark_effect_dispatched(dispatch_command, effect, fence, &foreign_operation.as_ref(),),
         Err(StoreError::InvalidOperationPermit)
     ));
 }

@@ -461,6 +461,7 @@ fn unsettled_effect_keeps_interrupted_run_recovery_required_and_blocks_retry() {
             "fixture_tool",
             ContentHash::sha256(b"arguments"),
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     store

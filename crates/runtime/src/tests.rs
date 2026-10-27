@@ -1552,8 +1552,16 @@ async fn startup_reconciles_staged_file_before_blocking_paged_unresolved_effect_
     let project_root_for_store = project_root.clone();
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), context)?;
-            store.start_attempt(CommandId::new(), run, attempt, route_snapshot, lease.fence)?;
+            let operation = store.begin_project_operation(project)?;
+            store.begin_run(CommandId::new(), context, &operation.as_ref())?;
+            store.start_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                route_snapshot,
+                lease.fence,
+                &operation.as_ref(),
+            )?;
             for _ in 0..effect_count {
                 let effect = EffectId::new();
                 store.record_effect_intent(
@@ -1565,8 +1573,14 @@ async fn startup_reconciles_staged_file_before_blocking_paged_unresolved_effect_
                     "project.write_file",
                     ContentHash::sha256(b"write arguments"),
                     lease.fence,
+                    &operation.as_ref(),
                 )?;
-                store.mark_effect_dispatched(CommandId::new(), effect, lease.fence)?;
+                store.mark_effect_dispatched(
+                    CommandId::new(),
+                    effect,
+                    lease.fence,
+                    &operation.as_ref(),
+                )?;
             }
             store.prepare_staged_write(
                 CommandId::new(),

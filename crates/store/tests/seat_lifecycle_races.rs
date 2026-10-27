@@ -650,6 +650,7 @@ fn startup_snapshot_rejects_effect_overflow_against_remaining_global_cap() {
                 "lifecycle-race-effect",
                 ContentHash::sha256(b"arguments"),
                 fence,
+                &operation.as_ref(),
             )
             .unwrap();
     }
@@ -729,6 +730,7 @@ fn human_lease_blocks_attempt_and_effect_dispatch_without_mutating_effect_state(
             "lifecycle-race-effect",
             ContentHash::sha256(b"arguments"),
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     store
@@ -749,7 +751,7 @@ fn human_lease_blocks_attempt_and_effect_dispatch_without_mutating_effect_state(
 
     let cursor_before_dispatch = store.snapshot(project).unwrap().cursor;
     assert!(matches!(
-        store.mark_effect_dispatched(CommandId::new(), effect, fence),
+        store.mark_effect_dispatched(CommandId::new(), effect, fence, &operation.as_ref()),
         Err(StoreError::HumanControlActive)
     ));
     let snapshot = store.recovery_snapshot(project).unwrap();

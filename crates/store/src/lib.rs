@@ -2102,8 +2102,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns a typed store error if the run, attempt, fence, or effect transition is invalid, or
-    /// if persistence fails.
+    /// Returns a typed store error if the operation permit, run, attempt, fence, or effect
+    /// transition is invalid, or if persistence fails.
     #[allow(clippy::too_many_arguments)]
     pub fn record_effect_intent(
         &self,
@@ -2115,7 +2115,9 @@ impl Store {
         tool_name: &str,
         arguments_hash: ContentHash,
         fence: OwnerFence,
+        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
+        let _operation_use = operation.enter_run(self, run)?;
         let payload_hash = payload_hash(
             "record_effect_intent",
             &(
@@ -2130,6 +2132,7 @@ impl Store {
         )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            execution::validate_operation_run(&transaction, run, operation.project())?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
@@ -2177,20 +2180,32 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::EffectNotFound`] for an unknown effect,
-    /// [`StoreError::InvalidTransition`] for a non-running run/attempt, or a fence/database error.
+    /// [`StoreError::InvalidTransition`] for a non-running run/attempt, or a permit, fence, or
+    /// database error.
     pub fn mark_effect_dispatched(
         &self,
         command_id: CommandId,
         effect: EffectId,
         fence: OwnerFence,
+        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
+        let run = self.with_connection(|connection| {
+            let run: Option<String> = connection
+                .query_row(
+                    "SELECT run_id FROM effects WHERE effect_id=?1",
+                    [effect.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(run) = run else {
+                return Err(StoreError::EffectNotFound);
+            };
+            parse_id::<RunId>(&run)
+        })?;
+        let _operation_use = operation.enter_run(self, run)?;
         let payload_hash = payload_hash("mark_effect_dispatched", &(effect, fence))?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
-            validate_fence(&transaction, fence)?;
             let row: Option<(String, String, String)> = transaction
                 .query_row(
                     "SELECT e.run_id,e.attempt_id,e.state FROM effects e WHERE e.effect_id=?1",
@@ -2200,6 +2215,11 @@ impl Store {
                 .optional()?;
             let Some((run, attempt, state)) = row else { return Err(StoreError::EffectNotFound); };
             let run = parse_id::<RunId>(&run)?;
+            execution::validate_operation_run(&transaction, run, operation.project())?;
+            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            validate_fence(&transaction, fence)?;
             if state != "intent" { return Err(StoreError::InvalidTransition); }
             let project = validate_run_owner_fence(&transaction, run, fence)?;
             seat_view::ensure_automatic_admission(

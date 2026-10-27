@@ -574,6 +574,7 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
             "fixture-tool",
             ContentHash::sha256(b"arguments"),
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     store
@@ -587,7 +588,7 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
         )
         .unwrap();
     assert!(matches!(
-        store.mark_effect_dispatched(CommandId::new(), effect, fence),
+        store.mark_effect_dispatched(CommandId::new(), effect, fence, &operation.as_ref()),
         Err(StoreError::WorkBlocked)
     ));
     assert_eq!(
