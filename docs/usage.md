@@ -46,6 +46,12 @@ Each route in `provider-routes.json` has a `stream_idle_timeout_seconds` setting
 
 Provider streaming behavior is not a promise of periodic activity. Anthropic documents that streams may include any number of `ping` events, while OpenAI documents the Responses SSE event flow. See the [Anthropic streaming docs](https://platform.claude.com/docs/en/build-with-claude/streaming) and [OpenAI streaming docs](https://developers.openai.com/api/docs/guides/streaming-responses), checked 2026-10-26.
 
+## OpenRouter routes
+
+An OpenRouter route reuses Hull's OpenAI Responses adapter and accepts only the official `https://openrouter.ai/api/v1` endpoint. Set `provider` to `openrouter`, `auth` to `api_key`, and use the model ID exactly as OpenRouter specifies, including its namespace and any variant suffix. Hull reads the key only from `OPENROUTER_API_KEY`; keep it out of route files. OpenRouter routes do not claim exact input-token counts, so features requiring that count may report the capability as unavailable.
+
+OpenRouter routes can send prompts and tool schemas to OpenRouter and the selected model provider. Check the selected provider's data handling before sending any sensitive material. A local fixture validates the Responses tool-call loop without making external requests.
+
 ## Project shell and background commands
 
 The Runtime provides a project-scoped shell tool for seat work. Commands run from the active project's checked root. A command can run in the foreground, or start in the background and return a task handle. The seat can use that handle to read bounded output and status, or cancel the job. Completed commands report their output and exit status.
