@@ -706,3 +706,107 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     );
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn public_generation_does_not_admit_checkpoint_after_published_path_is_swapped() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed_requests = Arc::new(Mutex::new(Vec::new()));
+    let (runtime, tool_calls) = compaction_runtime_with_tool(
+        root.path(),
+        calls.clone(),
+        observed_requests,
+        None,
+        None,
+        false,
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "Builder".into(),
+            role: "assistant".into(),
+        })
+        .await
+        .unwrap();
+
+    let artifact_root = root.path().join("artifacts");
+    let continuity = artifact_root.join(format!("seats/{project}/{seat}/continuity"));
+    let moved = continuity.with_file_name("continuity-detached");
+    let outside_path = outside.path().to_path_buf();
+    *runtime.inner.checkpoint_after_write_hook.lock().unwrap() = Some(Box::new(move || {
+        std::fs::rename(&continuity, &moved).expect("detach published checkpoint directory");
+        symlink(&outside_path, &continuity).expect("replace checkpoint path with symlink");
+    }));
+
+    let source_message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "inspect the large output and finish".into(),
+        }],
+    );
+    let run = RunId::new();
+    let result = runtime
+        .submit(RuntimeCommand::Generate {
+            command_id: CommandId::new(),
+            run,
+            attempt: AttemptId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            owner: seat,
+            route: RouteId::from("scripted-route"),
+            route_source: SourceRevision::new(
+                ProjectRelativePath::new("route.toml").unwrap(),
+                ContentHash::sha256(b"route"),
+            ),
+            messages: vec![source_message],
+            effort: None,
+            max_output_tokens: Some(1024),
+        })
+        .await;
+
+    assert!(
+        result.is_ok(),
+        "automatic compaction decline preserves generation"
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        3,
+        "proposal, summary, fallback"
+    );
+    assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
+    assert!(
+        runtime
+            .context_checkpoint_references(project, seat)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+    let reopened = test_runtime(root.path());
+    assert!(
+        reopened
+            .context_checkpoint_references(project, seat)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let recovered = reopened
+        .load_summary_candidate(project, seat, &[])
+        .await
+        .unwrap();
+    assert!(recovered.candidate.is_none());
+    assert_eq!(recovered.revision, 0);
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
