@@ -9,6 +9,7 @@ use super::{
     parse_id, replay_receipt, routine_project, routine_task_title, save_receipt, timestamp_text,
     validate_routine_definition, validate_scope_parents, validate_seat_membership,
 };
+use crate::ProjectOperationRef;
 use hull_core::OccurrenceDisposition;
 use rusqlite::{OptionalExtension, params};
 
@@ -26,7 +27,9 @@ impl Store {
     pub fn run_routine_now(
         &self,
         input: RunRoutineNowInput,
+        operation: &ProjectOperationRef,
     ) -> Result<RunRoutineNowOutcome, StoreError> {
+        let _operation_use = operation.enter(self, operation.project())?;
         let hash = run_now_payload_hash(&input)?;
         validate_run_now_occurrence(&input)?;
         if input.title.trim().is_empty() || input.title.chars().count() > 256 {
@@ -35,6 +38,18 @@ impl Store {
 
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let receipt_project: Option<String> = transaction
+                .query_row(
+                    "SELECT project_id FROM routine_occurrences WHERE command_id=?1",
+                    [input.command_id.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(project) = receipt_project
+                && parse_id::<super::ProjectId>(&project)? != operation.project()
+            {
+                return Err(StoreError::InvalidOperationPermit);
+            }
             if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
                 let occurrence_json: String = transaction.query_row(
                     "SELECT occurrence_json FROM routine_occurrences WHERE command_id=?1",
@@ -52,6 +67,9 @@ impl Store {
             }
 
             let project = routine_project(&transaction, input.routine)?;
+            if project != operation.project() {
+                return Err(StoreError::InvalidOperationPermit);
+            }
             let record = load_routine(&transaction, project, input.routine)?;
             if record.deleted_at.is_some() {
                 return Err(StoreError::RoutineNotFound);
@@ -233,12 +251,26 @@ impl Store {
     pub fn admit_scheduled_occurrence(
         &self,
         input: AdmitScheduledOccurrenceInput,
+        operation: &ProjectOperationRef,
     ) -> Result<AdmitScheduledOccurrenceOutcome, StoreError> {
+        let _operation_use = operation.enter(self, operation.project())?;
         let hash = scheduled_occurrence_payload_hash(&input)?;
         validate_scheduled_occurrence_input(&input)?;
 
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let receipt_project: Option<String> = transaction
+                .query_row(
+                    "SELECT project_id FROM routine_occurrences WHERE command_id=?1",
+                    [input.command_id.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(project) = receipt_project
+                && parse_id::<super::ProjectId>(&project)? != operation.project()
+            {
+                return Err(StoreError::InvalidOperationPermit);
+            }
             if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
                 let occurrence_json: String = transaction.query_row(
                     "SELECT occurrence_json FROM routine_occurrences WHERE command_id=?1",
@@ -256,6 +288,9 @@ impl Store {
             }
 
             let project = routine_project(&transaction, input.routine)?;
+            if project != operation.project() {
+                return Err(StoreError::InvalidOperationPermit);
+            }
             let key_json = serde_json::to_string(&input.occurrence.key)?;
             let existing: Option<(String, String)> = transaction
                 .query_row(
@@ -505,6 +540,19 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let project = routine_project(&transaction, input.routine)?;
+            let receipt_project: Option<String> = transaction
+                .query_row(
+                    "SELECT project_id FROM routine_occurrences WHERE command_id=?1",
+                    [input.command_id.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(receipt_project) = receipt_project
+                && parse_id::<super::ProjectId>(&receipt_project)? != project
+            {
+                return Err(StoreError::CommandPayloadConflict);
+            }
             if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
                 let occurrence_json: String = transaction.query_row(
                     "SELECT occurrence_json FROM routine_occurrences WHERE command_id=?1",
@@ -521,7 +569,6 @@ impl Store {
                 }));
             }
 
-            let project = routine_project(&transaction, input.routine)?;
             let key_json = serde_json::to_string(&input.occurrence.key)?;
             let existing: Option<(String, String)> = transaction
                 .query_row(
@@ -579,6 +626,19 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let project = routine_project(&transaction, input.routine)?;
+            let receipt_project: Option<String> = transaction
+                .query_row(
+                    "SELECT project_id FROM routine_occurrences WHERE command_id=?1",
+                    [input.command_id.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(receipt_project) = receipt_project
+                && parse_id::<super::ProjectId>(&receipt_project)? != project
+            {
+                return Err(StoreError::CommandPayloadConflict);
+            }
             let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? else {
                 transaction.commit()?;
                 return Ok(None);

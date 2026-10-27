@@ -206,6 +206,7 @@ async fn create_project_and_task(
         })
         .await
         .unwrap();
+    create_test_seat(runtime, project, seat).await;
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),

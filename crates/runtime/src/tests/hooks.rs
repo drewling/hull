@@ -140,6 +140,7 @@ async fn session_start_hook_runs_once_and_adds_context_without_exposing_audit_re
         })
         .await
         .unwrap();
+    create_test_seat(&runtime, project, seat).await;
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),

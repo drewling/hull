@@ -3,7 +3,7 @@ use hull_core::{
     QueueItemCloseReason, QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
     Timestamp,
 };
-use hull_store::{Store, StoreError, WakeState};
+use hull_store::{OwnerLease, ProjectOperationPermit, Store, StoreError, WakeState};
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -19,12 +19,29 @@ fn create_project(store: &Store) -> ProjectId {
     project
 }
 
+fn acquire_owner(
+    store: &Store,
+    project: ProjectId,
+    seat: SeatId,
+    holder: &str,
+    expires_at: Timestamp,
+) -> OwnerLease {
+    super::ensure_test_seat(store, project, seat).unwrap();
+    let operation = store.begin_project_operation(project).unwrap();
+    let lease = store
+        .acquire_owner(seat, holder, expires_at, &operation.as_ref())
+        .unwrap();
+    operation.complete_without_generation(store).unwrap();
+    lease
+}
+
 fn create_run(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
-) -> (TaskId, OwnerFence, RunContext) {
+) -> (TaskId, OwnerFence, RunContext, ProjectOperationPermit) {
     let task = TaskId::new();
+    super::ensure_test_seat(store, project, owner).unwrap();
     store
         .create_task(
             CommandId::new(),
@@ -35,11 +52,13 @@ fn create_run(
             owner,
         )
         .unwrap();
+    let operation = store.begin_project_operation(project).unwrap();
     let lease = store
         .acquire_owner(
             owner,
             "recovery-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            &operation.as_ref(),
         )
         .unwrap();
     let context = RunContext::new(
@@ -52,7 +71,37 @@ fn create_run(
             ContentHash::sha256(b"pinned instructions"),
         )],
     );
-    (task, lease.fence, context)
+    (task, lease.fence, context, operation)
+}
+
+fn create_handoff_source(
+    store: &Store,
+    project: ProjectId,
+) -> (TaskId, QueueItemId, SeatId, SeatId, OwnerFence) {
+    let task = TaskId::new();
+    let owner = SeatId::new();
+    let successor_owner = SeatId::new();
+    let source = QueueItemId::new();
+    super::ensure_test_seat(store, project, owner).unwrap();
+    super::ensure_test_seat(store, project, successor_owner).unwrap();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Handoff task",
+            source,
+            owner,
+        )
+        .unwrap();
+    let lease = acquire_owner(
+        store,
+        project,
+        owner,
+        "handoff-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+    );
+    (task, source, owner, successor_owner, lease.fence)
 }
 
 fn version_at_least(found: &str, expected: (u32, u32, u32)) -> bool {
@@ -80,7 +129,7 @@ fn store_uses_supported_linked_sqlite_and_holds_single_coordinator_lock() {
 }
 
 #[test]
-fn staged_write_installs_and_replays_from_real_files_and_sqlite() {
+fn staged_write_install_is_recorded_once_across_store_reopen() {
     let directory = TempDir::new().unwrap();
     let project_root = directory.path().join("project");
     std::fs::create_dir_all(&project_root).unwrap();
@@ -93,9 +142,11 @@ fn staged_write_installs_and_replays_from_real_files_and_sqlite() {
     let store = Store::open(&database).unwrap();
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, fence, context, operation) = create_run(&store, project, owner);
     let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
     let command = CommandId::new();
     let path = ProjectRelativePath::new("checkpoint.md").unwrap();
 
@@ -109,12 +160,13 @@ fn staged_write_installs_and_replays_from_real_files_and_sqlite() {
             Some(old_hash),
             new_bytes,
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     assert_eq!(receipt.command_id, command);
     assert_eq!(receipt.new_hash, new_hash);
     let installed = store
-        .install_staged_write(&project_root, command, fence)
+        .install_staged_write(&project_root, command, fence, &operation.as_ref())
         .unwrap();
     assert_eq!(installed.status, hull_core::FileWriteStatus::Installed);
     assert_eq!(installed.new_hash, new_hash);
@@ -132,13 +184,18 @@ fn staged_write_installs_and_replays_from_real_files_and_sqlite() {
             ..
         } if *event_command == command && *event_hash == new_hash && *observed == new_hash
     )));
+    drop(operation);
     drop(store);
 
     let reopened = Store::open(database).unwrap();
-    let replayed = reopened
-        .install_staged_write(&project_root, command, fence)
-        .unwrap();
-    assert_eq!(replayed, installed);
+    assert_eq!(
+        reopened
+            .startup_snapshot(project, 100)
+            .unwrap()
+            .staged_writes
+            .len(),
+        0
+    );
     assert_eq!(
         reopened
             .events_after(project, EventCursor::ZERO, 100)
@@ -164,10 +221,12 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, fence, context, operation) = create_run(&store, project, owner);
     let run = context.run;
     let source_revision = context.sources[0].clone();
-    store.begin_run(CommandId::new(), context).unwrap();
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
     let attempt = hull_core::AttemptId::new();
     let route = hull_core::AttemptRouteSnapshot {
         provider: "test-provider".to_owned(),
@@ -177,7 +236,14 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
         credential_ref: None,
     };
     store
-        .start_attempt(CommandId::new(), run, attempt, route, fence)
+        .start_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            route,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     let estimated = hull_core::UsageRecord {
         report_key: "usage-1".to_owned(),
@@ -203,15 +269,23 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     };
     let estimated_command = CommandId::new();
     let estimated_receipt = store
-        .record_usage(estimated_command, estimated.clone(), fence)
+        .record_usage(
+            estimated_command,
+            estimated.clone(),
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert!(estimated_receipt.first_cursor.is_some());
-    store.release_owner(fence, "recovery-test").unwrap();
+    store
+        .release_owner(fence, "recovery-test", &operation.as_ref())
+        .unwrap();
     let newer_lease = store
         .acquire_owner(
             owner,
             "recovery-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            &operation.as_ref(),
         )
         .unwrap();
     assert!(newer_lease.fence.generation.get() > fence.generation.get());
@@ -226,23 +300,38 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     });
     reported.status = hull_core::UsageStatus::ProviderReported;
     let reported_receipt = store
-        .record_usage(CommandId::new(), reported.clone(), fence)
+        .record_usage(
+            CommandId::new(),
+            reported.clone(),
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert!(reported_receipt.first_cursor > estimated_receipt.first_cursor);
 
     assert_eq!(
         store
-            .record_usage(estimated_command, estimated, fence)
+            .record_usage(estimated_command, estimated, fence, &operation.as_ref())
             .unwrap(),
         estimated_receipt,
         "same command replays its original receipt after a later usage revision"
     );
     assert!(matches!(
-        store.record_usage(CommandId::new(), reported.clone(), newer_lease.fence),
+        store.record_usage(
+            CommandId::new(),
+            reported.clone(),
+            newer_lease.fence,
+            &operation.as_ref(),
+        ),
         Err(StoreError::WrongOwner)
     ));
     let duplicate = store
-        .record_usage(CommandId::new(), reported.clone(), fence)
+        .record_usage(
+            CommandId::new(),
+            reported.clone(),
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert!(duplicate.first_cursor.is_none());
     assert!(matches!(
@@ -253,7 +342,8 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
                 downgraded.status = hull_core::UsageStatus::Estimated;
                 downgraded
             },
-            fence
+            fence,
+            &operation.as_ref(),
         ),
         Err(StoreError::UsageConflict)
     ));
@@ -265,7 +355,8 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
                 invalid_unknown.status = hull_core::UsageStatus::Unknown;
                 invalid_unknown
             },
-            fence
+            fence,
+            &operation.as_ref(),
         ),
         Err(StoreError::UsageConflict)
     ));
@@ -276,12 +367,22 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     unknown.cost = None;
     unknown.status = hull_core::UsageStatus::Unknown;
     let unknown_receipt = store
-        .record_usage(CommandId::new(), unknown.clone(), fence)
+        .record_usage(
+            CommandId::new(),
+            unknown.clone(),
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert!(unknown_receipt.first_cursor.is_some());
     assert!(
         store
-            .record_usage(CommandId::new(), unknown.clone(), fence)
+            .record_usage(
+                CommandId::new(),
+                unknown.clone(),
+                fence,
+                &operation.as_ref()
+            )
             .unwrap()
             .first_cursor
             .is_none()
@@ -296,7 +397,7 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     unknown.status = hull_core::UsageStatus::Estimated;
     assert!(
         store
-            .record_usage(CommandId::new(), unknown, fence)
+            .record_usage(CommandId::new(), unknown, fence, &operation.as_ref())
             .unwrap()
             .first_cursor
             .is_some()
@@ -352,14 +453,23 @@ fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
     let store = Store::open(&database).unwrap();
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (task, fence, context) = create_run(&store, project, owner);
+    let (task, fence, context, operation) = create_run(&store, project, owner);
     let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
     store
-        .transition_run(CommandId::new(), run, hull_core::RunState::Completed, fence)
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
+    store
+        .transition_run(
+            CommandId::new(),
+            run,
+            hull_core::RunState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     let source = store.snapshot(project).unwrap().tasks[0].queue_items[0].id;
     let successor_owner = SeatId::new();
+    super::ensure_test_seat(&store, project, successor_owner).unwrap();
     store
         .handoff(
             CommandId::new(),
@@ -379,7 +489,14 @@ fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
     };
 
     let receipt = store
-        .commit_transcript(command, run, artifact.clone(), 1, fence)
+        .commit_transcript(
+            command,
+            run,
+            artifact.clone(),
+            1,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert!(receipt.first_cursor.is_some());
     assert_eq!(
@@ -411,6 +528,7 @@ fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
             successor_owner,
             "successor-owner",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            &operation.as_ref(),
         )
         .unwrap()
         .fence;
@@ -425,12 +543,20 @@ fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
             },
             2,
             successor_fence,
+            &operation.as_ref(),
         ),
         Err(StoreError::WrongOwner)
     ));
 
     let replayed = store
-        .commit_transcript(command, run, artifact.clone(), 1, fence)
+        .commit_transcript(
+            command,
+            run,
+            artifact.clone(),
+            1,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert_eq!(replayed, receipt);
     assert!(matches!(
@@ -444,6 +570,7 @@ fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
             },
             1,
             fence,
+            &operation.as_ref(),
         ),
         Err(StoreError::CommandPayloadConflict)
     ));
@@ -458,9 +585,11 @@ fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
             },
             1,
             fence,
+            &operation.as_ref(),
         ),
         Err(StoreError::CommandPayloadConflict)
     ));
+    drop(operation);
     drop(store);
 
     let reopened = Store::open(database).unwrap();
@@ -489,9 +618,11 @@ fn transcript_commit_uses_immutable_run_fence_after_release_and_handoff() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (task, original_fence, context) = create_run(&store, project, owner);
+    let (task, original_fence, context, operation) = create_run(&store, project, owner);
     let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
 
     let first_bytes = b"first transcript";
     std::fs::write(project_root.join("transcript-1.md"), first_bytes).unwrap();
@@ -508,11 +639,12 @@ fn transcript_commit_uses_immutable_run_fence_after_release_and_handoff() {
             first_artifact.clone(),
             1,
             original_fence,
+            &operation.as_ref(),
         )
         .unwrap();
 
     store
-        .release_owner(original_fence, "recovery-test")
+        .release_owner(original_fence, "recovery-test", &operation.as_ref())
         .unwrap();
     assert_eq!(
         store
@@ -521,7 +653,8 @@ fn transcript_commit_uses_immutable_run_fence_after_release_and_handoff() {
                 run,
                 first_artifact.clone(),
                 1,
-                original_fence
+                original_fence,
+                &operation.as_ref(),
             )
             .unwrap(),
         first_receipt
@@ -535,7 +668,14 @@ fn transcript_commit_uses_immutable_run_fence_after_release_and_handoff() {
         media_type: Some("text/markdown".to_owned()),
     };
     store
-        .commit_transcript(CommandId::new(), run, second_artifact, 2, original_fence)
+        .commit_transcript(
+            CommandId::new(),
+            run,
+            second_artifact,
+            2,
+            original_fence,
+            &operation.as_ref(),
+        )
         .unwrap();
 
     let current_lease = store
@@ -543,6 +683,7 @@ fn transcript_commit_uses_immutable_run_fence_after_release_and_handoff() {
             owner,
             "recovery-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            &operation.as_ref(),
         )
         .unwrap();
     assert_eq!(
@@ -553,6 +694,7 @@ fn transcript_commit_uses_immutable_run_fence_after_release_and_handoff() {
                 first_artifact.clone(),
                 1,
                 original_fence,
+                &operation.as_ref(),
             )
             .unwrap(),
         first_receipt
@@ -578,7 +720,14 @@ fn transcript_commit_uses_immutable_run_fence_after_release_and_handoff() {
         media_type: Some("text/markdown".to_owned()),
     };
     store
-        .commit_transcript(CommandId::new(), run, third_artifact, 3, original_fence)
+        .commit_transcript(
+            CommandId::new(),
+            run,
+            third_artifact,
+            3,
+            original_fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert_eq!(store.transcripts_for_run(run).unwrap().len(), 3);
 }
@@ -593,10 +742,12 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, fence, context, operation) = create_run(&store, project, owner);
     let run = context.run;
     let source_revision = context.sources[0].clone();
-    store.begin_run(CommandId::new(), context).unwrap();
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
 
     let route = |model: &str| hull_core::AttemptRouteSnapshot {
         provider: "test-provider".to_owned(),
@@ -613,6 +764,7 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
             first_attempt,
             route("model-a"),
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     store
@@ -622,6 +774,7 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
             first_attempt,
             hull_core::AttemptState::Failed,
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
 
@@ -633,6 +786,7 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
             second_attempt,
             route("model-b"),
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     let effect = hull_core::EffectId::new();
@@ -646,10 +800,11 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
             "write_file",
             ContentHash::sha256(b"arguments"),
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     store
-        .mark_effect_dispatched(CommandId::new(), effect, fence)
+        .mark_effect_dispatched(CommandId::new(), effect, fence, &operation.as_ref())
         .unwrap();
 
     let active = store.recovery_snapshot(project).unwrap();
@@ -660,7 +815,13 @@ fn recovery_snapshot_retains_attempt_history_and_unsettled_effects_after_termina
     assert_eq!(active.effects[0].dispatch_fence, Some(fence));
 
     store
-        .cancel_run_attempt(CommandId::new(), run, second_attempt, fence)
+        .cancel_run_attempt(
+            CommandId::new(),
+            run,
+            second_attempt,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     let terminal = store.recovery_snapshot(project).unwrap();
     assert_eq!(terminal.runs.len(), 0);
@@ -689,7 +850,7 @@ fn cancelled_run_cannot_dispatch_an_admitted_effect() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, fence, context, operation) = create_run(&store, project, owner);
     let run = context.run;
     let route = hull_core::AttemptRouteSnapshot {
         provider: "test-provider".to_owned(),
@@ -698,10 +859,19 @@ fn cancelled_run_cannot_dispatch_an_admitted_effect() {
         source_revision: context.sources[0].clone(),
         credential_ref: None,
     };
-    store.begin_run(CommandId::new(), context).unwrap();
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
     let attempt = hull_core::AttemptId::new();
     store
-        .start_attempt(CommandId::new(), run, attempt, route, fence)
+        .start_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            route,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     let effect = hull_core::EffectId::new();
     store
@@ -714,14 +884,15 @@ fn cancelled_run_cannot_dispatch_an_admitted_effect() {
             "send_message",
             ContentHash::sha256(b"args"),
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     store
-        .cancel_run_attempt(CommandId::new(), run, attempt, fence)
+        .cancel_run_attempt(CommandId::new(), run, attempt, fence, &operation.as_ref())
         .unwrap();
 
     assert!(matches!(
-        store.mark_effect_dispatched(CommandId::new(), effect, fence),
+        store.mark_effect_dispatched(CommandId::new(), effect, fence, &operation.as_ref()),
         Err(StoreError::InvalidTransition)
     ));
     let recovery = store.recovery_snapshot(project).unwrap();
@@ -730,16 +901,67 @@ fn cancelled_run_cannot_dispatch_an_admitted_effect() {
     assert_eq!(recovery.effects[0].state, hull_store::EffectState::Intent);
 }
 
+fn assert_cancel_preconditions(
+    store: &Store,
+    run: RunId,
+    attempt: hull_core::AttemptId,
+    fence: OwnerFence,
+    operation: &hull_store::ProjectOperationRef,
+) {
+    assert!(matches!(
+        store.transition_run(
+            CommandId::new(),
+            run,
+            hull_core::RunState::Cancelled,
+            fence,
+            operation
+        ),
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        store.cancel_run_attempt(
+            CommandId::new(),
+            run,
+            hull_core::AttemptId::new(),
+            fence,
+            operation
+        ),
+        Err(StoreError::AttemptNotFound)
+    ));
+    assert!(matches!(
+        store.cancel_run_attempt(
+            CommandId::new(),
+            hull_core::RunId::new(),
+            attempt,
+            fence,
+            operation
+        ),
+        Err(StoreError::RunNotFound)
+    ));
+    assert!(matches!(
+        store.cancel_run_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            OwnerFence::new(SeatId::new(), fence.generation),
+            operation,
+        ),
+        Err(StoreError::StaleFence)
+    ));
+}
+
 #[test]
 fn cancelling_run_and_active_attempt_is_atomic_and_replayable() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, fence, context, operation) = create_run(&store, project, owner);
     let run = context.run;
     let source_revision = context.sources[0].clone();
-    store.begin_run(CommandId::new(), context).unwrap();
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
 
     let attempt = hull_core::AttemptId::new();
     store
@@ -755,34 +977,15 @@ fn cancelling_run_and_active_attempt_is_atomic_and_replayable() {
                 credential_ref: None,
             },
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
 
-    assert!(matches!(
-        store.transition_run(CommandId::new(), run, hull_core::RunState::Cancelled, fence),
-        Err(StoreError::InvalidTransition)
-    ));
-    assert!(matches!(
-        store.cancel_run_attempt(CommandId::new(), run, hull_core::AttemptId::new(), fence,),
-        Err(StoreError::AttemptNotFound)
-    ));
-    assert!(matches!(
-        store.cancel_run_attempt(CommandId::new(), hull_core::RunId::new(), attempt, fence,),
-        Err(StoreError::RunNotFound)
-    ));
-    assert!(matches!(
-        store.cancel_run_attempt(
-            CommandId::new(),
-            run,
-            attempt,
-            OwnerFence::new(SeatId::new(), fence.generation),
-        ),
-        Err(StoreError::StaleFence)
-    ));
+    assert_cancel_preconditions(&store, run, attempt, fence, &operation.as_ref());
 
     let cancel_command = CommandId::new();
     let receipt = store
-        .cancel_run_attempt(cancel_command, run, attempt, fence)
+        .cancel_run_attempt(cancel_command, run, attempt, fence, &operation.as_ref())
         .unwrap();
     assert_eq!(receipt.command_id, cancel_command);
     assert_eq!(
@@ -815,18 +1018,365 @@ fn cancelling_run_and_active_attempt_is_atomic_and_replayable() {
     ));
     assert_eq!(
         store
-            .cancel_run_attempt(cancel_command, run, attempt, fence)
+            .cancel_run_attempt(cancel_command, run, attempt, fence, &operation.as_ref())
             .unwrap(),
         receipt
     );
     assert!(matches!(
-        store.cancel_run_attempt(cancel_command, run, hull_core::AttemptId::new(), fence),
+        store.cancel_run_attempt(
+            cancel_command,
+            run,
+            hull_core::AttemptId::new(),
+            fence,
+            &operation.as_ref(),
+        ),
         Err(StoreError::CommandPayloadConflict)
     ));
     assert!(matches!(
-        store.cancel_run_attempt(CommandId::new(), run, attempt, fence),
+        store.cancel_run_attempt(CommandId::new(), run, attempt, fence, &operation.as_ref()),
         Err(StoreError::InvalidTransition)
     ));
+}
+
+#[test]
+fn ordinary_run_transitions_validate_project_before_replaying_receipts() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let foreign_project = create_project(&store);
+    let run_project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context, operation) = create_run(&store, run_project, owner);
+    let foreign_operation = store.begin_project_operation(foreign_project).unwrap();
+    let run = context.run;
+    let begin_command = CommandId::new();
+    store
+        .begin_run(begin_command, context.clone(), &operation.as_ref())
+        .unwrap();
+    assert!(matches!(
+        store.begin_run(begin_command, context.clone(), &foreign_operation.as_ref()),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+
+    let attempt = hull_core::AttemptId::new();
+    let route = hull_core::AttemptRouteSnapshot {
+        provider: "test-provider".to_owned(),
+        route: "test-route".to_owned(),
+        model: "test-model".to_owned(),
+        source_revision: context.sources[0].clone(),
+        credential_ref: None,
+    };
+    let start_command = CommandId::new();
+    store
+        .start_attempt(
+            start_command,
+            run,
+            attempt,
+            route.clone(),
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    assert!(matches!(
+        store.start_attempt(
+            start_command,
+            run,
+            attempt,
+            route,
+            fence,
+            &foreign_operation.as_ref(),
+        ),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+
+    let cancel_command = CommandId::new();
+    store
+        .cancel_run_attempt(cancel_command, run, attempt, fence, &operation.as_ref())
+        .unwrap();
+    assert!(matches!(
+        store.cancel_run_attempt(
+            cancel_command,
+            run,
+            attempt,
+            fence,
+            &foreign_operation.as_ref(),
+        ),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+}
+
+#[test]
+fn effect_admissions_validate_project_before_replaying_receipts() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let foreign_project = create_project(&store);
+    let run_project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context, operation) = create_run(&store, run_project, owner);
+    let foreign_operation = store.begin_project_operation(foreign_project).unwrap();
+    let run = context.run;
+    let attempt = hull_core::AttemptId::new();
+    let route = hull_core::AttemptRouteSnapshot {
+        provider: "test-provider".to_owned(),
+        route: "test-route".to_owned(),
+        model: "test-model".to_owned(),
+        source_revision: context.sources[0].clone(),
+        credential_ref: None,
+    };
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
+    store
+        .start_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            route,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+
+    let effect = hull_core::EffectId::new();
+    let call = hull_core::ToolCallId::new();
+    let arguments_hash = ContentHash::sha256(b"effect arguments");
+    let intent_command = CommandId::new();
+    store
+        .record_effect_intent(
+            intent_command,
+            run,
+            attempt,
+            effect,
+            call,
+            "test-tool",
+            arguments_hash.clone(),
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    assert!(matches!(
+        store.record_effect_intent(
+            intent_command,
+            run,
+            attempt,
+            effect,
+            call,
+            "test-tool",
+            arguments_hash,
+            fence,
+            &foreign_operation.as_ref(),
+        ),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+
+    let dispatch_command = CommandId::new();
+    store
+        .mark_effect_dispatched(dispatch_command, effect, fence, &operation.as_ref())
+        .unwrap();
+    assert!(matches!(
+        store.mark_effect_dispatched(dispatch_command, effect, fence, &foreign_operation.as_ref(),),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+}
+
+#[test]
+fn begin_run_rejects_a_second_run_under_a_run_bound_permit_before_writing() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context, operation) = create_run(&store, project, owner);
+    let first_run = context.run;
+    let source = context.sources[0].clone();
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
+
+    let second_task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            second_task,
+            "Second run must not escape the permit",
+            QueueItemId::new(),
+            owner,
+        )
+        .unwrap();
+    let second_run = RunId::new();
+    let second_context = RunContext::new(
+        second_run,
+        second_task,
+        Scope::new(project, None, None).unwrap(),
+        fence,
+        vec![source],
+    );
+
+    assert!(matches!(
+        store.begin_run(CommandId::new(), second_context, &operation.as_ref()),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+    let snapshot = store.startup_snapshot(project, 100).unwrap();
+    assert!(snapshot.runs.iter().any(|run| run.context.run == first_run));
+    assert!(
+        !snapshot
+            .runs
+            .iter()
+            .any(|run| run.context.run == second_run)
+    );
+}
+
+#[test]
+fn recovery_lease_can_interrupt_a_stale_attempt_without_reopening_admission_early() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context, operation) = create_run(&store, project, owner);
+    let run = context.run;
+    let attempt = hull_core::AttemptId::new();
+    let source_revision = context.sources[0].clone();
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
+    store
+        .start_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            hull_core::AttemptRouteSnapshot {
+                provider: "test-provider".to_owned(),
+                route: "test-route".to_owned(),
+                model: "test-model".to_owned(),
+                source_revision,
+                credential_ref: None,
+            },
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    drop(operation);
+
+    let lease = match store.begin_project_recovery(project).unwrap() {
+        hull_store::RecoveryStart::Lease(lease) => lease,
+        hull_store::RecoveryStart::AlreadyReady => panic!("abandoned operation must close gate"),
+    };
+    assert!(matches!(
+        store.begin_project_operation(project),
+        Err(StoreError::RecoveryRequired)
+    ));
+    let recovery = lease.as_ref();
+    store
+        .transition_attempt_during_recovery(
+            CommandId::new(),
+            project,
+            run,
+            attempt,
+            hull_core::AttemptState::Interrupted,
+            fence,
+            &recovery,
+        )
+        .unwrap();
+    store
+        .transition_run_during_recovery(
+            CommandId::new(),
+            project,
+            run,
+            hull_core::RunState::Interrupted,
+            fence,
+            &recovery,
+        )
+        .unwrap();
+    lease.finish(&store).unwrap();
+    assert!(store.begin_project_operation(project).is_ok());
+}
+
+#[test]
+fn recovery_transitions_validate_project_before_replaying_receipts() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let recovery_project = create_project(&store);
+    let source_project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context, operation) = create_run(&store, source_project, owner);
+    let run = context.run;
+    let attempt = hull_core::AttemptId::new();
+    let route = hull_core::AttemptRouteSnapshot {
+        provider: "test-provider".to_owned(),
+        route: "test-route".to_owned(),
+        model: "test-model".to_owned(),
+        source_revision: context.sources[0].clone(),
+        credential_ref: None,
+    };
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
+    store
+        .start_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            route,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+
+    let attempt_command = CommandId::new();
+    store
+        .transition_attempt(
+            attempt_command,
+            run,
+            attempt,
+            hull_core::AttemptState::Interrupted,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    let run_command = CommandId::new();
+    store
+        .transition_run(
+            run_command,
+            run,
+            hull_core::RunState::Interrupted,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    drop(operation);
+
+    let recovery_operation = store.begin_project_operation(recovery_project).unwrap();
+    drop(recovery_operation);
+    let lease = match store.begin_project_recovery(recovery_project).unwrap() {
+        hull_store::RecoveryStart::Lease(lease) => lease,
+        hull_store::RecoveryStart::AlreadyReady => panic!("abandoned operation must close gate"),
+    };
+    let recovery = lease.as_ref();
+
+    assert!(matches!(
+        store.transition_attempt_during_recovery(
+            attempt_command,
+            recovery_project,
+            run,
+            attempt,
+            hull_core::AttemptState::Interrupted,
+            fence,
+            &recovery,
+        ),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+    assert!(matches!(
+        store.transition_run_during_recovery(
+            run_command,
+            recovery_project,
+            run,
+            hull_core::RunState::Interrupted,
+            fence,
+            &recovery,
+        ),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+
+    lease.finish(&store).unwrap();
 }
 
 #[test]
@@ -835,7 +1385,7 @@ fn cancelling_without_an_active_attempt_prevents_a_later_attempt_start() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, fence, context, operation) = create_run(&store, project, owner);
     let run = context.run;
     let route = hull_core::AttemptRouteSnapshot {
         provider: "test-provider".to_owned(),
@@ -844,10 +1394,18 @@ fn cancelling_without_an_active_attempt_prevents_a_later_attempt_start() {
         source_revision: context.sources[0].clone(),
         credential_ref: None,
     };
-    store.begin_run(CommandId::new(), context).unwrap();
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
 
     store
-        .transition_run(CommandId::new(), run, hull_core::RunState::Cancelled, fence)
+        .transition_run(
+            CommandId::new(),
+            run,
+            hull_core::RunState::Cancelled,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert!(matches!(
         store.start_attempt(
@@ -855,7 +1413,8 @@ fn cancelling_without_an_active_attempt_prevents_a_later_attempt_start() {
             run,
             hull_core::AttemptId::new(),
             route,
-            fence
+            fence,
+            &operation.as_ref(),
         ),
         Err(StoreError::InvalidTransition)
     ));
@@ -867,7 +1426,7 @@ fn run_cancellation_after_attempt_completion_uses_the_no_active_attempt_path() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, fence, context, operation) = create_run(&store, project, owner);
     let run = context.run;
     let attempt = hull_core::AttemptId::new();
     let route = hull_core::AttemptRouteSnapshot {
@@ -877,9 +1436,18 @@ fn run_cancellation_after_attempt_completion_uses_the_no_active_attempt_path() {
         source_revision: context.sources[0].clone(),
         credential_ref: None,
     };
-    store.begin_run(CommandId::new(), context).unwrap();
     store
-        .start_attempt(CommandId::new(), run, attempt, route, fence)
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
+    store
+        .start_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            route,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
 
     store
@@ -889,13 +1457,20 @@ fn run_cancellation_after_attempt_completion_uses_the_no_active_attempt_path() {
             attempt,
             hull_core::AttemptState::Completed,
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     store
-        .transition_run(CommandId::new(), run, hull_core::RunState::Cancelled, fence)
+        .transition_run(
+            CommandId::new(),
+            run,
+            hull_core::RunState::Cancelled,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert!(matches!(
-        store.cancel_run_attempt(CommandId::new(), run, attempt, fence),
+        store.cancel_run_attempt(CommandId::new(), run, attempt, fence, &operation.as_ref()),
         Err(StoreError::InvalidTransition)
     ));
     assert!(
@@ -939,13 +1514,13 @@ fn wake_claim_is_project_scoped_idempotent_and_blocks_a_second_live_claim() {
             source_owner,
         )
         .unwrap();
-    let lease = store
-        .acquire_owner(
-            source_owner,
-            "source-holder",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap();
+    let lease = acquire_owner(
+        &store,
+        project,
+        source_owner,
+        "source-holder",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+    );
     store
         .handoff(
             CommandId::new(),
@@ -962,20 +1537,27 @@ fn wake_claim_is_project_scoped_idempotent_and_blocks_a_second_live_claim() {
     let now = Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::days(365));
     let expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(60));
 
-    let claim = store
-        .claim_wake(command, project, wake, "target-holder", now, expiry)
-        .unwrap();
+    let claim =
+        super::test_claim_wake(&store, command, project, wake, "target-holder", now, expiry)
+            .unwrap();
     assert!(claim.newly_claimed);
     assert_eq!(claim.lease.fence.seat, target_owner);
     assert_eq!(claim.lease.fence.generation.get(), 1);
     assert_eq!(
-        store
-            .claim_wake(command, project, wake, "target-holder", now, expiry)
+        super::test_claim_wake(&store, command, project, wake, "target-holder", now, expiry,)
             .unwrap(),
         claim
     );
     assert!(matches!(
-        store.claim_wake(CommandId::new(), project, wake, "other-holder", now, expiry,),
+        super::test_claim_wake(
+            &store,
+            CommandId::new(),
+            project,
+            wake,
+            "other-holder",
+            now,
+            expiry,
+        ),
         Err(StoreError::WakeAlreadyClaimed)
     ));
     assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
@@ -992,9 +1574,11 @@ fn staged_write_detects_human_edit_and_never_overwrites_it() {
     let store = Store::open(database).unwrap();
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, fence, context, operation) = create_run(&store, project, owner);
     let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
     let command = CommandId::new();
     let new_bytes = b"agent checkpoint";
     store
@@ -1007,12 +1591,13 @@ fn staged_write_detects_human_edit_and_never_overwrites_it() {
             Some(ContentHash::sha256(b"old checkpoint")),
             new_bytes,
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
 
     std::fs::write(&target, b"human edit").unwrap();
     let result = store
-        .install_staged_write(&project_root, command, fence)
+        .install_staged_write(&project_root, command, fence, &operation.as_ref())
         .unwrap();
 
     assert_eq!(result.status, hull_core::FileWriteStatus::Conflict);
@@ -1037,9 +1622,11 @@ fn staged_write_reports_missing_and_corrupt_stage_without_installing() {
         let store = Store::open(&database).unwrap();
         let project = create_project(&store);
         let owner = SeatId::new();
-        let (_, fence, context) = create_run(&store, project, owner);
+        let (_, fence, context, operation) = create_run(&store, project, owner);
         let run = context.run;
-        store.begin_run(CommandId::new(), context).unwrap();
+        store
+            .begin_run(CommandId::new(), context, &operation.as_ref())
+            .unwrap();
         let command = CommandId::new();
         let target = project_root.join("checkpoint.md");
         let bytes = b"staged checkpoint";
@@ -1053,6 +1640,7 @@ fn staged_write_reports_missing_and_corrupt_stage_without_installing() {
                 None,
                 bytes,
                 fence,
+                &operation.as_ref(),
             )
             .unwrap();
         let stage = project_root
@@ -1065,7 +1653,7 @@ fn staged_write_reports_missing_and_corrupt_stage_without_installing() {
         }
 
         let result = store
-            .install_staged_write(&project_root, command, fence)
+            .install_staged_write(&project_root, command, fence, &operation.as_ref())
             .unwrap();
         assert_eq!(
             result.status,
@@ -1089,9 +1677,11 @@ fn staged_write_wrong_root_is_settled_as_conflict_without_touching_either_root()
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, fence, context, operation) = create_run(&store, project, owner);
     let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
     let command = CommandId::new();
     let bytes = b"checkpoint";
     store
@@ -1104,11 +1694,12 @@ fn staged_write_wrong_root_is_settled_as_conflict_without_touching_either_root()
             None,
             bytes,
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
 
     let result = store
-        .install_staged_write(&wrong_root, command, fence)
+        .install_staged_write(&wrong_root, command, fence, &operation.as_ref())
         .unwrap();
     assert_eq!(result.status, hull_core::FileWriteStatus::Conflict);
     assert_eq!(
@@ -1132,9 +1723,11 @@ fn staged_write_rejects_symlinked_stage_directory_and_target() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, fence, context, operation) = create_run(&store, project, owner);
     let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
 
     symlink(&outside, project_root.join(".hull")).unwrap();
     let error = store
@@ -1147,6 +1740,7 @@ fn staged_write_rejects_symlinked_stage_directory_and_target() {
             None,
             b"checkpoint",
             fence,
+            &operation.as_ref(),
         )
         .unwrap_err();
     assert!(matches!(error, StoreError::InvalidStagedWritePath));
@@ -1165,6 +1759,7 @@ fn staged_write_rejects_symlinked_stage_directory_and_target() {
             None,
             b"checkpoint",
             fence,
+            &operation.as_ref(),
         )
         .unwrap_err();
     assert!(matches!(error, StoreError::InvalidStagedWritePath));
@@ -1182,6 +1777,8 @@ fn handoff_is_atomic_ordered_and_replayable_after_source_closes() {
     let second_owner = SeatId::new();
     let source = QueueItemId::new();
     let successor = QueueItemId::new();
+    super::ensure_test_seat(&store, project, first_owner).unwrap();
+    super::ensure_test_seat(&store, project, second_owner).unwrap();
     let create_receipt = store
         .create_task(
             CommandId::new(),
@@ -1192,14 +1789,15 @@ fn handoff_is_atomic_ordered_and_replayable_after_source_closes() {
             first_owner,
         )
         .unwrap();
+    assert_eq!(store.project_for_queue_item(source).unwrap(), project);
     let initial_cursor = create_receipt.last_cursor.unwrap();
-    let lease = store
-        .acquire_owner(
-            first_owner,
-            "test-holder",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap();
+    let lease = acquire_owner(
+        &store,
+        project,
+        first_owner,
+        "test-holder",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+    );
     let command_id = CommandId::new();
 
     let receipt = store
@@ -1264,6 +1862,7 @@ fn handoff_is_atomic_ordered_and_replayable_after_source_closes() {
 
     drop(store);
     let reopened = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    assert_eq!(reopened.project_for_queue_item(source).unwrap(), project);
     let replayed = reopened
         .handoff(
             command_id,
@@ -1295,6 +1894,117 @@ fn handoff_is_atomic_ordered_and_replayable_after_source_closes() {
 }
 
 #[test]
+fn handoff_permit_rejects_replayed_receipt_from_another_project() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let foreign_project = create_project(&store);
+    let (task, source, owner, successor_owner, fence) = create_handoff_source(&store, project);
+    let successor = QueueItemId::new();
+    let command = CommandId::new();
+    let operation = store.begin_project_operation(project).unwrap();
+    let receipt = store
+        .handoff_with_permit(
+            command,
+            task,
+            source,
+            successor,
+            owner,
+            successor_owner,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+
+    let foreign_operation = store.begin_project_operation(foreign_project).unwrap();
+    assert!(matches!(
+        store.handoff_with_permit(
+            command,
+            task,
+            source,
+            successor,
+            owner,
+            successor_owner,
+            fence,
+            &foreign_operation.as_ref(),
+        ),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+    assert_eq!(
+        store
+            .handoff_with_permit(
+                command,
+                task,
+                source,
+                successor,
+                owner,
+                successor_owner,
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap(),
+        receipt
+    );
+    operation.complete_without_generation(&store).unwrap();
+    foreign_operation
+        .complete_without_generation(&store)
+        .unwrap();
+}
+
+#[test]
+fn handoff_rejects_abandoned_permit_while_closing_without_recording_receipt() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let (task, source, owner, successor_owner, fence) = create_handoff_source(&store, project);
+    let successor = QueueItemId::new();
+    let command = CommandId::new();
+    let abandoned = store.begin_project_operation(project).unwrap();
+    let reference = abandoned.as_ref();
+    drop(abandoned);
+    let recovery = match store.begin_project_recovery(project).unwrap() {
+        hull_store::RecoveryStart::Lease(recovery) => recovery,
+        hull_store::RecoveryStart::AlreadyReady => {
+            panic!("abandoned handoff permit must close project admission")
+        }
+    };
+
+    assert!(matches!(
+        store.handoff_with_permit(
+            command,
+            task,
+            source,
+            successor,
+            owner,
+            successor_owner,
+            fence,
+            &reference,
+        ),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+    assert_eq!(store.pending_wakes(project).unwrap().len(), 0);
+    assert_eq!(store.snapshot(project).unwrap().tasks.len(), 1);
+    recovery.finish(&store).unwrap();
+
+    let operation = store.begin_project_operation(project).unwrap();
+    assert!(
+        store
+            .handoff_with_permit(
+                command,
+                task,
+                source,
+                successor,
+                owner,
+                successor_owner,
+                fence,
+                &operation.as_ref(),
+            )
+            .is_ok()
+    );
+    operation.complete_without_generation(&store).unwrap();
+}
+
+#[test]
 fn invalid_handoff_edges_fail_without_mutating_source_or_wake_outbox() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
@@ -1316,13 +2026,13 @@ fn invalid_handoff_edges_fail_without_mutating_source_or_wake_outbox() {
             SeatId::new(),
         )
         .unwrap();
-    let lease = store
-        .acquire_owner(
-            owner,
-            "test-holder",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap();
+    let lease = acquire_owner(
+        &store,
+        project,
+        owner,
+        "test-holder",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+    );
 
     let cursor_before_invalid_handoffs = store.snapshot(project).unwrap().cursor;
     assert!(matches!(
@@ -1392,21 +2102,21 @@ fn stale_owner_generation_cannot_handoff_and_replacement_gets_new_generation() {
     store
         .create_task(CommandId::new(), project, task, "Task", source, owner)
         .unwrap();
-    let old_lease = store
-        .acquire_owner(
-            owner,
-            "old-holder",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::milliseconds(1)),
-        )
-        .unwrap();
-    std::thread::sleep(Duration::from_millis(5));
-    let new_lease = store
-        .acquire_owner(
-            owner,
-            "new-holder",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap();
+    let old_lease = acquire_owner(
+        &store,
+        project,
+        owner,
+        "old-holder",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::milliseconds(500)),
+    );
+    std::thread::sleep(Duration::from_millis(550));
+    let new_lease = acquire_owner(
+        &store,
+        project,
+        owner,
+        "new-holder",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+    );
     assert!(new_lease.fence.generation.get() > old_lease.fence.generation.get());
 
     assert!(matches!(
@@ -1445,13 +2155,13 @@ fn wake_delivery_state_survives_store_reopen() {
         store
             .create_task(CommandId::new(), project, task, "Task", source, owner)
             .unwrap();
-        let lease = store
-            .acquire_owner(
-                owner,
-                "holder",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-            )
-            .unwrap();
+        let lease = acquire_owner(
+            &store,
+            project,
+            owner,
+            "holder",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+        );
         store
             .handoff(
                 CommandId::new(),
@@ -1464,7 +2174,7 @@ fn wake_delivery_state_survives_store_reopen() {
             )
             .unwrap();
         wake_id = store.pending_wakes(project).unwrap()[0].id;
-        store.mark_wake_delivered(wake_id).unwrap();
+        super::test_mark_wake_delivered(&store, wake_id, project).unwrap();
         assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
     }
     let reopened = Store::open(&database).unwrap();
@@ -1482,13 +2192,13 @@ fn command_replay_uses_command_id_and_payload_not_current_source_state() {
     store
         .create_task(CommandId::new(), project, task, "Task", source, owner)
         .unwrap();
-    let lease = store
-        .acquire_owner(
-            owner,
-            "holder",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap();
+    let lease = acquire_owner(
+        &store,
+        project,
+        owner,
+        "holder",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+    );
     let command_id = CommandId::new();
     let successor = QueueItemId::new();
     let target = SeatId::new();
@@ -1563,13 +2273,13 @@ fn failed_handoff_rolls_back_source_successor_events_receipt_and_wake() {
             SeatId::new(),
         )
         .unwrap();
-    let lease = store
-        .acquire_owner(
-            owner,
-            "holder",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap();
+    let lease = acquire_owner(
+        &store,
+        project,
+        owner,
+        "holder",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+    );
     let before = store.snapshot(project).unwrap();
     let before_cursor = before.cursor;
     let failed_command = CommandId::new();
@@ -1705,16 +2415,17 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake_and_replay
     let task = TaskId::new();
     let owner = SeatId::new();
     let item = QueueItemId::new();
+    super::ensure_test_seat(&store, project, owner).unwrap();
     let created = store
         .create_task(CommandId::new(), project, task, "Finish task", item, owner)
         .unwrap();
-    let lease = store
-        .acquire_owner(
-            owner,
-            "holder",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap();
+    let lease = acquire_owner(
+        &store,
+        project,
+        owner,
+        "holder",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+    );
     let before_close = created.last_cursor.unwrap();
     let command_id = CommandId::new();
 

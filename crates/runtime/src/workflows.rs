@@ -38,6 +38,11 @@ impl Runtime {
                 to_owner,
                 fence,
             } => {
+                let project = self
+                    .store_call(move |store| store.project_for_queue_item(source))
+                    .await?;
+                self.reconcile_project_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
+                    .await?;
                 self.store_call(move |store| {
                     store.handoff(
                         command_id, task, source, successor, from_owner, to_owner, fence,

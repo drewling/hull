@@ -2,22 +2,31 @@ use crate::{Runtime, RuntimeError};
 use hull_core::{
     ContentBlock, ContentHash, OwnerFence, ProjectId, ProjectRelativePath, RunContext, ToolOutcome,
 };
-use hull_store::StagedWriteRecord;
+use hull_store::{ProjectOperationRef, StagedWriteRecord};
 use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 
 /// Dispatch-authored identity for one tool round that may mutate project files.
 ///
 /// This stays internal so tool implementations cannot forge an owner fence or round from input.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct ProjectMutationContext {
     pub(crate) run: RunContext,
     pub(crate) tool_round: u64,
+    pub(crate) operation: ProjectOperationRef,
 }
 
 impl ProjectMutationContext {
-    pub(crate) fn new(run: RunContext, tool_round: u64) -> Option<Self> {
-        (tool_round > 0).then_some(Self { run, tool_round })
+    pub(crate) fn new(
+        run: RunContext,
+        tool_round: u64,
+        operation: ProjectOperationRef,
+    ) -> Option<Self> {
+        (tool_round > 0).then_some(Self {
+            run,
+            tool_round,
+            operation,
+        })
     }
 
     pub(crate) fn fence(&self) -> OwnerFence {
@@ -48,6 +57,7 @@ impl Runtime {
         let fence = context.fence();
         let seat = fence.seat;
         let tool_round = context.tool_round;
+        let operation = context.operation.clone();
         let capture_root = root.clone();
         let capture_path = path.clone();
         let capture = self
@@ -89,6 +99,7 @@ impl Runtime {
                     install_expected_hash,
                     &prepare_bytes,
                     fence,
+                    &operation,
                 )
             })
             .await;
@@ -105,8 +116,9 @@ impl Runtime {
         }
 
         let command = prepared.command_id;
+        let operation = context.operation.clone();
         let installed = self
-            .store_call(move |store| store.install_staged_write(root, command, fence))
+            .store_call(move |store| store.install_staged_write(root, command, fence, &operation))
             .await;
         match installed {
             Ok(record) if record.status == hull_core::FileWriteStatus::Installed => {

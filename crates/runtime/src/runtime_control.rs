@@ -42,10 +42,25 @@ impl Runtime {
         lease: Option<HumanControlLease>,
     ) -> Result<CommandReceipt, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| {
-            store.set_human_control_lease(command_id, project, seat, expected_revision, lease)
-        })
-        .await
+        let operation = self.begin_project_operation(project).await?;
+        let operation_ref = operation.reference();
+        let result = self
+            .store_call(move |store| {
+                store.set_human_control_lease(
+                    command_id,
+                    project,
+                    seat,
+                    expected_revision,
+                    lease,
+                    &operation_ref,
+                )
+            })
+            .await;
+        let completion = operation.complete_without_generation(self).await;
+        match (result, completion) {
+            (Ok(receipt), Ok(())) => Ok(receipt),
+            (Err(error), _) | (_, Err(error)) => Err(error),
+        }
     }
 
     /// Evaluates and persists one seat idle transition from a complete startup snapshot.
@@ -120,20 +135,29 @@ impl Runtime {
             expected_control_revision,
             now,
         };
-        self.store_call(move |store| {
-            store.set_seat_lifecycle_checked(
-                command_id,
-                project,
-                seat,
-                expected_revision,
-                state,
-                activity,
-                source_revision,
-                fence,
-                preconditions,
-            )
-        })
-        .await?;
+        let operation = self.begin_project_operation(project).await?;
+        let operation_ref = operation.reference();
+        let result = self
+            .store_call(move |store| {
+                store.set_seat_lifecycle_checked(
+                    command_id,
+                    project,
+                    seat,
+                    expected_revision,
+                    state,
+                    activity,
+                    source_revision,
+                    fence,
+                    preconditions,
+                    &operation_ref,
+                )
+            })
+            .await;
+        let completion = operation.complete_without_generation(self).await;
+        match (result, completion) {
+            (Ok(_), Ok(())) => {}
+            (Err(error), _) | (_, Err(error)) => return Err(error),
+        }
         Ok(decision)
     }
 
@@ -166,13 +190,22 @@ impl Runtime {
     /// Returns a Store or blocking-worker error when another live owner holds this seat.
     pub async fn acquire_owner(
         &self,
+        project: ProjectId,
         seat: SeatId,
         holder: String,
         expires_at: Timestamp,
     ) -> Result<OwnerLease, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.acquire_owner(seat, &holder, expires_at))
-            .await
+        let _public_operation = self.begin_public_operation()?;
+        let operation = self.begin_project_operation(project).await?;
+        let operation_ref = operation.reference();
+        let result = self
+            .store_call(move |store| store.acquire_owner(seat, &holder, expires_at, &operation_ref))
+            .await;
+        let completion = operation.complete_without_generation(self).await;
+        match (result, completion) {
+            (Ok(lease), Ok(())) => Ok(lease),
+            (Err(error), _) | (_, Err(error)) => Err(error),
+        }
     }
 
     /// Renews a live owner generation without changing its fence.
@@ -182,13 +215,22 @@ impl Runtime {
     /// Returns [`StoreError::StaleFence`] if this coordinator no longer owns the seat.
     pub async fn renew_owner(
         &self,
+        project: ProjectId,
         fence: OwnerFence,
         holder: String,
         expires_at: Timestamp,
     ) -> Result<OwnerLease, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.renew_owner(fence, &holder, expires_at))
-            .await
+        let _public_operation = self.begin_public_operation()?;
+        let operation = self.begin_project_operation(project).await?;
+        let operation_ref = operation.reference();
+        let result = self
+            .store_call(move |store| store.renew_owner(fence, &holder, expires_at, &operation_ref))
+            .await;
+        let completion = operation.complete_without_generation(self).await;
+        match (result, completion) {
+            (Ok(lease), Ok(())) => Ok(lease),
+            (Err(error), _) | (_, Err(error)) => Err(error),
+        }
     }
 
     /// Releases a live owner generation after it has stopped dispatching work.
@@ -198,12 +240,18 @@ impl Runtime {
     /// Returns [`StoreError::StaleFence`] if this coordinator no longer owns the seat.
     pub async fn release_owner(
         &self,
+        project: ProjectId,
         fence: OwnerFence,
         holder: String,
     ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.release_owner(fence, &holder))
-            .await
+        let _public_operation = self.begin_public_operation()?;
+        let operation = self.begin_project_operation(project).await?;
+        let operation_ref = operation.reference();
+        let result = self
+            .store_call(move |store| store.release_owner(fence, &holder, &operation_ref))
+            .await;
+        let completion = operation.complete_without_generation(self).await;
+        result.and(completion)
     }
 }
 

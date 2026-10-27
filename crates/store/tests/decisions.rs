@@ -90,14 +90,15 @@ fn setup() -> (
             source_revision: None,
         })
         .unwrap();
-    let fence = store
-        .acquire_owner(
-            requester,
-            "decision-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
+    let fence = super::test_acquire_owner(
+        &store,
+        project,
+        requester,
+        "decision-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence;
     (directory, store, project, requester, task, item, fence)
 }
 
@@ -799,15 +800,16 @@ fn resolve_block_rejects_changed_owner_generation_without_answer_or_wake() {
             user_override_reason: None,
         })
         .unwrap();
-    store.release_owner(fence, "decision-test").unwrap();
-    let replacement = store
-        .acquire_owner(
-            requester,
-            "decision-test-replacement",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
+    super::test_release_owner(&store, project, fence, "decision-test").unwrap();
+    let replacement = super::test_acquire_owner(
+        &store,
+        project,
+        requester,
+        "decision-test-replacement",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence;
     assert_ne!(replacement.generation, fence.generation);
 
     let answer = AnswerDecisionInput {
