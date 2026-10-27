@@ -851,6 +851,16 @@ mod tests {
         if std::env::var_os("HOME").is_some() {
             assert_eq!(tools[9].schema().name, "skill");
         }
+        assert!(
+            tools
+                .iter()
+                .any(|tool| tool.schema().name == "project.create_pod")
+        );
+        assert!(
+            tools
+                .iter()
+                .any(|tool| tool.schema().name == "project.set_seat_pod")
+        );
     }
 
     #[test]

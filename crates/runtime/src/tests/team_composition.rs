@@ -1,8 +1,17 @@
 use super::*;
 
+type TeamSnapshot = (
+    Vec<hull_core::OwnerFence>,
+    Vec<hull_store::OwnerLease>,
+    Vec<hull_store::SeatLifecycleRecord>,
+);
+
 struct TeamCompositionProvider {
     calls: Arc<AtomicUsize>,
     saw_tool_result: Arc<AtomicBool>,
+    runtime: Arc<Mutex<Option<Runtime>>>,
+    observations: Arc<Mutex<Vec<TeamSnapshot>>>,
+    project: ProjectId,
     seat: SeatId,
 }
 
@@ -20,89 +29,129 @@ impl Provider for TeamCompositionProvider {
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
         let seat = self.seat;
+        let project = self.project;
+        let runtime = self.runtime.clone();
+        let observations = self.observations.clone();
         let saw_tool_result = self.saw_tool_result.clone();
         Box::pin(async move {
+            let runtime = runtime
+                .lock()
+                .map_err(|_| ProviderError::Transient)?
+                .clone()
+                .ok_or(ProviderError::Transient)?;
+            let snapshot = runtime
+                .startup_snapshot(project, 20)
+                .await
+                .map_err(|_| ProviderError::Transient)?;
+            let run_owners = snapshot
+                .runs
+                .into_iter()
+                .map(|run| run.context.owner)
+                .collect();
+            let owner_leases = snapshot.owners;
+            observations
+                .lock()
+                .map_err(|_| ProviderError::Transient)?
+                .push((run_owners, owner_leases, snapshot.seats));
+
             if invocation >= 5 {
-                saw_tool_result.store(
-                    request.messages().iter().any(|message| {
-                        message
-                            .content()
-                            .iter()
-                            .any(|block| matches!(block, ContentBlock::ToolResult(_)))
-                    }),
-                    Ordering::SeqCst,
-                );
-                return Ok(Box::pin(stream::iter(vec![
-                    Ok(ProviderEvent::TextDelta("team updated".into())),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream);
+                saw_tool_result.store(has_tool_result(&request), Ordering::SeqCst);
+                return Ok(text_response());
             }
 
-            let mut pod_ids = Vec::new();
-            for message in request.messages() {
-                for block in message.content() {
-                    let ContentBlock::ToolResult(result) = block else {
-                        continue;
-                    };
-                    let ToolOutcome::Success { content } = result.outcome() else {
-                        continue;
-                    };
-                    for content_block in content {
-                        let ContentBlock::Text { text } = content_block else {
-                            continue;
-                        };
-                        if let Some(id) = text
-                            .strip_prefix("Created pod ")
-                            .and_then(|text| text.strip_suffix('.'))
-                        {
-                            pod_ids.push(id.to_owned());
-                        }
-                    }
-                }
-            }
-            let (name, arguments) = match invocation {
-                0 => (
-                    "project.create_pod",
-                    serde_json::json!({"name": "Builders"}),
-                ),
-                1 => (
-                    "project.create_pod",
-                    serde_json::json!({"name": "Reviewers"}),
-                ),
-                2 => (
-                    "project.set_seat_pod",
-                    serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[0]}),
-                ),
-                3 => (
-                    "project.set_seat_pod",
-                    serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[1]}),
-                ),
-                _ => (
-                    "project.set_seat_pod",
-                    serde_json::json!({"seat": seat.to_string(), "pod": null}),
-                ),
-            };
-            let provider_call_id = ProviderCallId::new(format!("team-call-{invocation}"))
-                .map_err(|_| ProviderError::Transient)?;
-            let fragment =
-                serde_json::to_string(&arguments).map_err(|_| ProviderError::Transient)?;
-            Ok(Box::pin(stream::iter(vec![
-                Ok(ProviderEvent::ToolCallStarted {
-                    index: 0,
-                    provider_call_id: provider_call_id.clone(),
-                    name: name.into(),
-                }),
-                Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
-                Ok(ProviderEvent::ToolCallComplete {
-                    index: 0,
-                    provider_call_id,
-                    name: name.into(),
-                    arguments,
-                }),
-                Ok(ProviderEvent::Completed),
-            ])) as ProviderStream)
+            tool_response(invocation, seat, &request)
         })
     }
+}
+
+fn has_tool_result(request: &ProviderRequest) -> bool {
+    request.messages().iter().any(|message| {
+        message
+            .content()
+            .iter()
+            .any(|block| matches!(block, ContentBlock::ToolResult(_)))
+    })
+}
+
+fn created_pod_ids(request: &ProviderRequest) -> Vec<String> {
+    request
+        .messages()
+        .iter()
+        .flat_map(hull_core::Message::content)
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult(result) => match result.outcome() {
+                ToolOutcome::Success { content } => Some(content),
+                ToolOutcome::Error { .. }
+                | ToolOutcome::Denied { .. }
+                | ToolOutcome::Unknown { .. }
+                | ToolOutcome::Cancelled => None,
+            },
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => text
+                .strip_prefix("Created pod ")
+                .and_then(|text| text.strip_suffix('.'))
+                .map(str::to_owned),
+            _ => None,
+        })
+        .collect()
+}
+
+fn tool_response(
+    invocation: usize,
+    seat: SeatId,
+    request: &ProviderRequest,
+) -> Result<ProviderStream, ProviderError> {
+    let pod_ids = created_pod_ids(request);
+    let (name, arguments) = match invocation {
+        0 => (
+            "project.create_pod",
+            serde_json::json!({"name": "Builders"}),
+        ),
+        1 => (
+            "project.create_pod",
+            serde_json::json!({"name": "Reviewers"}),
+        ),
+        2 => (
+            "project.set_seat_pod",
+            serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[0]}),
+        ),
+        3 => (
+            "project.set_seat_pod",
+            serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[1]}),
+        ),
+        _ => (
+            "project.set_seat_pod",
+            serde_json::json!({"seat": seat.to_string(), "pod": null}),
+        ),
+    };
+    let provider_call_id = ProviderCallId::new(format!("team-call-{invocation}"))
+        .map_err(|_| ProviderError::Transient)?;
+    let fragment = serde_json::to_string(&arguments).map_err(|_| ProviderError::Transient)?;
+    Ok(Box::pin(stream::iter(vec![
+        Ok(ProviderEvent::ToolCallStarted {
+            index: 0,
+            provider_call_id: provider_call_id.clone(),
+            name: name.into(),
+        }),
+        Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
+        Ok(ProviderEvent::ToolCallComplete {
+            index: 0,
+            provider_call_id,
+            name: name.into(),
+            arguments,
+        }),
+        Ok(ProviderEvent::Completed),
+    ])) as ProviderStream)
+}
+
+fn text_response() -> ProviderStream {
+    Box::pin(stream::iter(vec![
+        Ok(ProviderEvent::TextDelta("team updated".into())),
+        Ok(ProviderEvent::Completed),
+    ]))
 }
 
 #[tokio::test]
@@ -113,11 +162,17 @@ async fn agent_can_create_pods_move_a_seat_and_leave_it_ungrouped() {
     let task = TaskId::new();
     let provider_calls = Arc::new(AtomicUsize::new(0));
     let saw_tool_result = Arc::new(AtomicBool::new(false));
+    let observed_runtime = Arc::new(Mutex::new(None));
+    let observations = Arc::new(Mutex::new(Vec::new()));
+    let run = RunId::new();
     let runtime = test_runtime_with_tools(
         root.path(),
         Arc::new(TeamCompositionProvider {
             calls: provider_calls.clone(),
             saw_tool_result: saw_tool_result.clone(),
+            runtime: observed_runtime.clone(),
+            observations: observations.clone(),
+            project,
             seat,
         }),
         vec![
@@ -156,10 +211,12 @@ async fn agent_can_create_pods_move_a_seat_and_leave_it_ungrouped() {
         .await
         .unwrap();
 
+    *observed_runtime.lock().unwrap() = Some(runtime.clone());
+
     runtime
         .submit(generate_command(
             CommandId::new(),
-            RunId::new(),
+            run,
             AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
@@ -185,21 +242,13 @@ async fn agent_can_create_pods_move_a_seat_and_leave_it_ungrouped() {
     assert_eq!(provider_calls.load(Ordering::SeqCst), 6);
     assert!(saw_tool_result.load(Ordering::SeqCst));
 
-    let before_membership = runtime.startup_snapshot(project, 20).await.unwrap();
-    let pod = roster.pods[0].id;
-    for pod in [Some(pod), None] {
-        runtime
-            .submit(RuntimeCommand::SetSeatPod(SetSeatPodInput {
-                command_id: CommandId::new(),
-                project,
-                seat,
-                pod,
-                actor: Actor::Seat(seat),
-            }))
-            .await
-            .unwrap();
-    }
-    let after_membership = runtime.startup_snapshot(project, 20).await.unwrap();
-    assert_eq!(before_membership.runs, after_membership.runs);
-    assert_eq!(before_membership.seats, after_membership.seats);
+    let observations = observations.lock().unwrap();
+    assert_eq!(observations.len(), 6);
+    let (expected_owners, expected_leases, expected_lifecycle) = &observations[0];
+    assert_eq!(expected_owners.len(), 1);
+    assert_eq!(expected_owners[0].seat, seat);
+    assert!(expected_leases.iter().any(|lease| lease.fence.seat == seat));
+    assert!(observations.iter().all(|(owners, leases, lifecycle)| {
+        owners == expected_owners && leases == expected_leases && lifecycle == expected_lifecycle
+    }));
 }

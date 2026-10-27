@@ -472,8 +472,8 @@ impl ToolRegistration {
             serde_json::json!({
                 "type": "object",
                 "properties": {
-                    "seat": {"type": "string", "format": "uuid"},
-                    "pod": {"type": ["string", "null"], "format": "uuid"}
+                    "seat": {"type": "string"},
+                    "pod": {"type": ["string", "null"]}
                 },
                 "required": ["seat", "pod"],
                 "additionalProperties": false
