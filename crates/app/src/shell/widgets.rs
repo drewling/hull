@@ -39,9 +39,12 @@ pub(super) fn new_work_started_notice(notice: &str, theme: &Theme) -> impl IntoE
     reason = "Passes the complete existing sidebar state once into the overlay composition."
 )]
 pub(super) fn sidebar_overlay(
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
     snapshot: &AppSnapshot,
     projects: &[hull_runtime::ProjectListItem],
     selected_project: Option<hull_core::ProjectId>,
+    project_home: Option<&crate::project_home::ProjectHomeModel>,
     project_list_loading: bool,
     project_list_error: bool,
     project_list_next_offset: Option<usize>,
@@ -63,11 +66,14 @@ pub(super) fn sidebar_overlay(
         .border_r_1()
         .border_color(theme.border_strong)
         .child(sidebar(
+            window,
+            cx,
             SIDEBAR_WIDTH,
             false,
             snapshot,
             projects,
             selected_project,
+            project_home,
             project_list_loading,
             project_list_error,
             project_list_next_offset,
@@ -187,11 +193,14 @@ pub(super) fn consume_palette_enter_key_up(is_enter: bool, latched: &mut bool) -
     reason = "Keeps ordered sidebar sections and their destination-specific visibility together."
 )]
 pub(super) fn sidebar(
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
     width: f32,
     narrow: bool,
     snapshot: &AppSnapshot,
     projects: &[hull_runtime::ProjectListItem],
     selected_project: Option<hull_core::ProjectId>,
+    project_home: Option<&crate::project_home::ProjectHomeModel>,
     project_list_loading: bool,
     project_list_error: bool,
     project_list_next_offset: Option<usize>,
@@ -229,6 +238,8 @@ pub(super) fn sidebar(
                 inbox_count,
             ))
             .child(project_list_rows(
+                window,
+                cx,
                 projects,
                 selected_project,
                 project_list_loading,
@@ -240,6 +251,7 @@ pub(super) fn sidebar(
                 theme,
                 &shell,
                 &[],
+                project_home,
                 width,
                 selection,
             ))
@@ -252,6 +264,8 @@ pub(super) fn sidebar(
                 inbox_count,
             ))
             .child(project_list_rows(
+                window,
+                cx,
                 projects,
                 selected_project,
                 project_list_loading,
@@ -263,6 +277,7 @@ pub(super) fn sidebar(
                 theme,
                 &shell,
                 &[],
+                project_home,
                 width,
                 selection,
             ))
@@ -283,6 +298,8 @@ pub(super) fn sidebar(
                 inbox_count,
             ))
             .child(project_list_rows(
+                window,
+                cx,
                 projects,
                 selected_project,
                 project_list_loading,
@@ -294,6 +311,7 @@ pub(super) fn sidebar(
                 &theme,
                 &shell,
                 &snapshot.seats,
+                project_home,
                 width,
                 selection,
             ));
@@ -359,7 +377,7 @@ pub(super) fn settings_sidebar_row(
 }
 
 pub(super) fn sidebar_seat_roster(
-    seats: &[AppSeat],
+    seats: &[(usize, AppSeat)],
     sidebar_width: f32,
     theme: &Theme,
     selection: &SidebarSelection,
@@ -367,9 +385,8 @@ pub(super) fn sidebar_seat_roster(
 ) -> impl IntoElement {
     let entries = seats
         .iter()
-        .enumerate()
         .map(|(fixture_index, seat)| SidebarEntry::Seat {
-            fixture_index,
+            fixture_index: *fixture_index,
             seat: seat.clone(),
         })
         .collect::<Vec<_>>();

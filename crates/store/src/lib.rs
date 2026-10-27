@@ -1333,7 +1333,7 @@ impl Store {
                 fence
             };
 
-            let context = RunContext::new(run, task, scope.clone(), fence, sources);
+            let context = RunContext::new(run, task, *scope, fence, sources);
             transaction.execute(
                 "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation) VALUES(?1,?2,?3,?4,'running',?5,?6)",
                 params![
