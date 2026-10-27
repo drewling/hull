@@ -188,7 +188,9 @@ pub enum ProviderEvent {
 pub enum ProviderError {
     #[error("provider authentication failed")]
     Authentication,
-    #[error("provider credential state is unavailable")]
+    #[error(
+        "provider credential is unavailable; unlock Keychain or approve Hull access, then retry"
+    )]
     CredentialStateUnavailable,
     #[error("provider rate limited the request")]
     RateLimited { retry_after: Option<Duration> },
@@ -290,7 +292,9 @@ impl fmt::Display for ProviderErrorClass {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::Authentication => "provider authentication failed",
-            Self::CredentialStateUnavailable => "provider credential state is unavailable",
+            Self::CredentialStateUnavailable => {
+                "provider credential is unavailable; unlock Keychain or approve Hull access, then retry"
+            }
             Self::InvalidRequest => "provider rejected the request",
             Self::Protocol => "provider returned an invalid response",
             Self::Transient => "provider request failed temporarily",

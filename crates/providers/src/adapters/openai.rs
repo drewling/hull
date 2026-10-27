@@ -1,4 +1,4 @@
-use super::{CredentialSource, EnvCredentialSource, OpenAiSiwcSessionManager};
+use super::{AuthError, CredentialSource, EnvCredentialSource, OpenAiSiwcSessionManager};
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderErrorClass, ProviderEvent,
     ProviderFuture, ProviderId, ProviderRateLimitWindow, ProviderRequest, ProviderStream,
@@ -272,9 +272,9 @@ impl Provider for OpenAiAdapter {
             body.as_object_mut()
                 .ok_or(ProviderError::InvalidRequest)?
                 .remove("reasoning");
-            let secret = source.resolve(credential_ref).map_err(|source| {
-                ProviderError::with_source(ProviderErrorClass::Authentication, source)
-            })?;
+            let secret = source
+                .resolve(credential_ref)
+                .map_err(AuthError::into_provider_error)?;
             let request = client
                 .post(url)
                 .bearer_auth(secret.expose())
@@ -338,9 +338,9 @@ impl Provider for OpenAiAdapter {
                 .ok_or(ProviderError::Authentication)?;
             let (secret, siwc) = match credentials {
                 OpenAiCredentials::ApiKey(source) => (
-                    source.resolve(credential_ref).map_err(|source| {
-                        ProviderError::with_source(ProviderErrorClass::Authentication, source)
-                    })?,
+                    source
+                        .resolve(credential_ref)
+                        .map_err(AuthError::into_provider_error)?,
                     false,
                 ),
                 OpenAiCredentials::Siwc(sessions) => (
@@ -348,7 +348,12 @@ impl Provider for OpenAiAdapter {
                         .valid_access_token(credential_ref)
                         .await
                         .map_err(|source| {
-                            ProviderError::with_source(ProviderErrorClass::Authentication, source)
+                            let class = if source.is_keychain_denied() {
+                                ProviderErrorClass::CredentialStateUnavailable
+                            } else {
+                                ProviderErrorClass::Authentication
+                            };
+                            ProviderError::with_source(class, source)
                         })?,
                     true,
                 ),
