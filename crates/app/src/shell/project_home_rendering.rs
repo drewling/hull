@@ -498,7 +498,8 @@ fn project_home_sections(
         }
     }
 
-    sections = sections.child(project_home_active_work(model, theme, shell));
+    sections = sections
+        .child(super::project_active_work_rendering::project_home_active_work(model, theme, shell));
 
     match &model.seats {
         ProjectHomeSection::Ready(seats) if !seats.is_empty() => {
@@ -661,210 +662,6 @@ fn project_home_sections(
     sections = sections.child(project_home_todos(model, theme, shell));
 
     sections
-}
-
-fn project_home_active_work(
-    model: &ProjectHomeModel,
-    theme: &Theme,
-    shell: &gpui::WeakEntity<AppShell>,
-) -> gpui::AnyElement {
-    match &model.active_work {
-        ProjectHomeSection::Loading => {
-            project_home_loading_section("Active work", theme).into_any_element()
-        }
-        ProjectHomeSection::Failed(error) => {
-            project_home_error_section("Active work", error, theme, shell).into_any_element()
-        }
-        ProjectHomeSection::Ready(snapshot) if snapshot.items.is_empty() => project_home_section(
-            "Active work",
-            div()
-                .text_size(px(BODY_SIZE))
-                .text_color(theme.text_muted)
-                .child("Nothing active right now"),
-            theme,
-        )
-        .into_any_element(),
-        ProjectHomeSection::Ready(snapshot) => {
-            let mut list = div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .border_1()
-                .border_color(theme.border)
-                .rounded(px(SURFACE_RADIUS))
-                .overflow_hidden();
-            for (index, item) in snapshot.items.iter().enumerate() {
-                let scope = active_work_scope_label(item, model);
-                let pending = pending_obligations_label(&item.pending_obligations);
-                let running = running_seats_label(&item.current_running_seat_ids);
-                let title = item.title.clone();
-                list = list.child(
-                    h_flex()
-                        .w_full()
-                        .items_start()
-                        .gap(px(spacing::SM))
-                        .px(px(spacing::MD))
-                        .py(px(spacing::SM))
-                        .when(index > 0, |row| row.border_t_1().border_color(theme.border))
-                        .child(
-                            div()
-                                .mt(px(spacing::XS))
-                                .size(px(spacing::SM))
-                                .rounded(px(SURFACE_RADIUS))
-                                .bg(theme.text_muted),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(spacing::XXXS))
-                                .child(
-                                    h_flex()
-                                        .w_full()
-                                        .min_w_0()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap(px(spacing::SM))
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_size(px(BODY_SIZE))
-                                                .child(title),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(META_SIZE))
-                                                .text_color(theme.text_muted)
-                                                .child("Active"),
-                                        ),
-                                )
-                                .child(
-                                    h_flex()
-                                        .flex_wrap()
-                                        .gap(px(spacing::XS))
-                                        .text_size(px(META_SIZE))
-                                        .text_color(theme.text_muted)
-                                        .child(scope)
-                                        .child("·")
-                                        .child(pending)
-                                        .child("·")
-                                        .child(running),
-                                ),
-                        ),
-                );
-            }
-            let mut content = div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XS))
-                .child(list);
-            if snapshot.has_more {
-                content = content.child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("More active work is available."),
-                );
-            }
-            project_home_section("Active work", content, theme).into_any_element()
-        }
-    }
-}
-
-fn active_work_scope_label(
-    item: &hull_runtime::ProjectActiveWorkItem,
-    model: &ProjectHomeModel,
-) -> String {
-    let scope = match &item.scope {
-        hull_core::ViewAvailability::Available(scope) => scope,
-        hull_core::ViewAvailability::Unknown => return "Scope unknown".to_owned(),
-        hull_core::ViewAvailability::Unavailable => return "Scope unavailable".to_owned(),
-        hull_core::ViewAvailability::Unsupported => return "Scope not supported".to_owned(),
-    };
-    if scope.project() != model.project {
-        return "Scope unknown".to_owned();
-    }
-    let ProjectHomeSection::Ready(missions) = &model.mission_tree else {
-        return scope_kind_label(scope);
-    };
-    if missions.project != model.project {
-        return scope_kind_label(scope);
-    }
-    match (scope.mission(), scope.slice()) {
-        (Some(mission_id), Some(slice_id)) => missions
-            .missions
-            .iter()
-            .find(|mission| mission.id == mission_id)
-            .and_then(|mission| {
-                mission
-                    .slices
-                    .iter()
-                    .find(|slice| slice.id == slice_id)
-                    .map(|slice| format!("{} · {}", mission.name, slice.name))
-            })
-            .unwrap_or_else(|| "Slice scope recorded".to_owned()),
-        (Some(mission_id), None) => missions
-            .missions
-            .iter()
-            .find(|mission| mission.id == mission_id)
-            .map(|mission| mission.name.clone())
-            .unwrap_or_else(|| "Mission scope recorded".to_owned()),
-        (None, None) => "Project scope".to_owned(),
-        (None, Some(_)) => "Scope unknown".to_owned(),
-    }
-}
-
-fn scope_kind_label(scope: &hull_core::Scope) -> String {
-    match (scope.mission(), scope.slice()) {
-        (Some(_), Some(_)) => "Slice scope recorded".to_owned(),
-        (Some(_), None) => "Mission scope recorded".to_owned(),
-        (None, None) => "Project scope".to_owned(),
-        (None, Some(_)) => "Scope unknown".to_owned(),
-    }
-}
-
-fn pending_obligations_label(
-    availability: &hull_core::ViewAvailability<hull_runtime::PendingWorkObligations>,
-) -> String {
-    match availability {
-        hull_core::ViewAvailability::Available(pending) if pending.count == 0 => {
-            "No pending obligations".to_owned()
-        }
-        hull_core::ViewAvailability::Available(pending) => format!(
-            "{} pending {}",
-            pending.count,
-            if pending.count == 1 {
-                "obligation"
-            } else {
-                "obligations"
-            }
-        ),
-        hull_core::ViewAvailability::Unknown => "Pending obligations unknown".to_owned(),
-        hull_core::ViewAvailability::Unavailable => "Pending obligations unavailable".to_owned(),
-        hull_core::ViewAvailability::Unsupported => "Pending obligations not supported".to_owned(),
-    }
-}
-
-fn running_seats_label(
-    availability: &hull_core::ViewAvailability<Vec<hull_core::SeatId>>,
-) -> String {
-    match availability {
-        hull_core::ViewAvailability::Available(seats) if seats.is_empty() => {
-            "No running seats".to_owned()
-        }
-        hull_core::ViewAvailability::Available(seats) => format!(
-            "{} running {}",
-            seats.len(),
-            if seats.len() == 1 { "seat" } else { "seats" }
-        ),
-        hull_core::ViewAvailability::Unknown => "Running seats unknown".to_owned(),
-        hull_core::ViewAvailability::Unavailable => "Running seats unavailable".to_owned(),
-        hull_core::ViewAvailability::Unsupported => "Running seat status not supported".to_owned(),
-    }
 }
 
 fn project_home_todos(
@@ -1052,7 +849,7 @@ fn project_home_plan_retry_row(
         )
 }
 
-fn project_home_section(
+pub(super) fn project_home_section(
     title: impl Into<gpui::SharedString> + 'static,
     content: impl IntoElement,
     theme: &Theme,
@@ -1078,7 +875,7 @@ fn project_home_section_heading(
         .child(title.into())
 }
 
-fn project_home_loading_section(title: &'static str, theme: &Theme) -> impl IntoElement {
+pub(super) fn project_home_loading_section(title: &'static str, theme: &Theme) -> impl IntoElement {
     project_home_section(
         title,
         div()
@@ -1090,7 +887,7 @@ fn project_home_loading_section(title: &'static str, theme: &Theme) -> impl Into
     )
 }
 
-fn project_home_error_section(
+pub(super) fn project_home_error_section(
     title: &'static str,
     error: &ProjectLoadError,
     theme: &Theme,
