@@ -53,6 +53,15 @@ enum UndoFixtureMode {
     Conflict,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CaptureFixture {
+    Standard,
+    Proposal { single_option: bool },
+    Todo { stress: bool },
+    Undo(UndoFixtureMode),
+    Approve,
+}
+
 struct CaptureProvider(AtomicUsize);
 
 impl Provider for CaptureProvider {
@@ -184,101 +193,8 @@ const QUESTIONS: &[(&str, &str, &[&str])] = &[
 ];
 
 fn main() -> ExitCode {
-    let mut args = std::env::args_os().skip(1);
-    let first = args.next();
-    let (
-        proposal_fixture,
-        todo_fixture,
-        todo_stress_fixture,
-        single_option_fixture,
-        undo_fixture,
-        approve_fixture,
-        root,
-    ) = match first {
-        Some(arg) if arg == "--proposal-fixture" => (
-            true,
-            false,
-            false,
-            false,
-            None,
-            false,
-            args.next().map(PathBuf::from),
-        ),
-        Some(arg) if arg == "--single-option-proposal-fixture" => (
-            true,
-            false,
-            false,
-            true,
-            None,
-            false,
-            args.next().map(PathBuf::from),
-        ),
-        Some(arg) if arg == "--todo-fixture" => (
-            false,
-            true,
-            false,
-            false,
-            None,
-            false,
-            args.next().map(PathBuf::from),
-        ),
-        Some(arg) if arg == "--todo-stress-fixture" => (
-            false,
-            true,
-            true,
-            false,
-            None,
-            false,
-            args.next().map(PathBuf::from),
-        ),
-        Some(arg) if arg == "--undo-success-fixture" => (
-            false,
-            false,
-            false,
-            false,
-            Some(UndoFixtureMode::Success),
-            false,
-            args.next().map(PathBuf::from),
-        ),
-        Some(arg) if arg == "--undo-conflict-fixture" => (
-            false,
-            false,
-            false,
-            false,
-            Some(UndoFixtureMode::Conflict),
-            false,
-            args.next().map(PathBuf::from),
-        ),
-        Some(arg) if arg == "--approve-fixture" => (
-            false,
-            false,
-            false,
-            false,
-            None,
-            true,
-            args.next().map(PathBuf::from),
-        ),
-        Some(arg) => (
-            false,
-            false,
-            false,
-            false,
-            None,
-            false,
-            Some(PathBuf::from(arg)),
-        ),
-        None => (false, false, false, false, None, false, None),
-    };
-    if args.next().is_some() {
-        eprintln!(
-            "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture] <empty-scratch-dir>"
-        );
-        return ExitCode::from(2);
-    }
-    let Some(root) = root else {
-        eprintln!(
-            "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture] <empty-scratch-dir>"
-        );
+    let Ok((fixture, root)) = parse_args(std::env::args_os().skip(1)) else {
+        print_usage();
         return ExitCode::from(2);
     };
     if fs::read_dir(&root).is_ok_and(|mut entries| entries.next().is_some()) {
@@ -286,15 +202,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
-    match runtime.block_on(seed(
-        &root,
-        proposal_fixture,
-        todo_fixture,
-        todo_stress_fixture,
-        single_option_fixture,
-        undo_fixture,
-        approve_fixture,
-    )) {
+    match runtime.block_on(seed(&root, fixture)) {
         Ok(summary) => {
             println!("{summary}");
             ExitCode::SUCCESS
@@ -306,15 +214,76 @@ fn main() -> ExitCode {
     }
 }
 
+fn parse_args(
+    mut args: impl Iterator<Item = std::ffi::OsString>,
+) -> Result<(CaptureFixture, PathBuf), ()> {
+    let first = args.next().ok_or(())?;
+    let (fixture, root) = match first.to_str() {
+        Some("--proposal-fixture") => (
+            CaptureFixture::Proposal {
+                single_option: false,
+            },
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
+        Some("--single-option-proposal-fixture") => (
+            CaptureFixture::Proposal {
+                single_option: true,
+            },
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
+        Some("--todo-fixture") => (
+            CaptureFixture::Todo { stress: false },
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
+        Some("--todo-stress-fixture") => (
+            CaptureFixture::Todo { stress: true },
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
+        Some("--undo-success-fixture") => (
+            CaptureFixture::Undo(UndoFixtureMode::Success),
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
+        Some("--undo-conflict-fixture") => (
+            CaptureFixture::Undo(UndoFixtureMode::Conflict),
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
+        Some("--approve-fixture") => (
+            CaptureFixture::Approve,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
+        Some(value) if value.starts_with('-') => return Err(()),
+        Some(_) | None => (CaptureFixture::Standard, PathBuf::from(first)),
+    };
+    if args.next().is_some() {
+        return Err(());
+    }
+    Ok((fixture, root))
+}
+
+fn print_usage() {
+    eprintln!(
+        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture] <empty-scratch-dir>"
+    );
+}
+
 async fn seed(
     root: &std::path::Path,
-    proposal_fixture: bool,
-    todo_fixture: bool,
-    todo_stress_fixture: bool,
-    single_option_fixture: bool,
-    undo_fixture: Option<UndoFixtureMode>,
-    approve_fixture: bool,
+    fixture: CaptureFixture,
 ) -> Result<String, Box<dyn std::error::Error>> {
+    let proposal_fixture = matches!(fixture, CaptureFixture::Proposal { .. });
+    let todo_fixture = matches!(fixture, CaptureFixture::Todo { .. });
+    let todo_stress_fixture = matches!(fixture, CaptureFixture::Todo { stress: true });
+    let single_option_fixture = matches!(
+        fixture,
+        CaptureFixture::Proposal {
+            single_option: true
+        }
+    );
+    let undo_fixture = match fixture {
+        CaptureFixture::Undo(mode) => Some(mode),
+        _ => None,
+    };
+    let approve_fixture = matches!(fixture, CaptureFixture::Approve);
     fs::create_dir_all(root)?;
     let project = ProjectId::new();
     fs::write(root.join("project-id"), project.as_uuid().to_string())?;
@@ -1001,12 +970,14 @@ fn seed_questions(
                 store,
                 project,
                 seat,
-                asker,
-                question,
-                options,
-                DecisionQuestionKind::Choose,
-                DecisionResponseKind::Choose,
-                None,
+                QuestionFixture {
+                    asker,
+                    question,
+                    options,
+                    question_kind: DecisionQuestionKind::Choose,
+                    response_kind: DecisionResponseKind::Choose,
+                    action: None,
+                },
             )?,
             seat,
         ));
@@ -1032,12 +1003,14 @@ fn seed_questions(
                 store,
                 project,
                 seat,
-                asker,
-                "Approve the exact capture fixture action?",
-                &["Apply the pinned change"],
-                DecisionQuestionKind::ApproveAction,
-                DecisionResponseKind::Approve,
-                Some(action),
+                QuestionFixture {
+                    asker,
+                    question: "Approve the exact capture fixture action?",
+                    options: &["Apply the pinned change"],
+                    question_kind: DecisionQuestionKind::ApproveAction,
+                    response_kind: DecisionResponseKind::Approve,
+                    action: Some(&action),
+                },
             )?,
             seat,
         ));
@@ -1045,18 +1018,31 @@ fn seed_questions(
     Ok(requests)
 }
 
+#[derive(Clone, Copy)]
+struct QuestionFixture<'a> {
+    asker: &'a str,
+    question: &'a str,
+    options: &'a [&'a str],
+    question_kind: DecisionQuestionKind,
+    response_kind: DecisionResponseKind,
+    action: Option<&'a PinnedAction>,
+}
+
 /// Opens one question from `seat` and routes it to the user, as a seat asking would.
 fn seed_question(
     store: &Store,
     project: ProjectId,
     seat: SeatId,
-    asker: &str,
-    question: &str,
-    options: &[&str],
-    question_kind: DecisionQuestionKind,
-    response_kind: DecisionResponseKind,
-    action: Option<PinnedAction>,
+    fixture: QuestionFixture<'_>,
 ) -> Result<DecisionRequest, Box<dyn std::error::Error>> {
+    let QuestionFixture {
+        asker,
+        question,
+        options,
+        question_kind,
+        response_kind,
+        action,
+    } = fixture;
     let holder = format!("capture-seed-{asker}");
     let fence = store
         .acquire_owner(
@@ -1106,7 +1092,7 @@ fn seed_question(
                 response: response_kind,
                 label: (*label).into(),
                 constraints: Vec::new(),
-                action: action.clone(),
+                action: action.cloned(),
             })
             .collect(),
         evidence: Vec::new(),
