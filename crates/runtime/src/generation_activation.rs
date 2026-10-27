@@ -299,7 +299,22 @@ async fn start_attempt(
         })
         .await;
     match start_attempt {
-        Ok(receipt) => Ok(receipt),
+        Ok(receipt) => match operation.bind_generation(run, attempt) {
+            Ok(()) => Ok(receipt),
+            Err(error) => {
+                let _ = runtime
+                    .cleanup_failed_attempt_admission(
+                        project,
+                        run,
+                        attempt,
+                        fence,
+                        holder_for_lease,
+                        cleanup_operation,
+                    )
+                    .await;
+                Err(error)
+            }
+        },
         Err(error) => {
             let _ = runtime
                 .cleanup_failed_attempt_admission(

@@ -2601,37 +2601,31 @@ impl Runtime {
         operation: crate::project_operation::ProjectOperationOwner,
     ) -> Result<(), RuntimeError> {
         let operation_ref = operation.reference();
+        let mut attempt_was_persisted = false;
         let cleanup_result = async {
             let snapshot = self
-                .store_call(move |store| store.recovery_snapshot(project))
+                .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
                 .await?;
-            let Some(run_record) = snapshot
-                .runs
-                .iter()
-                .find(|record| record.context.run == run)
-            else {
+            let Some(run_record) = snapshot.run else {
                 return Ok(());
             };
-            if run_record.state == RunState::Interrupted {
-                return Ok(());
-            }
-            if snapshot.attempts.iter().any(|record| {
-                record.run == run
-                    && record.attempt == attempt
-                    && record.state == AttemptState::Running
-            }) {
-                let operation = operation_ref.clone();
-                self.store_call(move |store| {
-                    store.transition_attempt(
-                        CommandId::new(),
-                        run,
-                        attempt,
-                        AttemptState::Failed,
-                        fence,
-                        &operation,
-                    )
-                })
-                .await?;
+            if let Some(attempt_record) = snapshot.requested_attempt {
+                attempt_was_persisted = true;
+                operation.bind_generation(run, attempt)?;
+                if attempt_record.state == AttemptState::Running {
+                    let operation = operation_ref.clone();
+                    self.store_call(move |store| {
+                        store.transition_attempt(
+                            CommandId::new(),
+                            run,
+                            attempt,
+                            AttemptState::Failed,
+                            fence,
+                            &operation,
+                        )
+                    })
+                    .await?;
+                }
             }
             if run_record.state == RunState::Running {
                 let operation = operation_ref.clone();
@@ -2651,7 +2645,13 @@ impl Runtime {
             .await;
         cleanup_result?;
         release_result?;
-        operation.complete_generation(self).await?;
+        if attempt_was_persisted {
+            operation.complete_generation(self).await?;
+        } else {
+            operation
+                .complete_rejected_run_admission(self, run, attempt)
+                .await?;
+        }
         Ok(())
     }
 

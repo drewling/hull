@@ -83,6 +83,7 @@ impl ProjectOperationOwner {
         &self,
         runtime: &Runtime,
         run: hull_core::RunId,
+        attempt: hull_core::AttemptId,
     ) -> Result<(), RuntimeError> {
         let permit = self
             .permit
@@ -91,7 +92,7 @@ impl ProjectOperationOwner {
             .take()
             .ok_or(RuntimeError::StoreWorkerFailed)?;
         runtime
-            .store_call(move |store| permit.complete_rejected_run_admission(&store, run))
+            .store_call(move |store| permit.complete_rejected_run_admission(&store, run, attempt))
             .await
     }
 }

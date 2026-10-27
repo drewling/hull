@@ -122,12 +122,11 @@ pub(super) async fn prepare(
         Ok(state) => state,
         Err(error) => {
             operation
-                .complete_rejected_run_admission(runtime, input.run)
+                .complete_rejected_run_admission(runtime, input.run, input.attempt)
                 .await?;
             return Err(error);
         }
     };
-    operation.bind_generation(input.run, input.attempt)?;
 
     Ok(AdmissionResult::Prepared(Box::new(
         PreparedGenerationAdmission {
