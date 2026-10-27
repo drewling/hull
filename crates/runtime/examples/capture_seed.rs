@@ -1005,8 +1005,8 @@ fn seed_questions(
                 seat,
                 QuestionFixture {
                     asker,
-                    question: "Approve the exact capture fixture action?",
-                    options: &["Apply the pinned change"],
+                    question: "Apply the edit to src/worker.rs?",
+                    options: &["Apply this edit"],
                     question_kind: DecisionQuestionKind::ApproveAction,
                     response_kind: DecisionResponseKind::Approve,
                     action: Some(&action),
