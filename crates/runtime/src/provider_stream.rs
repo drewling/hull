@@ -13,6 +13,8 @@ pub(super) struct ProviderTurn {
     pub(super) text: String,
     pub(super) tokens: Option<TokenUsage>,
     pub(super) tool_calls: Vec<ToolCall>,
+    /// True once provider text or tool-call activity has begun, preventing an unsafe replay.
+    pub(super) activity_started: bool,
 }
 
 struct StartedToolCall {
@@ -51,6 +53,7 @@ impl Runtime {
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,
         cancellation: CancellationToken,
+        publish_provisional: bool,
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
         let route_id = route.id.clone();
         let request = ProviderRequest::new(run, attempt, route, messages, tools, max_output_tokens)
@@ -78,13 +81,16 @@ impl Runtime {
             match next {
                 Some(Ok(ProviderEvent::TextDelta(delta))) => {
                     sequence = sequence.saturating_add(1);
+                    turn.activity_started |= !delta.is_empty();
                     turn.text.push_str(&delta);
-                    let _ = self.inner.provisional.send(ProvisionalOutput {
-                        run,
-                        attempt,
-                        sequence,
-                        text: delta,
-                    });
+                    if publish_provisional {
+                        let _ = self.inner.provisional.send(ProvisionalOutput {
+                            run,
+                            attempt,
+                            sequence,
+                            text: delta,
+                        });
+                    }
                 }
                 Some(Ok(ProviderEvent::Usage(usage))) => turn.tokens = Some(usage),
                 Some(Ok(ProviderEvent::RateLimitWindow(window))) => {
@@ -95,6 +101,7 @@ impl Runtime {
                     provider_call_id,
                     name,
                 })) => {
+                    turn.activity_started = true;
                     if name.trim().is_empty()
                         || pending
                             .values()
@@ -118,6 +125,7 @@ impl Runtime {
                     }
                 }
                 Some(Ok(ProviderEvent::ToolCallArgumentsDelta { index, fragment })) => {
+                    turn.activity_started = true;
                     let Some(started) = pending.get_mut(&index) else {
                         return Err((
                             RuntimeError::Provider(ProviderError::Protocol),
@@ -138,6 +146,7 @@ impl Runtime {
                     name,
                     arguments,
                 })) => {
+                    turn.activity_started = true;
                     let Some(started) = pending.get_mut(&index) else {
                         return Err((
                             RuntimeError::Provider(ProviderError::Protocol),
@@ -236,5 +245,6 @@ fn empty_turn() -> ProviderTurn {
         text: String::new(),
         tokens: None,
         tool_calls: Vec::new(),
+        activity_started: false,
     }
 }

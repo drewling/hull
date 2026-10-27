@@ -2,9 +2,26 @@ use super::{
     OwnerFence, ProjectOperationRef, RecoveryRef, Store, StoreError, Timestamp, is_unexpired,
     parse_id, validate_fence,
 };
-use hull_core::{Generation, ProjectId, SeatId};
+use hull_core::{Generation, ProjectId, SeatId, SeatLifecycleState};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
+
+pub(super) fn parse_seat_lifecycle_state(value: &str) -> Result<SeatLifecycleState, StoreError> {
+    match value {
+        "awake" => Ok(SeatLifecycleState::Awake),
+        "idle_pending" => Ok(SeatLifecycleState::IdlePending),
+        "dormant" => Ok(SeatLifecycleState::Dormant),
+        _ => Err(StoreError::MalformedRecord),
+    }
+}
+
+pub(super) fn seat_lifecycle_state_text(state: SeatLifecycleState) -> &'static str {
+    match state {
+        SeatLifecycleState::Awake => "awake",
+        SeatLifecycleState::IdlePending => "idle_pending",
+        SeatLifecycleState::Dormant => "dormant",
+    }
+}
 
 pub(super) fn has_lifecycle_blockers(
     transaction: &Transaction<'_>,

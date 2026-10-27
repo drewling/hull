@@ -2,12 +2,12 @@ pub use hull_core::DecisionSnapshot;
 pub use hull_core::SeatLifecycleState;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
-    Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
-    ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope,
-    FileWriteConflictReason, FileWriteStatus, Generation, MissionId, OwnerFence, ProjectId,
-    ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope,
-    SeatId, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord,
-    UsageStatus, WakeId,
+    Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
+    CheckpointInvalidationReason, CommandId, ContentHash, ControlHolderId, DomainEvent, EffectId,
+    EventCursor, EventEnvelope, FileWriteConflictReason, FileWriteStatus, Generation, MissionId,
+    OwnerFence, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext,
+    RunId, RunState, Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId,
+    ToolOutcome, UsageRecord, UsageStatus, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,7 @@ use thiserror::Error;
 
 mod away;
 mod briefing;
+mod context_compaction;
 mod decision;
 mod events;
 mod execution;
@@ -49,6 +50,10 @@ mod work_creation;
 mod work_lifecycle;
 mod work_snapshot;
 mod work_validation;
+pub use context_compaction::{
+    AdmitContextCheckpointInput, ContextCheckpointAdmission, ContextCheckpointInvalidationReceipt,
+    ContextTranscriptSnapshot, InvalidateContextCheckpointInput,
+};
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
     DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
@@ -62,7 +67,9 @@ pub(crate) use events::{
 };
 pub(crate) use human_control::ensure_no_project_human_control;
 pub use lifecycle::OwnerLease;
-pub(crate) use lifecycle::has_lifecycle_blockers;
+pub(crate) use lifecycle::{
+    has_lifecycle_blockers, parse_seat_lifecycle_state, seat_lifecycle_state_text,
+};
 pub use project_mutation::{
     ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectMutationSnapshotState,
@@ -123,7 +130,7 @@ pub use user_model::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 25;
+pub const CURRENT_SCHEMA_VERSION: i64 = 28;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -2396,15 +2403,6 @@ fn parse_wake_stop_reason(value: &str) -> Result<WakeStopReason, StoreError> {
     }
 }
 
-fn parse_seat_lifecycle_state(value: &str) -> Result<SeatLifecycleState, StoreError> {
-    match value {
-        "awake" => Ok(SeatLifecycleState::Awake),
-        "idle_pending" => Ok(SeatLifecycleState::IdlePending),
-        "dormant" => Ok(SeatLifecycleState::Dormant),
-        _ => Err(StoreError::MalformedRecord),
-    }
-}
-
 fn wake_failure_text(failure: WakeFailure) -> &'static str {
     match failure {
         WakeFailure::Transient => "transient",
@@ -2421,14 +2419,6 @@ fn parse_wake_failure(value: &str) -> Result<WakeFailure, StoreError> {
         "stale_owner" => Ok(WakeFailure::StaleOwner),
         "cancelled" => Ok(WakeFailure::Cancelled),
         _ => Err(StoreError::MalformedRecord),
-    }
-}
-
-fn seat_lifecycle_state_text(state: SeatLifecycleState) -> &'static str {
-    match state {
-        SeatLifecycleState::Awake => "awake",
-        SeatLifecycleState::IdlePending => "idle_pending",
-        SeatLifecycleState::Dormant => "dormant",
     }
 }
 

@@ -18,6 +18,8 @@ use std::{
 };
 use tokio::sync::Notify;
 
+#[path = "tests/context_compaction_runtime.rs"]
+mod context_compaction_runtime;
 #[path = "tests/control_replay.rs"]
 mod control_replay;
 #[path = "tests/generation_routes.rs"]

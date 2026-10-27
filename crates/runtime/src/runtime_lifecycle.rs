@@ -147,15 +147,26 @@ impl Runtime {
             .ok_or(RuntimeError::RunNotActive)?;
         let finalization = initial_active.finalization.clone();
         let _finalization = finalization.lock().await;
-        let active = self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .get(&run)
-            .cloned()
-            .filter(|active| Arc::ptr_eq(&active.finalization, &finalization))
-            .ok_or(RuntimeError::RunNotActive)?;
+        let active = {
+            let active_runs = self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            match active_runs.get(&run) {
+                Some(active) if Arc::ptr_eq(&active.finalization, &finalization) => active.clone(),
+                Some(_) => return Err(RuntimeError::RunNotActive),
+                None => {
+                    if initial_active.terminal_persisted.load(Ordering::Acquire) {
+                        return Err(RuntimeError::RunNotActive);
+                    }
+                    // The generation future may have been dropped while a spawn_blocking Store
+                    // worker continued. Keep the active snapshot captured before waiting for
+                    // finalization so cancellation can still settle the durable run state.
+                    initial_active
+                }
+            }
+        };
         self.cancel_persisted_with_id(command_id, run, &active)
             .await
     }
