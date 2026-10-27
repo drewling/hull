@@ -597,6 +597,17 @@ pub struct StartupSnapshot {
     pub staged_writes: Vec<PendingStagedWrite>,
 }
 
+/// Retry-only state needed to distinguish a new generation from a replay or interrupted run.
+///
+/// Unlike [`StartupSnapshot`], this reads only the requested run, the requested attempt if it
+/// exists, and that run's latest attempt. It is not a project-wide startup or recovery snapshot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GenerationRetrySnapshot {
+    pub run: Option<RunRecord>,
+    pub requested_attempt: Option<AttemptRecord>,
+    pub latest_attempt: Option<AttemptRecord>,
+}
+
 /// Complete startup-recovery inputs collected from one SQLite read transaction.
 ///
 /// Runs and attempts contain only active recovery candidates. Every run and attempt row is still
