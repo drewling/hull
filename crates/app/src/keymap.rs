@@ -14,6 +14,7 @@ pub(crate) enum ActionId {
     SeatControl,
     PreviewSampleVoiceDraft,
     AcceptInbox,
+    AnswerInbox,
     NextInbox,
     PreviousInbox,
     SnoozeInbox,
@@ -33,6 +34,7 @@ impl ActionId {
             Self::SeatControl => "seat_control",
             Self::PreviewSampleVoiceDraft => "preview_sample_voice_draft",
             Self::AcceptInbox => "accept_inbox",
+            Self::AnswerInbox => "answer_inbox",
             Self::NextInbox => "next_inbox",
             Self::PreviousInbox => "previous_inbox",
             Self::SnoozeInbox => "snooze_inbox",
@@ -50,8 +52,9 @@ pub(crate) struct ActionBinding {
     pub context: &'static str,
 }
 
-/// Ordered dispatch table. If a hand-edited keymap creates a conflict, the
-/// first action listed here wins and the settings page marks both rows.
+/// Ordered dispatch table. Scoped bindings may share a chord when their
+/// contexts differ; `Anywhere` overlaps every context. Within overlapping
+/// contexts, the first action wins and the settings page marks both rows.
 pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
     ActionBinding {
         id: ActionId::OpenCommandPalette,
@@ -115,6 +118,13 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         section: "Inbox",
         chord: "enter",
         context: "In the Inbox",
+    },
+    ActionBinding {
+        id: ActionId::AnswerInbox,
+        label: "Answer selected question",
+        section: "Inbox",
+        chord: "secondary-enter",
+        context: "Selected Inbox question",
     },
     ActionBinding {
         id: ActionId::NextInbox,
@@ -219,6 +229,10 @@ impl KeymapState {
                 .map_err(|_| "That key combination cannot be used".to_owned())?;
             if let Some(conflict) = ACTION_BINDINGS.iter().find(|item| {
                 item.id != id
+                    && contexts_overlap(
+                        item.context,
+                        binding(id).map_or("", |binding| binding.context),
+                    )
                     && self
                         .chord(item.id)
                         .and_then(|existing| Keystroke::parse(existing).ok())
@@ -277,9 +291,10 @@ impl KeymapState {
                 continue;
             };
             for second in ACTION_BINDINGS.iter().skip(index + 1) {
-                if self
-                    .chord(second.id)
-                    .is_some_and(|second_chord| chords_match(first_chord, second_chord))
+                if contexts_overlap(first.context, second.context)
+                    && self
+                        .chord(second.id)
+                        .is_some_and(|second_chord| chords_match(first_chord, second_chord))
                 {
                     conflicts.push((first.id, second.id));
                 }
@@ -298,6 +313,10 @@ impl KeymapState {
         self.file_error_line = None;
         Ok(())
     }
+}
+
+fn contexts_overlap(left: &str, right: &str) -> bool {
+    left == "Anywhere" || right == "Anywhere" || left == right
 }
 
 fn chords_match(left: &str, right: &str) -> bool {
@@ -344,10 +363,16 @@ pub(crate) fn matches_state(event: &KeyDownEvent, id: ActionId, state: &KeymapSt
     if !matches_chord(event, Some(chord)) {
         return false;
     }
+    let Some(action_context) = binding(id).map(|binding| binding.context) else {
+        return false;
+    };
     !ACTION_BINDINGS
         .iter()
-        .take_while(|binding| binding.id != id)
-        .any(|binding| state.chord(binding.id) == Some(chord))
+        .take_while(|candidate| candidate.id != id)
+        .any(|candidate| {
+            contexts_overlap(candidate.context, action_context)
+                && state.chord(candidate.id) == Some(chord)
+        })
 }
 
 fn matches_chord(event: &KeyDownEvent, chord: Option<&str>) -> bool {
@@ -387,6 +412,31 @@ mod tests {
             assert!(Keystroke::parse(binding.chord).is_ok(), "{}", binding.label);
         }
         assert_eq!(KeymapState::default().conflicts(), Vec::new());
+    }
+
+    #[test]
+    fn same_chord_is_allowed_for_mutually_exclusive_views() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
+
+        assert_eq!(state.chord(ActionId::StartWork), Some("secondary-enter"));
+        assert_eq!(state.chord(ActionId::AnswerInbox), Some("secondary-enter"));
+        let event = KeyDownEvent {
+            keystroke: Keystroke::parse("secondary-enter").expect("Cmd+Enter parses"),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        assert!(matches_state(&event, ActionId::StartWork, &state));
+        assert!(matches_state(&event, ActionId::AnswerInbox, &state));
+        assert!(!state.conflicts().iter().any(|(left, right)| {
+            (*left == ActionId::StartWork && *right == ActionId::AnswerInbox)
+                || (*left == ActionId::AnswerInbox && *right == ActionId::StartWork)
+        }));
+        assert!(
+            state
+                .set(ActionId::AnswerInbox, Some("cmd-enter".to_owned()))
+                .is_ok()
+        );
     }
 
     #[test]

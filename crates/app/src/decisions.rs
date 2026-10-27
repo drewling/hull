@@ -388,14 +388,12 @@ impl InboxState {
         self.answer_in_flight = false;
         match result {
             Ok(()) => {
-                let Some(id) = self
-                    .pending_answer
-                    .take()
-                    .map(|input| input.answer.decision)
-                else {
+                let Some(input) = self.pending_answer.take() else {
                     self.answer_in_flight = false;
                     return false;
                 };
+                let id = input.answer.decision;
+                let selected_option = input.answer.selected_option;
                 self.selection_after_removal = self
                     .ordered_visible_ids()
                     .iter()
@@ -406,7 +404,20 @@ impl InboxState {
                         .find(|row| row.request.id == id)
                         .map_or_else(
                             || "Answer accepted".to_owned(),
-                            |row| format!("Accepted: {}", row.request.question),
+                            |row| {
+                                let choice = row
+                                    .request
+                                    .response_options
+                                    .iter()
+                                    .find(|option| option.id == selected_option)
+                                    .map(|option| option.label.as_str());
+                                choice.map_or_else(
+                                    || format!("Accepted: {}", row.request.question),
+                                    |choice| {
+                                        format!("Accepted: {} · {}", row.request.question, choice)
+                                    },
+                                )
+                            },
                         ),
                 );
                 self.drafts.remove(&id);
@@ -655,17 +666,17 @@ pub(crate) mod tests {
         );
         assert_eq!(
             s.answer_confirmation.as_deref(),
-            Some("Accepted: Choose a route")
+            Some("Accepted: Choose a route · Keep")
         );
         let refresh = s.begin_load(DecisionInboxFilter::WaitingOnYou);
         assert_eq!(
             s.answer_confirmation.as_deref(),
-            Some("Accepted: Choose a route")
+            Some("Accepted: Choose a route · Keep")
         );
         assert!(s.finish_load(refresh, Ok(page(vec![])), false));
         assert_eq!(
             s.answer_confirmation.as_deref(),
-            Some("Accepted: Choose a route")
+            Some("Accepted: Choose a route · Keep")
         );
         assert!(s.select(None));
         assert_eq!(s.answer_confirmation, None);
@@ -674,6 +685,31 @@ pub(crate) mod tests {
         assert_eq!(s.answer_confirmation, None);
         s.status = InboxStatus::Disconnected;
         assert!(!s.can_answer());
+    }
+
+    #[test]
+    fn answer_confirmation_names_the_selected_option() {
+        let (mut snapshot, mut input) = fixture();
+        let selected_option = DecisionOptionId::new();
+        snapshot.request.response_options.push(DecisionOption {
+            id: selected_option,
+            response: DecisionResponseKind::Choose,
+            label: "Wait for more evidence".into(),
+            constraints: vec![],
+            action: None,
+        });
+        input.answer.selected_option = selected_option;
+
+        let mut state = InboxState::default();
+        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        assert!(state.finish_load(load, Ok(page(vec![snapshot])), false));
+        assert!(state.begin_answer(input.clone()));
+        assert!(state.finish_answer(input.answer.command, Ok(())));
+
+        assert_eq!(
+            state.answer_confirmation.as_deref(),
+            Some("Accepted: Choose a route · Wait for more evidence")
+        );
     }
 
     #[test]

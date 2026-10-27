@@ -13,6 +13,8 @@ Reset 2026-10-23 21:23Z: every order, PR, branch, queue item, deadline or plan i
 
 Parked review and design follow-ups. One line each: item, PR it came from, owner, UI or not. UI items go to slice 11. Non-UI items fold into the next PR that touches the file. Delete the line in the PR that fixes it. The reviewer keeps this list current.
 
+- Inbox session snooze: the sidebar badge counts all unanswered decisions while the Waiting on you tab excludes decisions snoozed for this session; decide whether those counts should align or be labelled separately. A5, ui-impl, UI.
+
 - Shortcuts: while recording Command palette, Backspace saves `backspace` instead of clearing the binding (observed light/dark at `1d19e14f`). #672, ui-impl-2, UI.
 - Shortcuts: entering an occupied chord ends recording with an error and no Swap/Cancel choice; keep conflict resolution inline in the recording row (observed at `1d19e14f`). #672, ui-impl-2, UI.
 - Shortcuts: clicking outside the recording field leaves it active and the next chord still binds (offscreen fixture observation at `1d19e14f`, native mouse path untested). #672, ui-impl-2, UI.
