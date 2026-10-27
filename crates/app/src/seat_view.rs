@@ -19,6 +19,7 @@ use crate::{
 };
 
 const CONTROL_REFRESH_INTERVAL: Duration = Duration::from_millis(100);
+const CONTROL_REFRESH_MAX_INTERVAL: Duration = Duration::from_secs(2);
 const CONTROL_CHIP_WIDTH: f32 = 156.;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -68,6 +69,10 @@ fn control_send_feedback(
     }
 }
 
+fn next_control_refresh_interval(current: Duration) -> Duration {
+    current.saturating_mul(2).min(CONTROL_REFRESH_MAX_INTERVAL)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ControlActionState {
     pub presentation: ControlPresentation,
@@ -89,6 +94,7 @@ pub(crate) struct SeatView {
     seat: RuntimeSeatView,
     undo_menu_focus: FocusHandle,
     control: ControlPresentation,
+    control_error: Option<String>,
     control_request: Option<PendingControlRequest>,
     control_lease: Option<ControlLease>,
     handback_command: Option<CommandId>,
@@ -151,9 +157,10 @@ impl SeatView {
             presentation: self.control,
             can_take_control: match self.control {
                 ControlPresentation::Observing => self.control_request_input().is_some(),
-                ControlPresentation::ControlReady | ControlPresentation::Blocked => {
-                    self.control_request.is_some()
+                ControlPresentation::ControlReady => {
+                    self.control_request.is_some() || self.control_request_input().is_some()
                 }
+                ControlPresentation::Blocked => self.control_request.is_some(),
                 ControlPresentation::TakingControl
                 | ControlPresentation::YouHaveControl
                 | ControlPresentation::HandingBack => false,
@@ -170,6 +177,12 @@ impl SeatView {
     ) -> Option<ControlActionState> {
         (self.target.project == project && self.target.seat == seat)
             .then(|| self.control_action_state())
+    }
+
+    pub(crate) fn control_feedback_state(
+        &self,
+    ) -> (SeatViewTarget, ControlPresentation, Option<String>) {
+        (self.target, self.control, self.control_error.clone())
     }
 
     pub(crate) fn new(
@@ -231,6 +244,7 @@ impl SeatView {
             seat,
             undo_menu_focus,
             control: ControlPresentation::Observing,
+            control_error: None,
             control_request: None,
             control_lease: None,
             handback_command: None,
@@ -273,6 +287,7 @@ impl SeatView {
         if self.target != target {
             self.target = target;
             self.control = ControlPresentation::Observing;
+            self.control_error = None;
             self.control_request = None;
             self.control_lease = None;
             self.handback_command = None;
@@ -361,6 +376,7 @@ impl SeatView {
 
     pub(crate) fn take_control(&mut self, cx: &mut Context<Self>) {
         if let Some(pending) = self.control_request {
+            self.control_error = None;
             if let Some(request_id) = pending.request_id {
                 self.acquire_control(request_id, pending.acquire_command, pending.input, cx);
             } else {
@@ -370,6 +386,7 @@ impl SeatView {
         }
         let Some(request) = self.control_request_input() else {
             self.control = ControlPresentation::Blocked;
+            self.control_error = Some("Seat control is unavailable for this seat.".to_owned());
             cx.notify();
             return;
         };
@@ -387,6 +404,7 @@ impl SeatView {
         let data = self.data.clone();
         let target = self.target;
         self.control = ControlPresentation::TakingControl;
+        self.control_error = None;
         self.control_task = Some(cx.spawn(async move |this, cx| {
             let result = data
                 .request_seat_control(pending.command, pending.input)
@@ -395,10 +413,16 @@ impl SeatView {
                 if this.target != target {
                     return false;
                 }
-                let Ok(request_id) = result else {
-                    this.control = ControlPresentation::Blocked;
-                    cx.notify();
-                    return false;
+                let request_id = match result {
+                    Ok(request_id) => request_id,
+                    Err(error) => {
+                        this.control = ControlPresentation::Blocked;
+                        this.control_error = Some(format!(
+                            "Could not start the control request. Try again. {error}"
+                        ));
+                        cx.notify();
+                        return false;
+                    }
                 };
                 this.control_request = Some(PendingControlRequest {
                     request_id: Some(request_id),
@@ -413,10 +437,9 @@ impl SeatView {
             if !should_watch_drain.unwrap_or(false) {
                 return;
             }
+            let mut refresh_interval = CONTROL_REFRESH_INTERVAL;
             loop {
-                cx.background_executor()
-                    .timer(CONTROL_REFRESH_INTERVAL)
-                    .await;
+                cx.background_executor().timer(refresh_interval).await;
                 let outcome = data
                     .load_project(ProjectSelection::new(target.project, CommandId::new()))
                     .await;
@@ -425,12 +448,29 @@ impl SeatView {
                         .seats
                         .into_iter()
                         .find(|seat| seat.seat == target.seat),
-                    Err(_) => continue,
+                    Err(error) => {
+                        let _ = this.update(cx, |this, cx| {
+                            if this.target == target
+                                && this.control_request.is_some()
+                                && this.control == ControlPresentation::TakingControl
+                            {
+                                this.control_error = Some(format!(
+                                    "Could not check whether {} has finished. Retrying. {error}",
+                                    this.seat.display_name
+                                ));
+                                cx.notify();
+                            }
+                        });
+                        refresh_interval = next_control_refresh_interval(refresh_interval);
+                        continue;
+                    }
                 };
                 let Some(seat) = seat else {
                     let _ = this.update(cx, |this, cx| {
                         if this.target == target {
                             this.control = ControlPresentation::Blocked;
+                            this.control_error =
+                                Some("This seat is no longer available in the project.".to_owned());
                             cx.notify();
                         }
                     });
@@ -442,9 +482,10 @@ impl SeatView {
                             return false;
                         }
                         let previous = this.control;
+                        let had_control_error = this.control_error.take().is_some();
                         this.seat = seat;
                         this.refresh_control_presentation();
-                        if this.control != previous {
+                        if this.control != previous || had_control_error {
                             cx.notify();
                         }
                         this.control == ControlPresentation::TakingControl
@@ -453,8 +494,10 @@ impl SeatView {
                 if !keep_watching {
                     break;
                 }
+                refresh_interval = next_control_refresh_interval(refresh_interval);
             }
         }));
+        cx.notify();
     }
 
     pub(crate) fn hand_back(&mut self, cx: &mut Context<Self>) {
@@ -464,6 +507,7 @@ impl SeatView {
         let data = self.data.clone();
         let target = self.target;
         self.control = ControlPresentation::HandingBack;
+        self.control_error = None;
         let command = self.handback_command.unwrap_or_else(CommandId::new);
         self.handback_command = Some(command);
         self.control_task = Some(cx.spawn(async move |this, cx| {
@@ -472,18 +516,25 @@ impl SeatView {
                 if this.target != target {
                     return;
                 }
-                if result.is_ok() {
-                    this.control_lease = None;
-                    this.control_request = None;
-                    this.handback_command = None;
-                    this.control = ControlPresentation::Observing;
-                } else {
-                    this.control_lease = Some(lease);
-                    this.control = ControlPresentation::YouHaveControl;
+                match result {
+                    Ok(()) => {
+                        this.control_lease = None;
+                        this.control_request = None;
+                        this.handback_command = None;
+                        this.control = ControlPresentation::Observing;
+                    }
+                    Err(error) => {
+                        this.control_lease = Some(lease);
+                        this.control = ControlPresentation::YouHaveControl;
+                        this.control_error = Some(format!(
+                            "Could not hand back control. You still have control of this seat. {error}"
+                        ));
+                    }
                 }
                 cx.notify();
             });
         }));
+        cx.notify();
     }
 
     fn control_request_input(&self) -> Option<crate::shell::runtime_data::SeatControlRequest> {
@@ -517,6 +568,7 @@ impl SeatView {
         let data = self.data.clone();
         let target = self.target;
         self.control = ControlPresentation::TakingControl;
+        self.control_error = None;
         self.control_task = Some(cx.spawn(async move |this, cx| {
             let result = data
                 .acquire_seat_control(command, request_id, request)
@@ -528,6 +580,7 @@ impl SeatView {
                 match result {
                     Ok(acquisition) => {
                         this.control_lease = acquisition.lease;
+                        this.control_error = None;
                         this.control = if this.control_lease.is_some() {
                             this.composer_error = None;
                             ControlPresentation::YouHaveControl
@@ -539,11 +592,17 @@ impl SeatView {
                             ControlPresentation::Blocked
                         };
                     }
-                    Err(_) => this.control = ControlPresentation::Blocked,
+                    Err(error) => {
+                        this.control = ControlPresentation::Blocked;
+                        this.control_error = Some(format!(
+                            "Could not take control. The seat remains protected. Try again. {error}"
+                        ));
+                    }
                 }
                 cx.notify();
             });
         }));
+        cx.notify();
     }
 
     fn task_title(&self) -> &str {
@@ -710,6 +769,20 @@ mod tests {
             control_send_feedback(ControlPresentation::YouHaveControl, true, "Builder");
         assert!(in_control.inline_notice.is_none());
         assert!(in_control.disabled_reason.is_none());
+    }
+
+    #[test]
+    fn drain_watch_backoff_stops_growing_at_two_seconds() {
+        let mut interval = CONTROL_REFRESH_INTERVAL;
+        assert_eq!(interval, Duration::from_millis(100));
+        for _ in 0..8 {
+            interval = next_control_refresh_interval(interval);
+        }
+        assert_eq!(interval, CONTROL_REFRESH_MAX_INTERVAL);
+        assert_eq!(
+            next_control_refresh_interval(interval),
+            CONTROL_REFRESH_MAX_INTERVAL
+        );
     }
 
     struct GatedSeatProvider {
@@ -995,6 +1068,7 @@ mod tests {
                 view.control == ControlPresentation::ControlReady
             })
             .await;
+        assert!(test_cx.update(|_, cx| view.read(cx).control_action_state().can_take_control));
         view.update_in(test_cx, |view, window, cx| {
             view.set_target(data.clone(), target, quiescent.seats[0].clone(), window, cx);
         });

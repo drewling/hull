@@ -113,19 +113,23 @@ impl AppShell {
                 | crate::seat_view::ControlPresentation::ControlReady
                 | crate::seat_view::ControlPresentation::Blocked,
             ) if state.can_take_control => {
+                self.begin_seat_control_notice(command);
                 self.close_palette(window, cx);
                 if let Some(view) = view {
                     view.update(cx, crate::seat_view::SeatView::take_control);
                 }
+                cx.notify();
             }
             (
                 PaletteCommandId::HandBackControl,
                 crate::seat_view::ControlPresentation::YouHaveControl,
             ) if state.can_hand_back_control => {
+                self.begin_seat_control_notice(command);
                 self.close_palette(window, cx);
                 if let Some(view) = view {
                     view.update(cx, crate::seat_view::SeatView::hand_back);
                 }
+                cx.notify();
             }
             (PaletteCommandId::TakeControl, _) => {
                 self.palette_notice =
