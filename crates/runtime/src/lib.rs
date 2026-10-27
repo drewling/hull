@@ -4,7 +4,6 @@
 //! semaphore so `SQLite` never blocks an async executor thread. Provider output is provisional
 //! until its artifact and transcript reference are committed.
 
-use futures_util::StreamExt;
 pub mod auth;
 mod auto_seat;
 mod bounded_process;
@@ -32,7 +31,9 @@ mod project_search;
 mod project_shell;
 mod project_undo;
 mod provider_error_class;
+mod provider_stream;
 mod provider_tool_call;
+mod provider_usage;
 mod routine_scheduler;
 mod routine_scheduler_task;
 mod routines;
@@ -74,6 +75,8 @@ pub use hull_providers::{
 };
 pub use project_events::ProjectEventSubscription;
 pub use project_undo::{ProjectUndoConflict, ProjectUndoResult};
+pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
+pub(crate) use provider_usage::{merge_usage, usage_counts_overflow};
 pub use routine_scheduler_task::SchedulerClock;
 pub use routines::AuthoredRoutineInput;
 pub use routines::RoutineNextRunPreview;
@@ -120,11 +123,11 @@ pub use tools::{
 pub use wake_runtime::{WakeDispatchInput, WakeDispatchOutcome, WakeUnavailableReason};
 
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CacheWriteDetails,
-    ContentBlock, ContentHash, DecisionId, EffectId, EventCursor, Message, MessageId, OwnerFence,
-    ProjectId, QueueItemId, Role, RunContext, RunId, RunState, Scope, SeatId, SourceRevision,
-    TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult,
-    UsageRecord, UsageRoute, UsageStatus, WakeId,
+    Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash,
+    DecisionId, EffectId, EventCursor, Message, MessageId, OwnerFence, ProjectId, QueueItemId,
+    Role, RunContext, RunId, RunState, Scope, SeatId, SourceRevision, TaskId, TerminalReason,
+    Timestamp, TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult, UsageRecord, UsageRoute,
+    UsageStatus, WakeId,
 };
 use hull_mcp::{McpError, McpSession};
 use hull_providers::{
@@ -144,10 +147,9 @@ use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;
 #[cfg(test)]
 use project_shell::project_shell_timeout_seconds;
-use provider_error_class::provider_error_class;
 use skills::SkillRegistry;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -685,25 +687,6 @@ pub struct ProviderRegistration {
     pub adapter: Arc<dyn Provider>,
 }
 
-/// Current in-memory rate-limit view for one configured OAuth route.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ProviderUsageSnapshot {
-    pub provider_id: ProviderId,
-    pub provider_name: String,
-    pub route_id: RouteId,
-    /// OAuth subscription plan quota is not exposed by this snapshot.
-    pub plan_name: Option<String>,
-    pub windows: Vec<ProviderUsageWindow>,
-}
-
-/// A documented request-rate or token-rate window, or Unknown when response headers were absent.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ProviderUsageWindow {
-    pub label: String,
-    pub used_fraction: Option<f32>,
-    pub resets_at_unix_seconds: Option<u64>,
-}
-
 #[derive(Clone)]
 struct ActiveRun {
     cancellation: CancellationToken,
@@ -751,23 +734,10 @@ struct LeaseHeartbeat {
     task: Option<JoinHandle<()>>,
 }
 
-struct ProviderTurn {
-    text: String,
-    tokens: Option<TokenUsage>,
-    tool_calls: Vec<ToolCall>,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ToolDispatchMode {
     Enabled,
     Disabled,
-}
-
-struct StartedToolCall {
-    provider_call_id: hull_core::ProviderCallId,
-    name: String,
-    argument_fragments: String,
-    complete: Option<ToolCall>,
 }
 
 impl LeaseHeartbeat {
@@ -1294,60 +1264,6 @@ impl Runtime {
             None,
         )
         .await
-    }
-
-    /// Returns documented rate-limit headers observed on OAuth responses, with Unknown windows
-    /// for configured OAuth routes that have not returned usable headers yet. Route configuration
-    /// is non-secret metadata; this read never checks the Keychain or other credential storage.
-    /// This is not plan quota data.
-    ///
-    /// # Errors
-    /// Returns an error if Runtime is shutting down or its usage snapshot is poisoned.
-    pub fn provider_usage_snapshot(&self) -> Result<Vec<ProviderUsageSnapshot>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let observations = self
-            .inner
-            .provider_rate_limits
-            .lock()
-            .map_err(|_| RuntimeError::ProviderUsageUnavailable)?
-            .clone();
-        let mut snapshots = Vec::new();
-        for route in self.inner.routes.values() {
-            let Some(provider) = self.inner.providers.get(&route.provider) else {
-                continue;
-            };
-            let Some(kinds) = provider.adapter.oauth_rate_limit_window_kinds(route) else {
-                continue;
-            };
-            let observed = observations.get(&route.id);
-            let windows = kinds
-                .into_iter()
-                .map(|kind| {
-                    let current =
-                        observed.and_then(|values| values.iter().find(|value| value.kind == kind));
-                    ProviderUsageWindow {
-                        label: kind.label().to_owned(),
-                        used_fraction: current.and_then(|value| value.used_fraction),
-                        resets_at_unix_seconds: current
-                            .and_then(|value| value.resets_at_unix_seconds),
-                    }
-                })
-                .collect();
-            snapshots.push(ProviderUsageSnapshot {
-                provider_id: provider.id.clone(),
-                provider_name: provider.name.clone(),
-                route_id: route.id.clone(),
-                plan_name: None,
-                windows,
-            });
-        }
-        snapshots.sort_by(|left, right| {
-            left.provider_id
-                .as_str()
-                .cmp(right.provider_id.as_str())
-                .then_with(|| left.route_id.as_str().cmp(right.route_id.as_str()))
-        });
-        Ok(snapshots)
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -2228,222 +2144,6 @@ impl Runtime {
         Err(RuntimeError::Provider(ProviderError::Transient))
     }
 
-    fn observe_rate_limit_window(&self, route: &RouteId, window: ProviderRateLimitWindow) {
-        let Ok(mut observations) = self.inner.provider_rate_limits.lock() else {
-            return;
-        };
-        let route_windows = observations.entry(route.clone()).or_default();
-        route_windows.retain(|observed| observed.kind != window.kind);
-        route_windows.push(window);
-    }
-
-    #[allow(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "Provider event ordering, correlation checks and partial-usage preservation are one stream protocol state machine."
-    )]
-    #[tracing::instrument(
-        name = "runtime.provider_call",
-        skip_all,
-        fields(
-            run_id = %run,
-            attempt_id = %attempt,
-            route_id = %route.id.as_str(),
-            provider_id = %route.provider.as_str(),
-            model = %route.model,
-            max_output_tokens,
-        )
-    )]
-    async fn run_provider(
-        &self,
-        run: RunId,
-        attempt: AttemptId,
-        route: Route,
-        adapter: Arc<dyn Provider>,
-        messages: Vec<Message>,
-        tools: Vec<hull_core::ToolSchema>,
-        max_output_tokens: Option<u32>,
-        effort: Option<ProviderEffort>,
-        cancellation: CancellationToken,
-    ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
-        let route_id = route.id.clone();
-        let request = ProviderRequest::new(run, attempt, route, messages, tools, max_output_tokens)
-            .with_effort(effort);
-        let stream: ProviderStream = tokio::select! {
-            () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(empty_turn()))),
-            result = adapter.stream(request, cancellation.clone()) => match result {
-                Ok(stream) => stream,
-                Err(error) => {
-                    tracing::warn!(failure_class = provider_error_class(&error), "provider call failed to start");
-                    return Err((RuntimeError::Provider(error), Box::new(empty_turn())));
-                }
-            }
-        };
-        let mut stream = stream;
-        let mut turn = empty_turn();
-        let mut sequence = 0_u64;
-        let mut completed = false;
-        let mut pending = BTreeMap::<u32, StartedToolCall>::new();
-        loop {
-            let next = tokio::select! {
-                () = cancellation.cancelled() => return Err((RuntimeError::Provider(ProviderError::Cancelled), Box::new(turn))),
-                item = stream.next() => item,
-            };
-            match next {
-                Some(Ok(ProviderEvent::TextDelta(delta))) => {
-                    sequence = sequence.saturating_add(1);
-                    turn.text.push_str(&delta);
-                    let _ = self.inner.provisional.send(ProvisionalOutput {
-                        run,
-                        attempt,
-                        sequence,
-                        text: delta,
-                    });
-                }
-                Some(Ok(ProviderEvent::Usage(usage))) => turn.tokens = Some(usage),
-                Some(Ok(ProviderEvent::RateLimitWindow(window))) => {
-                    self.observe_rate_limit_window(&route_id, window);
-                }
-                Some(Ok(ProviderEvent::ToolCallStarted {
-                    index,
-                    provider_call_id,
-                    name,
-                })) => {
-                    if name.trim().is_empty()
-                        || pending
-                            .values()
-                            .any(|started| started.provider_call_id == provider_call_id)
-                        || pending
-                            .insert(
-                                index,
-                                StartedToolCall {
-                                    provider_call_id,
-                                    name,
-                                    argument_fragments: String::new(),
-                                    complete: None,
-                                },
-                            )
-                            .is_some()
-                    {
-                        return Err((
-                            RuntimeError::Provider(ProviderError::Protocol),
-                            Box::new(turn),
-                        ));
-                    }
-                }
-                Some(Ok(ProviderEvent::ToolCallArgumentsDelta { index, fragment })) => {
-                    let Some(started) = pending.get_mut(&index) else {
-                        return Err((
-                            RuntimeError::Provider(ProviderError::Protocol),
-                            Box::new(turn),
-                        ));
-                    };
-                    if started.complete.is_some() {
-                        return Err((
-                            RuntimeError::Provider(ProviderError::Protocol),
-                            Box::new(turn),
-                        ));
-                    }
-                    started.argument_fragments.push_str(&fragment);
-                }
-                Some(Ok(ProviderEvent::ToolCallComplete {
-                    index,
-                    provider_call_id,
-                    name,
-                    arguments,
-                })) => {
-                    let Some(started) = pending.get_mut(&index) else {
-                        return Err((
-                            RuntimeError::Provider(ProviderError::Protocol),
-                            Box::new(turn),
-                        ));
-                    };
-                    if started.complete.is_some()
-                        || started.provider_call_id != provider_call_id
-                        || started.name != name
-                    {
-                        return Err((
-                            RuntimeError::Provider(ProviderError::Protocol),
-                            Box::new(turn),
-                        ));
-                    }
-                    if !started.argument_fragments.is_empty() {
-                        let Ok(fragment_arguments) =
-                            serde_json::from_str::<serde_json::Value>(&started.argument_fragments)
-                        else {
-                            return Err((
-                                RuntimeError::Provider(ProviderError::Protocol),
-                                Box::new(turn),
-                            ));
-                        };
-                        if fragment_arguments != arguments {
-                            return Err((
-                                RuntimeError::Provider(ProviderError::Protocol),
-                                Box::new(turn),
-                            ));
-                        }
-                    }
-                    let call = match provider_tool_call::from_provider_event(
-                        ToolCallId::new(),
-                        name,
-                        arguments,
-                        provider_call_id,
-                    ) {
-                        Ok(call) => call,
-                        Err(_invalid_name) => {
-                            return Err((
-                                RuntimeError::Provider(ProviderError::Protocol),
-                                Box::new(turn),
-                            ));
-                        }
-                    };
-                    started.complete = Some(call);
-                }
-                Some(Ok(ProviderEvent::Completed)) => {
-                    completed = true;
-                    break;
-                }
-                Some(Ok(ProviderEvent::Incomplete)) => {
-                    return Err((
-                        RuntimeError::Provider(ProviderError::Protocol),
-                        Box::new(turn),
-                    ));
-                }
-                Some(Err(error)) => {
-                    tracing::warn!(
-                        failure_class = provider_error_class(&error),
-                        "provider stream failed"
-                    );
-                    return Err((RuntimeError::Provider(error), Box::new(turn)));
-                }
-                Some(Ok(_)) => {
-                    return Err((
-                        RuntimeError::Provider(ProviderError::UnsupportedCapability),
-                        Box::new(turn),
-                    ));
-                }
-                None => break,
-            }
-        }
-        if completed {
-            for mut started in pending.into_values() {
-                let Some(call) = started.complete.take() else {
-                    return Err((
-                        RuntimeError::Provider(ProviderError::Protocol),
-                        Box::new(turn),
-                    ));
-                };
-                turn.tool_calls.push(call);
-            }
-            Ok(turn)
-        } else {
-            Err((
-                RuntimeError::Provider(ProviderError::Protocol),
-                Box::new(turn),
-            ))
-        }
-    }
-
     async fn skill_model_index(&self, project: ProjectId) -> Option<String> {
         let registration = self.inner.tools.get(&(None, "skill".to_owned()))?;
         let ToolBackend::Skill { user_root } = &registration.backend else {
@@ -2666,14 +2366,6 @@ impl Runtime {
 
 pub(crate) use transcript_artifacts::write_artifact;
 
-fn empty_turn() -> ProviderTurn {
-    ProviderTurn {
-        text: String::new(),
-        tokens: None,
-        tool_calls: Vec::new(),
-    }
-}
-
 fn has_hook_completion(messages: &[Message]) -> bool {
     messages.iter().any(|message| {
         message.role() == Role::System
@@ -2732,71 +2424,6 @@ async fn close_mcp_sessions(sessions: &[Arc<McpSession>]) -> Result<(), McpError
         }
     }
     first_error.map_or(Ok(()), Err)
-}
-
-fn merge_usage(current: Option<TokenUsage>, next: Option<TokenUsage>) -> Option<TokenUsage> {
-    match (current, next) {
-        (Some(current), Some(next)) => {
-            let cache_write_details = match (current.cache_write_details, next.cache_write_details)
-            {
-                (
-                    Some(CacheWriteDetails::Anthropic {
-                        cache_write_5m: current_short_bucket,
-                        cache_write_1h: current_long_bucket,
-                    }),
-                    Some(CacheWriteDetails::Anthropic {
-                        cache_write_5m: next_short_bucket,
-                        cache_write_1h: next_long_bucket,
-                    }),
-                ) => Some(CacheWriteDetails::Anthropic {
-                    cache_write_5m: merge_optional_count(current_short_bucket, next_short_bucket),
-                    cache_write_1h: merge_optional_count(current_long_bucket, next_long_bucket),
-                }),
-                (
-                    Some(CacheWriteDetails::OpenAi {
-                        cache_write_30m: current_short_bucket,
-                        cache_write_12h: current_long_bucket,
-                    }),
-                    Some(CacheWriteDetails::OpenAi {
-                        cache_write_30m: next_short_bucket,
-                        cache_write_12h: next_long_bucket,
-                    }),
-                ) => Some(CacheWriteDetails::OpenAi {
-                    cache_write_30m: merge_optional_count(current_short_bucket, next_short_bucket),
-                    cache_write_12h: merge_optional_count(current_long_bucket, next_long_bucket),
-                }),
-                (Some(details), None) if next.cache_write == 0 => Some(details),
-                (None, Some(details)) if current.cache_write == 0 => Some(details),
-                _ => None,
-            };
-            Some(TokenUsage {
-                input: current.input.saturating_add(next.input),
-                output: current.output.saturating_add(next.output),
-                cache_read: current.cache_read.saturating_add(next.cache_read),
-                cache_write: current.cache_write.saturating_add(next.cache_write),
-                cache_write_details,
-            })
-        }
-        (Some(current), None) => Some(current),
-        (None, Some(next)) => Some(next),
-        (None, None) => None,
-    }
-}
-
-fn usage_counts_overflow(current: Option<&TokenUsage>, next: Option<&TokenUsage>) -> bool {
-    match (current, next) {
-        (Some(current), Some(next)) => {
-            current.input.checked_add(next.input).is_none()
-                || current.output.checked_add(next.output).is_none()
-                || current.cache_read.checked_add(next.cache_read).is_none()
-                || current.cache_write.checked_add(next.cache_write).is_none()
-        }
-        _ => false,
-    }
-}
-
-fn merge_optional_count(current: Option<u64>, next: Option<u64>) -> Option<u64> {
-    current?.checked_add(next?)
 }
 
 #[cfg(test)]

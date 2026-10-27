@@ -1,7 +1,82 @@
 use super::{OwnerFence, Store, StoreError, Timestamp, is_unexpired, validate_fence};
-use hull_core::{Generation, SeatId};
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use hull_core::{Generation, ProjectId, SeatId};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
+
+pub(super) fn has_lifecycle_blockers(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    seat: SeatId,
+    fence: OwnerFence,
+    now: Timestamp,
+) -> Result<bool, StoreError> {
+    // The caller's own live lease is required to authorize this transition. A claimed wake for
+    // the seat, however, is active work and blocks dormancy until it is delivered or expires.
+    let now_text = now.as_utc().to_rfc3339();
+    let seat_text = seat.to_string();
+    let project_text = project.to_string();
+    let active_run: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND owner_seat=?2 AND state='running')",
+        params![project_text, seat_text],
+        |row| row.get(0),
+    )?;
+    let active_attempt: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id
+         WHERE r.project_id=?1 AND r.owner_seat=?2 AND a.state='running')",
+        params![project_text, seat_text],
+        |row| row.get(0),
+    )?;
+    let unsettled_effect: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM effects e JOIN runs r ON r.id=e.run_id
+         WHERE r.project_id=?1 AND r.owner_seat=?2 AND e.state IN ('intent','dispatched','unknown'))",
+        params![project_text, seat_text],
+        |row| row.get(0),
+    )?;
+    let pending_obligation: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM queue_items q JOIN tasks t ON t.id=q.task_id
+         WHERE t.project_id=?1 AND q.owner=?2 AND q.state='pending')",
+        params![project_text, seat_text],
+        |row| row.get(0),
+    )?;
+    let pending_wake: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM wake_intents
+         WHERE project_id=?1 AND target_seat=?2 AND state='pending' AND stop_reason IS NULL
+           AND (next_attempt_at IS NULL OR next_attempt_at<=?3))",
+        params![project_text, seat_text, now_text],
+        |row| row.get(0),
+    )?;
+    let active_wake_claim: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM wake_claims
+         WHERE seat_id=?1 AND generation=?2 AND expires_at>?3)",
+        params![
+            seat_text,
+            i64::try_from(fence.generation.get())
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            now_text,
+        ],
+        |row| row.get(0),
+    )?;
+    let human_control: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM human_control_state
+         WHERE project_id=?1 AND seat_id=?2 AND expires_at>?3)",
+        params![project_text, seat_text, now_text],
+        |row| row.get(0),
+    )?;
+    let pending_staged_write: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM staged_writes s JOIN runs r ON r.id=s.run_id
+         WHERE s.project_id=?1 AND r.owner_seat=?2 AND s.state='pending')",
+        params![project_text, seat_text],
+        |row| row.get(0),
+    )?;
+    Ok(active_run
+        || active_attempt
+        || unsettled_effect
+        || pending_obligation
+        || pending_wake
+        || active_wake_claim
+        || human_control
+        || pending_staged_write)
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct OwnerLease {
