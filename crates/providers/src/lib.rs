@@ -1,6 +1,7 @@
 //! Provider adapters and provider-owned routing policy.
 
 mod fallback;
+mod input_estimate;
 mod model_capabilities;
 mod pricing;
 mod provider;
@@ -14,6 +15,7 @@ pub use fallback::{
     FailureKind, FallbackPolicy, ProviderId, RetryBudget, RetryDecision, Route, RouteCapabilities,
     RouteId, parse_retry_after,
 };
+pub use input_estimate::{InputRequestCoverage, InputTokenProvenance, ProviderInputEstimate};
 pub use model_capabilities::{ModelCapabilities, model_capabilities};
 pub use pricing::{PRICE_CATALOG_REVISION, calculate_usage_cost};
 pub use provider::{

@@ -2,12 +2,12 @@ pub use hull_core::DecisionSnapshot;
 pub use hull_core::SeatLifecycleState;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
-    Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId,
-    ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope,
-    FileWriteConflictReason, FileWriteStatus, Generation, MissionId, OwnerFence, ProjectId,
-    ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope,
-    SeatId, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord,
-    UsageStatus, WakeId,
+    Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
+    CheckpointInvalidationReason, CommandId, ContentHash, ControlHolderId, DomainEvent, EffectId,
+    EventCursor, EventEnvelope, FileWriteConflictReason, FileWriteStatus, Generation, MissionId,
+    OwnerFence, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext,
+    RunId, RunState, Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId,
+    ToolOutcome, UsageRecord, UsageStatus, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,7 @@ use thiserror::Error;
 
 mod away;
 mod briefing;
+mod context_compaction;
 mod decision;
 mod events;
 mod execution;
@@ -48,6 +49,10 @@ mod work_creation;
 mod work_lifecycle;
 mod work_snapshot;
 mod work_validation;
+pub use context_compaction::{
+    AdmitContextCheckpointInput, ContextCheckpointAdmission, ContextCheckpointInvalidationReceipt,
+    ContextTranscriptSnapshot, InvalidateContextCheckpointInput,
+};
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
     DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
@@ -120,7 +125,7 @@ pub use user_model::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 25;
+pub const CURRENT_SCHEMA_VERSION: i64 = 28;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);

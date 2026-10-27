@@ -437,6 +437,7 @@ fn schema_thirteen_migrates_event_rows_and_sequence_into_nullable_scope_schema()
                  DROP TABLE user_model_episodes;
                  DROP TABLE user_model_sources;
                  DROP TABLE user_model_aggregates;
+                 DROP TABLE context_compaction_checkpoints;
                  DROP INDEX projects_by_archive_order;
                  ALTER TABLE projects DROP COLUMN archived_at;
                  ALTER TABLE projects DROP COLUMN sort_order;
