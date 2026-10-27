@@ -81,7 +81,7 @@ fn store_uses_supported_linked_sqlite_and_holds_single_coordinator_lock() {
 }
 
 #[test]
-fn staged_write_installs_and_replays_from_real_files_and_sqlite() {
+fn staged_write_install_is_recorded_once_across_store_reopen() {
     let directory = TempDir::new().unwrap();
     let project_root = directory.path().join("project");
     std::fs::create_dir_all(&project_root).unwrap();
@@ -112,12 +112,13 @@ fn staged_write_installs_and_replays_from_real_files_and_sqlite() {
             Some(old_hash),
             new_bytes,
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     assert_eq!(receipt.command_id, command);
     assert_eq!(receipt.new_hash, new_hash);
     let installed = store
-        .install_staged_write(&project_root, command, fence)
+        .install_staged_write(&project_root, command, fence, &operation.as_ref())
         .unwrap();
     assert_eq!(installed.status, hull_core::FileWriteStatus::Installed);
     assert_eq!(installed.new_hash, new_hash);
@@ -139,10 +140,14 @@ fn staged_write_installs_and_replays_from_real_files_and_sqlite() {
     drop(store);
 
     let reopened = Store::open(database).unwrap();
-    let replayed = reopened
-        .install_staged_write(&project_root, command, fence)
-        .unwrap();
-    assert_eq!(replayed, installed);
+    assert_eq!(
+        reopened
+            .startup_snapshot(project, 100)
+            .unwrap()
+            .staged_writes
+            .len(),
+        0
+    );
     assert_eq!(
         reopened
             .events_after(project, EventCursor::ZERO, 100)
@@ -1478,12 +1483,13 @@ fn staged_write_detects_human_edit_and_never_overwrites_it() {
             Some(ContentHash::sha256(b"old checkpoint")),
             new_bytes,
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
 
     std::fs::write(&target, b"human edit").unwrap();
     let result = store
-        .install_staged_write(&project_root, command, fence)
+        .install_staged_write(&project_root, command, fence, &operation.as_ref())
         .unwrap();
 
     assert_eq!(result.status, hull_core::FileWriteStatus::Conflict);
@@ -1526,6 +1532,7 @@ fn staged_write_reports_missing_and_corrupt_stage_without_installing() {
                 None,
                 bytes,
                 fence,
+                &operation.as_ref(),
             )
             .unwrap();
         let stage = project_root
@@ -1538,7 +1545,7 @@ fn staged_write_reports_missing_and_corrupt_stage_without_installing() {
         }
 
         let result = store
-            .install_staged_write(&project_root, command, fence)
+            .install_staged_write(&project_root, command, fence, &operation.as_ref())
             .unwrap();
         assert_eq!(
             result.status,
@@ -1579,11 +1586,12 @@ fn staged_write_wrong_root_is_settled_as_conflict_without_touching_either_root()
             None,
             bytes,
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
 
     let result = store
-        .install_staged_write(&wrong_root, command, fence)
+        .install_staged_write(&wrong_root, command, fence, &operation.as_ref())
         .unwrap();
     assert_eq!(result.status, hull_core::FileWriteStatus::Conflict);
     assert_eq!(
@@ -1624,6 +1632,7 @@ fn staged_write_rejects_symlinked_stage_directory_and_target() {
             None,
             b"checkpoint",
             fence,
+            &operation.as_ref(),
         )
         .unwrap_err();
     assert!(matches!(error, StoreError::InvalidStagedWritePath));
@@ -1642,6 +1651,7 @@ fn staged_write_rejects_symlinked_stage_directory_and_target() {
             None,
             b"checkpoint",
             fence,
+            &operation.as_ref(),
         )
         .unwrap_err();
     assert!(matches!(error, StoreError::InvalidStagedWritePath));

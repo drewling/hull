@@ -4,7 +4,8 @@ use hull_core::{
     SeatId, SliceId, SourceRevision, TaskId, Timestamp,
 };
 use hull_store::{
-    CreateMissionInput, CreateSliceInput, CreateWorkInput, GeneratePayloadHashV1, Store, StoreError,
+    CreateMissionInput, CreateSliceInput, CreateWorkInput, GeneratePayloadHashV1, RecoveryStart,
+    Store, StoreError,
 };
 use tempfile::TempDir;
 
@@ -30,6 +31,13 @@ fn create_project_and_owner(store: &Store) -> (ProjectId, SeatId) {
         .create_seat(CommandId::new(), project, owner, "Owner", "worker")
         .unwrap();
     (project, owner)
+}
+
+fn begin_recovery(store: &Store, project: ProjectId) -> hull_store::RecoveryLease {
+    match store.begin_project_recovery(project).unwrap() {
+        RecoveryStart::Lease(lease) => lease,
+        RecoveryStart::AlreadyReady => panic!("dropped operations must close project admission"),
+    }
 }
 
 fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, QueueItemId) {
@@ -889,6 +897,7 @@ fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
             None,
             b"result",
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     let target = project_root.path().join("nested/result.txt");
@@ -905,7 +914,12 @@ fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
         )
         .unwrap();
     assert!(matches!(
-        store.install_staged_write(project_root.path(), write_command, fence),
+        store.install_staged_write(
+            project_root.path(),
+            write_command,
+            fence,
+            &operation.as_ref()
+        ),
         Err(StoreError::WorkBlocked)
     ));
     assert!(!target.exists());
@@ -921,6 +935,7 @@ fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
             None,
             b"blocked",
             fence,
+            &operation.as_ref(),
         ),
         Err(StoreError::WorkBlocked)
     ));
@@ -929,7 +944,12 @@ fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
         .set_obligation_blocked(CommandId::new(), task, item, 2, fence, None)
         .unwrap();
     let installed = store
-        .install_staged_write(project_root.path(), write_command, fence)
+        .install_staged_write(
+            project_root.path(),
+            write_command,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     assert_eq!(installed.status, hull_core::FileWriteStatus::Installed);
     assert_eq!(std::fs::read(target).unwrap(), b"result");
@@ -1158,6 +1178,7 @@ fn startup_reconcile_skips_blocked_write_and_installs_other_pending_write() {
             None,
             b"blocked result",
             fence,
+            &blocked_operation.as_ref(),
         )
         .unwrap();
 
@@ -1187,6 +1208,7 @@ fn startup_reconcile_skips_blocked_write_and_installs_other_pending_write() {
             None,
             b"normal result",
             fence,
+            &normal_operation.as_ref(),
         )
         .unwrap();
     store
@@ -1200,8 +1222,12 @@ fn startup_reconcile_skips_blocked_write_and_installs_other_pending_write() {
         )
         .unwrap();
 
+    drop(blocked_operation);
+    drop(normal_operation);
+    let recovery = begin_recovery(&store, project);
+    let recovery_ref = recovery.as_ref();
     let reconciled = store
-        .reconcile_staged_writes_for_project(&root, project, 10)
+        .reconcile_staged_writes_for_project(&root, project, 10, &recovery_ref)
         .unwrap();
     assert_eq!(reconciled.len(), 1);
     assert_eq!(reconciled[0].command_id, normal_command);

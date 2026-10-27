@@ -3,8 +3,8 @@ use hull_core::{
     RunId, Scope, SeatId, SourceRevision, TaskId, Timestamp,
 };
 use hull_store::{
-    LifecyclePreconditions, SeatLifecycleState, Store, StoreError, WakeFailure, WakeState,
-    WakeStopReason,
+    LifecyclePreconditions, RecoveryStart, SeatLifecycleState, Store, StoreError, WakeFailure,
+    WakeState, WakeStopReason,
 };
 use tempfile::TempDir;
 
@@ -54,6 +54,13 @@ fn source_revision() -> SourceRevision {
     )
 }
 
+fn begin_recovery(store: &Store, project: ProjectId) -> hull_store::RecoveryLease {
+    match store.begin_project_recovery(project).unwrap() {
+        RecoveryStart::Lease(lease) => lease,
+        RecoveryStart::AlreadyReady => panic!("test requires a closed project recovery gate"),
+    }
+}
+
 fn prepare_staged_write(
     store: &Store,
     root: &std::path::Path,
@@ -89,6 +96,7 @@ fn prepare_staged_write(
             None,
             bytes,
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     (run, command, operation)
@@ -418,6 +426,7 @@ fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
                 None,
                 b"recovered bytes",
                 old_fence,
+                &operation.as_ref(),
             )
             .unwrap();
         let snapshot = store.startup_snapshot(project, 100).unwrap();
@@ -434,8 +443,10 @@ fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
         .release_owner(old_fence, "staged-reconcile-old")
         .unwrap();
     let new_fence = acquire(&reopened, old_fence.seat, "staged-reconcile-new");
+    let recovery = begin_recovery(&reopened, project);
+    let recovery_ref = recovery.as_ref();
     let records = reopened
-        .reconcile_staged_writes_for_project(&project_root, project, 10)
+        .reconcile_staged_writes_for_project(&project_root, project, 10, &recovery_ref)
         .unwrap();
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].command_id, command);
@@ -452,7 +463,7 @@ fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
     std::fs::write(&stage, b"recovered bytes").unwrap();
     assert_eq!(
         reopened
-            .reconcile_staged_writes(&project_root, project, new_fence)
+            .reconcile_staged_writes(&project_root, project, new_fence, &recovery_ref)
             .unwrap(),
         records,
         "reconciliation should replay the original settled record"
@@ -471,17 +482,21 @@ fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
     );
     assert_eq!(
         reopened
-            .reconcile_staged_writes_for_project(&project_root, project, 10)
+            .reconcile_staged_writes_for_project(&project_root, project, 10, &recovery_ref)
             .unwrap()
             .len(),
         0
     );
+    drop(recovery_ref);
+    drop(recovery);
     drop(reopened);
     let reopened_again = Store::open(&database).unwrap();
+    let recovery_again = begin_recovery(&reopened_again, project);
+    let recovery_again_ref = recovery_again.as_ref();
     std::fs::write(&stage, b"recovered bytes").unwrap();
     assert_eq!(
         reopened_again
-            .reconcile_staged_writes_for_project(&project_root, project, 10)
+            .reconcile_staged_writes_for_project(&project_root, project, 10, &recovery_again_ref)
             .unwrap()
             .len(),
         0,
@@ -489,7 +504,7 @@ fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
     );
     assert_eq!(
         reopened_again
-            .reconcile_staged_writes(&project_root, project, new_fence)
+            .reconcile_staged_writes(&project_root, project, new_fence, &recovery_again_ref)
             .unwrap(),
         records
     );
@@ -522,7 +537,7 @@ fn project_human_control_lease_blocks_reconciliation_without_installing_or_settl
     let seat = SeatId::new();
     let (task, _) = create_task(&store, project, seat);
     let owner_fence = acquire(&store, seat, "reconcile-human-gate");
-    let (_, command, _operation) = prepare_staged_write(
+    let (_, command, operation) = prepare_staged_write(
         &store,
         &root,
         project,
@@ -531,6 +546,9 @@ fn project_human_control_lease_blocks_reconciliation_without_installing_or_settl
         "draft.txt",
         b"pending content",
     );
+    drop(operation);
+    let recovery = begin_recovery(&store, project);
+    let recovery_ref = recovery.as_ref();
 
     let controlled_seat = SeatId::new();
     let control_fence = acquire(&store, controlled_seat, "project-human-control");
@@ -551,7 +569,7 @@ fn project_human_control_lease_blocks_reconciliation_without_installing_or_settl
         .unwrap();
 
     assert!(matches!(
-        store.reconcile_staged_writes_for_project(&root, project, 10),
+        store.reconcile_staged_writes_for_project(&root, project, 10, &recovery_ref),
         Err(StoreError::HumanControlActive)
     ));
     assert!(!root.join("draft.txt").exists());
@@ -570,13 +588,17 @@ fn staged_write_reconciliation_limit_fails_before_any_write_is_installed() {
     let seat = SeatId::new();
     let (task, _) = create_task(&store, project, seat);
     let fence = acquire(&store, seat, "reconcile-limit");
-    let (_, first, _first_operation) =
+    let (_, first, first_operation) =
         prepare_staged_write(&store, &root, project, task, fence, "first.txt", b"first");
-    let (_, second, _second_operation) =
+    let (_, second, second_operation) =
         prepare_staged_write(&store, &root, project, task, fence, "second.txt", b"second");
+    drop(first_operation);
+    drop(second_operation);
+    let recovery = begin_recovery(&store, project);
+    let recovery_ref = recovery.as_ref();
 
     assert!(matches!(
-        store.reconcile_staged_writes_for_project(&root, project, 1),
+        store.reconcile_staged_writes_for_project(&root, project, 1, &recovery_ref),
         Err(StoreError::LimitExceeded)
     ));
     assert!(!root.join("first.txt").exists());
@@ -594,10 +616,13 @@ fn staged_write_reconciliation_does_not_create_intents() {
     std::fs::create_dir_all(&root).unwrap();
     let store = open_store(&directory);
     let project = create_project(&store);
+    drop(store.begin_project_operation(project).unwrap());
+    let recovery = begin_recovery(&store, project);
+    let recovery_ref = recovery.as_ref();
 
     assert_eq!(
         store
-            .reconcile_staged_writes_for_project(&root, project, 10)
+            .reconcile_staged_writes_for_project(&root, project, 10, &recovery_ref)
             .unwrap()
             .len(),
         0

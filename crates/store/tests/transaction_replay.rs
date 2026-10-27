@@ -551,11 +551,14 @@ fn staged_write_conflict_settlement_records_observed_human_edit_once() {
             Some(ContentHash::sha256(b"before")),
             b"agent version",
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     std::fs::write(&target, b"human edit").unwrap();
 
-    let first = store.install_staged_write(&root, command, fence).unwrap();
+    let first = store
+        .install_staged_write(&root, command, fence, &operation.as_ref())
+        .unwrap();
     assert_eq!(first.status, FileWriteStatus::Conflict);
     assert_eq!(
         first.conflict_reason,
@@ -567,7 +570,9 @@ fn staged_write_conflict_settlement_records_observed_human_edit_once() {
     );
     assert_eq!(std::fs::read(&target).unwrap(), b"human edit");
     assert_eq!(
-        store.install_staged_write(&root, command, fence).unwrap(),
+        store
+            .install_staged_write(&root, command, fence, &operation.as_ref())
+            .unwrap(),
         first
     );
     assert_eq!(store.events_after(project, EventCursor::ZERO, 100).unwrap().events.iter()

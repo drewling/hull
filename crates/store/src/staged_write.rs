@@ -1,3 +1,5 @@
+use super::execution::validate_operation_run;
+use super::recovery_gate::{ProjectOperationRef, RecoveryRef};
 use super::{
     Actor, AggregateId, CommandId, ContentHash, DomainEvent, FileWriteConflictReason,
     FileWriteReceipt, FileWriteStatus, OwnerFence, ProjectId, ProjectRelativePath, RunContext,
@@ -309,6 +311,9 @@ type StagedWriteIntentRow = (
 impl Store {
     /// Persists a write intent and its command receipt before creating the stage file.
     ///
+    /// The operation reference must belong to the same project and run and remain backed by its
+    /// owning permit for the complete call, including stage-file creation.
+    ///
     /// # Errors
     ///
     /// Returns a typed store error for invalid roots/paths, stale fences, command conflicts, or
@@ -324,7 +329,12 @@ impl Store {
         expected_hash: Option<ContentHash>,
         bytes: &[u8],
         fence: OwnerFence,
+        operation: &ProjectOperationRef,
     ) -> Result<FileWriteReceipt, StoreError> {
+        let _operation_use = operation.enter_run(self, run)?;
+        if operation.project() != project {
+            return Err(StoreError::InvalidOperationPermit);
+        }
         let root = canonical_project_root(project_root.as_ref())?;
         let root_identity = root.to_string_lossy().into_owned();
         let new_hash = ContentHash::sha256(bytes);
@@ -342,6 +352,7 @@ impl Store {
         )?;
         let receipt = self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_operation_run(&transaction, run, project)?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 let stored_root: String = transaction.query_row(
                     "SELECT root_identity FROM staged_writes WHERE command_id=?1",
@@ -406,6 +417,7 @@ impl Store {
     /// The expected-hash check and rename are separate filesystem operations. A concurrent writer
     /// can still race that interval, so installed bytes are hashed again and any discrepancy is
     /// surfaced as a conflict rather than claimed as a successful installation.
+    /// The operation reference remains counted through filesystem work and durable settlement.
     ///
     /// # Errors
     ///
@@ -416,8 +428,21 @@ impl Store {
         project_root: impl AsRef<Path>,
         command_id: CommandId,
         fence: OwnerFence,
+        operation: &ProjectOperationRef,
     ) -> Result<StagedWriteRecord, StoreError> {
-        self.install_staged_write_internal(project_root.as_ref(), command_id, fence, false)
+        let _project_use = operation.enter(self, operation.project())?;
+        let intent = self.staged_write_intent(command_id)?;
+        if intent.project != operation.project() {
+            return Err(StoreError::InvalidOperationPermit);
+        }
+        let _run_use = operation.enter_run(self, intent.run)?;
+        self.install_staged_write_internal(
+            project_root.as_ref(),
+            command_id,
+            fence,
+            false,
+            Some(operation),
+        )
     }
 
     fn install_staged_write_internal(
@@ -426,6 +451,7 @@ impl Store {
         command_id: CommandId,
         fence: OwnerFence,
         use_recorded_owner: bool,
+        operation: Option<&ProjectOperationRef>,
     ) -> Result<StagedWriteRecord, StoreError> {
         let intent = self.staged_write_intent(command_id)?;
         if let Some(record) = intent.settled {
@@ -435,6 +461,24 @@ impl Store {
         let outcome = self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(operation) = operation {
+                validate_operation_run(&transaction, intent.run, operation.project())?;
+                let persisted_scope: Option<(String, String)> = transaction
+                    .query_row(
+                        "SELECT project_id,run_id FROM staged_writes WHERE command_id=?1",
+                        [command_id.to_string()],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()?;
+                let Some((persisted_project, persisted_run)) = persisted_scope else {
+                    return Err(StoreError::StagedWriteNotFound);
+                };
+                if parse_id::<ProjectId>(&persisted_project)? != operation.project()
+                    || parse_id::<RunId>(&persisted_run)? != intent.run
+                {
+                    return Err(StoreError::InvalidOperationPermit);
+                }
+            }
             let state: Option<String> = transaction
                 .query_row(
                     "SELECT state FROM staged_writes WHERE command_id=?1",
@@ -587,6 +631,8 @@ impl Store {
     }
 
     /// Reconciles all writes for the project and returns their command/path-correlated outcomes.
+    /// The recovery reference must belong to the active project recovery lease and is counted for
+    /// the complete scan and install loop.
     ///
     /// # Errors
     ///
@@ -597,7 +643,9 @@ impl Store {
         project_root: impl AsRef<Path>,
         project: ProjectId,
         fence: OwnerFence,
+        recovery: &RecoveryRef,
     ) -> Result<Vec<StagedWriteRecord>, StoreError> {
+        let _recovery_use = recovery.enter(self, project)?;
         let commands = self.with_connection(|connection| {
             let mut statement = connection.prepare(
                 "SELECT command_id FROM staged_writes WHERE project_id=?1 ORDER BY rowid",
@@ -608,7 +656,15 @@ impl Store {
         })?;
         commands
             .into_iter()
-            .map(|command| self.install_staged_write(project_root.as_ref(), command, fence))
+            .map(|command| {
+                self.install_staged_write_internal(
+                    project_root.as_ref(),
+                    command,
+                    fence,
+                    false,
+                    None,
+                )
+            })
             .collect()
     }
 
@@ -616,6 +672,7 @@ impl Store {
     ///
     /// This startup-recovery path does not authorize new writes and is safe after ownership
     /// takeover because the durable intent was committed before the filesystem install.
+    /// The recovery reference remains counted across collection and every install attempt.
     ///
     /// # Errors
     ///
@@ -627,7 +684,9 @@ impl Store {
         project_root: impl AsRef<Path>,
         project: ProjectId,
         max_records: usize,
+        recovery: &RecoveryRef,
     ) -> Result<Vec<StagedWriteRecord>, StoreError> {
+        let _recovery_use = recovery.enter(self, project)?;
         if max_records == 0 || max_records > 10_000 {
             return Err(StoreError::LimitExceeded);
         }
@@ -659,7 +718,8 @@ impl Store {
             if intent.project != project {
                 return Err(StoreError::ProjectNotFound);
             }
-            match self.install_staged_write_internal(&root, command, intent.owner_fence, true) {
+            match self.install_staged_write_internal(&root, command, intent.owner_fence, true, None)
+            {
                 Ok(record) => reconciled.push(record),
                 Err(StoreError::WorkBlocked | StoreError::WrongOwner) => {}
                 Err(error) => return Err(error),
