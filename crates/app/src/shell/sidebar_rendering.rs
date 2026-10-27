@@ -14,6 +14,7 @@ pub(super) fn project_list_rows(
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     seats: &[AppSeat],
+    project_home: Option<&crate::project_home::ProjectHomeModel>,
     sidebar_width: f32,
     selection: &SidebarSelection,
 ) -> impl IntoElement {
@@ -179,8 +180,10 @@ pub(super) fn project_list_rows(
                 }),
         );
         rows = rows.child(row);
-        if is_current_project && !seats.is_empty() {
-            rows = rows.child(sidebar_seat_roster(
+        if is_current_project {
+            let current_home = project_home.filter(|home| home.project == project_id);
+            rows = rows.child(project_sidebar_tree(
+                current_home,
                 seats,
                 sidebar_width,
                 &theme,
@@ -392,4 +395,277 @@ pub(super) fn project_list_rows(
         );
     }
     rows
+}
+
+fn project_sidebar_tree(
+    home: Option<&crate::project_home::ProjectHomeModel>,
+    seats: &[AppSeat],
+    sidebar_width: f32,
+    theme: &Theme,
+    selection: &SidebarSelection,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let Some(home) = home else {
+        return div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(sidebar_tree_status("Loading project sections…", theme));
+    };
+
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(needs_you_sidebar_section(home, theme, shell))
+        .child(mission_sidebar_section(home, theme))
+        .child(seats_sidebar_section(
+            home,
+            seats,
+            sidebar_width,
+            theme,
+            selection,
+            shell,
+        ))
+}
+
+fn needs_you_sidebar_section(
+    home: &crate::project_home::ProjectHomeModel,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    use crate::project_home::ProjectHomeSection;
+
+    let mut section = div().w_full().flex().flex_col();
+    match &home.needs_you {
+        ProjectHomeSection::Loading => {
+            section = section.child(sidebar_tree_status("Loading Needs you…", theme));
+        }
+        ProjectHomeSection::Failed(_) => {
+            section = section.child(sidebar_tree_status("Needs you unavailable", theme));
+        }
+        ProjectHomeSection::Ready(needs_you) if needs_you.rows.is_empty() => {}
+        ProjectHomeSection::Ready(needs_you) => {
+            let exact_count = needs_you.next.is_none().then_some(needs_you.rows.len());
+            section = section.child(sidebar_tree_group_heading("Needs you", exact_count, theme));
+            for (index, row) in needs_you.rows.iter().take(5).enumerate() {
+                let decision = row.decision.request.id;
+                let title = row.decision.request.question.clone();
+                let weak = shell.clone();
+                section = section.child(
+                    Button::new(("sidebar-needs-you", index))
+                        .ghost()
+                        .w_full()
+                        .h(px(SEAT_ROW_HEIGHT))
+                        .min_w_0()
+                        .px(px(36.))
+                        .justify_start()
+                        .text_size(px(META_SIZE))
+                        .truncate()
+                        .child(title)
+                        .on_click(move |_, window, cx| {
+                            let _ = weak.update(cx, |shell, cx| {
+                                shell.open_inbox_decision(decision, window, cx);
+                            });
+                        }),
+                );
+            }
+        }
+    }
+    section
+}
+
+fn mission_sidebar_section(
+    home: &crate::project_home::ProjectHomeModel,
+    theme: &Theme,
+) -> impl IntoElement {
+    use crate::project_home::ProjectHomeSection;
+
+    let mut section = div().w_full().flex().flex_col();
+    match &home.mission_tree {
+        ProjectHomeSection::Loading => {
+            section = section.child(sidebar_tree_status("Loading missions…", theme));
+        }
+        ProjectHomeSection::Failed(_) => {
+            section = section.child(sidebar_tree_status("Missions unavailable", theme));
+        }
+        ProjectHomeSection::Ready(snapshot) if !snapshot.missions.is_empty() => {
+            section = section.child(sidebar_tree_group_heading(
+                "Missions",
+                Some(snapshot.missions.len()),
+                theme,
+            ));
+            for mission in snapshot.missions.iter().take(5) {
+                section = section.child(
+                    div()
+                        .w_full()
+                        .h(px(SEAT_ROW_HEIGHT))
+                        .pl(px(36.))
+                        .pr(px(12.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text)
+                        .child(mission.name.clone())
+                        .when(mission.needs_you_count > 0, |this| {
+                            this.child(sidebar_tree_count(mission.needs_you_count, theme))
+                        }),
+                );
+                for slice in mission.slices.iter().take(5) {
+                    section = section.child(
+                        div()
+                            .w_full()
+                            .h(px(SEAT_ROW_HEIGHT - 2.))
+                            .pl(px(52.))
+                            .pr(px(12.))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_size(px(LABEL_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(slice.name.clone())
+                            .when(slice.needs_you_count > 0, |this| {
+                                this.child(sidebar_tree_count(slice.needs_you_count, theme))
+                            }),
+                    );
+                }
+            }
+        }
+        ProjectHomeSection::Ready(_) => {}
+    }
+    section
+}
+
+fn seats_sidebar_section(
+    home: &crate::project_home::ProjectHomeModel,
+    seats: &[AppSeat],
+    sidebar_width: f32,
+    theme: &Theme,
+    selection: &SidebarSelection,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    use crate::project_home::ProjectHomeSection;
+
+    let mut section = div().w_full().flex().flex_col();
+    match (&home.pods, &home.seats) {
+        (ProjectHomeSection::Loading, _) | (_, ProjectHomeSection::Loading) => {
+            section = section.child(sidebar_tree_status("Loading seats…", theme));
+        }
+        (ProjectHomeSection::Failed(_), ProjectHomeSection::Ready(_)) => {
+            section = section.child(sidebar_tree_group_heading("Seats", None, theme));
+            let flat_seats = seats.iter().cloned().enumerate().collect::<Vec<_>>();
+            section = section.child(sidebar_seat_roster(
+                &flat_seats,
+                sidebar_width,
+                theme,
+                selection,
+                shell,
+            ));
+        }
+        (_, ProjectHomeSection::Failed(_)) => {
+            section = section.child(sidebar_tree_status("Seats unavailable", theme));
+        }
+        (ProjectHomeSection::Ready(pods), ProjectHomeSection::Ready(project_seats)) => {
+            if pods.len() > 1 {
+                for pod in pods {
+                    let grouped = project_seats
+                        .iter()
+                        .filter(|seat| seat.pod == Some(pod.id))
+                        .filter_map(|seat| {
+                            seats
+                                .iter()
+                                .enumerate()
+                                .find(|(_, item)| item.id == seat.view.seat.to_string())
+                                .map(|(index, item)| (index, item.clone()))
+                        })
+                        .collect::<Vec<_>>();
+                    if grouped.is_empty() {
+                        continue;
+                    }
+                    section = section.child(sidebar_tree_group_heading(&pod.name, None, theme));
+                    section = section.child(sidebar_seat_roster(
+                        &grouped,
+                        sidebar_width,
+                        theme,
+                        selection,
+                        shell,
+                    ));
+                }
+                let ungrouped = project_seats
+                    .iter()
+                    .filter(|seat| seat.pod.is_none())
+                    .filter_map(|seat| {
+                        seats
+                            .iter()
+                            .enumerate()
+                            .find(|(_, item)| item.id == seat.view.seat.to_string())
+                            .map(|(index, item)| (index, item.clone()))
+                    })
+                    .collect::<Vec<_>>();
+                if !ungrouped.is_empty() {
+                    section = section.child(sidebar_tree_group_heading("Ungrouped", None, theme));
+                    section = section.child(sidebar_seat_roster(
+                        &ungrouped,
+                        sidebar_width,
+                        theme,
+                        selection,
+                        shell,
+                    ));
+                }
+            } else if !seats.is_empty() {
+                section = section.child(sidebar_tree_group_heading("Seats", None, theme));
+                let flat_seats = seats.iter().cloned().enumerate().collect::<Vec<_>>();
+                section = section.child(sidebar_seat_roster(
+                    &flat_seats,
+                    sidebar_width,
+                    theme,
+                    selection,
+                    shell,
+                ));
+            }
+        }
+    }
+    section
+}
+
+fn sidebar_tree_group_heading(
+    label: &str,
+    count: Option<usize>,
+    theme: &Theme,
+) -> impl IntoElement {
+    h_flex()
+        .w_full()
+        .h(px(24.))
+        .mt(px(6.))
+        .pl(px(36.))
+        .pr(px(12.))
+        .items_center()
+        .justify_between()
+        .text_size(px(LABEL_SIZE))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.text_faint)
+        .child(label.to_owned())
+        .when_some(count.filter(|count| *count > 0), |this, count| {
+            this.child(sidebar_tree_count(count, theme))
+        })
+}
+
+fn sidebar_tree_count(count: impl std::fmt::Display, theme: &Theme) -> impl IntoElement {
+    div()
+        .text_size(px(LABEL_SIZE))
+        .text_color(theme.text_muted)
+        .child(count.to_string())
+}
+
+fn sidebar_tree_status(message: &str, theme: &Theme) -> impl IntoElement {
+    div()
+        .w_full()
+        .h(px(SEAT_ROW_HEIGHT))
+        .pl(px(36.))
+        .flex()
+        .items_center()
+        .text_size(px(LABEL_SIZE))
+        .text_color(theme.text_muted)
+        .child(message.to_owned())
 }

@@ -48,5 +48,5 @@ Seat-view item 1 is in progress on branch `feat/app-one-chat-seat-view`; PR #599
 
 ## Next, in order
 
-1. Complete projects-first sidebar navigation: show per-project Needs you, Active work and Seats sections, plus drag and keyboard reordering. Project CRUD, bounded loading, Inbox count, and loading/error/empty states are built.
+1. Complete projects-first sidebar navigation: show per-project Needs you, Missions and slices, and the roster's actual pod groups or flat Seats; keep Active work on Project Home. Project CRUD, bounded loading, Inbox count, and loading/error/empty states are built. Keyboard tree navigation and drag/keyboard project reordering remain to be verified.
 2. Resolve remaining Slice 04 acceptance follow-ups with their owners, then regrade. Seat view and sidebar pass; Inbox and transcript follow-ups remain with core-impl and core-impl-2.
