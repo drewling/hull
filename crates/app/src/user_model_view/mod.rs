@@ -241,6 +241,7 @@ impl UserModelView {
     fn reload(&mut self, cx: &mut Context<Self>) {
         let selection = ProjectSelection::new(self.data.project(), CommandId::new());
         self.selection = selection;
+        self.import_panel = ImportPanelState::default();
         if user_model_error_capture_fixture() {
             self.loading = false;
             self.failed = true;
@@ -270,6 +271,9 @@ impl UserModelView {
     }
 
     fn toggle_scope(&mut self, cx: &mut Context<Self>) {
+        if self.activity.is_busy() {
+            return;
+        }
         self.scope = match self.scope {
             ModelScope::Project(_) => ModelScope::OwnerGlobal,
             ModelScope::OwnerGlobal => ModelScope::Project(self.data.project()),
@@ -281,7 +285,6 @@ impl UserModelView {
         self.show_all_evidence = None;
         self.selected_belief = None;
         self.correcting = None;
-        self.import_panel = ImportPanelState::default();
         self.activity = UserModelActivity::Idle;
         self.reload(cx);
     }
@@ -293,6 +296,7 @@ impl UserModelView {
         if self.activity.is_busy() {
             return;
         }
+        self.import_panel = ImportPanelState::default();
         let snapshot = &bundle.snapshot;
         let controls = snapshot.controls;
         let next = if learning {

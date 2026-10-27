@@ -24,12 +24,12 @@ fn import_selection_keys(source: &ImportSourcePreview) -> Vec<(usize, String)> {
 
 #[derive(Default)]
 pub(super) struct ImportPanelState {
-    paths: Vec<PathBuf>,
-    preview: Option<ImportPreview>,
-    selected: BTreeSet<(usize, String)>,
-    picker_open: bool,
-    loading: bool,
-    error: Option<String>,
+    pub(super) paths: Vec<PathBuf>,
+    pub(super) preview: Option<ImportPreview>,
+    pub(super) selected: BTreeSet<(usize, String)>,
+    pub(super) picker_open: bool,
+    pub(super) loading: bool,
+    pub(super) error: Option<String>,
 }
 
 impl UserModelView {

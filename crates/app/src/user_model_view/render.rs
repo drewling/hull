@@ -11,7 +11,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::switch::Switch;
 use gpui_component::{Disableable, IconName, Selectable, Sizable, h_flex};
-use hull_core::{CommandId, ModelScope};
+use hull_core::ModelScope;
 
 use super::UserModelView;
 use super::interaction::{
@@ -19,7 +19,6 @@ use super::interaction::{
     schedule_list_focus_restore,
 };
 use crate::components::{empty_state, error_state, loading_state};
-use crate::shell::runtime_data::ProjectSelection;
 use crate::theme::{
     BODY_SIZE, CONTROL_RADIUS, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, PROJECT_HOME_MAX_WIDTH,
     STATUS_DOT_SIZE, SURFACE_RADIUS, Theme, USER_MODEL_STACK_BREAKPOINT, spacing,
@@ -167,6 +166,7 @@ impl UserModelView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let project_scope = matches!(self.scope, ModelScope::Project(_));
+        let scope_disabled = self.activity.is_busy();
         let project_weak = cx.entity().downgrade();
         let everywhere_weak = project_weak.clone();
         h_flex()
@@ -184,23 +184,15 @@ impl UserModelView {
             .track_focus(&self.scope_focus)
             .tab_stop(true)
             .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
-                let next_scope = match event.keystroke.key.as_str() {
-                    "left" if matches!(view.scope, ModelScope::OwnerGlobal) => {
-                        Some(ModelScope::Project(view.data.project()))
-                    }
-                    "right" if matches!(view.scope, ModelScope::Project(_)) => {
-                        Some(ModelScope::OwnerGlobal)
-                    }
-                    _ => None,
+                let should_switch = match event.keystroke.key.as_str() {
+                    "left" => matches!(view.scope, ModelScope::OwnerGlobal),
+                    "right" => matches!(view.scope, ModelScope::Project(_)),
+                    _ => false,
                 };
-                if let Some(scope) = next_scope {
-                    view.scope = scope;
-                    view.selection = ProjectSelection::new(view.data.project(), CommandId::new());
-                    view.bundle = None;
-                    view.expanded = None;
-                    view.correcting = None;
-                    view.reload(cx);
+                if should_switch && !view.activity.is_busy() {
+                    view.toggle_scope(cx);
                     window.prevent_default();
+                    cx.stop_propagation();
                 }
             }))
             .child(
@@ -208,6 +200,7 @@ impl UserModelView {
                     .label("This project")
                     .small()
                     .selected(project_scope)
+                    .disabled(scope_disabled)
                     .tab_stop(false)
                     .on_click(move |_, _, cx| {
                         let _ = project_weak.update(cx, |view, cx| {
@@ -222,6 +215,7 @@ impl UserModelView {
                     .label("Everywhere")
                     .small()
                     .selected(!project_scope)
+                    .disabled(scope_disabled)
                     .tab_stop(false)
                     .on_click(move |_, _, cx| {
                         let _ = everywhere_weak.update(cx, |view, cx| {
