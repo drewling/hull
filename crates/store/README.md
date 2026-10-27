@@ -5,9 +5,11 @@ Synchronous SQLite authority for operational state. Start at [src/lib.rs](src/li
 | Area | Source |
 | --- | --- |
 | Run admission, effects and settlement | [execution.rs](src/execution.rs), [seat_turn.rs](src/seat_turn.rs) |
-| Project work and queue transitions | [project_work.rs](src/project_work.rs) |
+| Project metadata and roster | [project_work.rs](src/project_work.rs) |
+| Mission, slice and task/work creation | [work_creation.rs](src/work_creation.rs) |
 | Coherent startup recovery snapshots | [startup_snapshot.rs](src/startup_snapshot.rs) |
 | Coherent work snapshots and atomic wake claims | [work_snapshot.rs](src/work_snapshot.rs), [wake_claim.rs](src/wake_claim.rs) |
+| Transcript artifact commits and sequence queries | [transcript.rs](src/transcript.rs) |
 | Lifecycle, control and roster | [lifecycle.rs](src/lifecycle.rs), [seat_view.rs](src/seat_view.rs) |
 | Filesystem intents, staged-write lifecycle and undo | [staged_write.rs](src/staged_write.rs), [project_mutation.rs](src/project_mutation.rs) |
 | Project schema migrations | [migration.rs](src/migration.rs), with subsystem migrations in their owning modules |
