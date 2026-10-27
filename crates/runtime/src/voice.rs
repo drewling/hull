@@ -299,7 +299,7 @@ impl super::Runtime {
     /// Starts a bounded microphone session after the app's explicit Record action.
     ///
     /// `cancellation` lets the caller cancel while local model loading or microphone startup is
-    /// pending. Runtime checks after preparation, then CaptureSession atomically arbitrates
+    /// pending. Runtime checks after preparation, then `CaptureSession` atomically arbitrates
     /// cancellation against input-stream startup. If startup admission wins first, cancellation
     /// still discards the capture and fences any transcript result.
     ///
