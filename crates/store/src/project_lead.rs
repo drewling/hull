@@ -242,6 +242,10 @@ fn provision_lead(
                 timestamp_text(created_at),
             ],
         )?;
+        transaction.execute(
+            "INSERT INTO seat_delivery_controls(project_id,seat_id,desired_policy,control_revision) VALUES(?1,?2,'automatic',0)",
+            params![project.to_string(), new_seat.to_string()],
+        )?;
         let scope = project_scope(project)?;
         let seat_cursor = append_event(
             &transaction,
@@ -366,13 +370,23 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     if version != 29 {
         return Err(StoreError::MalformedRecord);
     }
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-    transaction.execute_batch(
-        "ALTER TABLE projects ADD COLUMN lead_state TEXT NOT NULL DEFAULT 'uninitialized' CHECK(lead_state IN ('uninitialized','designated','revoked'));
-         ALTER TABLE projects ADD COLUMN lead_seat_id TEXT REFERENCES seats(id)
-             CHECK((lead_state='designated' AND lead_seat_id IS NOT NULL) OR (lead_state IN ('uninitialized','revoked') AND lead_seat_id IS NULL));
-         PRAGMA user_version=30;",
+    let existing_columns: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('projects') WHERE name IN ('lead_state','lead_seat_id')",
+        [],
+        |row| row.get(0),
     )?;
+    if existing_columns == 1 {
+        return Err(StoreError::MalformedRecord);
+    }
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+    if existing_columns == 0 {
+        transaction.execute_batch(
+            "ALTER TABLE projects ADD COLUMN lead_state TEXT NOT NULL DEFAULT 'uninitialized' CHECK(lead_state IN ('uninitialized','designated','revoked'));
+             ALTER TABLE projects ADD COLUMN lead_seat_id TEXT REFERENCES seats(id)
+                 CHECK((lead_state='designated' AND lead_seat_id IS NOT NULL) OR (lead_state IN ('uninitialized','revoked') AND lead_seat_id IS NULL));",
+        )?;
+    }
+    transaction.execute_batch("PRAGMA user_version=30;")?;
     transaction.commit()?;
     Ok(())
 }

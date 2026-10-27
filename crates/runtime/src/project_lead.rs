@@ -5,6 +5,10 @@ use crate::{Runtime, RuntimeError};
 
 impl Runtime {
     /// Reads persisted lead availability for a project without inferring it from seat metadata.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the Store cannot read the project's designation.
     pub async fn project_lead_designation(
         &self,
         project: ProjectId,
@@ -17,6 +21,10 @@ impl Runtime {
     ///
     /// This is a host lifecycle operation, not a model command or tool. Revoked projects remain
     /// unavailable until the host explicitly invokes `restore_default_project_lead`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the project cannot be read or a new lead cannot be provisioned.
     pub async fn ensure_default_project_lead(
         &self,
         project: ProjectId,
@@ -31,6 +39,10 @@ impl Runtime {
     ///
     /// This host-only lifecycle operation is intentionally not part of `RuntimeCommand` or tool
     /// registration.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the project is not revoked or a new lead cannot be provisioned.
     pub async fn restore_default_project_lead(
         &self,
         project: ProjectId,
@@ -42,6 +54,11 @@ impl Runtime {
     }
 
     /// Transfers lead authority through a trusted host lifecycle path.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the expected lead changed, the target is not a project member, or the
+    /// Store cannot persist the transfer.
     pub async fn transfer_project_lead(
         &self,
         project: ProjectId,
@@ -56,6 +73,10 @@ impl Runtime {
     }
 
     /// Revokes lead authority through a trusted host lifecycle path.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the expected lead changed or the Store cannot persist the revocation.
     pub async fn revoke_project_lead(
         &self,
         project: ProjectId,

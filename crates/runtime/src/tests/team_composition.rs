@@ -347,13 +347,9 @@ async fn worker_cannot_dispatch_structural_team_tools() {
     assert!(!saw_team_schema.load(Ordering::SeqCst));
     assert!(saw_tool_result.load(Ordering::SeqCst));
     assert!(saw_denied_result.load(Ordering::SeqCst));
-    assert!(
-        runtime
-            .project_roster(project, 20)
-            .await
-            .unwrap()
-            .pods
-            .is_empty()
+    assert_eq!(
+        runtime.project_roster(project, 20).await.unwrap().pods,
+        Vec::new()
     );
 }
 
@@ -388,7 +384,7 @@ async fn verify_team_composition_replay_and_reopen(
             command_id: CommandId::from_uuid(builders.id.as_uuid()),
             project,
             pod: builders.id,
-            name: builders.name.clone(),
+            name: "Builders".to_owned(),
             actor: Actor::Seat(seat),
         })
     };
