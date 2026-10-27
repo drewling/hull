@@ -1,9 +1,10 @@
 use super::{
     AttemptRecord, ContentHash, EffectRecord, EffectState, Generation, HumanControlLeaseRecord,
-    OwnerFence, OwnerLease, ProjectId, QueueItemSnapshot, RunId, RunRecord, SeatLifecycleRecord,
-    StartupRecoverySnapshot, StartupSnapshot, Store, StoreError, current_cursor,
-    load_pending_staged_writes, load_pending_wakes, load_unsettled_effects, parse_attempt_state,
-    parse_effect_state, parse_id, parse_run_state, parse_seat_lifecycle_state, parse_timestamp,
+    OwnerFence, OwnerLease, PendingStagedWrite, ProjectId, ProjectRelativePath, QueueItemSnapshot,
+    RunContext, RunId, RunRecord, SeatLifecycleRecord, StartupRecoverySnapshot, StartupSnapshot,
+    Store, StoreError, Timestamp, WakeIntent, current_cursor, load_unsettled_effects,
+    parse_attempt_state, parse_effect_state, parse_id, parse_run_state, parse_seat_lifecycle_state,
+    parse_timestamp, parse_wake_failure, parse_wake_state, parse_wake_stop_reason,
 };
 use hull_core::{AttemptState, RunState};
 use rusqlite::{Transaction, params};
@@ -155,6 +156,126 @@ impl Store {
             })
         })
     }
+}
+
+fn load_pending_wakes(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    due_before: Option<Timestamp>,
+    limit: usize,
+) -> Result<Vec<WakeIntent>, StoreError> {
+    let query_limit = i64::try_from(limit.saturating_add(1))
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let deadline = due_before.map(|value| value.as_utc().to_rfc3339());
+    let mut statement = transaction.prepare(
+        "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason
+         FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL
+         AND (?2 IS NULL OR next_attempt_at IS NULL OR next_attempt_at<=?2)
+         ORDER BY rowid LIMIT ?3",
+    )?;
+    let rows = statement.query_map(params![project.to_string(), deadline, query_limit], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, i64>(5)?,
+            row.get::<_, i64>(6)?,
+            row.get::<_, Option<String>>(7)?,
+            row.get::<_, Option<String>>(8)?,
+            row.get::<_, Option<String>>(9)?,
+        ))
+    })?;
+    let mut wakes = Vec::new();
+    for row in rows {
+        if wakes.len() == limit {
+            return Err(StoreError::LimitExceeded);
+        }
+        let (
+            id,
+            project,
+            task,
+            target,
+            state,
+            attempts,
+            revision,
+            next_attempt_at,
+            last_failure,
+            stop_reason,
+        ) = row?;
+        wakes.push(WakeIntent {
+            id: parse_id(&id)?,
+            project: parse_id(&project)?,
+            task: parse_id(&task)?,
+            target: parse_id(&target)?,
+            state: parse_wake_state(&state)?,
+            attempts: u32::try_from(attempts)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            revision: u64::try_from(revision)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            next_attempt_at: next_attempt_at
+                .map(|value| parse_timestamp(&value))
+                .transpose()?,
+            last_failure: last_failure
+                .map(|value| parse_wake_failure(&value))
+                .transpose()?,
+            stop_reason: stop_reason
+                .map(|value| parse_wake_stop_reason(&value))
+                .transpose()?,
+        });
+    }
+    Ok(wakes)
+}
+
+fn load_pending_staged_writes(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    limit: usize,
+) -> Result<Vec<PendingStagedWrite>, StoreError> {
+    let query_limit = i64::try_from(limit.saturating_add(1))
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let mut statement = transaction.prepare(
+        "SELECT s.command_id,s.project_id,s.root_identity,s.run_id,s.path,s.expected_hash,s.new_hash,r.context_json
+         FROM staged_writes s JOIN runs r ON r.id=s.run_id
+         WHERE s.project_id=?1 AND s.state='pending' ORDER BY s.rowid LIMIT ?2",
+    )?;
+    let rows = statement.query_map(params![project.to_string(), query_limit], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, Option<String>>(5)?,
+            row.get::<_, String>(6)?,
+            row.get::<_, String>(7)?,
+        ))
+    })?;
+    let mut writes = Vec::new();
+    for row in rows {
+        if writes.len() == limit {
+            return Err(StoreError::LimitExceeded);
+        }
+        let (command, project, root, run, path, expected, new_hash, context_json) = row?;
+        let context: RunContext = serde_json::from_str(&context_json)?;
+        writes.push(PendingStagedWrite {
+            command_id: parse_id(&command)?,
+            project: parse_id(&project)?,
+            root_identity: root,
+            run: parse_id(&run)?,
+            path: ProjectRelativePath::new(path)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            expected_hash: expected
+                .map(ContentHash::new)
+                .transpose()
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            new_hash: ContentHash::new(new_hash)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            owner_fence: context.owner,
+        });
+    }
+    Ok(writes)
 }
 
 fn ensure_project_exists(
