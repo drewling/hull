@@ -169,6 +169,19 @@ impl ProjectHomeModel {
         }
     }
 
+    pub(crate) fn role_for_seat(&self, project: ProjectId, seat: SeatId) -> Option<&str> {
+        if self.project != project {
+            return None;
+        }
+        match &self.seats {
+            ProjectHomeSection::Ready(seats) => seats
+                .iter()
+                .find(|candidate| candidate.view.seat == seat)
+                .and_then(|candidate| candidate.role.as_deref()),
+            ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
+        }
+    }
+
     /// Applies independent home sections without allowing an older load to replace a newer
     /// seats/cost projection supplied by the live project-event consumer. Results for a stale
     /// selection token are ignored, and independent sections retain their own failure state.
@@ -626,6 +639,29 @@ mod tests {
             ProjectHomeSection::Ready(plans)
                 if plans.len() == 1 && plans[0].plan.as_ref().is_ok_and(|plan| plan.revision == 2)
         ));
+    }
+
+    #[test]
+    fn selected_seat_role_is_available_only_for_its_current_project() {
+        let project = ProjectId::new();
+        let other_project = ProjectId::new();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let seat = SeatId::new();
+        let mut snapshot = snapshot(
+            project,
+            hull_core::EventCursor::new(20),
+            vec![usage(UsageCoverage::Unknown, Vec::new())],
+        );
+        snapshot.seats[0].seat = seat;
+        let mut home = ProjectHomeModel::new(selection, "Project");
+        home.seats = ProjectHomeSection::Ready(vec![ProjectHomeSeat {
+            view: snapshot.seats.remove(0),
+            role: Some("Builder".into()),
+        }]);
+
+        assert_eq!(home.role_for_seat(project, seat), Some("Builder"));
+        assert_eq!(home.role_for_seat(other_project, seat), None);
+        assert_eq!(home.role_for_seat(project, SeatId::new()), None);
     }
 
     #[test]
