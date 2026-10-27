@@ -1,5 +1,5 @@
 use super::{
-    AnthropicOAuthSessionManager, CredentialSource, EnvCredentialSource,
+    AnthropicOAuthSessionManager, AuthError, CredentialSource, EnvCredentialSource,
     anthropic_oauth::{API_BASE_URL, HULL_USER_AGENT},
 };
 use crate::{
@@ -293,9 +293,9 @@ impl Provider for AnthropicAdapter {
                 .ok_or(ProviderError::Authentication)?;
             let (secret, oauth) = match credentials {
                 AnthropicCredentials::ApiKey(source) => (
-                    source.resolve(credential_ref).map_err(|source| {
-                        ProviderError::with_source(ProviderErrorClass::Authentication, source)
-                    })?,
+                    source
+                        .resolve(credential_ref)
+                        .map_err(AuthError::into_provider_error)?,
                     false,
                 ),
                 AnthropicCredentials::Subscription(sessions) => (
@@ -303,7 +303,12 @@ impl Provider for AnthropicAdapter {
                         .valid_access_token(credential_ref)
                         .await
                         .map_err(|source| {
-                            ProviderError::with_source(ProviderErrorClass::Authentication, source)
+                            let class = if source.is_keychain_denied() {
+                                ProviderErrorClass::CredentialStateUnavailable
+                            } else {
+                                ProviderErrorClass::Authentication
+                            };
+                            ProviderError::with_source(class, source)
                         })?,
                     true,
                 ),
