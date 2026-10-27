@@ -1,6 +1,6 @@
 //! Runtime-owned, bounded macOS microphone capture and local transcription.
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{future::Future, path::Path, sync::Arc, time::Duration};
 
 use hull_core::{
     AudioDisclosure, PcmChunk, PcmFormat, TranscribeError, Transcriber, TranscriptionRequest,
@@ -74,9 +74,12 @@ impl VoiceRuntime {
     pub(crate) async fn begin(
         &self,
         target: VoiceTarget,
+        cancellation: VoiceCancellation,
     ) -> Result<VoiceSessionId, VoiceOperationError> {
+        if cancellation.is_cancelled() {
+            return Err(VoiceOperationError::Cancelled);
+        }
         let session = VoiceSession::new(target);
-        let cancellation = VoiceCancellation::new();
         {
             let mut active = self.active.lock().await;
             if active.is_some() {
@@ -89,24 +92,15 @@ impl VoiceRuntime {
             });
         }
 
-        match self.load_transcriber().await {
-            Ok(_) => {}
-            Err(error) => {
-                self.clear_if_current(session.id()).await;
-                return Err(error);
-            }
-        }
-        if cancellation.is_cancelled() {
-            self.clear_if_current(session.id()).await;
-            return Err(VoiceOperationError::Cancelled);
-        }
-
-        let capture = tokio::task::spawn_blocking(move || {
-            CaptureSession::start(CaptureOptions::with_max_duration(MAX_RECORDING))
-        })
-        .await
-        .map_err(|_| VoiceOperationError::WorkerFailed)
-        .and_then(|result| result.map_err(map_capture_error));
+        let capture = prepare_then_start(
+            cancellation.clone(),
+            async { self.load_transcriber().await.map(|_| ()) },
+            || {
+                CaptureSession::start(CaptureOptions::with_max_duration(MAX_RECORDING))
+                    .map_err(map_capture_error)
+            },
+        )
+        .await;
         let capture = match capture {
             Ok(capture) => capture,
             Err(error) => {
@@ -292,17 +286,21 @@ impl VoiceRuntime {
 impl super::Runtime {
     /// Starts a bounded microphone session after the app's explicit Record action.
     ///
+    /// `cancellation` lets the caller cancel while local model loading or microphone startup is
+    /// pending. The Runtime checks it after preparation and immediately before capture startup.
+    ///
     /// # Errors
     /// Returns `ModelMissing` or another safe availability error before requesting microphone
     /// access, `Busy` if another session is active, or a typed capture/worker error.
     pub async fn begin_voice_capture(
         &self,
         target: VoiceTarget,
+        cancellation: VoiceCancellation,
     ) -> Result<VoiceSessionId, VoiceOperationError> {
         let _operation = self
             .begin_public_operation()
             .map_err(|_| VoiceOperationError::RuntimeStopping)?;
-        self.inner.voice.begin(target).await
+        self.inner.voice.begin(target, cancellation).await
     }
 
     /// Stops capture and returns the transcript as a draft update. It never submits work.
@@ -345,6 +343,30 @@ fn map_capture_error(error: hull_voice::CaptureError) -> VoiceOperationError {
     }
 }
 
+async fn prepare_then_start<P, S, T>(
+    cancellation: VoiceCancellation,
+    prepare: P,
+    start: S,
+) -> Result<T, VoiceOperationError>
+where
+    P: Future<Output = Result<(), VoiceOperationError>> + Send,
+    S: FnOnce() -> Result<T, VoiceOperationError> + Send + 'static,
+    T: Send + 'static,
+{
+    prepare.await?;
+    if cancellation.is_cancelled() {
+        return Err(VoiceOperationError::Cancelled);
+    }
+    tokio::task::spawn_blocking(move || {
+        if cancellation.is_cancelled() {
+            return Err(VoiceOperationError::Cancelled);
+        }
+        start()
+    })
+    .await
+    .map_err(|_| VoiceOperationError::WorkerFailed)?
+}
+
 fn map_transcribe_error(error: TranscribeError) -> VoiceOperationError {
     match error {
         TranscribeError::Unavailable(hull_core::VoiceUnavailable::ModelMissing) => {
@@ -359,5 +381,46 @@ fn map_transcribe_error(error: TranscribeError) -> VoiceOperationError {
         | TranscribeError::InvalidAudio
         | TranscribeError::ConsentRequired
         | TranscribeError::ClosedSession => VoiceOperationError::TranscriptionFailed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use tokio::sync::oneshot;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn cancellation_during_model_load_prevents_capture_start() {
+        let cancellation = VoiceCancellation::new();
+        let (loading_tx, loading_rx) = oneshot::channel();
+        let (continue_tx, continue_rx) = oneshot::channel();
+        let capture_started = Arc::new(AtomicBool::new(false));
+        let capture_started_by_start = Arc::clone(&capture_started);
+        let operation = prepare_then_start(
+            cancellation.clone(),
+            async move {
+                let _ = loading_tx.send(());
+                let _ = continue_rx.await;
+                Ok(())
+            },
+            move || {
+                capture_started_by_start.store(true, Ordering::Release);
+                Ok(())
+            },
+        );
+        let operation = tokio::spawn(operation);
+
+        let _ = loading_rx.await;
+        cancellation.cancel();
+        let _ = continue_tx.send(());
+
+        assert_eq!(
+            operation.await.unwrap(),
+            Err(VoiceOperationError::Cancelled)
+        );
+        assert!(!capture_started.load(Ordering::Acquire));
     }
 }

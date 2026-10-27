@@ -1,5 +1,5 @@
 use super::{ReadGuard, RuntimeProjectData};
-use hull_core::{VoiceSessionId, VoiceTarget, VoiceUpdate};
+use hull_core::{VoiceCancellation, VoiceSessionId, VoiceTarget, VoiceUpdate};
 use hull_runtime::VoiceOperationError;
 use std::{future::Future, pin::Pin};
 
@@ -14,11 +14,12 @@ impl RuntimeProjectData {
     pub(crate) async fn begin_voice_capture(
         &self,
         target: VoiceTarget,
+        cancellation: VoiceCancellation,
     ) -> Result<VoiceSessionId, VoiceTaskError> {
         let runtime = self.runtime.clone();
         self.run_voice_on_executor(Box::pin(async move {
             runtime
-                .begin_voice_capture(target)
+                .begin_voice_capture(target, cancellation)
                 .await
                 .map_err(VoiceTaskError::Operation)
         }))
