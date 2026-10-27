@@ -92,6 +92,7 @@ pub(crate) struct SeatView {
     data: RuntimeProjectData,
     target: SeatViewTarget,
     seat: RuntimeSeatView,
+    role: Option<String>,
     undo_menu_focus: FocusHandle,
     control: ControlPresentation,
     control_error: Option<String>,
@@ -242,6 +243,7 @@ impl SeatView {
             data,
             target,
             seat,
+            role: None,
             undo_menu_focus,
             control: ControlPresentation::Observing,
             control_error: None,
@@ -302,6 +304,13 @@ impl SeatView {
         self.seat = seat;
         self.refresh_control_presentation();
         cx.notify();
+    }
+
+    pub(crate) fn set_role(&mut self, role: Option<String>, cx: &mut Context<Self>) {
+        if self.role != role {
+            self.role = role;
+            cx.notify();
+        }
     }
 
     pub(crate) fn refresh_transcript_for(

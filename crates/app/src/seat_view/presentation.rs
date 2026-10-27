@@ -99,6 +99,7 @@ impl SeatView {
         let title = self.task_title().to_owned();
         let metadata = [
             Some(self.seat.display_name.clone()),
+            self.role.clone(),
             Some(self.data.project_name().to_owned()),
             self.model_label().map(str::to_owned),
             self.cost_label(),
