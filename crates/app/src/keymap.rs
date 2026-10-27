@@ -14,6 +14,7 @@ pub(crate) enum ActionId {
     SeatControl,
     PreviewSampleVoiceDraft,
     AcceptInbox,
+    AnswerInbox,
     NextInbox,
     PreviousInbox,
     SnoozeInbox,
@@ -33,6 +34,7 @@ impl ActionId {
             Self::SeatControl => "seat_control",
             Self::PreviewSampleVoiceDraft => "preview_sample_voice_draft",
             Self::AcceptInbox => "accept_inbox",
+            Self::AnswerInbox => "answer_inbox",
             Self::NextInbox => "next_inbox",
             Self::PreviousInbox => "previous_inbox",
             Self::SnoozeInbox => "snooze_inbox",
@@ -50,8 +52,9 @@ pub(crate) struct ActionBinding {
     pub context: &'static str,
 }
 
-/// Ordered dispatch table. If a hand-edited keymap creates a conflict, the
-/// first action listed here wins and the settings page marks both rows.
+/// Ordered dispatch table. Scoped bindings may share a chord when their
+/// contexts differ; `Anywhere` overlaps every context. Within overlapping
+/// contexts, the first action wins and the settings page marks both rows.
 pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
     ActionBinding {
         id: ActionId::OpenCommandPalette,
@@ -115,6 +118,13 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         section: "Inbox",
         chord: "enter",
         context: "In the Inbox",
+    },
+    ActionBinding {
+        id: ActionId::AnswerInbox,
+        label: "Answer selected question",
+        section: "Inbox",
+        chord: "secondary-enter",
+        context: "Selected Inbox question",
     },
     ActionBinding {
         id: ActionId::NextInbox,
@@ -234,6 +244,7 @@ impl KeymapState {
     pub(crate) fn conflicting_action(&self, id: ActionId, chord: &Keystroke) -> Option<ActionId> {
         ACTION_BINDINGS.iter().find_map(|item| {
             (item.id != id
+                && binding(id).is_some_and(|target| contexts_overlap(item.context, target.context))
                 && self
                     .chord(item.id)
                     .and_then(|existing| Keystroke::parse(existing).ok())
@@ -316,9 +327,10 @@ impl KeymapState {
                 continue;
             };
             for second in ACTION_BINDINGS.iter().skip(index + 1) {
-                if self
-                    .chord(second.id)
-                    .is_some_and(|second_chord| chords_match(first_chord, second_chord))
+                if contexts_overlap(first.context, second.context)
+                    && self
+                        .chord(second.id)
+                        .is_some_and(|second_chord| chords_match(first_chord, second_chord))
                 {
                     conflicts.push((first.id, second.id));
                 }
@@ -337,6 +349,18 @@ impl KeymapState {
         self.file_error_line = None;
         Ok(())
     }
+}
+
+fn contexts_overlap(left: &str, right: &str) -> bool {
+    left == "Anywhere"
+        || right == "Anywhere"
+        || left == right
+        || context_contains(left, right)
+        || context_contains(right, left)
+}
+
+fn context_contains(parent: &str, child: &str) -> bool {
+    matches!((parent, child), ("In the Inbox", "Selected Inbox question"))
 }
 
 fn chords_match(left: &str, right: &str) -> bool {
@@ -383,10 +407,16 @@ pub(crate) fn matches_state(event: &KeyDownEvent, id: ActionId, state: &KeymapSt
     if !matches_chord(event, Some(chord)) {
         return false;
     }
+    let Some(action_context) = binding(id).map(|binding| binding.context) else {
+        return false;
+    };
     !ACTION_BINDINGS
         .iter()
-        .take_while(|binding| binding.id != id)
-        .any(|binding| state.chord(binding.id) == Some(chord))
+        .take_while(|candidate| candidate.id != id)
+        .any(|candidate| {
+            contexts_overlap(candidate.context, action_context)
+                && state.chord(candidate.id) == Some(chord)
+        })
 }
 
 fn matches_chord(event: &KeyDownEvent, chord: Option<&str>) -> bool {
@@ -426,6 +456,106 @@ mod tests {
             assert!(Keystroke::parse(binding.chord).is_ok(), "{}", binding.label);
         }
         assert_eq!(KeymapState::default().conflicts(), Vec::new());
+    }
+
+    #[test]
+    fn same_chord_is_allowed_for_mutually_exclusive_views() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
+
+        assert_eq!(state.chord(ActionId::StartWork), Some("secondary-enter"));
+        assert_eq!(state.chord(ActionId::AnswerInbox), Some("secondary-enter"));
+        let event = KeyDownEvent {
+            keystroke: Keystroke::parse("secondary-enter").expect("Cmd+Enter parses"),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        assert!(matches_state(&event, ActionId::StartWork, &state));
+        assert!(matches_state(&event, ActionId::AnswerInbox, &state));
+        assert!(!state.conflicts().iter().any(|(left, right)| {
+            (*left == ActionId::StartWork && *right == ActionId::AnswerInbox)
+                || (*left == ActionId::AnswerInbox && *right == ActionId::StartWork)
+        }));
+        assert!(
+            state
+                .set(ActionId::AnswerInbox, Some("cmd-enter".to_owned()))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn nested_inbox_bindings_conflict_without_blocking_new_work() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
+        let j = Keystroke::parse("j").expect("j parses");
+        let cmd_enter = Keystroke::parse("secondary-enter").expect("Cmd+Enter parses");
+
+        assert_eq!(
+            state.set(ActionId::AnswerInbox, Some("j".to_owned())),
+            Err("Next".to_owned())
+        );
+        assert_eq!(
+            state.set(ActionId::AnswerInbox, Some("enter".to_owned())),
+            Err("Accept".to_owned())
+        );
+        assert_eq!(
+            state.conflicting_action(ActionId::AnswerInbox, &j),
+            Some(ActionId::NextInbox)
+        );
+        assert_eq!(
+            state.conflicting_action(ActionId::AnswerInbox, &cmd_enter),
+            None
+        );
+        assert!(
+            state
+                .swap(ActionId::AnswerInbox, "j".to_owned(), ActionId::NextInbox)
+                .is_ok()
+        );
+        assert_eq!(state.chord(ActionId::AnswerInbox), Some("j"));
+        assert_eq!(state.chord(ActionId::NextInbox), Some("secondary-enter"));
+        assert_eq!(state.conflicts(), Vec::new());
+
+        state.restore_defaults().expect("restore keymap defaults");
+        state
+            .overrides
+            .insert(ActionId::AnswerInbox.key().to_owned(), Some("j".to_owned()));
+        assert!(
+            state
+                .conflicts()
+                .contains(&(ActionId::AnswerInbox, ActionId::NextInbox))
+        );
+        let event = KeyDownEvent {
+            keystroke: Keystroke::parse("j").expect("j parses"),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        assert!(!matches_state(&event, ActionId::NextInbox, &state));
+        assert!(matches_state(&event, ActionId::AnswerInbox, &state));
+
+        assert!(
+            state
+                .set(ActionId::AnswerInbox, Some("secondary-enter".to_owned()))
+                .is_ok()
+        );
+        assert_eq!(state.conflicts(), Vec::new());
+        assert!(matches_state(
+            &KeyDownEvent {
+                keystroke: Keystroke::parse("secondary-enter").expect("Cmd+Enter parses"),
+                is_held: false,
+                prefer_character_input: false,
+            },
+            ActionId::StartWork,
+            &state,
+        ));
+        assert!(matches_state(
+            &KeyDownEvent {
+                keystroke: Keystroke::parse("secondary-enter").expect("Cmd+Enter parses"),
+                is_held: false,
+                prefer_character_input: false,
+            },
+            ActionId::AnswerInbox,
+            &state,
+        ));
     }
 
     #[test]

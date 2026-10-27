@@ -221,6 +221,8 @@ impl AppShell {
     ) -> gpui::Div {
         let mut body = div()
             .flex_1()
+            .min_h_0()
+            .overflow_hidden()
             .w_full()
             .flex()
             .flex_row()
@@ -300,6 +302,7 @@ impl AppShell {
             div()
                 .relative()
                 .flex_1()
+                .min_h_0()
                 .min_w_0()
                 .h_full()
                 .track_focus(&self.main_content_focus)
@@ -390,6 +393,7 @@ impl AppShell {
                 return div()
                     .flex_1()
                     .h_full()
+                    .min_h_0()
                     .child(inbox.clone())
                     .into_any_element();
             }
