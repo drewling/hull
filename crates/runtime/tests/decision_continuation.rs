@@ -66,14 +66,17 @@ fn create_work_and_fence(
             source_revision: None,
         })
         .unwrap();
+    let operation = store.begin_project_operation(project).unwrap();
     let fence = store
         .acquire_owner(
             seat,
             "w3b-runtime-acceptance",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+            &operation.as_ref(),
         )
         .unwrap()
         .fence;
+    operation.complete_without_generation(store).unwrap();
     (task, item, fence)
 }
 
@@ -161,9 +164,11 @@ async fn create_and_route_to_user(
         ))
         .await
         .unwrap();
+    let operation = store.begin_project_operation(project).unwrap();
     store
-        .release_owner(fence, "w3b-runtime-acceptance")
+        .release_owner(fence, "w3b-runtime-acceptance", &operation.as_ref())
         .unwrap();
+    operation.complete_without_generation(store).unwrap();
     (request, fence)
 }
 

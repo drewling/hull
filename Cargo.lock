@@ -3529,6 +3529,7 @@ dependencies = [
  "libc",
  "portable-pty",
  "reqwest",
+ "rusqlite",
  "serde",
  "serde_json",
  "serde_yaml_ng",

@@ -948,7 +948,7 @@ mod tests {
         let expiry =
             hull_core::Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(300));
         let owner = runtime
-            .acquire_owner(seat, holder.clone(), expiry)
+            .acquire_owner(project, seat, holder.clone(), expiry)
             .await
             .unwrap();
         runtime
@@ -967,7 +967,10 @@ mod tests {
             )
             .await
             .unwrap();
-        runtime.release_owner(owner.fence, holder).await.unwrap();
+        runtime
+            .release_owner(project, owner.fence, holder)
+            .await
+            .unwrap();
 
         let result = generate_todo_run(
             &runtime,

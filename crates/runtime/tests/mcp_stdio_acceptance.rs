@@ -215,6 +215,16 @@ async fn create_project_and_task(runtime: &Runtime, project: ProjectId) -> (Task
         .await
         .unwrap();
     runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat: owner,
+            name: "MCP owner".into(),
+            role: "implementer".into(),
+        })
+        .await
+        .unwrap();
+    runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
             project,
