@@ -653,8 +653,57 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
+    struct RecoveryFixture {
+        _directory: tempfile::TempDir,
+        store: Store,
+        project: ProjectId,
+        task: TaskId,
+        owner: crate::OwnerFence,
+        running_context: RunContext,
+        running_attempt: AttemptId,
+        route: AttemptRouteSnapshot,
+    }
+
     #[test]
     fn recovery_snapshot_scans_past_ten_thousand_historical_runs() {
+        let fixture = recovery_fixture();
+        let (snapshot, new_run) = assert_clone_write_waits_for_snapshot(&fixture);
+
+        assert_eq!(
+            snapshot.runs,
+            vec![RunRecord {
+                context: fixture.running_context.clone(),
+                state: RunState::Running,
+            }]
+        );
+        assert_eq!(
+            snapshot.attempts,
+            vec![AttemptRecord {
+                run: fixture.running_context.run,
+                attempt: fixture.running_attempt,
+                state: AttemptState::Running,
+                route: fixture.route,
+                owner: fixture.owner,
+            }]
+        );
+        assert!(snapshot.unsettled_effect_runs.is_empty());
+        let next_snapshot = fixture
+            .store
+            .startup_recovery_snapshot(fixture.project, 17, 10_000)
+            .unwrap();
+        assert!(
+            next_snapshot
+                .runs
+                .iter()
+                .any(|record| record.context.run == new_run)
+        );
+        assert!(matches!(
+            fixture.store.startup_snapshot(fixture.project, 10_000),
+            Err(StoreError::LimitExceeded)
+        ));
+    }
+
+    fn recovery_fixture() -> RecoveryFixture {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path().join("recovery.sqlite3")).unwrap();
         let project = ProjectId::new();
@@ -688,18 +737,32 @@ mod tests {
             )
             .unwrap();
         let owner = lease.fence;
-        let mut running_context = None;
         let running_attempt = AttemptId::new();
-        let route = AttemptRouteSnapshot {
-            provider: "fixture".into(),
-            route: "fixture-route".into(),
-            model: "fixture-model".into(),
-            source_revision: SourceRevision::new(
-                ProjectRelativePath::new("route.toml").unwrap(),
-                ContentHash::sha256(b"fixture route"),
-            ),
-            credential_ref: None,
-        };
+        let route = fixture_route();
+        let running_context =
+            seed_recovery_history(&store, project, seat, task, owner, running_attempt, &route);
+        RecoveryFixture {
+            _directory: directory,
+            store,
+            project,
+            task,
+            owner,
+            running_context,
+            running_attempt,
+            route,
+        }
+    }
+
+    fn seed_recovery_history(
+        store: &Store,
+        project: ProjectId,
+        seat: SeatId,
+        task: TaskId,
+        owner: crate::OwnerFence,
+        running_attempt: AttemptId,
+        route: &AttemptRouteSnapshot,
+    ) -> RunContext {
+        let mut running_context = None;
         {
             let mut connection = store.inner.connection.lock().unwrap();
             let transaction = connection.transaction().unwrap();
@@ -742,8 +805,8 @@ mod tests {
                                 run.to_string(),
                                 running_attempt.to_string(),
                                 serde_json::to_string(&route).unwrap(),
-                                seat.to_string(),
-                                owner.generation.get() as i64,
+                                owner.seat.to_string(),
+                                i64::try_from(owner.generation.get()).unwrap(),
                             ],
                         )
                         .unwrap();
@@ -751,14 +814,33 @@ mod tests {
             }
             transaction.commit().unwrap();
         }
+        running_context.unwrap()
+    }
 
-        let writer_store = store.clone();
+    fn fixture_route() -> AttemptRouteSnapshot {
+        AttemptRouteSnapshot {
+            provider: "fixture".into(),
+            route: "fixture-route".into(),
+            model: "fixture-model".into(),
+            source_revision: SourceRevision::new(
+                ProjectRelativePath::new("route.toml").unwrap(),
+                ContentHash::sha256(b"fixture route"),
+            ),
+            credential_ref: None,
+        }
+    }
+
+    fn assert_clone_write_waits_for_snapshot(
+        fixture: &RecoveryFixture,
+    ) -> (super::StartupRecoverySnapshot, RunId) {
+        let writer_store = fixture.store.clone();
         let (writer_started, started_rx) = mpsc::channel();
         let (writer_finished, finished_rx) = mpsc::channel();
         let mut writer = None;
         let mut triggered = false;
-        let snapshot = store
-            .startup_recovery_snapshot_with_page_hook(project, 17, 10_000, || {
+        let snapshot = fixture
+            .store
+            .startup_recovery_snapshot_with_page_hook(fixture.project, 17, 10_000, || {
                 if triggered {
                     return;
                 }
@@ -767,9 +849,9 @@ mod tests {
                 let run = RunId::new();
                 let context = RunContext::new(
                     run,
-                    task,
-                    Scope::new(project, None, None).unwrap(),
-                    owner,
+                    fixture.task,
+                    Scope::new(fixture.project, None, None).unwrap(),
+                    fixture.owner,
                     Vec::new(),
                 );
                 let writer_started = writer_started.clone();
@@ -784,43 +866,13 @@ mod tests {
                 assert!(finished_rx.try_recv().is_err());
             })
             .unwrap();
-        let running_context = running_context.unwrap();
-        assert_eq!(
-            snapshot.runs,
-            vec![RunRecord {
-                context: running_context.clone(),
-                state: RunState::Running,
-            }]
-        );
-        assert_eq!(
-            snapshot.attempts,
-            vec![AttemptRecord {
-                run: running_context.run,
-                attempt: running_attempt,
-                state: AttemptState::Running,
-                route,
-                owner,
-            }]
-        );
-        assert!(snapshot.unsettled_effect_runs.is_empty());
         let (new_run, write_succeeded) = finished_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert!(
             write_succeeded,
             "retained clone writer should proceed after the read commits"
         );
         writer.unwrap().join().unwrap();
-        let next_snapshot = store
-            .startup_recovery_snapshot(project, 17, 10_000)
-            .unwrap();
-        assert!(
-            next_snapshot
-                .runs
-                .iter()
-                .any(|record| record.context.run == new_run)
-        );
-        assert!(matches!(
-            store.startup_snapshot(project, 10_000),
-            Err(StoreError::LimitExceeded)
-        ));
+        assert_eq!(snapshot.runs.len(), 1);
+        (snapshot, new_run)
     }
 }
