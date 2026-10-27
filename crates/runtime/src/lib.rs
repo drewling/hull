@@ -115,7 +115,7 @@ pub use hull_store::{
     EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput,
     HeldDeliveryPage, ImportedEvidenceSource, ModelSourcePage, ModelSourcePageCursor, PodRecord,
     ProjectListItem, ProjectListPage, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
-    ProposalTerminalTransition, RemoveModelSourceInput, ReplaceSeatTodoPlanInput,
+    ProposalTerminalTransition, RecoveryStart, RemoveModelSourceInput, ReplaceSeatTodoPlanInput,
     RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
     RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatRecord, SeatTurnLimit,
     SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeIntent,

@@ -374,6 +374,7 @@ mod tests {
             let now = Timestamp::now();
             let fence = runtime
                 .acquire_owner(
+                    project,
                     seat,
                     "app-answer-test".into(),
                     Timestamp::from_utc(now.as_utc() + std::time::Duration::from_secs(300)),
@@ -424,7 +425,7 @@ mod tests {
                 .await
                 .unwrap();
             runtime
-                .release_owner(fence, "app-answer-test".into())
+                .release_owner(project, fence, "app-answer-test".into())
                 .await
                 .unwrap();
             answer.answer.expected_revision = DecisionRevision::new(2).unwrap();
