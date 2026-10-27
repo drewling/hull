@@ -4,7 +4,7 @@ State 2026-10-23: in progress. Design: [docs/architecture/user-model.md](../../.
 
 ## Current state
 
-Next: grow and score the holdout from Hull's journal only. Proposal Inbox regrade and remaining slice acceptance evidence are still pending. PR #596's designer regrade failed at 33063d66: expanded five-choice evidence and a Polish check/What changed body note are missing. Per main-lead, move to the A1 app migration after PR #603 merged; resume #596 proof afterwards.
+D7 is blocked pending a verified Hull-journal-only collection with authentic owner decisions; see Acceptance gaps. Proposal Inbox regrade and remaining slice acceptance evidence are still pending. PR #596's designer regrade failed at 33063d66: expanded five-choice evidence and a Polish check/What changed body note are missing. Per main-lead, move to the A1 app migration after PR #603 merged; resume #596 proof afterwards.
 
 ## Built
 
@@ -21,11 +21,14 @@ Next: grow and score the holdout from Hull's journal only. Proposal Inbox regrad
 - Owners can inspect project-scoped and owner-global model revisions and supporting evidence in the app, toggle learning and answer suggestions, correct an observed choice, forget its source, and rebuild the project model through the Runtime rewrite path. Update starts and links a visible “Rebuild the user model” task only when project scope, model controls, source permissions and route credentials allow it. Corrections, forgetting and rebuilding use the Runtime/Store versioned paths. The screen has loading, retry, empty and mutation feedback states.
 - Corrections can be saved from either correction field with Enter or Cmd+Enter, and forget confirmation names the affected source without implying the original file is changed. Choice counts use singular wording when appropriate. Remaining visual follow-ups that need token changes are tracked in the UI follow-ups PR.
 - Capture-only Store seed for polished user-model screenshots: `cargo run -p hull-runtime --example user_model_capture_seed -- "$HOME/.jcode/scratch/hull-user-model-capture"`; append `--many` after the path for a varied 30-belief fixture. The seed is labelled in-app, refuses non-fresh/out-of-scratch targets, and writes through Runtime and Store APIs.
-- Evaluation rubric and holdout extractor. Current holdout: 38 scorable lineages.
+- Evaluation rubric and aggregate-only Runtime harness for local holdout mechanics; the harness does not select lineages or score proposal accuracy.
 
 ## Acceptance gaps
 
-- The holdout has 38 scorable lineages, below the 50-lineage bar. Score at 38 and grow only from Hull's own journal, then re-score at 50.
+- D7 is blocked on an approved Hull-journal-only source with authentic owner decisions. A read-only check of the canonical local Store on 2026-10-27 found 14 events across 3 projects, but zero `DecisionCreated`/`DecisionAnswered` events, decision snapshots, or user-model evidence. `HULL_SLICE06_EVAL_DATASET` was unset. No alternate approved database or configuration was found.
+- The prior 38-lineage count has no verified source/selector mapping. Older local proof manifests disagree at 54-57 lineages and declare mixed owner/session-log sources, so they were not used.
+- Owner: main-lead to designate an approved Hull-journal source with authentic owner answers. Next: core-qa builds the manifest and scores when eligible records exist. Keep the 50-lineage minimum and do not create labels or mix sources.
+- The Runtime holdout test is mechanics-only, not a selector or scorer. It requires a fixed 2026-10-20 cutoff and counts distinct items with recorded answers. The approved rubric selects whole-session lineages chronologically, using the latest max(50, ceil(30% of available lineages)) and a stable lineage-ID tie-break. Do not treat the mechanics test as selector or accuracy evidence.
 - Import preview remains unbuilt in the app. Answer history still lacks confidence and undo data for the full “Answered for you” design.
 - Proposal Inbox visual regrade remains outstanding. The 2026-10-26 A5 release captures cover fixed-footer states in light/dark, plus single- and two-choice keyboard selection and submission. Native designer regrade of the keyboard follow-up and answer-editor digit typing check remain open.
 - No real Luna low run has yet exercised proposal generation through the signed release CLI. The previous real Luna proof covers rewrite only. Do not make a real provider call or trigger a Keychain prompt from this work; schedule it from an approved signed build with stable Keychain approval.
@@ -33,10 +36,10 @@ Next: grow and score the holdout from Hull's journal only. Proposal Inbox regrad
 
 ## Decision (Tayo)
 
-Keep the 50 scorable-lineage bar. Score the current 38 now. Grow the holdout from Hull's own journal only. Accept the slice when it reaches 50, then re-score. No further labelling.
+Keep the 50 scorable-lineage bar. The previously reported 38-lineage set is not verified against an approved Hull-journal source and was not scored. Grow only from Hull's own journal, accept the slice when it reaches 50 eligible lineages, then score. No further labelling.
 
 ## Next, in order
 
-1. Grow and score the holdout from Hull's journal only, without labelling.
+1. BLOCKED. Owner: main-lead to designate an approved Hull-journal source with authentic owner decisions. Then core-qa builds the manifest and scores under D7; retain the 50-lineage minimum and do not label or use mixed sources.
 2. Finish app import preview and the tracked Runtime update task, then complete designer regrade for proposal Inbox states with edit and long-proposal captures.
 3. Schedule the real Luna proposal smoke from an approved signed build; complete independent review and DECISIONS.md proof.
