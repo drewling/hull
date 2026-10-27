@@ -74,6 +74,36 @@ fn create_run(
     (task, lease.fence, context, operation)
 }
 
+fn create_handoff_source(
+    store: &Store,
+    project: ProjectId,
+) -> (TaskId, QueueItemId, SeatId, SeatId, OwnerFence) {
+    let task = TaskId::new();
+    let owner = SeatId::new();
+    let successor_owner = SeatId::new();
+    let source = QueueItemId::new();
+    super::ensure_test_seat(store, project, owner).unwrap();
+    super::ensure_test_seat(store, project, successor_owner).unwrap();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Handoff task",
+            source,
+            owner,
+        )
+        .unwrap();
+    let lease = acquire_owner(
+        store,
+        project,
+        owner,
+        "handoff-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+    );
+    (task, source, owner, successor_owner, lease.fence)
+}
+
 fn version_at_least(found: &str, expected: (u32, u32, u32)) -> bool {
     let mut parts = found.split('.').filter_map(|part| part.parse::<u32>().ok());
     let found = (
@@ -1859,6 +1889,117 @@ fn handoff_is_atomic_ordered_and_replayable_after_source_closes() {
     assert_eq!(task_view.queue_items.len(), 2);
     assert_eq!(task_view.queue_items[0].successor, Some(successor));
     assert_eq!(task_view.queue_items[1].predecessor, Some(source));
+}
+
+#[test]
+fn handoff_permit_rejects_replayed_receipt_from_another_project() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let foreign_project = create_project(&store);
+    let (task, source, owner, successor_owner, fence) = create_handoff_source(&store, project);
+    let successor = QueueItemId::new();
+    let command = CommandId::new();
+    let operation = store.begin_project_operation(project).unwrap();
+    let receipt = store
+        .handoff_with_permit(
+            command,
+            task,
+            source,
+            successor,
+            owner,
+            successor_owner,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+
+    let foreign_operation = store.begin_project_operation(foreign_project).unwrap();
+    assert!(matches!(
+        store.handoff_with_permit(
+            command,
+            task,
+            source,
+            successor,
+            owner,
+            successor_owner,
+            fence,
+            &foreign_operation.as_ref(),
+        ),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+    assert_eq!(
+        store
+            .handoff_with_permit(
+                command,
+                task,
+                source,
+                successor,
+                owner,
+                successor_owner,
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap(),
+        receipt
+    );
+    operation.complete_without_generation(&store).unwrap();
+    foreign_operation
+        .complete_without_generation(&store)
+        .unwrap();
+}
+
+#[test]
+fn handoff_rejects_abandoned_permit_while_closing_without_recording_receipt() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let (task, source, owner, successor_owner, fence) = create_handoff_source(&store, project);
+    let successor = QueueItemId::new();
+    let command = CommandId::new();
+    let abandoned = store.begin_project_operation(project).unwrap();
+    let reference = abandoned.as_ref();
+    drop(abandoned);
+    let recovery = match store.begin_project_recovery(project).unwrap() {
+        hull_store::RecoveryStart::Lease(recovery) => recovery,
+        hull_store::RecoveryStart::AlreadyReady => {
+            panic!("abandoned handoff permit must close project admission")
+        }
+    };
+
+    assert!(matches!(
+        store.handoff_with_permit(
+            command,
+            task,
+            source,
+            successor,
+            owner,
+            successor_owner,
+            fence,
+            &reference,
+        ),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+    assert_eq!(store.pending_wakes(project).unwrap().len(), 0);
+    assert_eq!(store.snapshot(project).unwrap().tasks.len(), 1);
+    recovery.finish(&store).unwrap();
+
+    let operation = store.begin_project_operation(project).unwrap();
+    assert!(
+        store
+            .handoff_with_permit(
+                command,
+                task,
+                source,
+                successor,
+                owner,
+                successor_owner,
+                fence,
+                &operation.as_ref(),
+            )
+            .is_ok()
+    );
+    operation.complete_without_generation(&store).unwrap();
 }
 
 #[test]
