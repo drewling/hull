@@ -166,6 +166,7 @@ impl Render for AppShell {
                 cx.entity().downgrade(),
             ));
         }
+        self.schedule_usable_shell_ready_signpost(window, cx);
         root.on_action(
             cx.listener(|this, _: &crate::decisions_view::ShowInbox, window, cx| {
                 this.destination = AppDestination::Inbox;
