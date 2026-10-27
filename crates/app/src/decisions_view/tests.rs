@@ -218,14 +218,25 @@ fn valid_manual_draft_enables_footer_for_multi_choice_without_proposal() {
     second.label = "Use another value".into();
     snapshot.request.response_options.push(second);
 
-    assert!(footer_can_answer(&snapshot.request, "My answer", false));
-    assert!(!footer_can_answer(&snapshot.request, "", false));
-    assert!(footer_can_answer(&snapshot.request, "", true));
+    assert!(footer_can_answer(
+        &snapshot.request,
+        "My answer",
+        false,
+        false
+    ));
+    assert!(!footer_can_answer(&snapshot.request, "", false, false));
+    assert!(footer_can_answer(&snapshot.request, "", true, false));
+    assert!(footer_can_answer(&snapshot.request, "", false, true));
 
     snapshot.request.response_options[0].response = DecisionResponseKind::ResolveBlock;
     snapshot.request.response_options.truncate(1);
-    assert!(!footer_can_answer(&snapshot.request, "  \n", false));
-    assert!(footer_can_answer(&snapshot.request, "Resolved", false));
+    assert!(!footer_can_answer(&snapshot.request, "  \n", false, false));
+    assert!(footer_can_answer(
+        &snapshot.request,
+        "Resolved",
+        false,
+        false
+    ));
 }
 
 #[test]

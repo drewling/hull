@@ -1423,12 +1423,13 @@ fn footer_can_answer(
     request: &hull_core::DecisionRequest,
     draft: &str,
     proposal_actionable: bool,
+    choice_selected: bool,
 ) -> bool {
     if !draft.trim().is_empty() {
         return manual_answer_payload(request, draft).is_some();
     }
     let choices = detail::answer_choices(request, "");
-    !choices.is_empty() && (choices.len() == 1 || proposal_actionable)
+    !choices.is_empty() && (choices.len() == 1 || proposal_actionable || choice_selected)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

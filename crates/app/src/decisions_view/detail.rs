@@ -551,11 +551,18 @@ impl DecisionsView {
     }
 
     fn render_answer_footer(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let choice_selected = self.choice_selection.is_some_and(|(decision, index)| {
+            self.state.selected().is_some_and(|snapshot| {
+                snapshot.request.id == decision
+                    && index < answer_choices(&snapshot.request, "").len()
+            })
+        });
         let can_answer = self.state.selected().is_some_and(|snapshot| {
             super::footer_can_answer(
                 &snapshot.request,
                 &self.state.draft,
                 self.current_proposal_is_actionable(),
+                choice_selected,
             )
         });
         div()
