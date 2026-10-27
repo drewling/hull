@@ -228,6 +228,11 @@ fn version_nine_projects_migrate_with_unknown_creation_time() {
                      successor TEXT REFERENCES queue_items(id) DEFERRABLE INITIALLY DEFERRED,
                      version INTEGER NOT NULL DEFAULT 1
                  );
+                 CREATE TABLE attempts(
+                     run_id TEXT NOT NULL,
+                     attempt_id TEXT NOT NULL,
+                     PRIMARY KEY(run_id,attempt_id)
+                 );
                  CREATE TABLE events(cursor INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, project_id TEXT NOT NULL REFERENCES projects(id), payload TEXT NOT NULL);
                  INSERT INTO projects(id,name) VALUES ('PLACEHOLDER','Legacy');
                  PRAGMA user_version=9;",

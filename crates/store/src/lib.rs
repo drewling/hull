@@ -20,6 +20,7 @@ use thiserror::Error;
 
 mod away;
 mod briefing;
+mod context_compaction;
 mod decision;
 mod execution;
 mod lifecycle;
@@ -42,6 +43,9 @@ mod work_creation;
 mod work_lifecycle;
 mod work_snapshot;
 mod work_validation;
+pub use context_compaction::{
+    AdmitContextCheckpointInput, ContextCheckpointAdmission, ContextTranscriptSnapshot,
+};
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
     DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
@@ -98,7 +102,7 @@ pub use user_model::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 25;
+pub const CURRENT_SCHEMA_VERSION: i64 = 27;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);

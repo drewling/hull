@@ -43,15 +43,25 @@ impl Runtime {
         .await
     }
 
+    #[cfg(test)]
     pub(super) async fn load_transcript_history(
         &self,
         run: RunId,
     ) -> Result<Vec<Message>, RuntimeError> {
-        let transcripts = self
-            .store_call(move |store| store.transcripts_for_run(run))
+        self.load_transcript_history_with_snapshot(run)
+            .await
+            .map(|(history, _)| history)
+    }
+
+    pub(super) async fn load_transcript_history_with_snapshot(
+        &self,
+        run: RunId,
+    ) -> Result<(Vec<Message>, hull_store::ContextTranscriptSnapshot), RuntimeError> {
+        let (transcripts, snapshot) = self
+            .store_call(move |store| store.context_transcripts_with_snapshot(run))
             .await?;
         let artifact_root = self.inner.artifact_root.clone();
-        tokio::task::spawn_blocking(move || {
+        let history = tokio::task::spawn_blocking(move || {
             transcripts
                 .into_iter()
                 .map(|transcript| {
@@ -60,10 +70,11 @@ impl Runtime {
                         &transcript.artifact.content_hash,
                     )
                 })
-                .collect()
+                .collect::<Result<Vec<_>, RuntimeError>>()
         })
         .await
-        .map_err(RuntimeError::StoreWorkerFailedCause)?
+        .map_err(RuntimeError::StoreWorkerFailedCause)??;
+        Ok((history, snapshot))
     }
 }
 
@@ -84,22 +95,49 @@ fn read_transcript(path: &Path, expected_hash: &ContentHash) -> Result<Message, 
 }
 
 pub(crate) fn write_artifact(final_path: &Path, bytes: &[u8]) -> Result<(), RuntimeError> {
+    write_artifact_with_mode(final_path, bytes, None)
+}
+
+pub(crate) fn write_private_artifact(final_path: &Path, bytes: &[u8]) -> Result<(), RuntimeError> {
+    write_artifact_with_mode(final_path, bytes, Some(0o600))
+}
+
+fn write_artifact_with_mode(
+    final_path: &Path,
+    bytes: &[u8],
+    unix_mode: Option<u32>,
+) -> Result<(), RuntimeError> {
     let parent = final_path.parent().ok_or(RuntimeError::ArtifactWrite)?;
     fs::create_dir_all(parent).map_err(artifact_write_cause)?;
     if final_path.exists() {
+        let metadata = fs::symlink_metadata(final_path).map_err(artifact_write_cause)?;
+        if !metadata.file_type().is_file() {
+            return Err(RuntimeError::ArtifactWrite);
+        }
         let existing = fs::read(final_path).map_err(artifact_write_cause)?;
         if ContentHash::sha256(&existing) == ContentHash::sha256(bytes) {
+            #[cfg(unix)]
+            if let Some(mode) = unix_mode {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(final_path, fs::Permissions::from_mode(mode))
+                    .map_err(artifact_write_cause)?;
+            }
             return Ok(());
         }
         return Err(RuntimeError::ArtifactWrite);
     }
     let temporary = parent.join(format!(".{}.tmp", RunId::new()));
     let result = (|| {
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&temporary)
-            .map_err(artifact_write_cause)?;
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        if let Some(mode) = unix_mode {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(mode);
+        }
+        #[cfg(not(unix))]
+        let _ = unix_mode;
+        let mut file = options.open(&temporary).map_err(artifact_write_cause)?;
         file.write_all(bytes).map_err(artifact_write_cause)?;
         file.sync_all().map_err(artifact_write_cause)?;
         drop(file);
@@ -117,7 +155,7 @@ pub(crate) fn write_artifact(final_path: &Path, bytes: &[u8]) -> Result<(), Runt
 
 #[cfg(test)]
 mod tests {
-    use super::{read_transcript, write_artifact};
+    use super::{read_transcript, write_artifact, write_private_artifact};
     use crate::RuntimeError;
     use hull_core::{ContentHash, Message};
     use std::{error::Error, fs};
@@ -194,5 +232,21 @@ mod tests {
 
         assert!(matches!(error, RuntimeError::ArtifactWrite));
         assert_eq!(fs::read(path).unwrap(), b"first");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_artifact_is_not_accessible_to_group_or_other_users() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("continuity/checkpoint.json");
+
+        write_private_artifact(&path, b"private checkpoint").unwrap();
+
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 }
