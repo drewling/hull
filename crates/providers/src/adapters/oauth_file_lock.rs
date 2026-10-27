@@ -78,20 +78,12 @@ fn acquire_blocking(_path: &Path) -> io::Result<OAuthFileLock> {
 pub(super) fn default_lock_root() -> io::Result<PathBuf> {
     #[cfg(target_os = "macos")]
     {
-        let home = std::env::var_os("HOME").ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotFound, "home directory is unavailable")
-        })?;
+        let home = absolute_home(std::env::var_os("HOME"))?;
         Ok(PathBuf::from(home).join("Library/Application Support/Hull/oauth-refresh-locks"))
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        if let Some(data_dir) = std::env::var_os("XDG_DATA_HOME") {
-            return Ok(PathBuf::from(data_dir).join("hull/oauth-refresh-locks"));
-        }
-        let home = std::env::var_os("HOME").ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotFound, "home directory is unavailable")
-        })?;
-        Ok(PathBuf::from(home).join(".local/share/hull/oauth-refresh-locks"))
+        unix_lock_root(std::env::var_os("XDG_DATA_HOME"), std::env::var_os("HOME"))
     }
     #[cfg(not(unix))]
     {
@@ -102,11 +94,76 @@ pub(super) fn default_lock_root() -> io::Result<PathBuf> {
     }
 }
 
+#[cfg(any(all(unix, not(target_os = "macos")), all(test, target_os = "macos")))]
+fn unix_lock_root(
+    xdg_data_home: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> io::Result<PathBuf> {
+    if let Some(data_dir) = xdg_data_home
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+    {
+        return Ok(data_dir.join("hull/oauth-refresh-locks"));
+    }
+    let home = absolute_home(home)?;
+    Ok(PathBuf::from(home).join(".local/share/hull/oauth-refresh-locks"))
+}
+
+#[cfg(unix)]
+fn absolute_home(home: Option<std::ffi::OsString>) -> io::Result<std::ffi::OsString> {
+    let home = home
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "home directory is unavailable"))?;
+    if !Path::new(&home).is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "home directory is unavailable",
+        ));
+    }
+    Ok(home)
+}
+
 #[cfg(test)]
 mod tests {
     use super::OAuthFileLock;
     use std::time::Duration;
     use tempfile::tempdir;
+
+    #[cfg(unix)]
+    #[test]
+    fn lock_root_ignores_non_absolute_xdg_data_home() {
+        use std::{ffi::OsString, path::PathBuf};
+
+        let home = Some(OsString::from("/home/hull"));
+        let expected_home = PathBuf::from("/home/hull/.local/share/hull/oauth-refresh-locks");
+
+        for invalid_xdg in [
+            None,
+            Some(OsString::from("relative/data")),
+            Some(OsString::new()),
+        ] {
+            assert_eq!(
+                super::unix_lock_root(invalid_xdg, home.clone()).expect("HOME fallback"),
+                expected_home
+            );
+        }
+
+        for invalid_home in [Some(OsString::new()), Some(OsString::from("relative/home"))] {
+            let error = super::unix_lock_root(Some(OsString::from("relative/data")), invalid_home)
+                .expect_err("invalid HOME must not create a working-directory-relative lock root");
+            assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+            assert_eq!(error.to_string(), "home directory is unavailable");
+        }
+
+        assert_eq!(
+            super::unix_lock_root(Some(OsString::from("/var/lib/hull")), None)
+                .expect("absolute XDG path does not require HOME"),
+            PathBuf::from("/var/lib/hull/hull/oauth-refresh-locks")
+        );
+        let error = super::unix_lock_root(Some(OsString::from("relative/data")), None)
+            .expect_err("missing HOME keeps the existing error");
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(error.to_string(), "home directory is unavailable");
+    }
 
     #[tokio::test]
     async fn separate_descriptors_serialize_on_the_same_credential_lock() {
