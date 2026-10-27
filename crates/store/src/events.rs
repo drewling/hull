@@ -16,7 +16,7 @@ pub(super) fn append_event(
 ) -> Result<EventCursor, StoreError> {
     append_event_with_scope(
         transaction,
-        JournalScope::Project(scope.clone()),
+        JournalScope::Project(*scope),
         aggregate,
         aggregate_version,
         command_id,

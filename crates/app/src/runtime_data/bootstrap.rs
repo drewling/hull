@@ -1178,7 +1178,7 @@ impl RuntimeProjectData {
             run,
             attempt,
             task,
-            scope: plan.create.scope.clone(),
+            scope: plan.create.scope,
             owner,
             route,
             route_source,

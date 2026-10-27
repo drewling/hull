@@ -114,6 +114,12 @@ pub(super) fn project_scope_view(
                     .text_color(theme.text_muted)
                     .child(format!("{needs_you_count} waiting on you")),
             )
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Scoped work items and decision details are not available yet."),
+            )
     } else {
         content.child(
             div()
