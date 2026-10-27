@@ -1095,28 +1095,20 @@ impl Runtime {
         let snapshot_project = scope.project();
         let snapshot = self
             .store_call(move |store| {
-                store.startup_snapshot(snapshot_project, DEFAULT_STARTUP_RECOVERY_LIMIT)
+                store.generation_retry_snapshot(snapshot_project, run, attempt)
             })
             .await?;
         let interrupted = snapshot
-            .runs
-            .iter()
-            .find(|record| record.context.run == run && record.state == RunState::Interrupted);
-        let attempt_already_exists = snapshot
-            .attempts
-            .iter()
-            .any(|record| record.run == run && record.attempt == attempt);
+            .run
+            .as_ref()
+            .filter(|record| record.state == RunState::Interrupted);
+        let attempt_already_exists = snapshot.requested_attempt.is_some();
         if let Some(record) = interrupted.filter(|_| !attempt_already_exists) {
             if tool_dispatch == ToolDispatchMode::Disabled {
                 return Err(RuntimeError::StartupReconciliationRequired);
             }
             let context = &record.context;
-            let prior_route = snapshot
-                .attempts
-                .iter()
-                .rev()
-                .find(|record| record.run == run)
-                .map(|record| &record.route);
+            let prior_route = snapshot.latest_attempt.as_ref().map(|record| &record.route);
             if context.task != task
                 || context.scope != scope
                 || context.owner.seat != owner
@@ -1248,20 +1240,14 @@ impl Runtime {
         effort: Option<ProviderEffort>,
     ) -> Result<CommandReceipt, RuntimeError> {
         let snapshot = self
-            .store_call(move |store| {
-                store.startup_snapshot(project, DEFAULT_STARTUP_RECOVERY_LIMIT)
-            })
+            .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
             .await?;
         let run_record = snapshot
-            .runs
-            .iter()
-            .find(|record| record.context.run == run)
+            .run
+            .as_ref()
             .ok_or(RuntimeError::StartupReconciliationRequired)?;
         let context = run_record.context.clone();
-        let existing_attempt = snapshot
-            .attempts
-            .iter()
-            .find(|record| record.run == run && record.attempt == attempt);
+        let existing_attempt = snapshot.requested_attempt.as_ref();
         if let Some(existing_attempt) = existing_attempt {
             let route = existing_attempt.route.clone();
             return self
@@ -1290,11 +1276,7 @@ impl Runtime {
         if run_record.state != RunState::Interrupted {
             return Err(RuntimeError::StartupReconciliationRequired);
         }
-        let prior_attempt = snapshot
-            .attempts
-            .iter()
-            .rev()
-            .find(|record| record.run == run);
+        let prior_attempt = snapshot.latest_attempt.as_ref();
         let route = prior_attempt
             .map(|record| record.route.clone())
             .ok_or(RuntimeError::StartupReconciliationRequired)?;
