@@ -172,8 +172,8 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus_handle = cx.focus_handle();
-        let row_focus_handle = cx.focus_handle();
-        let choice_focus_handle = cx.focus_handle();
+        let row_focus_handle = cx.focus_handle().tab_stop(true);
+        let choice_focus_handle = cx.focus_handle().tab_stop(true);
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Write your answer"));
         let subscription = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -414,6 +414,9 @@ impl DecisionsView {
         let named_action = named_inbox_key_action(event, keymap);
         let key = event.keystroke.key.to_ascii_lowercase();
         let editor_focused = self.editor.read(cx).focus_handle(cx).is_focused(window);
+        if self.handle_inbox_tab_key(event, editor_focused, window, cx) {
+            return true;
+        }
         if (editor_focused && named_action != Some(InboxKeyAction::AnswerSelected))
             || event.is_held
             || ((event.keystroke.modifiers.platform
@@ -490,6 +493,59 @@ impl DecisionsView {
             }
             InboxKeyAction::Unhandled => false,
         }
+    }
+
+    // Follow the standard macOS form-navigation convention: Tab advances and
+    // Shift-Tab returns through the selected row, choices, and answer editor.
+    fn handle_inbox_tab_key(
+        &self,
+        event: &gpui::KeyDownEvent,
+        editor_focused: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.detail_open || event.is_held || !event.keystroke.key.eq_ignore_ascii_case("tab") {
+            return false;
+        }
+        let choice_focused = self.choice_focus_handle.is_focused(window);
+        let row_focused = self.row_focus_handle.is_focused(window);
+        let has_choices = self.state.selected().is_some_and(|snapshot| {
+            !detail::answer_choices(&snapshot.request, &self.state.draft).is_empty()
+        });
+        let target = if event.keystroke.modifiers.shift {
+            if editor_focused {
+                has_choices
+                    .then_some(&self.choice_focus_handle)
+                    .or(Some(&self.row_focus_handle))
+            } else if choice_focused {
+                Some(&self.row_focus_handle)
+            } else {
+                None
+            }
+        } else if row_focused {
+            if has_choices {
+                Some(&self.choice_focus_handle)
+            } else {
+                self.editor.read(cx).focus_handle(cx).focus(window, cx);
+                window.prevent_default();
+                cx.notify();
+                return true;
+            }
+        } else if choice_focused {
+            self.editor.read(cx).focus_handle(cx).focus(window, cx);
+            window.prevent_default();
+            cx.notify();
+            return true;
+        } else {
+            None
+        };
+        let Some(target) = target else {
+            return false;
+        };
+        target.focus(window, cx);
+        window.prevent_default();
+        cx.notify();
+        true
     }
 
     fn select(&mut self, id: DecisionId, window: &mut Window, cx: &mut Context<Self>) {
@@ -1456,6 +1512,32 @@ mod tests {
             state.selected().map(|row| row.request.question.as_str()),
             Some("Selected question")
         );
+    }
+
+    #[test]
+    fn rejected_nested_answer_binding_keeps_next_dispatch_intact() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let mut keymap =
+            crate::keymap::KeymapState::with_path(directory.path().join("keymap.json"));
+        assert_eq!(
+            keymap.set(crate::keymap::ActionId::AnswerInbox, Some("j".to_owned())),
+            Err("Next".to_owned())
+        );
+        let event = gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("j").expect("j parses"),
+            is_held: false,
+            prefer_character_input: false,
+        };
+
+        assert_eq!(
+            named_inbox_key_action(&event, Some(&keymap)),
+            Some(InboxKeyAction::MoveSelection(1))
+        );
+        assert!(crate::keymap::matches_state(
+            &event,
+            crate::keymap::ActionId::NextInbox,
+            &keymap
+        ));
     }
 
     #[gpui::test]

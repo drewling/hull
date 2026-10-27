@@ -316,7 +316,15 @@ impl KeymapState {
 }
 
 fn contexts_overlap(left: &str, right: &str) -> bool {
-    left == "Anywhere" || right == "Anywhere" || left == right
+    left == "Anywhere"
+        || right == "Anywhere"
+        || left == right
+        || context_contains(left, right)
+        || context_contains(right, left)
+}
+
+fn context_contains(parent: &str, child: &str) -> bool {
+    matches!((parent, child), ("In the Inbox", "Selected Inbox question"))
 }
 
 fn chords_match(left: &str, right: &str) -> bool {
@@ -437,6 +445,61 @@ mod tests {
                 .set(ActionId::AnswerInbox, Some("cmd-enter".to_owned()))
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn nested_inbox_bindings_conflict_without_blocking_new_work() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
+
+        assert_eq!(
+            state.set(ActionId::AnswerInbox, Some("j".to_owned())),
+            Err("Next".to_owned())
+        );
+        assert_eq!(
+            state.set(ActionId::AnswerInbox, Some("enter".to_owned())),
+            Err("Accept".to_owned())
+        );
+        state
+            .overrides
+            .insert(ActionId::AnswerInbox.key().to_owned(), Some("j".to_owned()));
+        assert!(
+            state
+                .conflicts()
+                .contains(&(ActionId::AnswerInbox, ActionId::NextInbox))
+        );
+        let event = KeyDownEvent {
+            keystroke: Keystroke::parse("j").expect("j parses"),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        assert!(!matches_state(&event, ActionId::NextInbox, &state));
+        assert!(matches_state(&event, ActionId::AnswerInbox, &state));
+
+        assert!(
+            state
+                .set(ActionId::AnswerInbox, Some("secondary-enter".to_owned()))
+                .is_ok()
+        );
+        assert!(state.conflicts().is_empty());
+        assert!(matches_state(
+            &KeyDownEvent {
+                keystroke: Keystroke::parse("secondary-enter").expect("Cmd+Enter parses"),
+                is_held: false,
+                prefer_character_input: false,
+            },
+            ActionId::StartWork,
+            &state,
+        ));
+        assert!(matches_state(
+            &KeyDownEvent {
+                keystroke: Keystroke::parse("secondary-enter").expect("Cmd+Enter parses"),
+                is_held: false,
+                prefer_character_input: false,
+            },
+            ActionId::AnswerInbox,
+            &state,
+        ));
     }
 
     #[test]
