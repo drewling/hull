@@ -808,6 +808,7 @@ impl Store {
         owner: SeatId,
         holder: &str,
         expires_at: Timestamp,
+        operation: &ProjectOperationRef,
     ) -> Result<GenerateAdmission, StoreError> {
         self.admit_generate_inner(
             command_id,
@@ -823,6 +824,7 @@ impl Store {
             None,
             None,
             None,
+            operation,
         )
         .and_then(expect_generate_admission)
     }
@@ -846,6 +848,7 @@ impl Store {
         owner: SeatId,
         expires_at: Timestamp,
         held: &WakeGenerateAdmission,
+        operation: &ProjectOperationRef,
     ) -> Result<GenerateAdmission, StoreError> {
         self.admit_generate_inner(
             command_id,
@@ -861,6 +864,7 @@ impl Store {
             None,
             Some(held),
             None,
+            operation,
         )
         .and_then(expect_generate_admission)
     }
@@ -887,6 +891,7 @@ impl Store {
         holder: &str,
         expires_at: Timestamp,
         held: &seat_view::HeldGenerateAdmission,
+        operation: &ProjectOperationRef,
     ) -> Result<GenerateAdmission, StoreError> {
         self.admit_generate_inner(
             command_id,
@@ -902,6 +907,7 @@ impl Store {
             Some(held),
             None,
             None,
+            operation,
         )
         .and_then(expect_generate_admission)
     }
@@ -925,6 +931,7 @@ impl Store {
         holder: &str,
         expires_at: Timestamp,
         message: &SeatMessageAdmissionInput,
+        operation: &ProjectOperationRef,
     ) -> Result<SeatMessageAdmission, StoreError> {
         if message.source.actor != Actor::User || message.source.command != command_id {
             return Err(StoreError::InvalidTransition);
@@ -943,6 +950,7 @@ impl Store {
             None,
             None,
             Some(message),
+            operation,
         )
     }
 
@@ -962,10 +970,32 @@ impl Store {
         held: Option<&seat_view::HeldGenerateAdmission>,
         wake: Option<&WakeGenerateAdmission>,
         seat_message: Option<&SeatMessageAdmissionInput>,
+        operation: &ProjectOperationRef,
     ) -> Result<SeatMessageAdmission, StoreError> {
+        if scope.project() != operation.project() {
+            return Err(StoreError::InvalidOperationPermit);
+        }
+        let _operation_use = if seat_message.is_some() {
+            operation.enter(self, scope.project())?
+        } else {
+            operation.enter_run(self, run)?
+        };
         let receipt_hash = payload_hash("runtime.generate.v1", &external_payload_hash)?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let project_text: Option<String> = transaction
+                .query_row(
+                    "SELECT project_id FROM tasks WHERE id=?1",
+                    [task.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(project_text) = project_text else {
+                return Err(StoreError::TaskNotFound);
+            };
+            if parse_id::<ProjectId>(&project_text)? != scope.project() {
+                return Err(StoreError::ProjectNotFound);
+            }
             if let Some(receipt) = replay_receipt::<CommitReceipt>(
                 &transaction,
                 command_id,
@@ -1005,6 +1035,7 @@ impl Store {
                 {
                     return Err(StoreError::CommandPayloadConflict);
                 }
+                execution::validate_operation_run(&transaction, run, operation.project())?;
                 let context = load_run_context(&transaction, run)?;
                 transaction.commit()?;
                 return Ok(SeatMessageAdmission::Admitted(GenerateAdmission {
@@ -1064,19 +1095,6 @@ impl Store {
                 return Err(StoreError::StaleFence);
             }
 
-            let project_text: Option<String> = transaction
-                .query_row(
-                    "SELECT project_id FROM tasks WHERE id=?1",
-                    [task.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let Some(project_text) = project_text else {
-                return Err(StoreError::TaskNotFound);
-            };
-            if parse_id::<ProjectId>(&project_text)? != scope.project() {
-                return Err(StoreError::ProjectNotFound);
-            }
             if let Some(message) = &seat_message {
                 validate_project_seat(&transaction, scope.project(), owner)?;
                 if message.source.actor != Actor::User || message.source.command != command_id {
@@ -1404,6 +1422,7 @@ impl Store {
     /// Returns [`StoreError::CommandPayloadConflict`] when the command ID is already bound to a
     /// different payload, [`StoreError::InvalidTransition`] if the run is not retryable, or a
     /// fence/database error if the retry cannot be committed.
+    #[allow(clippy::too_many_arguments)]
     pub fn admit_interrupted_generate(
         &self,
         command_id: CommandId,
@@ -1412,11 +1431,14 @@ impl Store {
         attempt: AttemptId,
         route: &AttemptRouteSnapshot,
         fence: OwnerFence,
+        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
+        let _operation_use = operation.enter_run(self, run)?;
         let receipt_hash = payload_hash("runtime.generate.v1", external_payload_hash)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            execution::validate_operation_run(&transaction, run, operation.project())?;
             if let Some(receipt) =
                 replay_receipt::<CommitReceipt>(&transaction, command_id, &receipt_hash)?
             {

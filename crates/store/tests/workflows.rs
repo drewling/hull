@@ -485,6 +485,7 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
         owner,
         "blocked-admission-workflow",
         Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+        &operation.as_ref(),
     );
     assert!(matches!(generated, Err(StoreError::WorkBlocked)));
     assert_eq!(

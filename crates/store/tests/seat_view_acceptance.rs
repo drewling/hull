@@ -177,6 +177,7 @@ fn durable_pause_blocks_generate_admission_without_partial_run_or_event() {
         ContentHash::sha256(b"guarded instructions"),
     );
     let run = RunId::new();
+    let operation = store.begin_project_operation(project).unwrap();
     let result = store.admit_generate(
         CommandId::new(),
         &GeneratePayloadHashV1(ContentHash::sha256(b"guarded Generate payload")),
@@ -188,6 +189,7 @@ fn durable_pause_blocks_generate_admission_without_partial_run_or_event() {
         seat,
         "guarded-admission-test",
         Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+        &operation.as_ref(),
     );
     assert!(matches!(result, Err(StoreError::ControlBlocked)));
     assert_eq!(
@@ -254,6 +256,7 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
     };
     let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(b"user seat message"));
     let expires_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1));
+    let operation = store.begin_project_operation(project).unwrap();
     let admission = store
         .admit_seat_message(
             command,
@@ -267,6 +270,7 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
             "seat-message-test",
             expires_at,
             &message,
+            &operation.as_ref(),
         )
         .unwrap();
     let SeatMessageAdmission::Held { record, receipt } = admission else {
@@ -303,6 +307,7 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
             "seat-message-test",
             expires_at,
             &message,
+            &operation.as_ref(),
         )
         .unwrap();
     assert_eq!(
@@ -310,6 +315,9 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
         SeatMessageAdmission::Held { record, receipt },
         "replay preserves the original held disposition and receipt"
     );
+    operation
+        .complete_without_generation(&store)
+        .expect("held delivery command completes without leaving the project closed");
 }
 
 #[test]
@@ -369,6 +377,7 @@ fn seat_message_for_busy_seat_is_held_without_creating_another_run() {
         ProjectRelativePath::new("route.json").unwrap(),
         ContentHash::sha256(b"busy seat route"),
     );
+    let operation = store.begin_project_operation(project).unwrap();
     let admission = store
         .admit_seat_message(
             command,
@@ -382,12 +391,16 @@ fn seat_message_for_busy_seat_is_held_without_creating_another_run() {
             "busy-seat-admission-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
             &message,
+            &operation.as_ref(),
         )
         .unwrap();
     let SeatMessageAdmission::Held { record, .. } = admission else {
         panic!("a busy seat should hold the message instead of starting a run");
     };
     assert_eq!(record.reason, HeldDeliveryReason::SeatBusy);
+    operation
+        .complete_without_generation(&store)
+        .expect("held message operation completes without a run");
 
     let connection = rusqlite::Connection::open(&database).unwrap();
     let runs: i64 = connection

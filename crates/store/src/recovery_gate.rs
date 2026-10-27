@@ -421,6 +421,41 @@ impl ProjectOperationPermit {
         store.complete_project_generation(self)
     }
 
+    /// Completes a durable Store operation that did not bind a run or spawn dependent work.
+    ///
+    /// This is for short project commands such as recording a held user delivery. Execution
+    /// mutations must use run-bound calls and finish through [`Self::complete_generation`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::OperationNotQuiescent`] while a Store call or child remains active,
+    /// or [`StoreError::InvalidOperationPermit`] if this permit was bound to a run or is stale.
+    pub fn complete_without_generation(mut self, store: &Store) -> Result<(), StoreError> {
+        let result = (|| {
+            if !Arc::ptr_eq(&self.inner, &store.inner) {
+                return Err(StoreError::InvalidOperationPermit);
+            }
+            let mut gate = store.lock_recovery_gate()?;
+            let operation = gate
+                .projects
+                .get(&self.project)
+                .and_then(|state| state.operations.get(&self.token))
+                .filter(|operation| operation.owner_live)
+                .ok_or(StoreError::InvalidOperationPermit)?;
+            if operation.run.is_some() || operation.generation.is_some() {
+                return Err(StoreError::InvalidOperationPermit);
+            }
+            if operation.in_flight != 0 || operation.children != 0 {
+                return Err(StoreError::OperationNotQuiescent);
+            }
+            remove_operation(&mut gate, self.project, self.token, true)
+        })();
+        if result.is_ok() {
+            self.active = false;
+        }
+        result
+    }
+
     /// Creates a separately counted child for dependent work that must outlive this operation's
     /// current stack, such as a Runtime-owned process or terminal session.
     ///

@@ -1,8 +1,8 @@
 use hull_core::{
-    ArtifactRef, AttemptId, AttemptRouteSnapshot, CommandId, ContentHash, EventCursor,
-    FileWriteConflictReason, FileWriteStatus, OwnerFence, ProjectId, ProjectRelativePath,
-    QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SourceRevision, TaskId,
-    TerminalReason, Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus,
+    ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash,
+    EventCursor, FileWriteConflictReason, FileWriteStatus, OwnerFence, ProjectId,
+    ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SourceRevision,
+    TaskId, TerminalReason, Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus,
 };
 use hull_store::{GeneratePayloadHashV1, Store, StoreError};
 use std::sync::{Arc, Barrier};
@@ -125,6 +125,10 @@ fn usage(project: ProjectId, owner: SeatId, run: RunId, attempt: AttemptId) -> U
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One transaction scenario checks concurrent replay, durable finalization, and the next owner generation."
+)]
 fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
@@ -152,11 +156,14 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
     );
     let expires_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60));
     let barrier = Arc::new(Barrier::new(3));
+    let operation = store.begin_project_operation(project).unwrap();
+    let operation_ref = operation.as_ref();
 
     let spawn_admission = |store: Store, barrier: Arc<Barrier>| {
         let scope = scope.clone();
         let source = source.clone();
         let payload = payload.clone();
+        let operation_ref = operation_ref.clone();
         std::thread::spawn(move || {
             barrier.wait();
             store.admit_generate(
@@ -170,6 +177,7 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
                 owner,
                 "runtime-generate",
                 expires_at,
+                &operation_ref,
             )
         })
     };
@@ -195,6 +203,7 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
             owner,
             "runtime-generate",
             expires_at,
+            &operation_ref,
         )
         .unwrap();
     assert!(!duplicate.newly_admitted);
@@ -205,9 +214,48 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
         cursor_after_admission
     );
 
+    operation.bind_generation(run, attempt).unwrap();
+    store
+        .start_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            AttemptRouteSnapshot {
+                provider: "fixture".into(),
+                route: "fixture-route".into(),
+                model: "fixture-model".into(),
+                source_revision: source.clone(),
+                credential_ref: None,
+            },
+            first.context.owner,
+            &operation_ref,
+        )
+        .unwrap();
+    store
+        .transition_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            AttemptState::Failed,
+            first.context.owner,
+            &operation_ref,
+        )
+        .unwrap();
+    store
+        .transition_run(
+            CommandId::new(),
+            run,
+            RunState::Failed,
+            first.context.owner,
+            &operation_ref,
+        )
+        .unwrap();
+    operation.complete_generation(&store).unwrap();
     store
         .release_owner(first.context.owner, "runtime-generate")
         .unwrap();
+
+    let next_operation = store.begin_project_operation(project).unwrap();
     let next = store
         .admit_generate(
             CommandId::new(),
@@ -220,6 +268,7 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
             owner,
             "runtime-next",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            &next_operation.as_ref(),
         )
         .unwrap();
     assert!(next.newly_admitted);
