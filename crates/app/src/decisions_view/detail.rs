@@ -549,26 +549,14 @@ impl DecisionsView {
             .child(
                 Button::new("answer-decision-footer")
                     .label(if can_answer {
-                        "Answer"
+                        "Answer · ⌘↵"
                     } else {
-                        "Choose an answer"
+                        "Choose an answer · ⌘↵"
                     })
                     .small()
                     .primary()
                     .disabled(!can_answer || self.state.answer_in_flight)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.current_proposal_is_actionable() {
-                            this.accept_selected(cx);
-                            return;
-                        }
-                        let Some(snapshot) = this.state.selected() else {
-                            return;
-                        };
-                        let choices = answer_choices(&snapshot.request, &this.state.draft);
-                        if let [(option, payload, _)] = choices.as_slice() {
-                            this.choose(*option, payload.clone(), true, cx);
-                        }
-                    })),
+                    .on_click(cx.listener(|this, _, _, cx| this.answer_selected_choice(cx))),
             )
     }
 
@@ -651,7 +639,7 @@ pub(super) fn handle_choice_key(
     window: &mut Window,
     cx: &mut Context<DecisionsView>,
 ) -> bool {
-    if event.is_held || !this.choice_focus_handle.is_focused(window) {
+    if event.is_held {
         return false;
     }
     let Some(snapshot) = this.state.selected() else {
@@ -675,9 +663,9 @@ pub(super) fn handle_choice_key(
                 .unwrap_or(0)
                 .saturating_sub(1);
             if index < choices.len() {
-                let (option, payload, _) = choices[index].clone();
                 this.choice_selection = Some((decision_id, index));
-                this.choose(option, payload, false, cx);
+                this.choice_focus_handle.focus(window, cx);
+                cx.notify();
                 window.prevent_default();
                 true
             } else {
@@ -686,6 +674,7 @@ pub(super) fn handle_choice_key(
         }
         "j" | "down" => {
             this.choice_selection = Some((decision_id, (current + 1) % choices.len()));
+            this.choice_focus_handle.focus(window, cx);
             cx.notify();
             window.prevent_default();
             true
@@ -699,6 +688,7 @@ pub(super) fn handle_choice_key(
                     current - 1
                 },
             ));
+            this.choice_focus_handle.focus(window, cx);
             cx.notify();
             window.prevent_default();
             true

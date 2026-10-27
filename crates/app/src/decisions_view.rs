@@ -49,6 +49,7 @@ enum InboxKeyAction {
     MoveSelection(isize),
     Snooze,
     AcceptSelected,
+    AnswerSelected,
     RejectSelected,
     Retry,
     Unhandled,
@@ -84,6 +85,34 @@ fn inbox_key_action(key: &str, context: InboxKeyContext) -> InboxKeyAction {
         "r" if context.retry == InboxActionAvailability::Available => InboxKeyAction::Retry,
         _ => InboxKeyAction::Unhandled,
     }
+}
+
+fn named_inbox_key_action(
+    event: &gpui::KeyDownEvent,
+    keymap: Option<&crate::keymap::KeymapState>,
+) -> Option<InboxKeyAction> {
+    let keymap = keymap?;
+    [
+        (
+            crate::keymap::ActionId::AcceptInbox,
+            InboxKeyAction::AcceptSelected,
+        ),
+        (
+            crate::keymap::ActionId::AnswerInbox,
+            InboxKeyAction::AnswerSelected,
+        ),
+        (
+            crate::keymap::ActionId::NextInbox,
+            InboxKeyAction::MoveSelection(1),
+        ),
+        (
+            crate::keymap::ActionId::PreviousInbox,
+            InboxKeyAction::MoveSelection(-1),
+        ),
+        (crate::keymap::ActionId::SnoozeInbox, InboxKeyAction::Snooze),
+    ]
+    .into_iter()
+    .find_map(|(id, action)| crate::keymap::matches_state(event, id, keymap).then_some(action))
 }
 
 fn proposal_action_is_available(
@@ -382,29 +411,10 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> bool {
         let keymap = cx.try_global::<crate::keymap::KeymapState>();
-        let named_action = keymap.and_then(|keymap| {
-            [
-                (
-                    crate::keymap::ActionId::AcceptInbox,
-                    InboxKeyAction::AcceptSelected,
-                ),
-                (
-                    crate::keymap::ActionId::NextInbox,
-                    InboxKeyAction::MoveSelection(1),
-                ),
-                (
-                    crate::keymap::ActionId::PreviousInbox,
-                    InboxKeyAction::MoveSelection(-1),
-                ),
-                (crate::keymap::ActionId::SnoozeInbox, InboxKeyAction::Snooze),
-            ]
-            .into_iter()
-            .find_map(|(id, action)| {
-                crate::keymap::matches_state(event, id, keymap).then_some(action)
-            })
-        });
+        let named_action = named_inbox_key_action(event, keymap);
         let key = event.keystroke.key.to_ascii_lowercase();
-        if self.editor.read(cx).focus_handle(cx).is_focused(window)
+        let editor_focused = self.editor.read(cx).focus_handle(cx).is_focused(window);
+        if (editor_focused && named_action != Some(InboxKeyAction::AnswerSelected))
             || event.is_held
             || ((event.keystroke.modifiers.platform
                 || event.keystroke.modifiers.control
@@ -413,7 +423,7 @@ impl DecisionsView {
         {
             return false;
         }
-        if detail::handle_choice_key(self, event, window, cx) {
+        if self.detail_open && detail::handle_choice_key(self, event, window, cx) {
             return true;
         }
         let context = InboxKeyContext {
@@ -458,6 +468,13 @@ impl DecisionsView {
             }
             InboxKeyAction::AcceptSelected => {
                 self.accept_selected(cx);
+                window.prevent_default();
+                true
+            }
+            InboxKeyAction::AnswerSelected => {
+                if self.detail_open {
+                    self.answer_selected_choice(cx);
+                }
                 window.prevent_default();
                 true
             }
@@ -813,6 +830,24 @@ impl DecisionsView {
             return;
         }
         self.begin_submission(input, cx);
+    }
+
+    fn answer_selected_choice(&mut self, cx: &mut Context<Self>) {
+        if self.current_proposal_is_actionable() {
+            self.accept_selected(cx);
+            return;
+        }
+        let Some(snapshot) = self.state.selected() else {
+            return;
+        };
+        let choices = detail::answer_choices(&snapshot.request, &self.state.draft);
+        let index = self
+            .choice_selection
+            .filter(|(id, _)| *id == snapshot.request.id)
+            .map_or(0, |(_, index)| index.min(choices.len().saturating_sub(1)));
+        if let Some((option, payload, _)) = choices.get(index) {
+            self.choose(*option, payload.clone(), true, cx);
+        }
     }
 
     fn begin_submission(&mut self, input: AnswerDecisionInput, cx: &mut Context<Self>) {
