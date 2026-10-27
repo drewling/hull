@@ -27,7 +27,6 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - CLI authentication errors should distinguish missing saved sign-in from expired credentials (Slice 09 Open nits). #569, core-impl-3, not UI.
 - Clarify small-cap Anthropic truncation and thinking-budget diagnostics (Slice 09 Open nits). #569, core-impl-3, not UI.
 - Determine whether the Luna proof needed token refresh or persisted it elsewhere; unchanged metadata is not refresh proof, and no new live auth run is authorized by this nit. #569, core-qa, not UI.
-- Project-home focused question rows need a keyboard path to Answer/Snooze, with actions visible on focus as well as hover (comment 6407746061). #580, ui-impl, UI.
 - Separate the project-home working/idle separator from the next status dot (comment 6406982407; also in PROGRESS item 5). #581, ui-impl-2, UI.
 - Capture or manually verify the project-home status-chip tooltip (comment 6406982407). #581, ui-impl-2, UI.
 - Replace the project-home role-first Seats list with the task-title-led wrapping chip strip (comment 6406982407; PROGRESS item 5). #581, ui-impl-2, UI.
