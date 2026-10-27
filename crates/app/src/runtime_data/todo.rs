@@ -55,7 +55,7 @@ mod tests {
     #[test]
     #[allow(
         clippy::too_many_lines,
-        reason = "This test exercises the complete Store-backed todo round trip across a Runtime restart."
+        reason = "Seeds a durable todo plan, completes its run, then verifies runtime restart reads it."
     )]
     fn seat_view_data_reads_a_persisted_plan_through_runtime() {
         let root: PathBuf = std::env::temp_dir().join(format!("hull-seat-todo-{}", Uuid::now_v7()));
@@ -69,7 +69,7 @@ mod tests {
         if let hull_runtime::RecoveryStart::Lease(lease) =
             store.begin_project_recovery(project).unwrap()
         {
-            lease.finish(&store).unwrap();
+            store.finish_project_recovery(lease).unwrap();
         }
         store
             .create_seat(CommandId::new(), project, seat, "Builder", "implementer")
@@ -97,6 +97,7 @@ mod tests {
             )
             .unwrap();
         let run = RunId::new();
+        let attempt = AttemptId::new();
         let source_revision = SourceRevision::new(
             ProjectRelativePath::new("plan.md").unwrap(),
             ContentHash::sha256(b"saved plan"),
@@ -114,8 +115,6 @@ mod tests {
                 &operation_ref,
             )
             .unwrap();
-        let attempt = AttemptId::new();
-        operation.bind_generation(run, attempt).unwrap();
         store
             .start_attempt(
                 CommandId::new(),
@@ -124,7 +123,7 @@ mod tests {
                 AttemptRouteSnapshot {
                     provider: "fixture".into(),
                     route: "fixture-route".into(),
-                    model: "fixture-model".into(),
+                    model: "test-model".into(),
                     source_revision,
                     credential_ref: None,
                 },
@@ -180,6 +179,7 @@ mod tests {
                 &operation_ref,
             )
             .unwrap();
+        operation.bind_generation(run, attempt).unwrap();
         operation.complete_generation(&store).unwrap();
         drop(operation_ref);
         drop(store);

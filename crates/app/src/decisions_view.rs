@@ -95,14 +95,26 @@ enum InboxKeyInputState {
     Held,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum InboxChoiceKey {
+    #[default]
+    None,
+    Digit,
+    Local,
+    RowNext,
+    RowPrevious,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct InboxKeyRoutingContext {
     named_action: Option<InboxKeyAction>,
     focus: InboxFocusStop,
     input_state: InboxKeyInputState,
     detail_open: bool,
-    proposal_actionable: bool,
-    key_is_digit_choice: bool,
+    answer_action: InboxActionAvailability,
+    proposal_action: InboxActionAvailability,
+    retry_action: InboxActionAvailability,
+    choice_key: InboxChoiceKey,
 }
 
 fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute {
@@ -111,18 +123,50 @@ fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute {
         focus,
         input_state,
         detail_open,
-        proposal_actionable,
-        key_is_digit_choice,
+        answer_action,
+        proposal_action,
+        retry_action,
+        choice_key,
     } = context;
-    if named_action == Some(InboxKeyAction::AnswerSelected) {
-        return if focus == InboxFocusStop::Editor {
-            InboxKeyRoute::AnswerManual
-        } else {
-            InboxKeyRoute::AnswerChoice
-        };
-    }
     if focus == InboxFocusStop::Editor {
+        if named_action == Some(InboxKeyAction::AnswerSelected) {
+            return InboxKeyRoute::AnswerManual;
+        }
         return InboxKeyRoute::PassThrough;
+    }
+    if input_state == InboxKeyInputState::Held
+        && matches!(
+            named_action,
+            Some(InboxKeyAction::RejectSelected | InboxKeyAction::Retry)
+        )
+    {
+        return InboxKeyRoute::PassThrough;
+    }
+    if input_state == InboxKeyInputState::Plain
+        && detail_open
+        && focus == InboxFocusStop::Row
+        && matches!(
+            choice_key,
+            InboxChoiceKey::RowNext | InboxChoiceKey::RowPrevious
+        )
+    {
+        return InboxKeyRoute::Action(InboxKeyAction::MoveSelection(
+            if choice_key == InboxChoiceKey::RowNext {
+                1
+            } else {
+                -1
+            },
+        ));
+    }
+    if input_state == InboxKeyInputState::Plain
+        && detail_open
+        && ((focus == InboxFocusStop::Choices && choice_key != InboxChoiceKey::None)
+            || (focus == InboxFocusStop::Row && choice_key == InboxChoiceKey::Digit))
+    {
+        return InboxKeyRoute::LocalChoice;
+    }
+    if named_action == Some(InboxKeyAction::AnswerSelected) {
+        return InboxKeyRoute::AnswerChoice;
     }
     if named_action == Some(InboxKeyAction::Snooze) {
         return InboxKeyRoute::Action(InboxKeyAction::Snooze);
@@ -132,23 +176,32 @@ fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute {
     {
         return InboxKeyRoute::Action(action);
     }
-    if let Some(
-        action @ (InboxKeyAction::AcceptSelected
-        | InboxKeyAction::RejectSelected
-        | InboxKeyAction::Retry),
-    ) = named_action
-        && proposal_actionable
-    {
-        return InboxKeyRoute::Action(action);
+    match named_action {
+        Some(InboxKeyAction::AcceptSelected) => {
+            return if answer_action == InboxActionAvailability::Available {
+                InboxKeyRoute::Action(InboxKeyAction::AcceptSelected)
+            } else {
+                InboxKeyRoute::PassThrough
+            };
+        }
+        Some(InboxKeyAction::RejectSelected) => {
+            return if proposal_action == InboxActionAvailability::Available {
+                InboxKeyRoute::Action(InboxKeyAction::RejectSelected)
+            } else {
+                InboxKeyRoute::PassThrough
+            };
+        }
+        Some(InboxKeyAction::Retry) => {
+            return if retry_action == InboxActionAvailability::Available {
+                InboxKeyRoute::Action(InboxKeyAction::Retry)
+            } else {
+                InboxKeyRoute::PassThrough
+            };
+        }
+        _ => {}
     }
     if input_state != InboxKeyInputState::Plain {
         return InboxKeyRoute::PassThrough;
-    }
-    if detail_open
-        && (focus == InboxFocusStop::Choices
-            || (focus == InboxFocusStop::Row && key_is_digit_choice))
-    {
-        return InboxKeyRoute::LocalChoice;
     }
     named_action.map_or(InboxKeyRoute::Fallback, InboxKeyRoute::Action)
 }
@@ -181,7 +234,6 @@ struct InboxKeyContext {
     detail_open: bool,
     can_snooze: bool,
     proposal_action: InboxActionAvailability,
-    retry: InboxActionAvailability,
 }
 
 fn inbox_key_action(key: &str, context: InboxKeyContext) -> InboxKeyAction {
@@ -193,11 +245,19 @@ fn inbox_key_action(key: &str, context: InboxKeyContext) -> InboxKeyAction {
         "enter" if context.proposal_action == InboxActionAvailability::Available => {
             InboxKeyAction::AcceptSelected
         }
-        "x" if context.proposal_action == InboxActionAvailability::Available => {
-            InboxKeyAction::RejectSelected
-        }
-        "r" if context.retry == InboxActionAvailability::Available => InboxKeyAction::Retry,
         _ => InboxKeyAction::Unhandled,
+    }
+}
+
+fn inbox_choice_key(focus: InboxFocusStop, key: &str, has_answer_choices: bool) -> InboxChoiceKey {
+    match (focus, key) {
+        (_, "1" | "2") if has_answer_choices => InboxChoiceKey::Digit,
+        (InboxFocusStop::Choices, "j" | "k" | "up" | "down" | "enter") if has_answer_choices => {
+            InboxChoiceKey::Local
+        }
+        (InboxFocusStop::Row, "j" | "down") => InboxChoiceKey::RowNext,
+        (InboxFocusStop::Row, "k" | "up") => InboxChoiceKey::RowPrevious,
+        _ => InboxChoiceKey::None,
     }
 }
 
@@ -224,6 +284,11 @@ fn named_inbox_key_action(
             InboxKeyAction::MoveSelection(-1),
         ),
         (crate::keymap::ActionId::SnoozeInbox, InboxKeyAction::Snooze),
+        (
+            crate::keymap::ActionId::RejectInbox,
+            InboxKeyAction::RejectSelected,
+        ),
+        (crate::keymap::ActionId::RetryInbox, InboxKeyAction::Retry),
     ]
     .into_iter()
     .find_map(|(id, action)| crate::keymap::matches_state(event, id, keymap).then_some(action))
@@ -640,8 +705,29 @@ impl DecisionsView {
                 InboxKeyInputState::Plain
             },
             detail_open: self.detail_open,
-            proposal_actionable: self.current_proposal_is_actionable(),
-            key_is_digit_choice: matches!(key.as_str(), "1" | "2"),
+            answer_action: if self.state.can_answer() {
+                InboxActionAvailability::Available
+            } else {
+                InboxActionAvailability::Unavailable
+            },
+            proposal_action: if self.current_proposal_is_actionable() {
+                InboxActionAvailability::Available
+            } else {
+                InboxActionAvailability::Unavailable
+            },
+            retry_action: if self.can_retry_selected() {
+                InboxActionAvailability::Available
+            } else {
+                InboxActionAvailability::Unavailable
+            },
+            choice_key: if self.detail_open {
+                let has_answer_choices = self.state.selected().is_some_and(|snapshot| {
+                    !detail::answer_choices(&snapshot.request, &self.state.draft).is_empty()
+                });
+                inbox_choice_key(focus, &key, has_answer_choices)
+            } else {
+                InboxChoiceKey::None
+            },
         });
         match route {
             InboxKeyRoute::AnswerManual => {
@@ -662,11 +748,6 @@ impl DecisionsView {
                     detail_open: self.detail_open,
                     can_snooze: self.state.can_answer(),
                     proposal_action: if self.current_proposal_is_actionable() {
-                        InboxActionAvailability::Available
-                    } else {
-                        InboxActionAvailability::Unavailable
-                    },
-                    retry: if self.can_retry_selected() {
                         InboxActionAvailability::Available
                     } else {
                         InboxActionAvailability::Unavailable

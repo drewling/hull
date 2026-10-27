@@ -164,6 +164,12 @@ pub(crate) enum ToolBackend {
         project: ProjectId,
         root: PathBuf,
     },
+    ProjectCreatePod {
+        project: ProjectId,
+    },
+    ProjectSetSeatPod {
+        project: ProjectId,
+    },
     BoundedProcess {
         project: ProjectId,
         root: PathBuf,
@@ -206,6 +212,8 @@ impl ToolRegistration {
             | ToolBackend::ProjectGlob { project, .. }
             | ToolBackend::ProjectListDir { project, .. }
             | ToolBackend::ProjectApplyPatch { project, .. }
+            | ToolBackend::ProjectCreatePod { project }
+            | ToolBackend::ProjectSetSeatPod { project }
             | ToolBackend::BoundedProcess { project, .. }
             | ToolBackend::Mcp { project, .. } => Some(*project),
         }
@@ -434,6 +442,45 @@ impl ToolRegistration {
                 project,
                 root: root.into(),
             },
+            schema,
+        }
+    }
+
+    /// Registers the project-scoped team command for creating a pod.
+    #[must_use]
+    pub fn project_create_pod(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.create_pod",
+            serde_json::json!({
+                "type": "object",
+                "properties": {"name": {"type": "string"}},
+                "required": ["name"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectCreatePod { project },
+            schema,
+        }
+    }
+
+    /// Registers the project-scoped team command for assigning, moving, or unassigning a seat.
+    #[must_use]
+    pub fn project_set_seat_pod(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.set_seat_pod",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "seat": {"type": "string"},
+                    "pod": {"type": ["string", "null"]}
+                },
+                "required": ["seat", "pod"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectSetSeatPod { project },
             schema,
         }
     }
