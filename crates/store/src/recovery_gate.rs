@@ -506,6 +506,36 @@ impl ProjectOperationRef {
         self.project
     }
 
+    /// Binds an admitted generation before its Store call returns to the Runtime owner.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidOperationPermit`] if the owner was abandoned, the permit is
+    /// stale, or it is already bound to another run.
+    pub(crate) fn bind_generation(
+        &self,
+        run: hull_core::RunId,
+        attempt: hull_core::AttemptId,
+    ) -> Result<(), StoreError> {
+        let mut gate = lock_inner_gate(&self.inner)?;
+        let operation = gate
+            .projects
+            .get_mut(&self.project)
+            .and_then(|state| state.operations.get_mut(&self.token))
+            .filter(|operation| operation.owner_live)
+            .ok_or(StoreError::InvalidOperationPermit)?;
+        if operation.run.is_some_and(|bound_run| bound_run != run)
+            || operation
+                .generation
+                .is_some_and(|(bound_run, _)| bound_run != run)
+        {
+            return Err(StoreError::InvalidOperationPermit);
+        }
+        operation.run = Some(run);
+        operation.generation = Some((run, attempt));
+        Ok(())
+    }
+
     /// Begins a counted use for a Store call. The caller must retain the returned guard until the
     /// complete call, including any filesystem work, has returned.
     ///
@@ -902,6 +932,39 @@ mod tests {
             store.begin_project_recovery(project),
             Ok(RecoveryStart::AlreadyReady)
         ));
+    }
+
+    #[test]
+    fn abandoned_admission_cannot_bind_during_an_in_flight_store_call() {
+        let (_directory, store, project) = store_with_project();
+        let permit = store
+            .begin_project_operation(project)
+            .expect("operation is admitted");
+        let reference = permit.as_ref();
+        let in_flight = reference
+            .enter(&store, project)
+            .expect("Store admission call starts");
+        drop(permit);
+
+        assert!(matches!(
+            reference.bind_generation(hull_core::RunId::new(), hull_core::AttemptId::new()),
+            Err(StoreError::InvalidOperationPermit)
+        ));
+        assert!(matches!(
+            store.begin_project_recovery(project),
+            Err(StoreError::RecoveryBlocked)
+        ));
+        drop(in_flight);
+
+        let RecoveryStart::Lease(recovery) = store
+            .begin_project_recovery(project)
+            .expect("abandoned Store call can drain before recovery retries")
+        else {
+            panic!("abandoned operation must not leave the project ready");
+        };
+        recovery
+            .finish(&store)
+            .expect("recovery opens after safe check");
     }
 
     #[test]

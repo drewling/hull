@@ -981,7 +981,7 @@ impl Store {
             operation.enter_run(self, run)?
         };
         let receipt_hash = payload_hash("runtime.generate.v1", &external_payload_hash)?;
-        self.with_connection(|connection| {
+        let admission = self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let project_text: Option<String> = transaction
                 .query_row(
@@ -1408,7 +1408,15 @@ impl Store {
                 attempt,
                 newly_admitted: true,
             }))
-        })
+        })?;
+        if matches!(admission, SeatMessageAdmission::Admitted(_)) {
+            // The durable run may already be committed. Bind before returning it to the caller so
+            // complete_without_generation cannot release this operation as a held-message path.
+            // If the owner was abandoned while the synchronous Store call was in flight, binding
+            // fails and the abandoned permit keeps the project closed for recovery.
+            operation.bind_generation(run, attempt)?;
+        }
+        Ok(admission)
     }
 
     /// Atomically admits a fresh Generate command as a retry of an interrupted run.

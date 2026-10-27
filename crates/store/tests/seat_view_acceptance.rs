@@ -425,6 +425,89 @@ fn seat_message_for_busy_seat_is_held_without_creating_another_run() {
 }
 
 #[test]
+fn admitted_seat_message_cannot_complete_as_a_no_generation_operation() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    create_roster(&store, project, &[seat]);
+    let task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Admitted seat message",
+            QueueItemId::new(),
+            seat,
+        )
+        .unwrap();
+    store
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            None,
+            0,
+            DeliveryPolicy::Automatic,
+        )
+        .unwrap();
+
+    let command = CommandId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    let message = SeatMessageAdmissionInput {
+        delivery: HeldDeliveryId::new(),
+        expected_generation: None,
+        expected_control_revision: 1,
+        source: HeldDeliverySource {
+            actor: Actor::User,
+            command,
+        },
+        payload: payload(),
+    };
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("route.json").unwrap(),
+        ContentHash::sha256(b"route"),
+    );
+    let operation = store.begin_project_operation(project).unwrap();
+    let result = store
+        .admit_seat_message(
+            command,
+            &GeneratePayloadHashV1(ContentHash::sha256(b"admitted seat message")),
+            run,
+            attempt,
+            task,
+            &Scope::new(project, None, None).unwrap(),
+            vec![source],
+            seat,
+            "seat-message-admission-test",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+            &message,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    assert!(matches!(result, SeatMessageAdmission::Admitted(_)));
+
+    assert!(matches!(
+        operation.complete_without_generation(&store),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+    let recovery = store.begin_project_recovery(project).unwrap();
+    let hull_store::RecoveryStart::Lease(recovery) = recovery else {
+        panic!("abandoned admitted operation must require recovery");
+    };
+    assert!(matches!(
+        recovery.finish(&store),
+        Err(StoreError::RecoveryBlocked)
+    ));
+    assert!(matches!(
+        store.begin_project_operation(project),
+        Err(StoreError::RecoveryRequired)
+    ));
+}
+
+#[test]
 fn held_delivery_pages_keep_the_initial_sequence_boundary() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
