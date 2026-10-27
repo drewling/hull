@@ -200,6 +200,15 @@ fn initialize_runtime(
             }
         })
         .map_err(|_| "Hull workspace could not be loaded".to_owned())?;
+    if tokio
+        .block_on(runtime.ensure_default_project_lead(project))
+        .is_err()
+    {
+        tracing::warn!(
+            project_id = %project,
+            "lead team management is unavailable; ordinary project work remains available"
+        );
+    }
     tokio
         .block_on(async { runtime.start_routine_scheduler() })
         .map_err(|_| "Hull routine scheduler could not start".to_owned())?;
