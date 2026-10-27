@@ -6,8 +6,8 @@ use hull_core::{
     ContentHash, ControlHolderId, DomainEvent, EffectId, EventCursor, EventEnvelope,
     FileWriteConflictReason, FileWriteStatus, Generation, MissionId, OwnerFence, ProjectId,
     ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, RunState, Scope,
-    SeatId, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome,
-    UsageRecord, UsageStatus, WakeId,
+    SeatId, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord,
+    UsageStatus, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
@@ -3057,7 +3057,7 @@ mod receipt_preflight_hash_tests {
 #[cfg(test)]
 mod journal_scope_store_tests {
     use super::*;
-    use hull_core::{AwayIntervalId, AwayPolicyEvent, AwayPolicyRevision};
+    use hull_core::{AwayIntervalId, AwayPolicyEvent, AwayPolicyRevision, JournalScope};
 
     #[test]
     fn owner_global_event_round_trips_in_shared_log_and_is_hidden_from_project_reads() {
