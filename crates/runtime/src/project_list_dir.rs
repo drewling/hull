@@ -113,60 +113,35 @@ fn list_dir_sync_with_cursor(
     let scope = selected.unwrap_or(".");
     let root_identity = root_identity(&canonical_root);
     let after = parse_cursor(cursor, &root_identity, scope, depth)?;
-    let after_walk = parse_walk_cursor(cursor, &root_identity, scope, depth)?;
-    let mut tree = Node {
-        directory: true,
-        ..Node::default()
-    };
-    insert_collapsed_children(&mut tree, &canonical_root, &base, "");
-    let mut entries_seen = 0usize;
-    let mut walk_cutoff = false;
-    let mut builder = WalkBuilder::new(&base);
-    builder
-        .hidden(false)
-        .follow_links(false)
-        .require_git(false)
-        .max_depth(Some(depth + 1))
-        .add_custom_ignore_filename(".agentignore")
-        .sort_by_file_name(std::cmp::Ord::cmp)
-        .filter_entry(|entry| !is_collapsed_name(entry));
-    for entry in builder.build() {
-        let Ok(entry) = entry else { continue };
-        if entry.depth() == 0 {
-            continue;
-        }
-        let Some(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_symlink() || !is_confined(&canonical_root, entry.path()) {
-            continue;
-        }
-        let rel = entry
-            .path()
-            .strip_prefix(&base)
-            .map_err(|_| ListDirError::Failed)?;
-        let relative = rel.to_string_lossy().replace('\\', "/");
-        // Walk order is byte-sorted, so anything at or before a v2 walk cursor was
-        // already reported by an earlier window and does not count against this one.
-        if after_walk
-            .as_deref()
-            .is_some_and(|after| walk_order_at_or_before(&relative, after))
-        {
-            continue;
-        }
-        entries_seen += 1;
-        if entries_seen > scan_limit {
-            walk_cutoff = true;
-            break;
-        }
-        let is_directory = kind.is_dir();
-        insert(&mut tree, &relative, is_directory, false);
-        if is_directory && entry.depth() < depth {
-            insert_collapsed_children(&mut tree, &canonical_root, entry.path(), &relative);
-        }
-    }
-    let mut entries = Vec::new();
-    collect_children(&tree, 0, depth, "", &mut entries);
+    let walk_cursor = parse_walk_cursor(cursor, &root_identity, scope, depth)?;
+    let start_walk_after = walk_cursor.as_ref().map(|state| state.walk_after.clone());
+    let replay_batch = walk_cursor.as_ref().is_some_and(|state| state.replay);
+    let shown = walk_cursor
+        .as_ref()
+        .map_or_else(Vec::new, |state| state.shown.clone());
+    let seen_directories = walk_cursor
+        .as_ref()
+        .map_or_else(Vec::new, |state| state.seen_directories.clone());
+    let seen_collapsed = walk_cursor
+        .as_ref()
+        .map_or_else(Vec::new, |state| state.seen_collapsed.clone());
+    let batch = scan_directory_batch(
+        &canonical_root,
+        &base,
+        depth,
+        scan_limit,
+        start_walk_after.as_deref(),
+    )?;
+    let ScanBatch {
+        mut entries,
+        walk_after: batch_walk_after,
+        scan_more,
+    } = batch;
+    entries.retain(|entry| {
+        !(seen_directories.contains(&entry.path)
+            || entry.collapsed && seen_collapsed.contains(&entry.path)
+            || replay_batch && shown.contains(&entry.path))
+    });
     let start = match after.as_deref() {
         Some(after) => entries
             .iter()
@@ -175,20 +150,48 @@ fn list_dir_sync_with_cursor(
             .ok_or(ListDirError::StaleCursor)?,
         None => 0,
     };
+    // A legacy v1 cursor records display progress but has no replay state. Seed
+    // that progress before emitting a v2 cursor, otherwise replaying a partially
+    // displayed scan window can show rows from before the v1 cursor again.
+    if walk_cursor.is_none() && after.is_some() {
+        for entry in &entries[..start] {
+            if !shown.contains(&entry.path) {
+                shown.push(entry.path.clone());
+            }
+            if entry.directory && !entry.collapsed && !seen_directories.contains(&entry.path) {
+                seen_directories.push(entry.path.clone());
+            }
+            if entry.collapsed && !seen_collapsed.contains(&entry.path) {
+                seen_collapsed.push(entry.path.clone());
+            }
+        }
+    }
     let end = start.saturating_add(limit).min(entries.len());
     let page = &entries[start..end];
     let mut lines: Vec<_> = page.iter().map(|entry| entry.line.clone()).collect();
     let truncated = entries.len().saturating_sub(end);
     let heading = scope;
+    let batch_exhausted = end == entries.len();
+    let has_more = !batch_exhausted || scan_more;
+    let next_cursor = cursor_after_page(
+        batch_walk_after.as_deref(),
+        start_walk_after.as_deref(),
+        page,
+        batch_exhausted,
+        shown,
+        seen_directories,
+        seen_collapsed,
+    );
     append_continuation(
         &mut lines,
         page,
         truncated,
-        walk_cutoff,
-        after_walk.is_some(),
+        scan_more,
+        has_more,
         (&root_identity, heading, depth),
+        &next_cursor,
     )?;
-    if walk_cutoff {
+    if scan_more {
         lines.push(format!(
             "[Directory listing incomplete under {heading:?}: traversal stopped at its scan limit; additional entries were not checked.]"
         ));
@@ -210,6 +213,126 @@ fn is_collapsed_name(entry: &DirEntry) -> bool {
             .file_name()
             .to_str()
             .is_some_and(|name| COLLAPSED_DIRS.contains(&name))
+}
+
+struct ScanBatch {
+    entries: Vec<DisplayEntry>,
+    walk_after: Option<String>,
+    scan_more: bool,
+}
+
+fn scan_directory_batch(
+    canonical_root: &Path,
+    base: &Path,
+    depth: usize,
+    scan_limit: usize,
+    after_walk: Option<&str>,
+) -> Result<ScanBatch, ListDirError> {
+    let mut tree = Node {
+        directory: true,
+        ..Node::default()
+    };
+    insert_collapsed_children(&mut tree, canonical_root, base, "");
+    let mut entries_seen = 0usize;
+    let mut walk_after = after_walk.map(str::to_owned);
+    let mut scan_more = false;
+    let mut builder = WalkBuilder::new(base);
+    builder
+        .hidden(false)
+        .follow_links(false)
+        .require_git(false)
+        .max_depth(Some(depth + 1))
+        .add_custom_ignore_filename(".agentignore")
+        .sort_by_file_name(std::cmp::Ord::cmp)
+        .filter_entry(|entry| !is_collapsed_name(entry));
+    for entry in builder.build() {
+        let Ok(entry) = entry else { continue };
+        if entry.depth() == 0 {
+            continue;
+        }
+        let Some(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_symlink() || !is_confined(canonical_root, entry.path()) {
+            continue;
+        }
+        let rel = entry
+            .path()
+            .strip_prefix(base)
+            .map_err(|_| ListDirError::Failed)?;
+        let relative = rel.to_string_lossy().replace('\\', "/");
+        if after_walk.is_some_and(|after| walk_order_at_or_before(&relative, after)) {
+            continue;
+        }
+        entries_seen += 1;
+        if entries_seen > scan_limit {
+            scan_more = true;
+            break;
+        }
+        walk_after = Some(relative.clone());
+        let is_directory = kind.is_dir();
+        insert(&mut tree, &relative, is_directory, false);
+        if is_directory && entry.depth() < depth {
+            insert_collapsed_children(&mut tree, canonical_root, entry.path(), &relative);
+        }
+    }
+    let mut entries = Vec::new();
+    collect_children(&tree, 0, depth, "", &mut entries);
+    Ok(ScanBatch {
+        entries,
+        walk_after,
+        scan_more,
+    })
+}
+
+fn cursor_after_page(
+    batch_walk_after: Option<&str>,
+    start_walk_after: Option<&str>,
+    page: &[DisplayEntry],
+    batch_exhausted: bool,
+    mut shown: Vec<String>,
+    mut seen_directories: Vec<String>,
+    mut seen_collapsed: Vec<String>,
+) -> WalkCursor {
+    for entry in page {
+        if entry.directory && !entry.collapsed && !seen_directories.contains(&entry.path) {
+            seen_directories.push(entry.path.clone());
+        }
+        if entry.collapsed && !seen_collapsed.contains(&entry.path) {
+            seen_collapsed.push(entry.path.clone());
+        }
+    }
+    if batch_exhausted {
+        if let Some(frontier) = batch_walk_after {
+            seen_directories.retain(|path| path_is_at_or_below(frontier, path));
+            seen_collapsed
+                .retain(|path| !path.contains('/') || path_is_at_or_below(frontier, path));
+        } else {
+            seen_directories.clear();
+            seen_collapsed.retain(|path| !path.contains('/'));
+        }
+        shown.clear();
+    } else {
+        for entry in page {
+            if !shown.contains(&entry.path) {
+                shown.push(entry.path.clone());
+            }
+        }
+    }
+    WalkCursor {
+        walk_after: if batch_exhausted {
+            batch_walk_after
+                .or(start_walk_after)
+                .unwrap_or_default()
+                .to_owned()
+        } else {
+            start_walk_after.unwrap_or_default().to_owned()
+        },
+        replay: !batch_exhausted,
+        shown,
+        seen_directories,
+        seen_collapsed,
+    }
 }
 
 fn insert_collapsed_children(tree: &mut Node, root: &Path, parent: &Path, relative_parent: &str) {
@@ -246,6 +369,8 @@ fn insert(root: &mut Node, path: &str, is_directory: bool, collapsed: bool) {
 struct DisplayEntry {
     path: String,
     line: String,
+    directory: bool,
+    collapsed: bool,
 }
 
 fn collect_children(
@@ -273,6 +398,8 @@ fn collect_children(
         entries.push(DisplayEntry {
             path: path.clone(),
             line: format!("{}{name}{suffix}{collapsed}", "  ".repeat(indent)),
+            directory: child.directory,
+            collapsed: child.collapsed,
         });
         if child.directory && !child.collapsed && indent + 1 < max_depth {
             collect_children(child, indent + 1, max_depth, &path, entries);
@@ -280,14 +407,14 @@ fn collect_children(
     }
 }
 
-/// Parse a v2 walk-order position. `walk_after` need not name a path that still
-/// exists, since deletion does not invalidate where the next traversal resumes.
+/// Parse a v2 traversal position. `walk_after` marks the committed scan boundary and may be gone.
+/// During replay it stays at the prior boundary while `shown` suppresses rows already displayed.
 fn parse_walk_cursor(
     cursor: Option<&serde_json::Value>,
     root_identity: &str,
     scope: &str,
     depth: usize,
-) -> Result<Option<String>, ListDirError> {
+) -> Result<Option<WalkCursor>, ListDirError> {
     let Some(cursor) = cursor else {
         return Ok(None);
     };
@@ -301,27 +428,78 @@ fn parse_walk_cursor(
     if cursor_root != Some(root_identity)
         || cursor_scope != Some(scope)
         || cursor_depth != u64::try_from(depth).ok()
-        || walk_after.is_none_or(str::is_empty)
+        || walk_after.is_none()
     {
         return Err(ListDirError::StaleCursor);
     }
     let walk_after = walk_after.ok_or(ListDirError::StaleCursor)?;
-    ProjectRelativePath::new(walk_after.to_owned()).map_err(|_| ListDirError::StaleCursor)?;
-    Ok(Some(walk_after.to_owned()))
+    let extended = cursor.get("replay").is_some();
+    if !walk_after.is_empty() {
+        ProjectRelativePath::new(walk_after.to_owned()).map_err(|_| ListDirError::StaleCursor)?;
+    } else if !extended {
+        return Err(ListDirError::StaleCursor);
+    }
+    if !extended {
+        return Ok(Some(WalkCursor {
+            walk_after: walk_after.to_owned(),
+            replay: false,
+            shown: Vec::new(),
+            seen_directories: Vec::new(),
+            seen_collapsed: Vec::new(),
+        }));
+    }
+    let replay = cursor
+        .get("replay")
+        .and_then(serde_json::Value::as_bool)
+        .ok_or(ListDirError::StaleCursor)?;
+    let shown = parse_cursor_paths(cursor.get("shown"))?;
+    let seen_directories = parse_cursor_paths(cursor.get("seen_directories"))?;
+    let seen_collapsed = parse_cursor_paths(cursor.get("seen_collapsed"))?;
+    Ok(Some(WalkCursor {
+        walk_after: walk_after.to_owned(),
+        replay,
+        shown,
+        seen_directories,
+        seen_collapsed,
+    }))
+}
+
+struct WalkCursor {
+    walk_after: String,
+    replay: bool,
+    shown: Vec<String>,
+    seen_directories: Vec<String>,
+    seen_collapsed: Vec<String>,
+}
+
+fn parse_cursor_paths(value: Option<&serde_json::Value>) -> Result<Vec<String>, ListDirError> {
+    value
+        .and_then(serde_json::Value::as_array)
+        .ok_or(ListDirError::StaleCursor)?
+        .iter()
+        .map(|path| {
+            let path = path.as_str().ok_or(ListDirError::StaleCursor)?;
+            ProjectRelativePath::new(path.to_owned()).map_err(|_| ListDirError::StaleCursor)?;
+            Ok(path.to_owned())
+        })
+        .collect()
 }
 
 fn walk_cursor_line(
-    root_identity: &str,
-    scope: &str,
-    depth: usize,
-    displayed_path: &str,
+    cursor_context: (&str, &str, usize),
+    state: &WalkCursor,
 ) -> Result<String, ListDirError> {
+    let (root_identity, scope, depth) = cursor_context;
     let cursor = serde_json::json!({
         "version": 2,
         "root": root_identity,
         "scope": scope,
         "depth": depth,
-        "walk_after": displayed_path,
+        "walk_after": state.walk_after,
+        "replay": state.replay,
+        "shown": state.shown,
+        "seen_directories": state.seen_directories,
+        "seen_collapsed": state.seen_collapsed,
     });
     let cursor = serde_json::to_string(&cursor).map_err(|_| ListDirError::Failed)?;
     Ok(format!("[Continue listing with cursor: {cursor}]"))
@@ -331,54 +509,27 @@ fn append_continuation(
     lines: &mut Vec<String>,
     page: &[DisplayEntry],
     truncated: usize,
-    walk_cutoff: bool,
-    has_walk_cursor: bool,
+    scan_cutoff: bool,
+    has_more: bool,
     cursor_context: (&str, &str, usize),
+    state: &WalkCursor,
 ) -> Result<(), ListDirError> {
     const FRESH_LISTING: &str = "[Directory contents can change between pages; restart without a cursor for a fresh listing.]";
-    let (root_identity, scope, depth) = cursor_context;
-    if walk_cutoff {
-        if let Some(displayed) = page.last() {
-            lines.push(walk_cursor_line(
-                root_identity,
-                scope,
-                depth,
-                &displayed.path,
-            )?);
-        } else {
+    if has_more {
+        if page.is_empty() {
             lines.push("[No entries were displayed; the scan position was not advanced.]".into());
+        } else {
+            lines.push(walk_cursor_line(cursor_context, state)?);
         }
         lines.push(FRESH_LISTING.into());
     }
     if truncated > 0 {
-        if walk_cutoff {
+        if scan_cutoff {
             lines.push(format!(
                 "[Known entries omitted by display limit: {truncated}; unchecked entries may remain.]"
             ));
         } else {
             lines.push(format!("[{truncated} entries omitted]"));
-            if has_walk_cursor {
-                if let Some(displayed) = page.last() {
-                    lines.push(walk_cursor_line(
-                        root_identity,
-                        scope,
-                        depth,
-                        &displayed.path,
-                    )?);
-                }
-            } else {
-                let after = page.last().ok_or(ListDirError::Failed)?.path.as_str();
-                let cursor = serde_json::json!({
-                    "version": 1,
-                    "root": root_identity,
-                    "scope": scope,
-                    "depth": depth,
-                    "after": after,
-                });
-                let cursor = serde_json::to_string(&cursor).map_err(|_| ListDirError::Failed)?;
-                lines.push(format!("[Continue listing with cursor: {cursor}]"));
-                lines.push(FRESH_LISTING.into());
-            }
         }
     }
     Ok(())
@@ -397,6 +548,13 @@ fn walk_order_at_or_before(path: &str, after: &str) -> bool {
             (Some(_), None) => return false,
         }
     }
+}
+
+fn path_is_at_or_below(path: &str, directory: &str) -> bool {
+    path == directory
+        || path
+            .strip_prefix(directory)
+            .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
 fn parse_cursor(
@@ -479,6 +637,42 @@ fn bounded_limit(value: Option<&serde_json::Value>, default: usize, maximum: usi
 mod tests {
     use super::list_dir_sync;
     use std::fs;
+
+    fn collect_pages(
+        root: &std::path::Path,
+        expected: &[&str],
+        depth: usize,
+        display_limit: usize,
+        scan_limit: usize,
+    ) -> Vec<String> {
+        let mut seen = Vec::new();
+        let mut cursor: Option<serde_json::Value> = None;
+        for _ in 0..32 {
+            let page = super::list_dir_sync_with_cursor(
+                root,
+                None,
+                depth,
+                display_limit,
+                scan_limit,
+                cursor.as_ref(),
+            )
+            .unwrap();
+            for line in page.lines().map(str::trim) {
+                if expected.contains(&line) {
+                    seen.push(line.to_owned());
+                }
+            }
+            match page
+                .lines()
+                .find_map(|line| line.strip_prefix("[Continue listing with cursor: "))
+                .and_then(|line| line.strip_suffix(']'))
+            {
+                Some(text) => cursor = Some(serde_json::from_str(text).unwrap()),
+                None => break,
+            }
+        }
+        seen
+    }
 
     #[test]
     fn directory_tree_is_sorted_folders_first_and_collapses_large_ignored_folders() {
@@ -635,7 +829,7 @@ mod tests {
         for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
             fs::write(temp.path().join(name), "x").unwrap();
         }
-        // First window stops after a.txt; its walk cursor names a.txt.
+        // The traversal position is after a.txt, even if that path disappears before resuming.
         let first = super::list_dir_sync_with_cursor(temp.path(), None, 2, 500, 1, None).unwrap();
         let text = first
             .lines()
@@ -685,6 +879,128 @@ mod tests {
         }
 
         assert_eq!(seen, ["a.txt", "b.txt", "c.txt", "d.txt"]);
+    }
+
+    #[test]
+    fn directory_listing_upgrades_legacy_cursor_without_repeating_prior_entries() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
+            fs::write(temp.path().join(name), "x").unwrap();
+        }
+        let legacy_cursor = serde_json::json!({
+            "version": 1,
+            "root": super::root_identity(&temp.path().canonicalize().unwrap()),
+            "scope": ".",
+            "depth": 2,
+            "after": "a.txt",
+        });
+
+        let mut seen = Vec::new();
+        let mut cursor = Some(legacy_cursor);
+        for _ in 0..8 {
+            let page =
+                super::list_dir_sync_with_cursor(temp.path(), None, 2, 1, 3, cursor.as_ref())
+                    .unwrap();
+            for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
+                if page.lines().any(|line| line.trim() == name) {
+                    seen.push(name);
+                }
+            }
+            cursor = page
+                .lines()
+                .find_map(|line| line.strip_prefix("[Continue listing with cursor: "))
+                .and_then(|line| line.strip_suffix(']'))
+                .and_then(|text| serde_json::from_str(text).ok());
+            if cursor.is_none() {
+                break;
+            }
+        }
+
+        assert_eq!(seen, ["b.txt", "c.txt", "d.txt"]);
+    }
+
+    #[test]
+    fn directory_listing_does_not_skip_files_after_directory_first_display() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("a.txt"), "x").unwrap();
+        fs::create_dir(temp.path().join("b")).unwrap();
+        fs::write(temp.path().join("c.txt"), "x").unwrap();
+
+        let mut seen = Vec::new();
+        let mut cursor: Option<serde_json::Value> = None;
+        for _ in 0..8 {
+            let page =
+                super::list_dir_sync_with_cursor(temp.path(), None, 2, 1, 2, cursor.as_ref())
+                    .unwrap();
+            for line in page.lines().map(str::trim) {
+                if ["a.txt", "b/", "c.txt"].contains(&line) {
+                    seen.push(line.to_owned());
+                }
+            }
+            match page
+                .lines()
+                .find_map(|line| line.strip_prefix("[Continue listing with cursor: "))
+                .and_then(|line| line.strip_suffix(']'))
+            {
+                Some(text) => cursor = Some(serde_json::from_str(text).unwrap()),
+                None => break,
+            }
+        }
+
+        assert_eq!(seen, ["b/", "a.txt", "c.txt"]);
+    }
+
+    #[test]
+    fn directory_listing_continues_nested_entries_exactly_once_at_both_limits() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("a/nested")).unwrap();
+        fs::write(temp.path().join("a/nested/one.txt"), "x").unwrap();
+        fs::write(temp.path().join("a/nested/two.txt"), "x").unwrap();
+        fs::write(temp.path().join("z.txt"), "x").unwrap();
+
+        let seen = collect_pages(
+            temp.path(),
+            &["a/", "nested/", "one.txt", "two.txt", "z.txt"],
+            3,
+            1,
+            2,
+        );
+
+        assert_eq!(seen, ["a/", "nested/", "one.txt", "two.txt", "z.txt"]);
+    }
+
+    #[test]
+    fn directory_listing_continues_collapsed_entries_exactly_once_at_both_limits() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(temp.path().join(".git")).unwrap();
+        fs::create_dir_all(temp.path().join("a/.git")).unwrap();
+        fs::write(temp.path().join("a/file.txt"), "x").unwrap();
+        fs::write(temp.path().join("z.txt"), "x").unwrap();
+
+        let seen = collect_pages(
+            temp.path(),
+            &[
+                ".git/ [ignored]",
+                "a/",
+                ".git/ [ignored]",
+                "file.txt",
+                "z.txt",
+            ],
+            2,
+            1,
+            2,
+        );
+
+        assert_eq!(
+            seen,
+            [
+                ".git/ [ignored]",
+                "a/",
+                ".git/ [ignored]",
+                "file.txt",
+                "z.txt"
+            ]
+        );
     }
 
     #[test]

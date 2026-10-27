@@ -393,7 +393,11 @@ impl ToolRegistration {
                                     "root": {"type": "string"},
                                     "scope": {"type": "string"},
                                     "depth": {"type": "integer"},
-                                    "walk_after": {"type": "string"}
+                                    "walk_after": {"type": "string"},
+                                    "replay": {"type": "boolean"},
+                                    "shown": {"type": "array", "items": {"type": "string"}},
+                                    "seen_directories": {"type": "array", "items": {"type": "string"}},
+                                    "seen_collapsed": {"type": "array", "items": {"type": "string"}}
                                 },
                                 "required": ["version", "root", "scope", "depth", "walk_after"],
                                 "additionalProperties": false
@@ -631,6 +635,17 @@ mod tests {
                 "scope": ".",
                 "depth": 2,
                 "walk_after": "a.txt"
+            }),
+            serde_json::json!({
+                "version": 2,
+                "root": "root-id",
+                "scope": ".",
+                "depth": 2,
+                "walk_after": "",
+                "replay": true,
+                "shown": ["b/"],
+                "seen_directories": ["b"],
+                "seen_collapsed": []
             }),
         ] {
             assert!(crate::tool_schema::tool_arguments_match(
