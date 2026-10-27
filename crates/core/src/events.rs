@@ -163,6 +163,15 @@ pub enum AggregateId {
     UserModel(UserModelId),
 }
 
+/// Bounded reason why a previously admitted context checkpoint is no longer trusted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckpointInvalidationReason {
+    ArtifactMissing,
+    UnsafeArtifact,
+    ContentMismatch,
+}
+
 /// Immutable work/control versions captured when a decision asks to resolve a blocker.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DecisionBlockerPin {
@@ -334,6 +343,10 @@ pub enum DomainEvent {
         run: RunId,
         artifact: ArtifactRef,
         sequence: u64,
+    },
+    ContextCheckpointInvalidated {
+        revision: u64,
+        reason: CheckpointInvalidationReason,
     },
     UsageRecorded {
         usage: crate::UsageRecord,

@@ -1,6 +1,6 @@
 use super::{
-    CURRENT_SCHEMA_VERSION, StoreError, migration, project_mutation, routine, seat_turn, todo,
-    user_model,
+    CURRENT_SCHEMA_VERSION, StoreError, context_compaction, migration, project_mutation, routine,
+    seat_turn, todo, user_model,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
@@ -480,5 +480,6 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     todo::migrate(connection)?;
     seat_turn::migrate(connection)?;
     project_mutation::migrate(connection)?;
+    context_compaction::migrate(connection)?;
     Ok(())
 }
