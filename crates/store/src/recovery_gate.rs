@@ -1,4 +1,4 @@
-use super::{ProjectId, Store, StoreError, StoreInner};
+use super::{ProjectId, Store, StoreError, StoreInner, parse_attempt_state, parse_run_state};
 use rusqlite::OptionalExtension;
 use std::collections::HashMap;
 use std::sync::{Arc, MutexGuard};
@@ -51,7 +51,7 @@ pub struct ProjectWorkerRef {
 
 /// Result of attempting to acquire the exclusive recovery lease.
 pub enum RecoveryStart {
-    /// Another Runtime already completed recovery for this StoreInner and project.
+    /// Another Runtime already completed recovery for this `StoreInner` and project.
     AlreadyReady,
     /// This caller owns the exclusive recovery lease.
     Lease(RecoveryLease),
@@ -89,7 +89,6 @@ pub(crate) struct RecoveryGate {
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum AdmissionState {
-    Open,
     Closing,
     Ready,
 }
@@ -117,7 +116,7 @@ struct RecoveryState {
 impl Default for ProjectState {
     fn default() -> Self {
         Self {
-            admission: AdmissionState::Open,
+            admission: AdmissionState::Closing,
             operations: HashMap::new(),
             recovery: None,
         }
@@ -193,12 +192,14 @@ impl Store {
         if !exists {
             return Err(StoreError::ProjectNotFound);
         }
-        if gate
-            .projects
-            .get(&project)
-            .is_some_and(|state| state.admission == AdmissionState::Ready)
+        if let Some(state) = gate.projects.get_mut(&project)
+            && state.admission == AdmissionState::Ready
         {
-            return Ok(RecoveryStart::AlreadyReady);
+            if state.operations.is_empty() {
+                return Ok(RecoveryStart::AlreadyReady);
+            }
+            state.admission = AdmissionState::Closing;
+            return Err(StoreError::RecoveryBlocked);
         }
         let token = gate.next_token()?;
         let state = gate.projects.entry(project).or_default();
@@ -299,18 +300,19 @@ impl Store {
                 let transaction = connection.transaction_with_behavior(
                     rusqlite::TransactionBehavior::Immediate,
                 )?;
-                let record: Option<(String, String)> = transaction
+                let record: Option<(String, String, bool)> = transaction
                     .query_row(
-                        "SELECT r.state,a.state FROM runs r JOIN attempts a ON a.run_id=r.id WHERE r.id=?1 AND a.attempt_id=?2 AND r.project_id=?3",
+                        "SELECT r.state,a.state,EXISTS(SELECT 1 FROM attempts active WHERE active.run_id=r.id AND active.state='running') FROM runs r JOIN attempts a ON a.run_id=r.id WHERE r.id=?1 AND a.attempt_id=?2 AND r.project_id=?3",
                         rusqlite::params![run.to_string(), attempt.to_string(), permit.project.to_string()],
-                        |row| Ok((row.get(0)?, row.get(1)?)),
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                     )
                     .optional()?;
-                let Some((run_state, attempt_state)) = record else {
+                let Some((run_state, attempt_state, has_running_attempt)) = record else {
                     return Err(StoreError::InvalidTransition);
                 };
-                if matches!(run_state.as_str(), "running" | "uncertain")
-                    || attempt_state == "running"
+                if matches!(parse_run_state(&run_state)?, hull_core::RunState::Running | hull_core::RunState::Uncertain)
+                    || parse_attempt_state(&attempt_state)? == hull_core::AttemptState::Running
+                    || has_running_attempt
                 {
                     return Err(StoreError::OperationNotQuiescent);
                 }
@@ -348,6 +350,15 @@ impl RecoveryGate {
             .checked_add(1)
             .ok_or(StoreError::RecoveryTokenExhausted)?;
         Ok(self.next_token)
+    }
+
+    pub(crate) fn mark_new_project_ready(&mut self, project: ProjectId) -> Result<(), StoreError> {
+        let state = self.projects.entry(project).or_default();
+        if state.recovery.is_some() || !state.operations.is_empty() {
+            return Err(StoreError::RecoveryBlocked);
+        }
+        state.admission = AdmissionState::Ready;
+        Ok(())
     }
 }
 
@@ -448,6 +459,12 @@ impl ProjectOperationPermit {
 impl ProjectOperationRef {
     /// Begins a counted use for a Store call. The caller must retain the returned guard until the
     /// complete call, including any filesystem work, has returned.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidOperationPermit`] when the reference belongs to another
+    /// Store/project or its owner has been abandoned, and [`StoreError::Poisoned`] if the gate
+    /// mutex is poisoned.
     pub fn enter(
         &self,
         store: &Store,
@@ -506,6 +523,12 @@ impl ProjectWorkerPermit {
 
 impl ProjectWorkerRef {
     /// Starts a counted Store call for this worker.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidOperationPermit`] when the reference belongs to another
+    /// Store/project or its worker has been abandoned, and [`StoreError::Poisoned`] if the gate
+    /// mutex is poisoned.
     pub fn enter(
         &self,
         store: &Store,
@@ -595,6 +618,12 @@ impl RecoveryLease {
 
     /// Completes recovery after the caller has reconciled all actionable records. The Store
     /// performs a final durable safety predicate before reopening admissions.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::RecoveryBlocked`] if operations remain active or durable state is
+    /// unsafe, [`StoreError::InvalidRecoveryLease`] if this lease is stale or belongs to another
+    /// Store, or a database/lock error.
     pub fn finish(self, store: &Store) -> Result<(), StoreError> {
         store.finish_project_recovery(self)
     }
@@ -602,6 +631,12 @@ impl RecoveryLease {
 
 impl RecoveryRef {
     /// Starts a counted recovery Store call.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidRecoveryLease`] when the reference belongs to another
+    /// Store/project or its lease has been abandoned, and [`StoreError::Poisoned`] if the gate
+    /// mutex is poisoned.
     pub fn enter(&self, store: &Store, project: ProjectId) -> Result<RecoveryUse, StoreError> {
         if !Arc::ptr_eq(&self.inner, &store.inner) || project != self.project {
             return Err(StoreError::InvalidRecoveryLease);
@@ -631,16 +666,14 @@ impl RecoveryUse {
         if !self.active {
             return;
         }
-        if let Ok(mut gate) = lock_inner_gate(&self.inner) {
-            if let Some(state) = gate.projects.get_mut(&self.project) {
-                if let Some(recovery) = state.recovery.as_mut() {
-                    if recovery.token == self.token {
-                        recovery.in_flight = recovery.in_flight.saturating_sub(1);
-                        if !recovery.owner_live && recovery.in_flight == 0 {
-                            state.recovery = None;
-                        }
-                    }
-                }
+        if let Ok(mut gate) = lock_inner_gate(&self.inner)
+            && let Some(state) = gate.projects.get_mut(&self.project)
+            && let Some(recovery) = state.recovery.as_mut()
+            && recovery.token == self.token
+        {
+            recovery.in_flight = recovery.in_flight.saturating_sub(1);
+            if !recovery.owner_live && recovery.in_flight == 0 {
+                state.recovery = None;
             }
         }
         self.active = false;
@@ -658,17 +691,17 @@ impl Drop for RecoveryLease {
         if !self.active {
             return;
         }
-        if let Ok(mut gate) = lock_inner_gate(&self.inner) {
-            if let Some(state) = gate.projects.get_mut(&self.project) {
-                if let Some(recovery) = state.recovery.as_mut() {
-                    if recovery.token == self.token {
-                        recovery.owner_live = false;
-                        if recovery.in_flight == 0 {
-                            state.recovery = None;
-                        }
-                    }
+        if let Ok(mut gate) = lock_inner_gate(&self.inner)
+            && let Some(state) = gate.projects.get_mut(&self.project)
+        {
+            state.admission = AdmissionState::Closing;
+            if let Some(recovery) = state.recovery.as_mut()
+                && recovery.token == self.token
+            {
+                recovery.owner_live = false;
+                if recovery.in_flight == 0 {
+                    state.recovery = None;
                 }
-                state.admission = AdmissionState::Closing;
             }
         }
         self.active = false;
@@ -823,7 +856,15 @@ mod tests {
 
     #[test]
     fn dropped_recovery_lease_cannot_be_replaced_until_its_calls_drain() {
-        let (_directory, store, project) = store_with_project();
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join("recovery-gate.sqlite3");
+        let project = ProjectId::new();
+        let initial = Store::open(&path).expect("store opens");
+        initial
+            .create_project(CommandId::new(), project, "Gate lease")
+            .expect("project is created");
+        drop(initial);
+        let store = Store::open(&path).expect("store reopens");
         let RecoveryStart::Lease(lease) = store
             .begin_project_recovery(project)
             .expect("first recovery owns the lease")
@@ -850,5 +891,99 @@ mod tests {
             panic!("abandoned lease must not mark the project ready");
         };
         retry.finish(&store).expect("safe project reopens");
+    }
+
+    #[test]
+    fn reopening_existing_project_requires_recovery_before_admission() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join("recovery-gate.sqlite3");
+        let project = ProjectId::new();
+        let store = Store::open(&path).expect("store opens");
+        store
+            .create_project(CommandId::new(), project, "Gate reopen")
+            .expect("project is created");
+        drop(store);
+
+        let reopened = Store::open(&path).expect("store reopens");
+        assert!(matches!(
+            reopened.begin_project_operation(project),
+            Err(StoreError::RecoveryRequired)
+        ));
+        let RecoveryStart::Lease(lease) = reopened
+            .begin_project_recovery(project)
+            .expect("existing project begins closed")
+        else {
+            panic!("reopened project must be reconciled");
+        };
+        lease.finish(&reopened).expect("safe project reopens");
+        let permit = reopened
+            .begin_project_operation(project)
+            .expect("admission follows successful recovery");
+        drop(permit);
+    }
+
+    #[test]
+    fn replayed_project_creation_does_not_reopen_an_abandoned_gate() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let store =
+            Store::open(directory.path().join("recovery-gate.sqlite3")).expect("store opens");
+        let project = ProjectId::new();
+        let command = CommandId::new();
+        store
+            .create_project(command, project, "Gate replay")
+            .expect("project is created");
+        let permit = store
+            .begin_project_operation(project)
+            .expect("new project is ready");
+        drop(permit);
+
+        assert!(matches!(
+            store.begin_project_operation(project),
+            Err(StoreError::RecoveryRequired)
+        ));
+        store
+            .create_project(command, project, "Gate replay")
+            .expect("receipt replay succeeds without changing gate state");
+        assert!(matches!(
+            store.begin_project_operation(project),
+            Err(StoreError::RecoveryRequired)
+        ));
+    }
+
+    #[test]
+    fn concurrent_project_creation_and_recovery_leave_project_ready_only_after_create() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let store =
+            Store::open(directory.path().join("recovery-gate.sqlite3")).expect("store opens");
+        let new_project = ProjectId::new();
+        let command = CommandId::new();
+        let start = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let create_store = store.clone();
+        let create_start = std::sync::Arc::clone(&start);
+        let create = std::thread::spawn(move || {
+            create_start.wait();
+            create_store.create_project(command, new_project, "Concurrent create")
+        });
+        let recovery_store = store.clone();
+        let recovery_start = std::sync::Arc::clone(&start);
+        let recovery = std::thread::spawn(move || {
+            recovery_start.wait();
+            recovery_store.begin_project_recovery(new_project)
+        });
+
+        start.wait();
+        create
+            .join()
+            .expect("create thread completes")
+            .expect("project creation succeeds");
+        let recovery = recovery.join().expect("recovery thread completes");
+        assert!(matches!(
+            recovery,
+            Err(StoreError::ProjectNotFound) | Ok(RecoveryStart::AlreadyReady)
+        ));
+        let permit = store
+            .begin_project_operation(new_project)
+            .expect("serialized creation leaves new project ready");
+        drop(permit);
     }
 }
