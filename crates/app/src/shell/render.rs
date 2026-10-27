@@ -270,6 +270,8 @@ impl AppShell {
             }
         } else if layout.sidebar_visible {
             body = body.child(sidebar(
+                window,
+                cx,
                 layout.sidebar_width,
                 layout.narrow,
                 &self.snapshot,
@@ -327,6 +329,8 @@ impl AppShell {
         );
         if layout.narrow && self.ui.roster.sidebar_overlay {
             body = body.child(sidebar_overlay(
+                window,
+                cx,
                 &self.snapshot,
                 &self.project_items,
                 self.runtime_data.as_ref().map(RuntimeProjectData::project),

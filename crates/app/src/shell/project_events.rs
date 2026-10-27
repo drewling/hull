@@ -74,6 +74,10 @@ fn home_projection_covers_page(
             .roster
             .as_ref()
             .is_ok_and(|roster| roster.project.id == project && roster.cursor >= page_cursor)
+        && outcome
+            .mission_tree
+            .as_ref()
+            .is_ok_and(|snapshot| snapshot.project == project && snapshot.cursor >= page_cursor)
         && outcome.todo_plans.is_ok()
         && outcome
             .needs_you
@@ -391,10 +395,12 @@ impl AppShell {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProjectEventProgress, project_event_selection_is_current};
+    use super::{
+        ProjectEventProgress, home_projection_covers_page, project_event_selection_is_current,
+    };
     use crate::shell::ProjectSelection;
     use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
-    use hull_core::{CommandId, EventCursor, ProjectId, SeatId};
+    use hull_core::{CommandId, EventCursor, MissionId, ProjectId, SeatId};
     use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
     use std::{
         sync::mpsc,
@@ -599,6 +605,42 @@ mod tests {
         progress.acknowledge(page);
         assert_eq!(progress.applied_cursor(), Some(newer_projection));
         assert_eq!(progress.resume_cursor(EventCursor::ZERO), page);
+    }
+
+    #[test]
+    fn stale_mission_tree_does_not_cover_a_newer_event_page() {
+        let root = tempfile::tempdir().expect("test data directory");
+        let (executor, runtime) = runtime_and_executor(root.path());
+        let (project, _) = open_test_project(&executor, &runtime, root.path(), "Mission cursor");
+        let data = runtime_data(runtime.clone(), &executor, project, "Mission cursor");
+        let stale_mission_tree = executor
+            .block_on(runtime.project_mission_snapshot(project))
+            .expect("initial mission tree loads");
+
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateMission {
+                input: hull_runtime::CreateMissionInput {
+                    command_id: CommandId::new(),
+                    project,
+                    mission: MissionId::new(),
+                    name: "Committed after the tree read".into(),
+                },
+            }))
+            .expect("mission event is committed");
+        let page_cursor = executor
+            .block_on(runtime.events_after(project, EventCursor::ZERO))
+            .expect("durable event page loads")
+            .next_cursor;
+        let selection = ProjectSelection::new(project, CommandId::new());
+        let mut outcome = executor.block_on(data.load_project_home(selection));
+        assert!(home_projection_covers_page(&outcome, project, page_cursor));
+
+        outcome.mission_tree = Ok(stale_mission_tree);
+        assert!(!home_projection_covers_page(&outcome, project, page_cursor));
+
+        executor
+            .block_on(runtime.shutdown(ShutdownMode::Drain))
+            .expect("Runtime drains after the projection test");
     }
 
     #[test]

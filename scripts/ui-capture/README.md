@@ -49,6 +49,22 @@ scripts/ui-capture/capture.sh target/shots/proposal-accepted light 1280x900 scri
 
 `--capture-decision UUID` is a capture-only app option that opens that Runtime-backed Inbox item directly. The fixture uses an in-process fake provider and never accesses credentials. Keep screenshot output under `target/shots`, which is ignored by Git, and close each capture app automatically when the script finishes.
 
+For a Runtime-backed project sidebar capture with two pods, assigned and unassigned seats, and nested mission/slice rows, seed a fresh scratch directory with the dedicated fixture. The fourth seat is intentionally unassigned so the multi-pod view shows `Ungrouped` from the stored roster. The fixture also creates two missions and multiple slices for scope navigation and parent-key checks:
+
+```sh
+SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
+SIDEBAR_DATA="$SCRATCH_ROOT/sidebar-runtime"
+mkdir -p "$SIDEBAR_DATA"
+scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --sidebar-fixture "$SIDEBAR_DATA"
+CARGO_BUILD_RUSTC_WRAPPER= scripts/cargo-gate cargo build --release -p hull-app --features offscreen-capture
+HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/sidebar-light" light 1280x900 scripts/ui-capture/workbench.scn -- --data-dir "$SIDEBAR_DATA"
+HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/sidebar-dark" dark 1280x900 scripts/ui-capture/workbench.scn -- --data-dir "$SIDEBAR_DATA"
+# This scenario clicks the second slice, re-focuses its sidebar row after the scope transition, presses Left to focus its parent mission, then Enter.
+HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/sidebar-tree" light 1280x900 scripts/ui-capture/sidebar-tree-parent.scn -- --data-dir "$SIDEBAR_DATA"
+```
+
+The base frame shows the actual multi-pod roster and mission tree. The keyboard scenario restores row focus after opening the slice scope before testing Left-to-parent and Enter. The app does not yet provide scoped decision or active-work projections, so scope destinations show only the validated scope name and Needs You count, plus an explicit unavailable-data explanation. Never present project-wide rows as scope-specific. Use a fresh scratch directory for each seed.
+
 For a seat Undo capture, seed disposable projects with completed Runtime mutation snapshots. The conflict fixture leaves one long path changed after the recorded seat write, so a real undo restores the clean file and reports that path without overwriting it:
 
 ```sh
