@@ -1,9 +1,12 @@
 use super::{
-    AttemptId, ContentHash, Generation, OwnerFence, ProjectId, RunId, SeatId, Store, StoreError,
-    Timestamp, TranscriptRecord, parse_id, validate_fence,
+    Actor, AggregateId, AttemptId, CheckpointInvalidationReason, CommandId, ContentHash,
+    DomainEvent, EventCursor, Generation, OwnerFence, ProjectId, RunId, Scope, SeatId, Store,
+    StoreError, Timestamp, TranscriptRecord, append_event, next_aggregate_version, parse_id,
+    payload_hash, replay_receipt, save_receipt, validate_fence,
 };
 use hull_core::MessageId;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
 
 /// Immutable metadata for a content-addressed prompt summary admitted for one seat.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -57,15 +60,64 @@ pub struct ContextTranscriptSnapshot {
     pub fingerprint: ContentHash,
 }
 
+/// Fenced compare-and-invalidate request for a definitively unusable checkpoint artifact.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct InvalidateContextCheckpointInput {
+    pub command_id: CommandId,
+    pub project: ProjectId,
+    pub seat: SeatId,
+    pub authority_run: RunId,
+    pub authority_attempt: AttemptId,
+    pub owner: OwnerFence,
+    /// Highest revision ever admitted, including invalidated rows.
+    pub expected_revision: u64,
+    /// Current independently admitted tip observed by the caller.
+    pub expected_valid_tip: Option<ContentHash>,
+    pub observed_revision: u64,
+    pub observed_hash: ContentHash,
+    pub reason: CheckpointInvalidationReason,
+    pub now: Timestamp,
+}
+
+/// Durable receipt for an invalidation event and all descendants it made unusable.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ContextCheckpointInvalidationReceipt {
+    pub command_id: CommandId,
+    pub project: ProjectId,
+    pub seat: SeatId,
+    pub revision: u64,
+    pub reason: CheckpointInvalidationReason,
+    pub invalidated_revisions: Vec<u64>,
+    pub cursor: EventCursor,
+}
+
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
-    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 27 {
+    let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version > 28 {
         return Err(StoreError::MalformedRecord);
     }
     if version == 25 {
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-        transaction.execute_batch(
-            "CREATE TABLE context_compaction_checkpoints(
+        migrate_25_to_26(connection)?;
+        version = 26;
+    }
+    if version == 26 {
+        migrate_26_to_27(connection)?;
+        version = 27;
+    }
+    if version == 27 {
+        migrate_27_to_28(connection)?;
+        version = 28;
+    }
+    if version != 28 {
+        return Err(StoreError::MalformedRecord);
+    }
+    Ok(())
+}
+
+fn migrate_25_to_26(connection: &mut Connection) -> Result<(), StoreError> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+    transaction.execute_batch(
+        "CREATE TABLE context_compaction_checkpoints(
              project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
              seat_id TEXT NOT NULL,
              revision INTEGER NOT NULL CHECK(revision > 0),
@@ -88,14 +140,15 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
                  REFERENCES context_compaction_checkpoints(project_id,seat_id,checkpoint_hash)
          );
              PRAGMA user_version=26;",
-        )?;
-        transaction.commit()?;
-    }
-    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version == 26 {
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
-        transaction.execute_batch(
-            "CREATE TABLE context_compaction_checkpoints_with_authority(
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn migrate_26_to_27(connection: &mut Connection) -> Result<(), StoreError> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+    transaction.execute_batch(
+        "CREATE TABLE context_compaction_checkpoints_with_authority(
                  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
                  seat_id TEXT NOT NULL,
                  revision INTEGER NOT NULL CHECK(revision > 0),
@@ -136,14 +189,33 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
              ALTER TABLE context_compaction_checkpoints_with_authority
                  RENAME TO context_compaction_checkpoints;
              PRAGMA user_version=27;",
-        )?;
-        transaction.commit()?;
-    }
-    let final_version: i64 =
-        connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if final_version != 27 {
-        return Err(StoreError::MalformedRecord);
-    }
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn migrate_27_to_28(connection: &mut Connection) -> Result<(), StoreError> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+    transaction.execute_batch(
+        "CREATE TABLE IF NOT EXISTS context_compaction_checkpoint_invalidations(
+                 project_id TEXT NOT NULL,
+                 seat_id TEXT NOT NULL,
+                 checkpoint_revision INTEGER NOT NULL CHECK(checkpoint_revision > 0),
+                 checkpoint_hash TEXT NOT NULL,
+                 root_revision INTEGER NOT NULL CHECK(root_revision > 0),
+                 root_hash TEXT NOT NULL,
+                 reason TEXT NOT NULL CHECK(reason IN ('artifact_missing','unsafe_artifact','content_mismatch')),
+                 command_id TEXT NOT NULL REFERENCES receipts(command_id),
+                 event_cursor INTEGER NOT NULL REFERENCES events(cursor),
+                 PRIMARY KEY(project_id,seat_id,checkpoint_revision),
+                 FOREIGN KEY(project_id,seat_id,checkpoint_revision)
+                     REFERENCES context_compaction_checkpoints(project_id,seat_id,revision)
+             );
+             CREATE INDEX IF NOT EXISTS context_compaction_invalidations_by_command
+                 ON context_compaction_checkpoint_invalidations(command_id);
+             PRAGMA user_version=28;",
+    )?;
+    transaction.commit()?;
     Ok(())
 }
 
@@ -198,7 +270,14 @@ impl Store {
                         covered_message_count,covered_through,
                         source_prefix_hash,owner_generation,format_version,summary_version
                    FROM context_compaction_checkpoints
-                  WHERE project_id=?1 AND seat_id=?2 ORDER BY revision ASC",
+                  WHERE project_id=?1 AND seat_id=?2
+                    AND NOT EXISTS (
+                        SELECT 1 FROM context_compaction_checkpoint_invalidations i
+                         WHERE i.project_id=context_compaction_checkpoints.project_id
+                           AND i.seat_id=context_compaction_checkpoints.seat_id
+                           AND i.checkpoint_revision=context_compaction_checkpoints.revision
+                    )
+                  ORDER BY revision ASC",
             )?;
             let rows =
                 statement.query_map(params![project.to_string(), seat.to_string()], |row| {
@@ -263,6 +342,72 @@ impl Store {
                 })
             })
             .collect()
+        })
+    }
+
+    /// Returns the highest revision ever admitted, including rows later invalidated.
+    ///
+    /// # Errors
+    /// Returns `SeatNotFound` for a seat outside the project or a database/record decoding error.
+    pub fn context_checkpoint_revision(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<u64, StoreError> {
+        self.with_connection(|connection| {
+            let belongs: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1 AND project_id=?2)",
+                params![seat.to_string(), project.to_string()],
+                |row| row.get(0),
+            )?;
+            if !belongs {
+                return Err(StoreError::SeatNotFound);
+            }
+            checkpoint_max_revision(connection, project, seat)
+        })
+    }
+
+    /// Invalidates a definitively unusable checkpoint and every admitted descendant.
+    ///
+    /// The immutable checkpoint rows and files are retained. The immediate transaction checks
+    /// the current authority, observed valid tip, and max-ever revision, then commits the
+    /// invalidation rows, project event, and command receipt together.
+    ///
+    /// # Errors
+    /// Returns a conflict when the observed tip or revision is stale, an invalid-transition error
+    /// when the authority is no longer active, or a database/record error on failed persistence.
+    pub fn invalidate_context_checkpoint(
+        &self,
+        input: &InvalidateContextCheckpointInput,
+    ) -> Result<ContextCheckpointInvalidationReceipt, StoreError> {
+        if input.owner.seat != input.seat
+            || input.expected_revision > i64::MAX as u64
+            || input.observed_revision == 0
+            || input.observed_revision > input.expected_revision
+        {
+            return Err(StoreError::InvalidTransition);
+        }
+        let command_hash = payload_hash(
+            "invalidate_context_checkpoint",
+            &(
+                input.project,
+                input.seat,
+                input.authority_run,
+                input.authority_attempt,
+                input.owner,
+                input.expected_revision,
+                input.expected_valid_tip.as_ref(),
+                input.observed_revision,
+                &input.observed_hash,
+                input.reason,
+            ),
+        )?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let receipt = invalidate_checkpoint_in_transaction(&transaction, input, &command_hash)?;
+            transaction.commit()?;
+            Ok(receipt)
         })
     }
 
@@ -333,6 +478,235 @@ impl Store {
                 summary_version: input.summary_version,
             })
         })
+    }
+}
+
+fn invalidate_checkpoint_in_transaction(
+    transaction: &Transaction<'_>,
+    input: &InvalidateContextCheckpointInput,
+    command_hash: &ContentHash,
+) -> Result<ContextCheckpointInvalidationReceipt, StoreError> {
+    if let Some(receipt) = replay_receipt::<ContextCheckpointInvalidationReceipt>(
+        transaction,
+        input.command_id,
+        command_hash,
+    )? {
+        return Ok(receipt);
+    }
+    validate_fence(transaction, input.owner)?;
+    super::seat_view::ensure_automatic_admission(
+        transaction,
+        input.project,
+        input.seat,
+        input.now,
+    )?;
+    validate_invalidation_authority(transaction, input)?;
+    let max_revision = checkpoint_max_revision(transaction, input.project, input.seat)?;
+    if max_revision != input.expected_revision
+        || active_checkpoint_tip(transaction, input.project, input.seat)?
+            != input.expected_valid_tip
+    {
+        return Err(StoreError::RevisionConflict);
+    }
+
+    let relations = checkpoint_relations(transaction, input.project, input.seat)?;
+    if !relations.iter().any(|(revision, hash, _)| {
+        *revision == input.observed_revision && hash == input.observed_hash.as_str()
+    }) {
+        return Err(StoreError::RevisionConflict);
+    }
+    let invalidated = checkpoint_descendants(&relations, input.observed_revision)?;
+    let scope = Scope::new(input.project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+    let aggregate_version = next_aggregate_version(transaction, "seat", &input.seat.to_string())?;
+    let cursor = append_event(
+        transaction,
+        &scope,
+        AggregateId::Seat(input.seat),
+        aggregate_version,
+        input.command_id,
+        Actor::System,
+        DomainEvent::ContextCheckpointInvalidated {
+            revision: input.observed_revision,
+            reason: input.reason,
+        },
+    )?;
+    let reason = invalidation_reason_text(input.reason);
+    let receipt = ContextCheckpointInvalidationReceipt {
+        command_id: input.command_id,
+        project: input.project,
+        seat: input.seat,
+        revision: input.observed_revision,
+        reason: input.reason,
+        invalidated_revisions: invalidated
+            .iter()
+            .map(|(revision, _, _)| *revision)
+            .collect(),
+        cursor,
+    };
+    // The invalidation rows reference the durable command receipt. Save it first, in the same
+    // transaction, so the immediate foreign key is satisfied without weakening it.
+    save_receipt(transaction, command_hash, &receipt)?;
+    for (revision, hash, _) in &invalidated {
+        transaction.execute(
+            "INSERT OR IGNORE INTO context_compaction_checkpoint_invalidations(
+                 project_id,seat_id,checkpoint_revision,checkpoint_hash,
+                 root_revision,root_hash,reason,command_id,event_cursor
+             ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![
+                input.project.to_string(),
+                input.seat.to_string(),
+                i64::try_from(*revision)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                hash,
+                i64::try_from(input.observed_revision)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                input.observed_hash.as_str(),
+                reason,
+                input.command_id.to_string(),
+                i64::try_from(cursor.get())
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            ],
+        )?;
+    }
+    Ok(receipt)
+}
+
+fn validate_invalidation_authority(
+    transaction: &Transaction<'_>,
+    input: &InvalidateContextCheckpointInput,
+) -> Result<(), StoreError> {
+    let authority: Option<(String, String, String, i64, String)> = transaction
+        .query_row(
+            "SELECT r.project_id,r.state,a.state,a.owner_generation,a.owner_seat
+               FROM runs r JOIN attempts a ON a.run_id=r.id
+              WHERE r.id=?1 AND a.attempt_id=?2",
+            params![
+                input.authority_run.to_string(),
+                input.authority_attempt.to_string()
+            ],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((project, run_state, attempt_state, generation, seat)) = authority else {
+        return Err(StoreError::AttemptNotFound);
+    };
+    if parse_id::<ProjectId>(&project)? != input.project
+        || run_state != "running"
+        || attempt_state != "running"
+        || positive_u64(generation)? != input.owner.generation.get()
+        || parse_id::<SeatId>(&seat)? != input.seat
+    {
+        return Err(StoreError::InvalidTransition);
+    }
+    Ok(())
+}
+
+fn checkpoint_max_revision(
+    connection: &Connection,
+    project: ProjectId,
+    seat: SeatId,
+) -> Result<u64, StoreError> {
+    let revision: Option<i64> = connection.query_row(
+        "SELECT MAX(revision) FROM context_compaction_checkpoints
+          WHERE project_id=?1 AND seat_id=?2",
+        params![project.to_string(), seat.to_string()],
+        |row| row.get(0),
+    )?;
+    revision
+        .map(positive_u64)
+        .transpose()
+        .map(|value| value.unwrap_or(0))
+}
+
+fn active_checkpoint_tip(
+    connection: &Connection,
+    project: ProjectId,
+    seat: SeatId,
+) -> Result<Option<ContentHash>, StoreError> {
+    let hash: Option<String> = connection
+        .query_row(
+            "SELECT checkpoint_hash FROM context_compaction_checkpoints c
+              WHERE project_id=?1 AND seat_id=?2
+                AND NOT EXISTS (
+                    SELECT 1 FROM context_compaction_checkpoint_invalidations i
+                     WHERE i.project_id=c.project_id AND i.seat_id=c.seat_id
+                       AND i.checkpoint_revision=c.revision
+                )
+              ORDER BY revision DESC LIMIT 1",
+            params![project.to_string(), seat.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    hash.map(parse_content_hash).transpose()
+}
+
+fn checkpoint_relations(
+    connection: &Connection,
+    project: ProjectId,
+    seat: SeatId,
+) -> Result<Vec<(u64, String, Option<String>)>, StoreError> {
+    let mut statement = connection.prepare(
+        "SELECT revision,checkpoint_hash,parent_hash FROM context_compaction_checkpoints
+          WHERE project_id=?1 AND seat_id=?2 ORDER BY revision",
+    )?;
+    let rows = statement.query_map(params![project.to_string(), seat.to_string()], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+        ))
+    })?;
+    rows.map(|row| {
+        let (revision, hash, parent) = row?;
+        Ok((positive_u64(revision)?, hash, parent))
+    })
+    .collect()
+}
+
+fn checkpoint_descendants(
+    relations: &[(u64, String, Option<String>)],
+    root_revision: u64,
+) -> Result<Vec<(u64, String, Option<String>)>, StoreError> {
+    let root_hash = relations
+        .iter()
+        .find(|(revision, _, _)| *revision == root_revision)
+        .map(|(_, hash, _)| hash.clone())
+        .ok_or(StoreError::RevisionConflict)?;
+    let mut invalid_hashes = std::collections::BTreeSet::from([root_hash]);
+    loop {
+        let before = invalid_hashes.len();
+        for (_, hash, parent) in relations {
+            if parent
+                .as_ref()
+                .is_some_and(|parent| invalid_hashes.contains(parent))
+            {
+                invalid_hashes.insert(hash.clone());
+            }
+        }
+        if before == invalid_hashes.len() {
+            break;
+        }
+    }
+    Ok(relations
+        .iter()
+        .filter(|(_, hash, _)| invalid_hashes.contains(hash))
+        .cloned()
+        .collect())
+}
+
+fn invalidation_reason_text(reason: CheckpointInvalidationReason) -> &'static str {
+    match reason {
+        CheckpointInvalidationReason::ArtifactMissing => "artifact_missing",
+        CheckpointInvalidationReason::UnsafeArtifact => "unsafe_artifact",
+        CheckpointInvalidationReason::ContentMismatch => "content_mismatch",
     }
 }
 
@@ -423,15 +797,14 @@ fn validate_checkpoint_parent(
         |row| row.get(0),
     )?;
     let current_revision = current_revision.map(positive_u64).transpose()?.unwrap_or(0);
-    if current_revision != input.expected_revision
-        || (current_revision == 0) != input.expected_parent.is_none()
-    {
+    let active_tip = active_checkpoint_tip(transaction, input.project, input.seat)?;
+    if current_revision != input.expected_revision || active_tip != input.expected_parent {
         return Err(StoreError::RevisionConflict);
     }
     if let Some(parent) = &input.expected_parent {
-        let parent_row: Option<(i64, i64, i64)> = transaction
+        let parent_row: Option<(i64, i64)> = transaction
             .query_row(
-                "SELECT revision,covered_message_count,owner_generation
+                "SELECT covered_message_count,owner_generation
                    FROM context_compaction_checkpoints
                   WHERE project_id=?1 AND seat_id=?2 AND checkpoint_hash=?3",
                 params![
@@ -439,12 +812,18 @@ fn validate_checkpoint_parent(
                     input.seat.to_string(),
                     parent.to_string()
                 ],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
         let has_child: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM context_compaction_checkpoints
-              WHERE project_id=?1 AND seat_id=?2 AND parent_hash=?3)",
+              WHERE project_id=?1 AND seat_id=?2 AND parent_hash=?3
+                AND NOT EXISTS (
+                    SELECT 1 FROM context_compaction_checkpoint_invalidations i
+                     WHERE i.project_id=context_compaction_checkpoints.project_id
+                       AND i.seat_id=context_compaction_checkpoints.seat_id
+                       AND i.checkpoint_revision=context_compaction_checkpoints.revision
+                ))",
             params![
                 input.project.to_string(),
                 input.seat.to_string(),
@@ -452,15 +831,14 @@ fn validate_checkpoint_parent(
             ],
             |row| row.get(0),
         )?;
-        let Some((parent_revision, parent_coverage, parent_generation)) = parent_row else {
+        let Some((parent_coverage, parent_generation)) = parent_row else {
             return Err(StoreError::RevisionConflict);
         };
         let parent_coverage = nonnegative_u64(parent_coverage)?;
         let parent_generation = positive_u64(parent_generation)?;
         let child_coverage = input.covered_message_count;
         let child_generation = input.owner.generation.get();
-        if positive_u64(parent_revision)? != current_revision
-            || has_child
+        if has_child
             || !checkpoint_frontier_advances(
                 parent_coverage,
                 parent_generation,
@@ -601,11 +979,15 @@ fn positive_u32(value: i64) -> Result<u32, StoreError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AdmitContextCheckpointInput, Store, StoreError, checkpoint_frontier_advances};
+    use super::{
+        AdmitContextCheckpointInput, InvalidateContextCheckpointInput, Store, StoreError,
+        checkpoint_frontier_advances,
+    };
     use hull_core::{
-        ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash,
-        OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, RunState,
-        Scope, SeatId, SourceRevision, TaskId, Timestamp,
+        Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
+        CheckpointInvalidationReason, CommandId, ContentHash, DomainEvent, EventCursor, OwnerFence,
+        ProjectId, ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId,
+        SourceRevision, TaskId, Timestamp,
     };
     use tempfile::TempDir;
 
@@ -716,6 +1098,30 @@ mod tests {
             source_prefix_hash: ContentHash::sha256(b"source prefix"),
             format_version: 1,
             summary_version: 1,
+            now: Timestamp::from_utc(chrono::Utc::now()),
+        }
+    }
+
+    fn invalidation_input(
+        running: &RunningRun,
+        expected_revision: u64,
+        expected_valid_tip: Option<ContentHash>,
+        observed_revision: u64,
+        observed_hash: ContentHash,
+        command_id: CommandId,
+    ) -> InvalidateContextCheckpointInput {
+        InvalidateContextCheckpointInput {
+            command_id,
+            project: running.project,
+            seat: running.seat,
+            authority_run: running.run,
+            authority_attempt: running.attempt,
+            owner: running.fence,
+            expected_revision,
+            expected_valid_tip,
+            observed_revision,
+            observed_hash,
+            reason: CheckpointInvalidationReason::ContentMismatch,
             now: Timestamp::from_utc(chrono::Utc::now()),
         }
     }
@@ -895,6 +1301,142 @@ mod tests {
         assert!(!checkpoint_frontier_advances(10, 5, 10, 5));
         assert!(checkpoint_frontier_advances(10, 4, 10, 5));
         assert!(checkpoint_frontier_advances(10, 4, 11, 4));
+    }
+
+    #[test]
+    fn invalidating_checkpoint_commits_event_receipt_and_descendant_tombstones_once() {
+        let running = running_run();
+        let snapshot = running
+            .store
+            .context_transcript_snapshot(running.run)
+            .unwrap();
+        let first = running
+            .store
+            .admit_context_checkpoint(admission_input(&running, 0, &snapshot))
+            .unwrap();
+        let mut second_input = admission_input(&running, 1, &snapshot);
+        second_input.expected_parent = Some(first.checkpoint_hash.clone());
+        second_input.checkpoint_hash = ContentHash::sha256(b"second summary");
+        second_input.covered_message_count = 2;
+        let second = running
+            .store
+            .admit_context_checkpoint(second_input)
+            .unwrap();
+        let command_id = CommandId::new();
+        let input = invalidation_input(
+            &running,
+            second.revision,
+            Some(second.checkpoint_hash.clone()),
+            first.revision,
+            first.checkpoint_hash.clone(),
+            command_id,
+        );
+        let receipt = running.store.invalidate_context_checkpoint(&input).unwrap();
+
+        assert_eq!(receipt.invalidated_revisions, vec![1, 2]);
+        assert_eq!(
+            running
+                .store
+                .context_checkpoint_admissions(running.project, running.seat)
+                .unwrap(),
+            Vec::new()
+        );
+        assert_eq!(
+            running
+                .store
+                .context_checkpoint_revision(running.project, running.seat)
+                .unwrap(),
+            2,
+            "invalidation must not reuse historical revisions"
+        );
+        let events = running
+            .store
+            .events_after(running.project, EventCursor::new(0), 10_000)
+            .unwrap();
+        let matches: Vec<_> = events
+            .events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    &event.event,
+                    DomainEvent::ContextCheckpointInvalidated { .. }
+                )
+            })
+            .collect();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].aggregate, AggregateId::Seat(running.seat));
+        assert_eq!(matches[0].actor, Actor::System);
+        assert_eq!(matches[0].scope.project(), Some(running.project));
+        assert!(matches!(
+            &matches[0].event,
+            DomainEvent::ContextCheckpointInvalidated {
+                revision: 1,
+                reason: CheckpointInvalidationReason::ContentMismatch
+            }
+        ));
+        assert_eq!(
+            running.store.invalidate_context_checkpoint(&input).unwrap(),
+            receipt,
+            "retrying the same command returns its original receipt"
+        );
+        let events_after_replay = running
+            .store
+            .events_after(running.project, EventCursor::new(0), 10_000)
+            .unwrap();
+        assert_eq!(
+            events_after_replay
+                .events
+                .iter()
+                .filter(|event| matches!(
+                    &event.event,
+                    DomainEvent::ContextCheckpointInvalidated { .. }
+                ))
+                .count(),
+            1,
+            "receipt replay must not append a second event"
+        );
+    }
+
+    #[test]
+    fn invalidation_rejects_stale_tip_and_admission_after_invalidation_uses_new_root() {
+        let running = running_run();
+        let snapshot = running
+            .store
+            .context_transcript_snapshot(running.run)
+            .unwrap();
+        let first = running
+            .store
+            .admit_context_checkpoint(admission_input(&running, 0, &snapshot))
+            .unwrap();
+        let mut stale = invalidation_input(
+            &running,
+            1,
+            None,
+            first.revision,
+            first.checkpoint_hash.clone(),
+            CommandId::new(),
+        );
+        assert!(matches!(
+            running.store.invalidate_context_checkpoint(&stale),
+            Err(StoreError::RevisionConflict)
+        ));
+
+        stale.expected_valid_tip = Some(first.checkpoint_hash.clone());
+        running.store.invalidate_context_checkpoint(&stale).unwrap();
+        let mut fresh = admission_input(&running, 1, &snapshot);
+        fresh.expected_parent = None;
+        fresh.checkpoint_hash = ContentHash::sha256(b"replacement root");
+        fresh.covered_message_count = 1;
+        let replacement = running.store.admit_context_checkpoint(fresh).unwrap();
+        assert_eq!(replacement.revision, 2);
+        assert_eq!(replacement.parent_hash, None);
+        assert_eq!(
+            running
+                .store
+                .context_checkpoint_admissions(running.project, running.seat)
+                .unwrap(),
+            vec![replacement]
+        );
     }
 
     #[test]
@@ -1086,6 +1628,7 @@ mod tests {
             .execute_batch(
                 "PRAGMA foreign_keys=OFF;
                  BEGIN IMMEDIATE;
+                 DROP TABLE context_compaction_checkpoint_invalidations;
                  CREATE TABLE context_compaction_checkpoints_legacy(
                      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
                      seat_id TEXT NOT NULL,
@@ -1131,7 +1674,16 @@ mod tests {
         let version: i64 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 27);
+        assert_eq!(version, 28);
+        let invalidation_table: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master
+                 WHERE type='table' AND name='context_compaction_checkpoint_invalidations')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(invalidation_table);
         let violations: bool = connection
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",

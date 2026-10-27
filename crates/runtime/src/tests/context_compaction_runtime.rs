@@ -243,16 +243,43 @@ async fn seed_interrupted_compaction_run(
     seat: SeatId,
     task: TaskId,
 ) -> RunId {
-    runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Builder".into(),
-            role: "assistant".into(),
-        })
-        .await
-        .unwrap();
+    seed_interrupted_compaction_run_with_history(
+        runtime,
+        project,
+        seat,
+        task,
+        vec![Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::Text {
+                text: "prior durable partial answer".into(),
+            }],
+        )],
+        true,
+    )
+    .await
+}
+
+async fn seed_interrupted_compaction_run_with_history(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+    history: Vec<Message>,
+    create_seat: bool,
+) -> RunId {
+    if create_seat {
+        runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "Builder".into(),
+                role: "assistant".into(),
+            })
+            .await
+            .unwrap();
+    }
     let run = RunId::new();
     let seed_attempt = AttemptId::new();
     let scope = Scope::new(project, None, None).unwrap();
@@ -289,23 +316,19 @@ async fn seed_interrupted_compaction_run(
         })
         .await
         .unwrap();
-    runtime
-        .persist_transcript(
-            project,
-            run,
-            seed_attempt,
-            1,
-            Message::new(
-                MessageId::new(),
-                Role::Assistant,
-                vec![ContentBlock::Text {
-                    text: "prior durable partial answer".into(),
-                }],
-            ),
-            lease.fence,
-        )
-        .await
-        .unwrap();
+    for (index, message) in history.into_iter().enumerate() {
+        runtime
+            .persist_transcript(
+                project,
+                run,
+                seed_attempt,
+                u64::try_from(index + 1).unwrap(),
+                message,
+                lease.fence,
+            )
+            .await
+            .unwrap();
+    }
     runtime
         .store_call(move |store| {
             store.transition_attempt(
@@ -723,19 +746,7 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     assert_eq!(reopened_references, references);
     let reopened_history = reopened.load_transcript_history(run).await.unwrap();
     assert_eq!(reopened_history, durable_history);
-    let compaction_history = reopened_history
-        .iter()
-        .filter(|message| message.role() != Role::System)
-        .cloned()
-        .collect::<Vec<_>>();
-    let recovered = reopened
-        .load_summary_candidate(project, seat, &compaction_history)
-        .await
-        .unwrap();
-    assert!(
-        recovered.candidate.is_some(),
-        "committed checkpoint admission and artifact should recover after Runtime reopen"
-    );
+    assert_checkpoint_reference_path(&reopened_references[0], project, seat);
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -830,18 +841,13 @@ async fn public_generation_does_not_admit_checkpoint_after_published_path_is_swa
         .await
         .unwrap();
     assert_eq!(reopened_references, Vec::new());
-    let recovered = reopened
-        .load_summary_candidate(project, seat, &[])
-        .await
-        .unwrap();
-    assert!(recovered.candidate.is_none());
-    assert_eq!(recovered.revision, 0);
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[cfg(unix)]
 #[tokio::test]
-async fn post_verify_path_swap_commits_unreachable_admission_and_loader_fails_closed() {
+#[allow(clippy::too_many_lines)]
+async fn post_verify_path_swap_invalidates_unreachable_checkpoint_before_reusing_history() {
     use std::os::unix::fs::symlink;
 
     let root = tempfile::tempdir().unwrap();
@@ -851,7 +857,7 @@ async fn post_verify_path_swap_commits_unreachable_admission_and_loader_fails_cl
     let (runtime, tool_calls) = compaction_runtime_with_tool(
         root.path(),
         calls.clone(),
-        observed_requests,
+        observed_requests.clone(),
         None,
         None,
         false,
@@ -873,10 +879,11 @@ async fn post_verify_path_swap_commits_unreachable_admission_and_loader_fails_cl
 
     let artifact_root = root.path().join("artifacts");
     let continuity = artifact_root.join(format!("seats/{project}/{seat}/continuity"));
+    let hook_continuity = continuity.clone();
     let moved = outside.path().join("continuity");
     *runtime.inner.checkpoint_after_verify_hook.lock().unwrap() = Some(Box::new(move || {
-        std::fs::rename(&continuity, &moved).expect("move verified checkpoint outside root");
-        symlink(&moved, &continuity).expect("replace verified path with symlink");
+        std::fs::rename(&hook_continuity, &moved).expect("move verified checkpoint outside root");
+        symlink(&moved, &hook_continuity).expect("replace verified path with symlink");
     }));
 
     assert!(
@@ -887,21 +894,124 @@ async fn post_verify_path_swap_commits_unreachable_admission_and_loader_fails_cl
     assert_eq!(calls.load(Ordering::SeqCst), 3, "proposal, summary, answer");
     assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
 
-    let admissions = runtime
+    let unreachable_admissions = runtime
         .store_call(move |store| store.context_checkpoint_admissions(project, seat))
         .await
         .unwrap();
     assert_eq!(
-        admissions.len(),
+        unreachable_admissions.len(),
         1,
-        "Store admission committed after the swap"
+        "the deterministic race leaves the verified artifact admitted before its path swap"
     );
     assert!(
         runtime
-            .load_summary_candidate(project, seat, &[])
+            .context_checkpoint_references(project, seat)
             .await
             .is_err(),
-        "loader must fail closed for the unreachable admitted artifact"
+        "the ordinary discovery path must fail closed on the unreachable file"
+    );
+    let detached_root = root.path().join("artifacts-detached");
+    std::fs::rename(&artifact_root, &detached_root).expect("temporarily hide artifact root");
+    assert!(
+        runtime
+            .context_checkpoint_references(project, seat)
+            .await
+            .is_err()
+    );
+    let still_admitted = runtime
+        .store_call(move |store| store.context_checkpoint_admissions(project, seat))
+        .await
+        .unwrap();
+    assert_eq!(
+        still_admitted.len(),
+        1,
+        "transient root absence is not invalidity"
+    );
+    std::fs::rename(&detached_root, &artifact_root).expect("restore artifact root");
+
+    std::fs::remove_file(&continuity).expect("remove swapped symlink before recovery");
+    let second_task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task: second_task,
+            title: "recover compacted context".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+    let retained_history = (0..18)
+        .map(|index| {
+            Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: format!("retained block {index}: {}", "x".repeat(3_000)),
+                }],
+            )
+        })
+        .collect();
+    let recovery_run = seed_interrupted_compaction_run_with_history(
+        &runtime,
+        project,
+        seat,
+        second_task,
+        retained_history,
+        false,
+    )
+    .await;
+    let generation_result = runtime
+        .submit(RuntimeCommand::RetryInterrupted {
+            command_id: CommandId::new(),
+            project,
+            run: recovery_run,
+            attempt: AttemptId::new(),
+            messages: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "continue after recovering the retained context".into(),
+                }],
+            )],
+            max_output_tokens: Some(1024),
+        })
+        .await;
+    assert!(
+        generation_result.is_ok(),
+        "generation should invalidate the missing checkpoint and compact retained history; result={generation_result:?} calls={} requests={}",
+        calls.load(Ordering::SeqCst),
+        observed_requests.lock().unwrap().len(),
+    );
+
+    let active_admissions = runtime
+        .store_call(move |store| store.context_checkpoint_admissions(project, seat))
+        .await
+        .unwrap();
+    assert_eq!(active_admissions.len(), 1);
+    let latest_revision = runtime
+        .store_call(move |store| store.context_checkpoint_revision(project, seat))
+        .await
+        .unwrap();
+    assert_eq!(latest_revision, 2, "invalidation must not rewind revisions");
+    assert_ne!(
+        active_admissions[0].checkpoint_hash, unreachable_admissions[0].checkpoint_hash,
+        "the unusable hash must not remain the active checkpoint"
+    );
+    assert!(
+        calls.load(Ordering::SeqCst) >= 5,
+        "recovery must summarize retained history and then answer"
+    );
+    assert!(
+        observed_requests.lock().unwrap().iter().any(|request| {
+            request.iter().any(|message| {
+                message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text } if text.contains("Summarize the supplied conversation"))
+                })
+            })
+        }),
+        "the retained transcript must be compacted instead of silently omitted"
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

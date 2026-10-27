@@ -446,6 +446,10 @@ pub enum RuntimeError {
     ContextCheckpointUnavailable,
     #[error("stored conversation checkpoint could not be verified")]
     ContextCheckpointUnavailableCause(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error(
+        "stored conversation checkpoint lineage requires recovery; generation was not dispatched"
+    )]
+    ContextCheckpointRecoveryRequired,
     #[error("project instructions could not be read from the registered project root")]
     ContextSourceUnavailable,
     #[error("project instructions could not be read from the registered project root")]
@@ -1731,7 +1735,18 @@ impl Runtime {
                         || context_window_retry_pending
                     {
                         let checkpoint_state = self
-                            .load_summary_candidate(project, owner, &compaction_history)
+                            .load_summary_candidate_for_generation(
+                                context_compaction::LoadSummaryCandidateRequest {
+                                    project,
+                                    seat: owner,
+                                    authority_run: run,
+                                    authority_attempt: attempt,
+                                    fence: lease.fence,
+                                    history: compaction_history.clone(),
+                                    finalization: finalization.clone(),
+                                    cancellation: cancellation.clone(),
+                                },
+                            )
                             .await?;
                         if let Some(candidate) = &checkpoint_state.candidate
                             && let Some(projected) = context_compaction::checkpoint_projection(
@@ -2971,8 +2986,8 @@ impl Runtime {
 }
 
 pub(crate) use transcript_artifacts::{
-    read_private_artifact_beneath, verify_private_artifact_beneath, write_artifact,
-    write_private_artifact_beneath,
+    CheckpointArtifactReadError, read_checkpoint_artifact_beneath, verify_private_artifact_beneath,
+    write_artifact, write_private_artifact_beneath,
 };
 
 fn empty_turn() -> ProviderTurn {
