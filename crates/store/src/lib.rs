@@ -2136,6 +2136,11 @@ impl Store {
     }
 
     /// Records a structural team-tool effect only while the run owner is the active project lead.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::ProjectLeadUnavailable`] when the run owner is not the active lead,
+    /// or the underlying effect admission fails.
     #[allow(clippy::too_many_arguments)]
     pub fn record_project_lead_effect_intent(
         &self,
@@ -2199,12 +2204,11 @@ impl Store {
             }
             validate_run_owner_fence(&transaction, run, fence)?;
             let context = load_run_context(&transaction, run)?;
-            if let Some(project) = required_lead_project {
-                if context.scope.project() != project
-                    || !project_lead::lead_matches(&transaction, project, fence.seat)?
-                {
-                    return Err(StoreError::ProjectLeadUnavailable);
-                }
+            if let Some(project) = required_lead_project
+                && (context.scope.project() != project
+                    || !project_lead::lead_matches(&transaction, project, fence.seat)?)
+            {
+                return Err(StoreError::ProjectLeadUnavailable);
             }
             seat_view::ensure_automatic_admission(
                 &transaction,

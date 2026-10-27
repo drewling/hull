@@ -14,6 +14,7 @@ gpui-kit = { version = "=0.8.0", default-features = false, features = ["componen
 chrono.workspace = true
 jiff.workspace = true
 serde_json.workspace = true
+tracing.workspace = true
 hull-core = { path = "../core" }
 hull-runtime = { path = "../runtime" }
 tokio.workspace = true
