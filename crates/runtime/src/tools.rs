@@ -362,7 +362,7 @@ impl ToolRegistration {
         }
     }
 
-    /// Registers a bounded, ignore-aware project directory tree.
+    /// Registers a bounded, ignore-aware project directory tree with page continuation.
     #[must_use]
     pub fn project_list_dir(project: ProjectId, root: impl Into<PathBuf>) -> Self {
         let schema = schema(
@@ -372,7 +372,18 @@ impl ToolRegistration {
                 "properties": {
                     "path": {"type": "string"},
                     "depth": {"type": "integer"},
-                    "max_entries": {"type": "integer"}
+                    "max_entries": {"type": "integer"},
+                    "cursor": {
+                        "type": "object",
+                        "properties": {
+                            "version": {"type": "integer", "enum": [1]},
+                            "scope": {"type": "string"},
+                            "depth": {"type": "integer"},
+                            "after": {"type": "string"}
+                        },
+                        "required": ["version", "scope", "depth", "after"],
+                        "additionalProperties": false
+                    }
                 },
                 "additionalProperties": false
             }),
