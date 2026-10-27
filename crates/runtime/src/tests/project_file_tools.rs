@@ -1,0 +1,429 @@
+use super::*;
+
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This public-path acceptance test checks staged filesystem writes and durable event ordering end to end."
+)]
+async fn public_project_write_uses_staged_store_protocol_and_returns_before_next_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let saw_result = Arc::new(AtomicBool::new(false));
+    let project = ProjectId::new();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ConfigurableToolProvider {
+            calls: provider_calls.clone(),
+            saw_tool_result: saw_result.clone(),
+            arguments: serde_json::json!({
+                "path": "notes/output.txt",
+                "content": "durable file",
+                "expected_hash": null
+            }),
+            fragment:
+                r#"{"path":"notes/output.txt","content":"durable file","expected_hash":null}"#
+                    .into(),
+        }),
+        vec![ToolRegistration::project_file_write(
+            project,
+            project_root.clone(),
+        )],
+    );
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "write notes/output.txt",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(project_root.join("notes/output.txt")).unwrap(),
+        "durable file"
+    );
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+    assert!(saw_result.load(Ordering::SeqCst));
+    let events = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .events;
+    let proposal = events
+        .iter()
+        .position(|envelope| {
+            matches!(
+                envelope.event,
+                hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 1, .. }
+                    if event_run == run
+            )
+        })
+        .unwrap();
+    let effect_intent = events
+        .iter()
+        .position(|envelope| {
+            matches!(
+                envelope.event,
+                hull_core::DomainEvent::EffectIntent { run: event_run, .. }
+                    if event_run == run
+            )
+        })
+        .unwrap();
+    let file_intent = events
+        .iter()
+        .position(|envelope| {
+            matches!(
+                envelope.event,
+                hull_core::DomainEvent::FileWriteIntent { .. }
+            )
+        })
+        .unwrap();
+    let file_settled = events
+        .iter()
+        .position(|envelope| {
+            matches!(
+                envelope.event,
+                hull_core::DomainEvent::FileWriteSettled {
+                    status: hull_core::FileWriteStatus::Installed,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    let effect_settled = events
+        .iter()
+        .position(|envelope| matches!(envelope.event, hull_core::DomainEvent::EffectSettled { .. }))
+        .unwrap();
+    let result = events
+        .iter()
+        .position(|envelope| {
+            matches!(
+                envelope.event,
+                hull_core::DomainEvent::TranscriptCommitted { run: event_run, sequence: 2, .. }
+                    if event_run == run
+            )
+        })
+        .unwrap();
+    assert!(proposal < effect_intent);
+    assert!(effect_intent < file_intent);
+    assert!(file_intent < file_settled);
+    assert!(file_settled < effect_settled);
+    assert!(effect_settled < result);
+}
+
+#[tokio::test]
+async fn stale_project_write_hash_does_not_install_or_leave_a_snapshot() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::write(project_root.join("notes.txt"), b"current").unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let context = runtime
+        .store_call(move |store| {
+            store.create_project(CommandId::new(), project, "Mutation conflict")?;
+            store.create_seat(CommandId::new(), project, seat, "Builder", "builder")?;
+            store.create_task(
+                CommandId::new(),
+                project,
+                task,
+                "Guard a write",
+                QueueItemId::new(),
+                seat,
+            )?;
+            let fence = store
+                .acquire_owner(
+                    seat,
+                    "project-mutation-conflict-test",
+                    Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+                )?
+                .fence;
+            let context = RunContext::new(
+                run,
+                task,
+                Scope::new(project, None, None).unwrap(),
+                fence,
+                Vec::new(),
+            );
+            store.begin_run(CommandId::new(), context.clone())?;
+            Ok(context)
+        })
+        .await
+        .unwrap();
+
+    let result = runtime
+        .write_project_file_for_turn(
+            project,
+            project_root,
+            &super::project_mutation::ProjectMutationContext::new(context.clone(), 1).unwrap(),
+            ProjectRelativePath::new("notes.txt").unwrap(),
+            Some(ContentHash::sha256(b"stale")),
+            b"replacement".to_vec(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(result.is_none());
+    assert_eq!(
+        fs::read(root.path().join("project/notes.txt")).unwrap(),
+        b"current"
+    );
+
+    let fence = context.owner;
+    let snapshots = runtime
+        .store_call(move |store| store.project_mutation_snapshots(project, run, seat, 1, fence))
+        .await
+        .unwrap();
+    assert_eq!(snapshots, Vec::new());
+}
+
+#[tokio::test]
+async fn project_edit_accepts_a_read_from_the_same_run_in_the_previous_tool_round() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::write(project_root.join("notes.txt"), "before").unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let saw_read_result = Arc::new(AtomicBool::new(false));
+    let saw_changed_file_error = Arc::new(AtomicBool::new(false));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ProjectReadThenEditProvider {
+            calls: calls.clone(),
+            saw_read_result: saw_read_result.clone(),
+            change_file_before_edit: None,
+            saw_changed_file_error: saw_changed_file_error.clone(),
+        }),
+        vec![
+            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_edit(project, project_root.clone()),
+        ],
+    );
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Replace before with after",
+            Some(32),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert!(saw_read_result.load(Ordering::SeqCst));
+    assert!(!saw_changed_file_error.load(Ordering::SeqCst));
+    assert_eq!(
+        fs::read_to_string(project_root.join("notes.txt")).unwrap(),
+        "after"
+    );
+}
+
+#[tokio::test]
+async fn project_edit_rejects_a_file_changed_after_the_authorized_read() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let file_path = project_root.join("notes.txt");
+    fs::write(&file_path, "before").unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let saw_read_result = Arc::new(AtomicBool::new(false));
+    let saw_changed_file_error = Arc::new(AtomicBool::new(false));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ProjectReadThenEditProvider {
+            calls: calls.clone(),
+            saw_read_result: saw_read_result.clone(),
+            change_file_before_edit: Some(file_path.clone()),
+            saw_changed_file_error: saw_changed_file_error.clone(),
+        }),
+        vec![
+            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_edit(project, project_root.clone()),
+        ],
+    );
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Edit the file only if it has not changed",
+            Some(32),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert!(saw_read_result.load(Ordering::SeqCst));
+    assert!(saw_changed_file_error.load(Ordering::SeqCst));
+    assert_eq!(fs::read_to_string(file_path).unwrap(), "external change");
+}
+
+#[tokio::test]
+async fn public_project_read_returns_bounded_project_content_to_next_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(project_root.join("docs")).unwrap();
+    fs::write(project_root.join("docs/readme.txt"), "project content").unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let saw_result = Arc::new(AtomicBool::new(false));
+    let project = ProjectId::new();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ConfigurableToolProvider {
+            calls: provider_calls.clone(),
+            saw_tool_result: saw_result.clone(),
+            arguments: serde_json::json!({"path": "docs/readme.txt"}),
+            fragment: r#"{"path":"docs/readme.txt"}"#.into(),
+        }),
+        vec![ToolRegistration::project_file_read(project, project_root)],
+    );
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "read docs/readme.txt",
+            Some(32),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+    assert!(saw_result.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_restores_them() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let saw_result = Arc::new(AtomicBool::new(false));
+    let project = ProjectId::new();
+    let patch = "*** Begin Patch\n*** Add File: created.txt\n+from patch\n*** Add File: second.txt\n+second patch\n*** End Patch";
+    let arguments = serde_json::json!({"patch": patch});
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ConfigurableToolProvider {
+            calls: provider_calls.clone(),
+            saw_tool_result: saw_result.clone(),
+            fragment: serde_json::to_string(&arguments).unwrap(),
+            arguments,
+        }),
+        vec![ToolRegistration::project_apply_patch(
+            project,
+            project_root.clone(),
+        )],
+    );
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "fixture".into(),
+            root: Some(project_root.clone()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "generate".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "create the file with a patch",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(project_root.join("created.txt")).unwrap(),
+        "from patch\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project_root.join("second.txt")).unwrap(),
+        "second patch\n"
+    );
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+    assert!(saw_result.load(Ordering::SeqCst));
+    assert_eq!(
+        runtime
+            .latest_project_undo_file_count(project, seat)
+            .await
+            .unwrap(),
+        Some(2)
+    );
+
+    let undo = runtime
+        .undo_latest_project_turn(project, seat, project_root.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        undo.restored_paths,
+        vec![
+            ProjectRelativePath::new("created.txt").unwrap(),
+            ProjectRelativePath::new("second.txt").unwrap(),
+        ],
+        "undo result: {undo:?}"
+    );
+    assert!(!project_root.join("created.txt").exists());
+    assert!(!project_root.join("second.txt").exists());
+}
