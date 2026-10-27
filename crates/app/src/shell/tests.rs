@@ -577,6 +577,16 @@ fn rendered_shortcut_conflict_waits_for_choice_then_swaps_dispatch(
     assert!(window.update(|_, cx| harness.read(cx).shell.read(cx).palette.is_open()));
 }
 
+fn tab_until_focused(window: &mut gpui::VisualTestContext, focus: &FocusHandle, label: &str) {
+    for _ in 0..32 {
+        window.simulate_keystrokes("tab");
+        if window.update(|window, _| focus.is_focused(window)) {
+            return;
+        }
+    }
+    panic!("Tab did not reach {label}");
+}
+
 #[gpui::test]
 fn rendered_shortcut_conflict_choices_are_reachable_by_keyboard(
     test_cx: &mut gpui::TestAppContext,
@@ -593,7 +603,7 @@ fn rendered_shortcut_conflict_choices_are_reachable_by_keyboard(
     let saved_before_conflict = std::fs::read(&path).expect("seeded keymap is saved");
     test_cx.update(gpui_kit::init);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::load_from_path(path.clone())));
-    let (_harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
         shell: new_shortcuts_shell(window, cx),
     });
 
@@ -613,8 +623,50 @@ fn rendered_shortcut_conflict_choices_are_reachable_by_keyboard(
     );
     assert_eq!(std::fs::read(&path).unwrap(), saved_before_conflict);
 
-    // Enter accepts the pending swap without pointer input. The conflicting binding is moved
-    // to the action that owned the typed chord, and the saved keymap reflects the choice.
+    let (swap_focus, cancel_focus) = window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        shell
+            .shortcuts_view
+            .as_ref()
+            .expect("Settings owns the Shortcuts view")
+            .read(cx)
+            .conflict_focus_handles()
+    });
+    tab_until_focused(window, &swap_focus, "Swap");
+    tab_until_focused(window, &cancel_focus, "Cancel after Swap");
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window
+            .debug_bounds("shortcut-conflict-swap-toggle_sidebar")
+            .is_none(),
+        "Enter on focused Cancel cancels instead of bubbling into Swap"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), saved_before_conflict);
+
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("Toggle Sidebar remains available after keyboard cancel");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("cmd-k");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    tab_until_focused(window, &cancel_focus, "Cancel for Space activation");
+    window.simulate_keystrokes("space");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window
+            .debug_bounds("shortcut-conflict-swap-toggle_sidebar")
+            .is_none(),
+        "Space on focused Cancel cancels instead of swapping"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), saved_before_conflict);
+
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("Toggle Sidebar remains available after Space cancel");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("cmd-k");
+    window.update(|window, cx| window.draw(cx).clear(cx));
     window.simulate_keystrokes("enter");
     window.update(|window, cx| window.draw(cx).clear(cx));
     assert!(
