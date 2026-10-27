@@ -204,6 +204,7 @@ impl NewWorkComposer {
         if matches!(
             self.voice_state,
             super::voice::VoiceState::Starting
+                | super::voice::VoiceState::CancellingStart
                 | super::voice::VoiceState::Recording { .. }
                 | super::voice::VoiceState::Transcribing { .. }
         ) {

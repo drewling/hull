@@ -95,9 +95,15 @@ impl VoiceRuntime {
         let capture = prepare_then_start(
             cancellation.clone(),
             async { self.load_transcriber().await.map(|_| ()) },
-            || {
-                CaptureSession::start(CaptureOptions::with_max_duration(MAX_RECORDING))
+            {
+                let cancellation = cancellation.clone();
+                move || {
+                    CaptureSession::start_cancellable(
+                        CaptureOptions::with_max_duration(MAX_RECORDING),
+                        cancellation,
+                    )
                     .map_err(map_capture_error)
+                }
             },
         )
         .await;
@@ -113,6 +119,12 @@ impl VoiceRuntime {
         let Some(current) = active.as_mut().filter(|current| {
             current.session.id() == session.id() && !current.cancellation.is_cancelled()
         }) else {
+            if active
+                .as_ref()
+                .is_some_and(|current| current.session.id() == session.id())
+            {
+                *active = None;
+            }
             drop(active);
             let _ = tokio::task::spawn_blocking(move || drop(capture)).await;
             return Err(VoiceOperationError::Cancelled);
@@ -287,7 +299,9 @@ impl super::Runtime {
     /// Starts a bounded microphone session after the app's explicit Record action.
     ///
     /// `cancellation` lets the caller cancel while local model loading or microphone startup is
-    /// pending. The Runtime checks it after preparation and immediately before capture startup.
+    /// pending. Runtime checks after preparation, then CaptureSession atomically arbitrates
+    /// cancellation against input-stream startup. If startup admission wins first, cancellation
+    /// still discards the capture and fences any transcript result.
     ///
     /// # Errors
     /// Returns `ModelMissing` or another safe availability error before requesting microphone
@@ -332,6 +346,7 @@ impl super::Runtime {
 
 fn map_capture_error(error: hull_voice::CaptureError) -> VoiceOperationError {
     match error {
+        hull_voice::CaptureError::Cancelled => VoiceOperationError::Cancelled,
         hull_voice::CaptureError::NoInputDevice
         | hull_voice::CaptureError::PermissionDenied
         | hull_voice::CaptureError::UnsupportedFormat
