@@ -1109,6 +1109,17 @@ async fn post_verify_path_swap_invalidates_unreachable_checkpoint_before_reusing
         "failed reconstruction keeps durable recovery-required state"
     );
 
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let (runtime, _retry_tool_calls, retry_count_mode) = compaction_runtime_with_tool(
+        root.path(),
+        calls.clone(),
+        observed_requests.clone(),
+        None,
+        None,
+        false,
+    );
+    retry_count_mode.store(2, Ordering::SeqCst);
+
     let retry_task = TaskId::new();
     runtime
         .submit(RuntimeCommand::CreateTask {
