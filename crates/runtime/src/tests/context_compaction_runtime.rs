@@ -785,23 +785,19 @@ async fn public_generation_does_not_admit_checkpoint_after_published_path_is_swa
         "proposal, summary, fallback"
     );
     assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
-    assert!(
-        runtime
-            .context_checkpoint_references(project, seat)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    let references = runtime
+        .context_checkpoint_references(project, seat)
+        .await
+        .unwrap();
+    assert_eq!(references, Vec::new());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
     let reopened = test_runtime(root.path());
-    assert!(
-        reopened
-            .context_checkpoint_references(project, seat)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    let reopened_references = reopened
+        .context_checkpoint_references(project, seat)
+        .await
+        .unwrap();
+    assert_eq!(reopened_references, Vec::new());
     let recovered = reopened
         .load_summary_candidate(project, seat, &[])
         .await

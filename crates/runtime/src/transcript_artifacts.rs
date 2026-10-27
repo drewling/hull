@@ -268,7 +268,7 @@ mod checkpoint_artifact {
             fd::{AsRawFd, FromRawFd},
             unix::{
                 ffi::OsStrExt,
-                fs::{MetadataExt, OpenOptionsExt},
+                fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
             },
         },
         path::{Component, Path},
@@ -405,7 +405,6 @@ mod checkpoint_artifact {
         }
         let file = unsafe { File::from_raw_fd(descriptor) };
         let metadata = file.metadata().map_err(artifact_write_cause)?;
-        use std::os::unix::fs::PermissionsExt;
         if !metadata.is_file()
             || metadata.uid() != unsafe { libc::geteuid() }
             || metadata.permissions().mode() & 0o777 != 0o600
