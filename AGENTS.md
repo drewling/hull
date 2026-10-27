@@ -91,9 +91,11 @@ Ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, g
 ## Lessons (2026-10-23 reset)
 
 - Minutes, not hours. No padded deadlines and no waiting for slots. A seat that needs nothing starts now.
+- Before adding an abstraction, process, seat, harness or follow-up, identify the concrete problem and simplest existing path. Timebox investigation, ship a cohesive fix and remove temporary scaffolding.
 - Seats never wait on each other. If blocked, pick the next independent step.
 - Only the lead sends orders. One message, one owner, one outcome.
 - Process is build, check, one review, merge. Adding a gate needs Tayo's say-so. No other gates, status PRs, proof files or grade records.
+- Perform routine reversible reloads and restarts with a simple recovery path, without permission loops or elaborate proofs. Slow down for irreversible actions, customer impact, secrets or real risk of unrecoverable work.
 - Changing tool behaviour (jcode, OpenRig, herdr forks) needs a before and after measurement from real logs.
 - Docs are 5 to 10 percent of the work. If a doc doesn't change what someone builds next, delete it.
 
