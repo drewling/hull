@@ -417,6 +417,91 @@ fn rejected_nested_answer_binding_keeps_next_dispatch_intact() {
 }
 
 #[gpui::test]
+fn clicking_an_answer_choice_selects_it_without_submitting(cx: &mut gpui::TestAppContext) {
+    use crate::shell::runtime_data::RuntimeProjectData;
+    use hull_core::{CommandId, DecisionOptionId, ProjectId};
+    use hull_runtime::{Runtime, RuntimeCommand, Store};
+
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
+    cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+
+    let root = tempfile::tempdir().expect("test data directory");
+    let project = ProjectId::new();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("inbox-choice-click.sqlite")).expect("test store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test executor");
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Inbox choice test".into(),
+            root: Some(root.path().to_owned()),
+        }))
+        .expect("test project");
+    let data = RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Inbox choice test",
+    );
+    let (view, window) = cx.add_window_view(move |window, cx| {
+        DecisionsView::new(
+            data,
+            hull_runtime::DecisionInboxFilter::WaitingOnYou,
+            false,
+            window,
+            cx,
+        )
+    });
+
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.load_task = None;
+            let (mut snapshot, _) = crate::decisions::tests::fixture();
+            snapshot.request.scope =
+                hull_core::Scope::new(project, None, None).expect("project scope");
+            let mut second = snapshot.request.response_options[0].clone();
+            second.id = DecisionOptionId::new();
+            second.label = "Wait for more evidence".into();
+            snapshot.request.response_options.push(second);
+            let decision = snapshot.request.id;
+            view.state.rows = vec![snapshot];
+            view.state.authorized_projects = vec![project];
+            view.state.status = crate::decisions::InboxStatus::Ready;
+            view.state.inbox_count = crate::decisions::InboxCountState::Ready(1);
+            assert!(view.state.select(Some(decision)));
+            assert!(view.state.can_answer());
+            view.select_answer_choice(decision, 1, window, cx);
+        });
+    });
+
+    let decision = window.update(|_, cx| {
+        view.read(cx)
+            .state
+            .selected
+            .expect("fixture decision remains selected")
+    });
+    let after_click = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.choice_selection,
+            view.state.answer_in_flight,
+            view.state.pending_answer.is_none(),
+        )
+    });
+    assert_eq!(after_click, (Some((decision, 1)), false, true));
+}
+
+#[gpui::test]
 #[allow(
     clippy::too_many_lines,
     reason = "Exercises the rendered approval flow from focused-row Enter through cancellation and confirmation."

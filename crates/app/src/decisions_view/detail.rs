@@ -475,10 +475,9 @@ impl DecisionsView {
         let rows = choices
             .into_iter()
             .enumerate()
-            .map(|(index, (option, payload, label))| {
+            .map(|(index, (_, _, label))| {
                 let selected = selected_index == index && (active || choice_count == 1);
                 let keyboard_focused = active && selected_index == index;
-                let click_payload = payload.clone();
                 let mut row = HullRow::new(("answer-choice", index), theme)
                     .selected(selected)
                     .keyboard_focused(keyboard_focused)
@@ -493,9 +492,7 @@ impl DecisionsView {
                     })
                     .child(div().flex_1().min_w_0().child(label))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.choice_selection = Some((decision_id, index));
-                        this.choice_focus_handle.focus(window, cx);
-                        this.choose(option, click_payload.clone(), false, cx);
+                        this.select_answer_choice(decision_id, index, window, cx);
                     }));
                 if index < 2 {
                     let key = (index + 1).to_string();
@@ -529,6 +526,28 @@ impl DecisionsView {
                 )
                 .children(rows),
         )
+    }
+
+    pub(super) fn select_answer_choice(
+        &mut self,
+        decision: DecisionId,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(snapshot) = self
+            .state
+            .selected()
+            .filter(|row| row.request.id == decision)
+        else {
+            return;
+        };
+        if !self.state.can_answer() || index >= answer_choices(&snapshot.request, "").len() {
+            return;
+        }
+        self.choice_selection = Some((decision, index));
+        self.choice_focus_handle.focus(window, cx);
+        cx.notify();
     }
 
     fn render_answer_footer(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
