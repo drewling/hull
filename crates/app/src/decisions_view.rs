@@ -249,6 +249,7 @@ pub(crate) struct DecisionsView {
     data: RuntimeProjectData,
     editor: Entity<TextareaState>,
     editor_decision: Option<DecisionId>,
+    _editor_key_interceptor: Subscription,
     history: Vec<String>,
     history_for: Option<DecisionId>,
     history_task: Option<Task<()>>,
@@ -282,6 +283,31 @@ impl DecisionsView {
         let row_focus_handle = cx.focus_handle().tab_stop(true);
         let choice_focus_handle = cx.focus_handle().tab_stop(true);
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Write your answer"));
+        let editor_focus = editor.read(cx).focus_handle(cx);
+        let weak_view = cx.entity().downgrade();
+        // Textarea binds Tab before key-down listeners, so move focus and answer
+        // from the app's pre-dispatch interceptor while its editor owns focus.
+        let editor_key_interceptor = cx.intercept_keystrokes(move |event, window, cx| {
+            if !editor_focus.is_focused(window) {
+                return;
+            }
+            let event = gpui::KeyDownEvent {
+                keystroke: event.keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            let is_editor_command = event.keystroke.key.eq_ignore_ascii_case("tab")
+                || named_inbox_key_action(&event, cx.try_global::<crate::keymap::KeymapState>())
+                    == Some(InboxKeyAction::AnswerSelected);
+            if !is_editor_command {
+                return;
+            }
+            let _ = weak_view.update(cx, |this, cx| {
+                if this.handle_inbox_editor_key(&event, window, cx) {
+                    cx.stop_propagation();
+                }
+            });
+        });
         let subscription = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.state.draft = editor.read(cx).value().to_string();
@@ -321,6 +347,7 @@ impl DecisionsView {
             data,
             editor,
             editor_decision: None,
+            _editor_key_interceptor: editor_key_interceptor,
             history: Vec::new(),
             history_for: None,
             history_task: None,
@@ -517,16 +544,32 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.handle_inbox_key_at_focus(event, None, window, cx)
+    }
+
+    pub(super) fn handle_inbox_editor_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.handle_inbox_key_at_focus(event, Some(InboxFocusStop::Editor), window, cx)
+    }
+
+    fn handle_inbox_key_at_focus(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        forced_focus: Option<InboxFocusStop>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let keymap = cx.try_global::<crate::keymap::KeymapState>();
         let named_action = named_inbox_key_action(event, keymap);
         let key = event.keystroke.key.to_ascii_lowercase();
         let editor_focused = self.editor.read(cx).focus_handle(cx).is_focused(window);
         let choice_focused = self.choice_focus_handle.is_focused(window);
         let row_focused = self.row_focus_handle.is_focused(window);
-        if self.handle_inbox_tab_key(event, editor_focused, window, cx) {
-            return true;
-        }
-        let focus = if editor_focused {
+        let focus = forced_focus.unwrap_or(if editor_focused {
             InboxFocusStop::Editor
         } else if choice_focused {
             InboxFocusStop::Choices
@@ -534,7 +577,10 @@ impl DecisionsView {
             InboxFocusStop::Row
         } else {
             InboxFocusStop::Other
-        };
+        });
+        if self.handle_inbox_tab_key(event, focus, window, cx) {
+            return true;
+        }
         let route = inbox_key_route(InboxKeyRoutingContext {
             named_action,
             focus,
@@ -648,7 +694,7 @@ impl DecisionsView {
     fn handle_inbox_tab_key(
         &self,
         event: &gpui::KeyDownEvent,
-        editor_focused: bool,
+        current: InboxFocusStop,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -660,14 +706,14 @@ impl DecisionsView {
         let has_choices = self.state.selected().is_some_and(|snapshot| {
             !detail::answer_choices(&snapshot.request, &self.state.draft).is_empty()
         });
-        let current = if editor_focused {
-            InboxFocusStop::Editor
-        } else if choice_focused {
+        let current = if current != InboxFocusStop::Editor && choice_focused {
             InboxFocusStop::Choices
-        } else if row_focused {
+        } else if current != InboxFocusStop::Editor && row_focused {
             InboxFocusStop::Row
-        } else {
+        } else if current != InboxFocusStop::Editor {
             InboxFocusStop::Other
+        } else {
+            current
         };
         let target = inbox_tab_target(event.keystroke.modifiers.shift, current, has_choices);
         match target {
@@ -1026,40 +1072,24 @@ impl DecisionsView {
             self.answer_selected_choice(cx);
             return;
         }
-        if self.current_proposal_is_actionable() {
-            self.accept_selected(cx);
-            return;
-        }
         let Some(snapshot) = self.state.selected() else {
             return;
         };
-        let choices = detail::answer_choices(&snapshot.request, &self.state.draft);
-        let manual = choices.iter().find(|(_, payload, _)| match payload {
-            DecisionResponsePayload::Reject { reason } => reason.is_some(),
-            DecisionResponsePayload::ResolveBlock { answer } => !answer.trim().is_empty(),
-            DecisionResponsePayload::Choose { value } => {
-                matches!(value, DecisionValue::Text(text) if text == &self.state.draft)
-            }
-            _ => false,
-        });
-        if let Some((option, payload, _)) = manual {
-            self.choose(*option, payload.clone(), true, cx);
-        } else {
+        let Some((option, payload)) = manual_answer_payload(&snapshot.request, &self.state.draft)
+        else {
             self.state.answer_status =
                 Some("Add an answer or choose an option before accepting this question.".into());
             cx.notify();
-        }
+            return;
+        };
+        self.choose(option, payload, true, cx);
     }
 
     fn answer_selected_choice(&mut self, cx: &mut Context<Self>) {
-        if self.current_proposal_is_actionable() {
-            self.accept_selected(cx);
-            return;
-        }
         let Some(snapshot) = self.state.selected() else {
             return;
         };
-        let choices = detail::answer_choices(&snapshot.request, &self.state.draft);
+        let choices = detail::answer_choices(&snapshot.request, "");
         let index = self
             .choice_selection
             .filter(|(id, _)| *id == snapshot.request.id)
@@ -1517,6 +1547,25 @@ fn option_payloads(
     }
 }
 
+fn manual_answer_payload(
+    request: &hull_core::DecisionRequest,
+    draft: &str,
+) -> Option<(DecisionOptionId, DecisionResponsePayload)> {
+    detail::answer_choices(request, draft)
+        .into_iter()
+        .find_map(|(option, payload, _)| {
+            let is_manual = match &payload {
+                DecisionResponsePayload::Reject { reason } => reason.is_some(),
+                DecisionResponsePayload::ResolveBlock { answer } => !answer.trim().is_empty(),
+                DecisionResponsePayload::Choose { value } => {
+                    matches!(value, DecisionValue::Text(text) if text == draft)
+                }
+                _ => false,
+            };
+            is_manual.then_some((option, payload))
+        })
+}
+
 fn default_accept_payload(
     option: &hull_core::DecisionOption,
     draft: &str,
@@ -1711,6 +1760,7 @@ mod tests {
             focus: InboxFocusStop::Editor,
             detail_open: true,
             input_state: InboxKeyInputState::Modified,
+            proposal_actionable: true,
             ..routing_context()
         });
         assert_eq!(editor_submit, InboxKeyRoute::AnswerManual);
@@ -1740,14 +1790,23 @@ mod tests {
     fn manual_answer_payload_uses_editor_draft_without_changing_choice_labels() {
         let (snapshot, _) = crate::decisions::tests::fixture();
         let draft = "1";
-        let choices = detail::answer_choices(&snapshot.request, "");
-        let manual = detail::answer_choices(&snapshot.request, draft);
-        assert_eq!(choices[0].2, "Keep");
+        let option_id = snapshot.request.response_options[0].id;
+        let visible_choice = detail::answer_choices(&snapshot.request, "");
+        assert_eq!(visible_choice[0].2, "Keep");
         assert_eq!(
-            manual[0].1,
+            visible_choice[0].1,
             DecisionResponsePayload::Choose {
-                value: DecisionValue::Text("1".into())
+                value: DecisionValue::Text(String::new())
             }
+        );
+        assert_eq!(
+            manual_answer_payload(&snapshot.request, draft),
+            Some((
+                option_id,
+                DecisionResponsePayload::Choose {
+                    value: DecisionValue::Text("1".into())
+                }
+            ))
         );
     }
 
