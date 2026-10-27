@@ -3,6 +3,22 @@ use rusqlite::OptionalExtension;
 use std::collections::HashMap;
 use std::sync::{Arc, MutexGuard};
 
+fn project_has_recovery_blockers(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+) -> Result<bool, StoreError> {
+    transaction
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND state IN ('running','uncertain'))
+             OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND a.state='running')
+             OR EXISTS(SELECT 1 FROM effects e JOIN runs r ON r.id=e.run_id WHERE r.project_id=?1 AND e.state IN ('intent','dispatched','unknown'))
+             OR EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?1 AND state='pending')",
+            [project.to_string()],
+            |row| row.get(0),
+        )
+        .map_err(Into::into)
+}
+
 /// An owned operation admission for one project in one live Store coordinator.
 ///
 /// Dropping an uncompleted permit closes admission for the project. A permit is process-local and
@@ -454,14 +470,9 @@ impl Store {
         }
 
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(
-                rusqlite::TransactionBehavior::Immediate,
-            )?;
-            let unsafe_state: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND state IN ('running','uncertain'))\n                 OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND a.state='running')\n                 OR EXISTS(SELECT 1 FROM effects e JOIN runs r ON r.id=e.run_id WHERE r.project_id=?1 AND e.state IN ('intent','dispatched','unknown'))\n                 OR EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?1 AND state='pending')",
-                [lease.project.to_string()],
-                |row| row.get(0),
-            )?;
+            let transaction =
+                connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let unsafe_state = project_has_recovery_blockers(&transaction, lease.project)?;
             if unsafe_state {
                 return Err(StoreError::RecoveryBlocked);
             }
@@ -764,11 +775,7 @@ impl ProjectOperationPermit {
                         return Err(StoreError::RecoveryBlocked);
                     }
                 }
-                let unsafe_project_state: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND state IN ('running','uncertain'))\n                     OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND a.state='running')\n                     OR EXISTS(SELECT 1 FROM effects e JOIN runs r ON r.id=e.run_id WHERE r.project_id=?1 AND e.state IN ('intent','dispatched','unknown'))\n                     OR EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?1 AND state='pending')",
-                    [self.project.to_string()],
-                    |row| row.get(0),
-                )?;
+                let unsafe_project_state = project_has_recovery_blockers(&transaction, self.project)?;
                 transaction.commit()?;
                 Ok(unsafe_project_state)
             })?;
