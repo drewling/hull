@@ -470,11 +470,29 @@ fn admitted_seat_message_cannot_complete_as_a_no_generation_operation() {
         ProjectRelativePath::new("route.json").unwrap(),
         ContentHash::sha256(b"route"),
     );
+    let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(b"admitted seat message"));
     let operation = store.begin_project_operation(project).unwrap();
     let result = store
         .admit_seat_message(
             command,
-            &GeneratePayloadHashV1(ContentHash::sha256(b"admitted seat message")),
+            &payload_hash,
+            run,
+            attempt,
+            task,
+            &Scope::new(project, None, None).unwrap(),
+            vec![source.clone()],
+            seat,
+            "seat-message-admission-test",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+            &message,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    assert!(matches!(result, SeatMessageAdmission::Admitted(_)));
+    let replay = store
+        .admit_seat_message(
+            command,
+            &payload_hash,
             run,
             attempt,
             task,
@@ -487,7 +505,7 @@ fn admitted_seat_message_cannot_complete_as_a_no_generation_operation() {
             &operation.as_ref(),
         )
         .unwrap();
-    assert!(matches!(result, SeatMessageAdmission::Admitted(_)));
+    assert!(matches!(replay, SeatMessageAdmission::Admitted(_)));
 
     assert!(matches!(
         operation.complete_without_generation(&store),
