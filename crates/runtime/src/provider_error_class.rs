@@ -3,7 +3,9 @@ use hull_providers::{ProviderError, ProviderErrorClass};
 pub(super) fn provider_error_class(error: &ProviderError) -> &'static str {
     match error {
         ProviderError::Authentication => "authentication",
-        ProviderError::CredentialStateUnavailable => "credential_state_unavailable",
+        ProviderError::CredentialStateUnavailable | ProviderError::KeychainAccessDenied => {
+            "credential_state_unavailable"
+        }
         ProviderError::RateLimited { .. } => "rate_limited",
         ProviderError::Transient => "transient",
         ProviderError::InvalidRequest => "invalid_request",
@@ -20,7 +22,8 @@ pub(super) fn provider_error_class(error: &ProviderError) -> &'static str {
 const fn caused_class_label(class: ProviderErrorClass) -> &'static str {
     match class {
         ProviderErrorClass::Authentication => "authentication",
-        ProviderErrorClass::CredentialStateUnavailable => "credential_state_unavailable",
+        ProviderErrorClass::CredentialStateUnavailable
+        | ProviderErrorClass::KeychainAccessDenied => "credential_state_unavailable",
         ProviderErrorClass::InvalidRequest => "invalid_request",
         ProviderErrorClass::Protocol => "protocol",
         ProviderErrorClass::Transient => "transient",
@@ -39,6 +42,10 @@ mod tests {
             (ProviderErrorClass::Protocol, "protocol"),
             (
                 ProviderErrorClass::CredentialStateUnavailable,
+                "credential_state_unavailable",
+            ),
+            (
+                ProviderErrorClass::KeychainAccessDenied,
                 "credential_state_unavailable",
             ),
             (ProviderErrorClass::Authentication, "authentication"),

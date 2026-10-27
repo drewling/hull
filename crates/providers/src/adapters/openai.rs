@@ -1,4 +1,6 @@
-use super::{CredentialSource, EnvCredentialSource, OpenAiSiwcSessionManager};
+use super::{
+    AuthError, CredentialSource, EnvCredentialSource, OpenAiSiwcError, OpenAiSiwcSessionManager,
+};
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderErrorClass, ProviderEvent,
     ProviderFuture, ProviderId, ProviderRateLimitWindow, ProviderRequest, ProviderStream,
@@ -222,12 +224,7 @@ impl Provider for OpenAiAdapter {
             sessions
                 .session_expires_at(&credential_ref)
                 .await
-                .map_err(|source| {
-                    ProviderError::with_source(
-                        ProviderErrorClass::CredentialStateUnavailable,
-                        source,
-                    )
-                })
+                .map_err(map_openai_session_expiry_error)
         }))
     }
 
@@ -272,9 +269,9 @@ impl Provider for OpenAiAdapter {
             body.as_object_mut()
                 .ok_or(ProviderError::InvalidRequest)?
                 .remove("reasoning");
-            let secret = source.resolve(credential_ref).map_err(|source| {
-                ProviderError::with_source(ProviderErrorClass::Authentication, source)
-            })?;
+            let secret = source
+                .resolve(credential_ref)
+                .map_err(AuthError::into_provider_error)?;
             let request = client
                 .post(url)
                 .bearer_auth(secret.expose())
@@ -338,9 +335,9 @@ impl Provider for OpenAiAdapter {
                 .ok_or(ProviderError::Authentication)?;
             let (secret, siwc) = match credentials {
                 OpenAiCredentials::ApiKey(source) => (
-                    source.resolve(credential_ref).map_err(|source| {
-                        ProviderError::with_source(ProviderErrorClass::Authentication, source)
-                    })?,
+                    source
+                        .resolve(credential_ref)
+                        .map_err(AuthError::into_provider_error)?,
                     false,
                 ),
                 OpenAiCredentials::Siwc(sessions) => (
@@ -348,7 +345,12 @@ impl Provider for OpenAiAdapter {
                         .valid_access_token(credential_ref)
                         .await
                         .map_err(|source| {
-                            ProviderError::with_source(ProviderErrorClass::Authentication, source)
+                            let class = if source.is_keychain_denied() {
+                                ProviderErrorClass::KeychainAccessDenied
+                            } else {
+                                ProviderErrorClass::Authentication
+                            };
+                            ProviderError::with_source(class, source)
                         })?,
                     true,
                 ),
@@ -380,6 +382,15 @@ impl Provider for OpenAiAdapter {
             Ok(Box::pin(stream) as ProviderStream)
         })
     }
+}
+
+fn map_openai_session_expiry_error(source: OpenAiSiwcError) -> ProviderError {
+    let class = if source.is_keychain_denied() {
+        ProviderErrorClass::KeychainAccessDenied
+    } else {
+        ProviderErrorClass::CredentialStateUnavailable
+    };
+    ProviderError::with_source(class, source)
 }
 
 fn parse_input_token_count(value: &Value) -> Result<u32, ProviderError> {

@@ -23,6 +23,8 @@ Slice 09 still depends on Slice 10 cap integration and headless acceptance proof
 - `hull -p hi --output-format stream-json` now includes the signed-in providers' observed response rate-limit windows in `turn.completed`. One real low-effort Luna run through the signed Hull binary returned request, token, and project-token windows with `used_fraction` and reset time all unknown because the response had no recognized rate-limit headers. This is observed request-rate data, not plan or subscription quota.
 - #562 CLI one-shot proof (2026-10-25): with a fresh scratch Store and real `HOME`, `hull -p hi --output-format stream-json` auto-created the native CLI seat and completed on both the configured Luna and Haiku routes. Luna replied `Hi! What can I help you with?`; Haiku replied `Hi! What can I help you with today?`. Logs: `~/.jcode/scratch/slice07-live/luna-work-start-real-home-retry-2314.log` and `~/.jcode/scratch/slice07-live/haiku-work-start-real-home.log`. The Luna run used signed binary SHA-256 `f99ff3ddcea411534031638c8bb10022ed7dc44342eacbd27cc2edabf236e787`, built from main `39fc5469`, with codesign verification passing. This proves CLI pipe one-shot start with native-seat creation, not `hull work create`.
 
+- `hull -p` and `hull run` disable macOS Keychain UI only for the command lifetime, using overlapping-safe leases that restore the prior process policy. A Keychain access denial now fails promptly with a safe instruction to unlock Keychain or approve Hull access, without exposing credential data.
+
 ## Acceptance gaps
 
 No slice acceptance gap is currently known. The following non-blocking proof/diagnostic nits remain open:
@@ -39,4 +41,4 @@ No slice acceptance gap is currently known. The following non-blocking proof/dia
 Optional reference for any future interactive CLI: [Ratatui](https://github.com/ratatui/ratatui), a Rust terminal UI library. This is a reference only, not a dependency or a commitment to build a TUI.
 
 1. Take the next assigned slice.
-2. Make `hull -p` and `hull run` fail fast, not hang. Seen 2026-10-24: a scripted `hull -p hi` stayed alive for 6h43m because it was blocked on an unseen macOS Keychain password prompt. A headless command must give up after a bounded wait and print a plain error (for example "Keychain is locked or needs approval, unlock it and retry"), exit non-zero, and never wait forever. Do this when slice 09 is next touched, not as an interruption.
+2. Check headless Keychain behavior on the next macOS acceptance run without modifying saved credentials.
