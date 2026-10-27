@@ -1,7 +1,7 @@
 use crate::{
-    ActiveRun, ActiveRunGuard, DEFAULT_SEAT_SYSTEM_PROMPT, GenerateOutcome, LeaseHeartbeat,
-    ProviderRegistration, Route, RunAdmitted, RunReservation, Runtime, RuntimeError,
-    ToolDispatchMode, UserModelRewriteDispatchPin,
+    ActiveRun, ActiveRunGuard, DEFAULT_SEAT_SYSTEM_PROMPT, GenerateOutcome,
+    LEGACY_SEAT_SYSTEM_PROMPT, LeaseHeartbeat, ProviderRegistration, Route, RunAdmitted,
+    RunReservation, Runtime, RuntimeError, ToolDispatchMode, UserModelRewriteDispatchPin,
     generation_admission::{self, AdmissionResult, PreparedGenerationAdmission},
     generation_payload::GenerateInnerInput,
     generation_setup::PreparedGenerationRoutes,
@@ -224,6 +224,13 @@ fn default_system_message(transcript_history: &[Message]) -> (Message, bool) {
     (message, persisted)
 }
 
+pub(super) fn is_default_seat_system_message(message: &Message) -> bool {
+    message.role() == Role::System
+        && message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text } if text == DEFAULT_SEAT_SYSTEM_PROMPT || text == LEGACY_SEAT_SYSTEM_PROMPT)
+        })
+}
+
 fn reserve_run(runtime: &Runtime, run: RunId) -> Result<RunReservation, RuntimeError> {
     {
         let mut reservations = runtime
@@ -388,4 +395,32 @@ fn register_active_run(
         active_guard,
         heartbeat,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{default_system_message, is_default_seat_system_message};
+    use crate::{DEFAULT_SEAT_SYSTEM_PROMPT, LEGACY_SEAT_SYSTEM_PROMPT};
+    use hull_core::{ContentBlock, Message, MessageId, Role};
+
+    #[test]
+    fn legacy_ask_first_prompt_is_replaced() {
+        let legacy = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: LEGACY_SEAT_SYSTEM_PROMPT.to_owned(),
+            }],
+        );
+
+        let (current, persisted) = default_system_message(std::slice::from_ref(&legacy));
+
+        assert!(!persisted);
+        assert!(is_default_seat_system_message(&legacy));
+        assert!(is_default_seat_system_message(&current));
+        assert!(current.content().iter().any(|block| matches!(
+            block,
+            ContentBlock::Text { text } if text == DEFAULT_SEAT_SYSTEM_PROMPT
+        )));
+    }
 }

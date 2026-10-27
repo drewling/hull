@@ -157,9 +157,9 @@ async fn project_shell_resolves_path_and_allows_commands_over_forty_seconds() {
 }
 
 #[test]
-fn default_seat_system_prompt_contains_the_never_without_asking_list() {
+fn default_seat_system_prompt_uses_soft_guidance_without_approval_categories() {
     assert_eq!(
         DEFAULT_SEAT_SYSTEM_PROMPT,
-        "Never do any of these without asking the user first: spend money, send anything client-facing, do irreversible harm outside the project, or send data to providers or sources the user did not configure."
+        "Avoid irreversible harm outside the project and think twice before anything that cannot be undone."
     );
 }

@@ -177,7 +177,8 @@ const OWNER_RENEW_INTERVAL_SECONDS: u64 = 60;
 const PROVISIONAL_CAPACITY: usize = 128;
 const DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS: u64 = 10 * 60;
 const MAX_PROJECT_SHELL_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
-const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Never do any of these without asking the user first: spend money, send anything client-facing, do irreversible harm outside the project, or send data to providers or sources the user did not configure.";
+const LEGACY_SEAT_SYSTEM_PROMPT: &str = "Never do any of these without asking the user first: spend money, send anything client-facing, do irreversible harm outside the project, or send data to providers or sources the user did not configure.";
+const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Avoid irreversible harm outside the project and think twice before anything that cannot be undone.";
 
 #[cfg(test)]
 mod fallback_shutdown_regression {
@@ -1570,7 +1571,7 @@ impl Runtime {
             let hook_call_ids = hook_runtime::hook_audit_call_ids(&transcript_history);
             let projected_transcript = transcript_history
                 .iter()
-                .filter(|message| message.id() != default_system_message.id())
+                .filter(|message| !generation_activation::is_default_seat_system_message(message))
                 .filter(|message| !hook_runtime::is_hook_audit_message(message, &hook_call_ids))
                 .cloned()
                 .collect::<Vec<_>>();
