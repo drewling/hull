@@ -230,8 +230,10 @@ impl Render for SeatView {
             project: self.data.project_name().to_owned(),
             seat: self.seat.display_name.clone(),
             model: self.model_label().unwrap_or("Model unavailable").to_owned(),
-            error: feedback
-                .inline_notice
+            error: self
+                .control_error
+                .clone()
+                .or(feedback.inline_notice)
                 .or_else(|| self.composer_error.clone()),
             send_disabled_reason: feedback.disabled_reason,
             progress: None,
