@@ -302,8 +302,7 @@ impl ProjectHomeModel {
             Ok(snapshot) if snapshot.project == self.project => {
                 projection_cursor_is_current(snapshot.work_cursor, self.active_work_cursor)
             }
-            Ok(_) => self.active_work_cursor.is_none(),
-            Err(_) => self.active_work_cursor.is_none(),
+            Ok(_) | Err(_) => self.active_work_cursor.is_none(),
         };
         let mut roster_context =
             self.apply_roster_projection(roster, apply_metadata, metadata_cursor);

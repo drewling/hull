@@ -1,7 +1,13 @@
 use super::project_home_rendering::{
     project_home_error_section, project_home_loading_section, project_home_section,
 };
-use super::*;
+use super::{
+    AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, SURFACE_RADIUS, Theme,
+    spacing,
+};
+use gpui::prelude::FluentBuilder;
+use gpui::{IntoElement, ParentElement, Styled, div, px};
+use gpui_component::h_flex;
 
 pub(super) fn project_home_active_work(
     model: &ProjectHomeModel,
@@ -26,95 +32,112 @@ pub(super) fn project_home_active_work(
             )
             .into_any_element()
         }
-        ProjectHomeSection::Ready(snapshot) => {
-            let mut list = div()
+        ProjectHomeSection::Ready(snapshot) => project_home_section(
+            "Active work",
+            project_home_active_work_rows(snapshot, model, theme),
+            theme,
+        )
+        .into_any_element(),
+    }
+}
+
+fn project_home_active_work_rows(
+    snapshot: &hull_runtime::ProjectActiveWorkSnapshot,
+    model: &ProjectHomeModel,
+    theme: &Theme,
+) -> impl IntoElement {
+    let mut list = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .border_1()
+        .border_color(theme.border)
+        .rounded(px(SURFACE_RADIUS))
+        .overflow_hidden();
+    for (index, item) in snapshot.items.iter().enumerate() {
+        let scope = active_work_scope_label(item, model);
+        let pending = pending_obligations_label(&item.pending_obligations);
+        let running = running_seats_label(&item.current_running_seat_ids);
+        let status = active_work_status_label(item);
+        let status_color = if status == "Running" {
+            theme.status_running
+        } else {
+            theme.text_muted
+        };
+        let title = item.title.clone();
+        list = list.child(
+            h_flex()
                 .w_full()
-                .flex()
-                .flex_col()
-                .border_1()
-                .border_color(theme.border)
-                .rounded(px(SURFACE_RADIUS))
-                .overflow_hidden();
-            for (index, item) in snapshot.items.iter().enumerate() {
-                let scope = active_work_scope_label(item, model);
-                let pending = pending_obligations_label(&item.pending_obligations);
-                let running = running_seats_label(&item.current_running_seat_ids);
-                let title = item.title.clone();
-                list = list.child(
-                    h_flex()
-                        .w_full()
-                        .items_start()
-                        .gap(px(spacing::SM))
-                        .px(px(spacing::MD))
-                        .py(px(spacing::SM))
-                        .when(index > 0, |row| row.border_t_1().border_color(theme.border))
+                .items_start()
+                .gap(px(spacing::SM))
+                .px(px(spacing::MD))
+                .py(px(spacing::SM))
+                .when(index > 0, |row| row.border_t_1().border_color(theme.border))
+                .child(
+                    div()
+                        .mt(px(spacing::XS))
+                        .size(px(spacing::SM))
+                        .rounded(px(SURFACE_RADIUS))
+                        .bg(status_color),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(spacing::XXXS))
                         .child(
-                            div()
-                                .mt(px(spacing::XS))
-                                .size(px(spacing::SM))
-                                .rounded(px(SURFACE_RADIUS))
-                                .bg(theme.text_muted),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
+                            h_flex()
+                                .w_full()
                                 .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(spacing::XXXS))
+                                .items_center()
+                                .justify_between()
+                                .gap(px(spacing::SM))
                                 .child(
-                                    h_flex()
-                                        .w_full()
+                                    div()
                                         .min_w_0()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap(px(spacing::SM))
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_size(px(BODY_SIZE))
-                                                .child(title),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(META_SIZE))
-                                                .text_color(theme.text_muted)
-                                                .child("Active"),
-                                        ),
+                                        .truncate()
+                                        .text_size(px(BODY_SIZE))
+                                        .child(title),
                                 )
                                 .child(
-                                    h_flex()
-                                        .flex_wrap()
-                                        .gap(px(spacing::XS))
+                                    div()
                                         .text_size(px(META_SIZE))
                                         .text_color(theme.text_muted)
-                                        .child(scope)
-                                        .child("·")
-                                        .child(pending)
-                                        .child("·")
-                                        .child(running),
+                                        .child(status),
                                 ),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_wrap()
+                                .gap(px(spacing::XS))
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child(scope)
+                                .child("·")
+                                .child(pending)
+                                .child("·")
+                                .child(running),
                         ),
-                );
-            }
-            let mut content = div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XS))
-                .child(list);
-            if snapshot.has_more {
-                content = content.child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("More active work is not shown here."),
-                );
-            }
-            project_home_section("Active work", content, theme).into_any_element()
-        }
+                ),
+        );
     }
+    let mut content = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XS))
+        .child(list);
+    if snapshot.has_more {
+        content = content.child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child("More active work is not shown here."),
+        );
+    }
+    content
 }
 
 fn active_work_scope_label(
@@ -153,11 +176,29 @@ fn active_work_scope_label(
             .missions
             .iter()
             .find(|mission| mission.id == mission_id)
-            .map(|mission| mission.name.clone())
-            .unwrap_or_else(|| "Mission scope recorded".to_owned()),
+            .map_or_else(
+                || "Mission scope recorded".to_owned(),
+                |mission| mission.name.clone(),
+            ),
         (None, None) => "Project scope".to_owned(),
         (None, Some(_)) => "Scope unknown".to_owned(),
     }
+}
+
+fn active_work_status_label(item: &hull_runtime::ProjectActiveWorkItem) -> &'static str {
+    if matches!(
+        &item.current_running_seat_ids,
+        hull_core::ViewAvailability::Available(seats) if !seats.is_empty()
+    ) {
+        return "Running";
+    }
+    if matches!(
+        &item.pending_obligations,
+        hull_core::ViewAvailability::Available(pending) if pending.count > 0
+    ) {
+        return "Pending";
+    }
+    "Status unknown"
 }
 
 fn scope_kind_label(scope: &hull_core::Scope) -> String {
