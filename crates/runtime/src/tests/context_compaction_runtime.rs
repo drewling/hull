@@ -766,6 +766,169 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This regression asserts cancellation, detached Store-worker, dispatch, and orphan-artifact ordering together."
+)]
+async fn cancellation_after_dropped_finalizer_leaves_checkpoint_artifact_unadmitted() {
+    let root = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed_requests = Arc::new(Mutex::new(Vec::new()));
+    let (runtime, tool_calls, _count_mode) = compaction_runtime_with_tool(
+        root.path(),
+        calls.clone(),
+        observed_requests,
+        None,
+        None,
+        false,
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "Builder".into(),
+            role: "assistant".into(),
+        })
+        .await
+        .unwrap();
+
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    *runtime.inner.checkpoint_after_verify_hook.lock().unwrap() = Some(Box::new(move || {
+        entered_tx.send(()).unwrap();
+        release_rx.recv().unwrap();
+    }));
+    let generation = {
+        let runtime = runtime.clone();
+        tokio::spawn(async move {
+            runtime
+                .submit(RuntimeCommand::Generate {
+                    command_id: CommandId::new(),
+                    run,
+                    attempt,
+                    task,
+                    scope: Scope::new(project, None, None).unwrap(),
+                    owner: seat,
+                    route: RouteId::from("scripted-route"),
+                    route_source: SourceRevision::new(
+                        ProjectRelativePath::new("route.toml").unwrap(),
+                        ContentHash::sha256(b"route"),
+                    ),
+                    messages: vec![Message::new(
+                        MessageId::new(),
+                        Role::User,
+                        vec![ContentBlock::Text {
+                            text: "inspect the large output and finish".into(),
+                        }],
+                    )],
+                    effort: None,
+                    max_output_tokens: Some(1024),
+                })
+                .await
+        })
+    };
+    tokio::task::spawn_blocking(move || {
+        entered_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("Store worker paused after verifying the published artifact");
+    })
+    .await
+    .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "proposal and summary only");
+    assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
+
+    let (cancel_started_tx, cancel_started_rx) = tokio::sync::oneshot::channel();
+    let mut cancellation = {
+        let runtime = runtime.clone();
+        tokio::spawn(async move {
+            let _ = cancel_started_tx.send(());
+            runtime
+                .submit(RuntimeCommand::Cancel {
+                    command_id: CommandId::new(),
+                    run,
+                })
+                .await
+        })
+    };
+    cancel_started_rx.await.unwrap();
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(50), &mut cancellation)
+            .await
+            .is_err(),
+        "cancellation waits for the generation's finalization guard"
+    );
+
+    generation.abort();
+    assert!(generation.await.unwrap_err().is_cancelled());
+    tokio::time::timeout(std::time::Duration::from_secs(3), cancellation)
+        .await
+        .expect("cancellation uses its captured active-run authority after caller drop")
+        .unwrap()
+        .unwrap();
+    release_tx.send(()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while runtime.inner.in_flight_store_calls.load(Ordering::Acquire) != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("detached Store worker finishes after the caller was aborted");
+
+    let events = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .events;
+    assert!(events.iter().any(|event| matches!(
+        event.event,
+        hull_core::DomainEvent::RunTransitioned {
+            run: event_run,
+            state: RunState::Cancelled,
+            ..
+        } if event_run == run
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event.event,
+        hull_core::DomainEvent::AttemptTransitioned {
+            run: event_run,
+            attempt: event_attempt,
+            state: AttemptState::Cancelled,
+        } if event_run == run && event_attempt == attempt
+    )));
+    let admissions = runtime
+        .store_call(move |store| store.context_checkpoint_admissions(project, seat))
+        .await
+        .unwrap();
+    assert_eq!(
+        admissions,
+        Vec::new(),
+        "cancelled authority cannot admit the late checkpoint"
+    );
+    let continuity = root
+        .path()
+        .join("artifacts")
+        .join(format!("seats/{project}/{seat}/continuity"));
+    assert_eq!(
+        std::fs::read_dir(continuity).unwrap().count(),
+        1,
+        "the published summary is retained as an unreferenced orphan, not deleted"
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "no answer request was dispatched"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn public_generation_does_not_admit_checkpoint_after_published_path_is_swapped() {
