@@ -657,24 +657,30 @@ impl ProjectOperationPermit {
         result
     }
 
-    /// Completes an operation whose run-scoped admission was rejected before durable work began.
+    /// Completes an operation whose run-scoped admission was rejected before its requested
+    /// attempt was durably admitted.
     ///
     /// The first `enter_run` binds the requested run before a Store transaction so competing
     /// calls cannot race admission. A cancelled caller may reach cleanup before a queued blocking
     /// Store closure entered, so the durable check also accepts an unbound operation. If the
     /// transaction rejected, this method permits cleanup only when the database independently
-    /// proves that the named run is absent or fully quiescent. It is not a substitute for
-    /// completing an admitted generation.
+    /// proves that the requested attempt was not created, no attempt is running, and no staged
+    /// install remains pending. Older uncertain effects are preserved and do not prevent cleanup
+    /// of a retry that created no attempt. This is not a substitute for completing an admitted
+    /// generation or resolving those older effects. If the operation is already generation-bound,
+    /// its exact `(run, attempt)` must match and that attempt must still be absent.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::InvalidOperationPermit`] if the Store, bound run, or operation state
-    /// does not match. Returns [`StoreError::OperationNotQuiescent`] or
-    /// [`StoreError::RecoveryBlocked`] if durable state is active or unresolved.
+    /// does not match. Returns [`StoreError::InvalidTransition`] if the requested attempt already
+    /// exists, [`StoreError::OperationNotQuiescent`] if the run is active, or
+    /// [`StoreError::RecoveryBlocked`] if a staged install remains pending.
     pub fn complete_rejected_run_admission(
         mut self,
         store: &Store,
         run: hull_core::RunId,
+        attempt: hull_core::AttemptId,
     ) -> Result<(), StoreError> {
         let result = (|| {
             if !Arc::ptr_eq(&self.inner, &store.inner) {
@@ -688,7 +694,11 @@ impl ProjectOperationPermit {
                 .filter(|operation| operation.owner_live)
                 .ok_or(StoreError::InvalidOperationPermit)?;
             if operation.run.is_some_and(|bound_run| bound_run != run)
-                || operation.generation.is_some()
+                || operation
+                    .generation
+                    .is_some_and(|(bound_run, bound_attempt)| {
+                        bound_run != run || bound_attempt != attempt
+                    })
             {
                 return Err(StoreError::InvalidOperationPermit);
             }
@@ -717,12 +727,19 @@ impl ProjectOperationPermit {
                         |row| Ok((row.get(0)?, row.get(1)?)),
                     )
                     .optional()?;
-                let unresolved_effect_or_write: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown'))
-                     OR EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?2 AND run_id=?1 AND state='pending')",
+                let requested_attempt_exists: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND attempt_id=?2)",
+                    rusqlite::params![run.to_string(), attempt.to_string()],
+                    |row| row.get(0),
+                )?;
+                let pending_install: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?2 AND run_id=?1 AND state='pending')",
                     rusqlite::params![run.to_string(), self.project.to_string()],
                     |row| row.get(0),
                 )?;
+                if requested_attempt_exists {
+                    return Err(StoreError::InvalidTransition);
+                }
                 if let Some((state, running_attempt)) = record {
                     if matches!(
                         parse_run_state(&state)?,
@@ -731,7 +748,7 @@ impl ProjectOperationPermit {
                     {
                         return Err(StoreError::OperationNotQuiescent);
                     }
-                    if unresolved_effect_or_write {
+                    if pending_install {
                         return Err(StoreError::RecoveryBlocked);
                     }
                 } else {
@@ -742,7 +759,7 @@ impl ProjectOperationPermit {
                         rusqlite::params![run.to_string(), self.project.to_string()],
                         |row| row.get(0),
                     )?;
-                    if orphaned_state {
+                    if orphaned_state || pending_install {
                         return Err(StoreError::RecoveryBlocked);
                     }
                 }
@@ -1302,7 +1319,7 @@ mod tests {
         drop(call);
 
         permit
-            .complete_rejected_run_admission(&store, run)
+            .complete_rejected_run_admission(&store, run, hull_core::AttemptId::new())
             .expect("absent run and work prove rejected admission left no durable effects");
         assert!(matches!(
             store.begin_project_recovery(project),
@@ -1325,7 +1342,7 @@ mod tests {
         let run = hull_core::RunId::new();
 
         permit
-            .complete_rejected_run_admission(&store, run)
+            .complete_rejected_run_admission(&store, run, hull_core::AttemptId::new())
             .expect("absent run proves queued closure did not commit work");
         assert!(matches!(
             reference.enter_run(&store, run),
@@ -1372,7 +1389,7 @@ mod tests {
             .expect("active durable run is seeded");
 
         assert!(matches!(
-            permit.complete_rejected_run_admission(&store, run),
+            permit.complete_rejected_run_admission(&store, run, hull_core::AttemptId::new(),),
             Err(StoreError::OperationNotQuiescent)
         ));
         let RecoveryStart::Lease(recovery) = store
@@ -1385,6 +1402,113 @@ mod tests {
             recovery.finish(&store),
             Err(StoreError::RecoveryBlocked)
         ));
+    }
+
+    #[test]
+    fn rejected_retry_cleanup_preserves_older_uncertain_effects() {
+        let (_directory, store, project) = store_with_project();
+        let run = hull_core::RunId::new();
+        let task = hull_core::TaskId::new();
+        let seat = hull_core::SeatId::new();
+        let prior_attempt = hull_core::AttemptId::new();
+        let rejected_attempt = hull_core::AttemptId::new();
+        let effect = hull_core::EffectId::new();
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                    "INSERT INTO tasks(id, project_id, title) VALUES (?1, ?2, 'Interrupted retry fixture')",
+                    rusqlite::params![task.to_string(), project.to_string()],
+                )?;
+                connection.execute(
+                    "INSERT INTO runs(id, project_id, task_id, context_json, state, owner_seat, owner_generation)
+                     VALUES (?1, ?2, ?3, '{}', 'interrupted', ?4, 1)",
+                    rusqlite::params![run.to_string(), project.to_string(), task.to_string(), seat.to_string()],
+                )?;
+                connection.execute(
+                    "INSERT INTO attempts(run_id, attempt_id, state, route_json, owner_seat, owner_generation)
+                     VALUES (?1, ?2, 'interrupted', '{}', ?3, 1)",
+                    rusqlite::params![run.to_string(), prior_attempt.to_string(), seat.to_string()],
+                )?;
+                connection.execute(
+                    "INSERT INTO effects(effect_id, run_id, attempt_id, call_id, tool_name, arguments_hash, state)
+                     VALUES (?1, ?2, ?3, 'call-1', 'tool', 'hash', 'unknown')",
+                    rusqlite::params![effect.to_string(), run.to_string(), prior_attempt.to_string()],
+                )?;
+                Ok(())
+            })
+            .expect("interrupted run with older uncertain effect is seeded");
+
+        let permit = store
+            .begin_project_operation(project)
+            .expect("retry admission is admitted");
+        let call = permit
+            .as_ref()
+            .enter_run(&store, run)
+            .expect("attempted retry binds the existing run");
+        permit
+            .bind_generation(run, rejected_attempt)
+            .expect("admitted generation binds the requested attempt");
+        drop(call);
+        permit
+            .complete_rejected_run_admission(&store, run, rejected_attempt)
+            .expect("rejected attempt is absent and old uncertainty is not rewritten");
+
+        store
+            .with_connection(|connection| {
+                let (state, attempt_id): (String, String) = connection.query_row(
+                    "SELECT state, attempt_id FROM effects WHERE effect_id=?1",
+                    [effect.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                assert_eq!(state, "unknown");
+                assert_eq!(attempt_id, prior_attempt.to_string());
+                let attempt_exists: bool = connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND attempt_id=?2)",
+                    rusqlite::params![run.to_string(), rejected_attempt.to_string()],
+                    |row| row.get(0),
+                )?;
+                assert!(!attempt_exists);
+                Ok(())
+            })
+            .expect("prior uncertainty remains intact");
+        assert!(matches!(
+            store.begin_project_recovery(project),
+            Ok(RecoveryStart::AlreadyReady)
+        ));
+    }
+
+    #[test]
+    fn rejected_admission_cleanup_rejects_a_different_bound_attempt() {
+        let (_directory, store, project) = store_with_project();
+        let run = hull_core::RunId::new();
+        let admitted_attempt = hull_core::AttemptId::new();
+        let wrong_attempt = hull_core::AttemptId::new();
+        let permit = store
+            .begin_project_operation(project)
+            .expect("operation is admitted");
+        drop(
+            permit
+                .as_ref()
+                .enter_run(&store, run)
+                .expect("attempted admission binds the run"),
+        );
+        permit
+            .bind_generation(run, admitted_attempt)
+            .expect("admission binds the requested attempt");
+
+        assert!(matches!(
+            permit.complete_rejected_run_admission(&store, run, wrong_attempt),
+            Err(StoreError::InvalidOperationPermit)
+        ));
+        let RecoveryStart::Lease(recovery) = store
+            .begin_project_recovery(project)
+            .expect("mismatched cleanup abandons the permit safely")
+        else {
+            panic!("abandoned operation must close the project");
+        };
+        recovery
+            .finish(&store)
+            .expect("empty durable state is safe to reopen");
     }
 
     #[test]
