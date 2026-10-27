@@ -657,6 +657,102 @@ impl ProjectOperationPermit {
         result
     }
 
+    /// Completes an operation whose run-scoped admission was rejected before durable work began.
+    ///
+    /// `enter_run` binds the requested run before a Store transaction so competing calls cannot
+    /// race admission. If that transaction rejects, this method permits cleanup only when the
+    /// durable database independently proves that the named run is absent or fully quiescent.
+    /// It is not a substitute for completing an admitted generation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidOperationPermit`] if the Store, bound run, or operation state
+    /// does not match. Returns [`StoreError::OperationNotQuiescent`] or
+    /// [`StoreError::RecoveryBlocked`] if durable state is active or unresolved.
+    pub fn complete_rejected_run_admission(
+        mut self,
+        store: &Store,
+        run: hull_core::RunId,
+    ) -> Result<(), StoreError> {
+        let result = (|| {
+            if !Arc::ptr_eq(&self.inner, &store.inner) {
+                return Err(StoreError::InvalidOperationPermit);
+            }
+            let mut gate = store.lock_recovery_gate()?;
+            let operation = gate
+                .projects
+                .get(&self.project)
+                .and_then(|state| state.operations.get(&self.token))
+                .filter(|operation| operation.owner_live)
+                .ok_or(StoreError::InvalidOperationPermit)?;
+            if operation.run != Some(run) || operation.generation.is_some() {
+                return Err(StoreError::InvalidOperationPermit);
+            }
+            if operation.in_flight != 0 || operation.children != 0 {
+                return Err(StoreError::OperationNotQuiescent);
+            }
+
+            store.with_connection(|connection| {
+                let transaction = connection.transaction_with_behavior(
+                    rusqlite::TransactionBehavior::Immediate,
+                )?;
+                let other_project_run: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1 AND project_id<>?2)",
+                    rusqlite::params![run.to_string(), self.project.to_string()],
+                    |row| row.get(0),
+                )?;
+                if other_project_run {
+                    return Err(StoreError::InvalidOperationPermit);
+                }
+                let record: Option<(String, bool)> = transaction
+                    .query_row(
+                        "SELECT r.state,
+                         EXISTS(SELECT 1 FROM attempts a WHERE a.run_id=r.id AND a.state='running')
+                         FROM runs r WHERE r.id=?1 AND r.project_id=?2",
+                        rusqlite::params![run.to_string(), self.project.to_string()],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()?;
+                let unresolved_effect_or_write: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown'))
+                     OR EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?2 AND run_id=?1 AND state='pending')",
+                    rusqlite::params![run.to_string(), self.project.to_string()],
+                    |row| row.get(0),
+                )?;
+                if let Some((state, running_attempt)) = record {
+                    if matches!(
+                        parse_run_state(&state)?,
+                        hull_core::RunState::Running | hull_core::RunState::Uncertain
+                    ) || running_attempt
+                    {
+                        return Err(StoreError::OperationNotQuiescent);
+                    }
+                    if unresolved_effect_or_write {
+                        return Err(StoreError::RecoveryBlocked);
+                    }
+                } else {
+                    let orphaned_state: bool = transaction.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1)
+                         OR EXISTS(SELECT 1 FROM effects WHERE run_id=?1)
+                         OR EXISTS(SELECT 1 FROM staged_writes WHERE project_id=?2 AND run_id=?1)",
+                        rusqlite::params![run.to_string(), self.project.to_string()],
+                        |row| row.get(0),
+                    )?;
+                    if orphaned_state {
+                        return Err(StoreError::RecoveryBlocked);
+                    }
+                }
+                transaction.commit()?;
+                Ok(())
+            })?;
+            remove_operation(&mut gate, self.project, self.token, true)
+        })();
+        if result.is_ok() {
+            self.active = false;
+        }
+        result
+    }
+
     /// Creates a separately counted child for dependent work that must outlive this operation's
     /// current stack, such as a Runtime-owned process or terminal session.
     ///
@@ -1186,6 +1282,83 @@ mod tests {
             Err(StoreError::InvalidOperationPermit)
         ));
         drop(permit);
+    }
+
+    #[test]
+    fn rejected_run_admission_can_release_only_after_durable_quiescence_check() {
+        let (_directory, store, project) = store_with_project();
+        let permit = store
+            .begin_project_operation(project)
+            .expect("operation is admitted");
+        let run = hull_core::RunId::new();
+        let call = permit
+            .as_ref()
+            .enter_run(&store, run)
+            .expect("attempted admission binds the operation to its run");
+        drop(call);
+
+        permit
+            .complete_rejected_run_admission(&store, run)
+            .expect("absent run and work prove rejected admission left no durable effects");
+        assert!(matches!(
+            store.begin_project_recovery(project),
+            Ok(RecoveryStart::AlreadyReady)
+        ));
+        let next = store
+            .begin_project_operation(project)
+            .expect("successful cleanup leaves ordinary admission available");
+        next.complete_without_generation(&store)
+            .expect("empty operation completes");
+    }
+
+    #[test]
+    fn rejected_run_admission_cannot_complete_an_active_durable_run() {
+        let (_directory, store, project) = store_with_project();
+        let permit = store
+            .begin_project_operation(project)
+            .expect("operation is admitted");
+        let run = hull_core::RunId::new();
+        let call = permit
+            .as_ref()
+            .enter_run(&store, run)
+            .expect("attempted admission binds the operation to its run");
+        drop(call);
+
+        store
+            .with_connection(|connection| {
+                let task = hull_core::TaskId::new();
+                connection.execute(
+                    "INSERT INTO tasks(id, project_id, title) VALUES (?1, ?2, 'Active run fixture')",
+                    rusqlite::params![task.to_string(), project.to_string()],
+                )?;
+                connection.execute(
+                    "INSERT INTO runs(id, project_id, task_id, context_json, state, owner_seat, owner_generation)
+                     VALUES (?1, ?2, ?3, '{}', 'running', ?4, 1)",
+                    rusqlite::params![
+                        run.to_string(),
+                        project.to_string(),
+                        task.to_string(),
+                        hull_core::SeatId::new().to_string(),
+                    ],
+                )?;
+                Ok(())
+            })
+            .expect("active durable run is seeded");
+
+        assert!(matches!(
+            permit.complete_rejected_run_admission(&store, run),
+            Err(StoreError::OperationNotQuiescent)
+        ));
+        let RecoveryStart::Lease(recovery) = store
+            .begin_project_recovery(project)
+            .expect("abandoned failed-admission permit closes the gate for recovery")
+        else {
+            panic!("closing project must yield a recovery lease");
+        };
+        assert!(matches!(
+            recovery.finish(&store),
+            Err(StoreError::RecoveryBlocked)
+        ));
     }
 
     #[test]
