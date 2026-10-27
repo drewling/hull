@@ -3,6 +3,7 @@
 
 use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
 use hull_core::{ProjectId, SeatViewSnapshot, Timestamp, TodoPlan, ViewAvailability};
+use hull_runtime::ProjectMissionSnapshot;
 use hull_runtime::ProjectRoster;
 use hull_runtime::{DecisionInboxFilter, DecisionInboxPage, DecisionReadContext, Runtime};
 use std::sync::Arc;
@@ -12,6 +13,7 @@ pub(crate) struct ProjectHomeLoadOutcome {
     pub selection: super::ProjectSelection,
     pub roster: Result<ProjectRoster, ProjectLoadError>,
     pub seat_view: Result<SeatViewSnapshot, ProjectLoadError>,
+    pub mission_tree: Result<ProjectMissionSnapshot, ProjectLoadError>,
     pub needs_you: Result<DecisionInboxPage, ProjectLoadError>,
     pub todo_plans: Result<Vec<ProjectHomeTodo>, ProjectLoadError>,
     pub observed_at: Timestamp,
@@ -62,6 +64,7 @@ async fn load_project_home_sources(
         .await
         .map_err(Arc::new);
     let roster = runtime.project_roster(project, super::PROJECT_SEAT_LIMIT);
+    let mission_tree = runtime.project_mission_snapshot(project);
     let needs_you = async {
         let context = DecisionReadContext::for_local_user(vec![project])?;
         runtime
@@ -79,13 +82,15 @@ async fn load_project_home_sources(
             Err(error) => Err(ProjectLoadError::Runtime(Arc::clone(error))),
         }
     };
-    let (roster, needs_you, todo_plans) = tokio::join!(roster, needs_you, todo_plans);
+    let (roster, mission_tree, needs_you, todo_plans) =
+        tokio::join!(roster, mission_tree, needs_you, todo_plans);
     let roster = roster.map_err(Arc::new);
     let needs_you = needs_you.map_err(Arc::new);
     ProjectHomeLoadOutcome {
         selection,
         roster: roster.map_err(ProjectLoadError::Runtime),
         seat_view: seat_view.map_err(ProjectLoadError::Runtime),
+        mission_tree: mission_tree.map_err(ProjectLoadError::from),
         needs_you: needs_you.map_err(ProjectLoadError::Runtime),
         todo_plans,
         observed_at: Timestamp::now(),
@@ -139,6 +144,7 @@ impl ProjectHomeLoadOutcome {
             selection,
             roster: Err(ProjectLoadError::Busy),
             seat_view: Err(ProjectLoadError::Busy),
+            mission_tree: Err(ProjectLoadError::Busy),
             needs_you: Err(ProjectLoadError::Busy),
             todo_plans: Err(ProjectLoadError::Busy),
             observed_at: Timestamp::now(),
@@ -150,6 +156,7 @@ impl ProjectHomeLoadOutcome {
             selection,
             roster: Err(ProjectLoadError::ExecutorStopped),
             seat_view: Err(ProjectLoadError::ExecutorStopped),
+            mission_tree: Err(ProjectLoadError::ExecutorStopped),
             needs_you: Err(ProjectLoadError::ExecutorStopped),
             todo_plans: Err(ProjectLoadError::ExecutorStopped),
             observed_at: Timestamp::now(),
@@ -161,6 +168,7 @@ impl ProjectHomeLoadOutcome {
             selection,
             roster: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             seat_view: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
+            mission_tree: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             needs_you: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             todo_plans: Err(ProjectLoadError::TaskFailed(error)),
             observed_at: Timestamp::now(),
@@ -188,6 +196,10 @@ mod tests {
         let roster = outcome.roster.expect("project metadata loads");
         assert_eq!(roster.project.id, data.project());
         assert_ne!(roster.project.name, "");
+        assert!(matches!(roster.pods.as_slice(), []));
+        let missions = outcome.mission_tree.expect("project missions load");
+        assert_eq!(missions.project, data.project());
+        assert!(matches!(missions.missions.as_slice(), []));
         assert_eq!(
             outcome.seat_view.unwrap().seats,
             Vec::<hull_core::SeatView>::new()
