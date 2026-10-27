@@ -42,6 +42,7 @@ pub(super) fn sidebar_overlay(
     snapshot: &AppSnapshot,
     projects: &[hull_runtime::ProjectListItem],
     selected_project: Option<hull_core::ProjectId>,
+    project_home: Option<&crate::project_home::ProjectHomeModel>,
     project_list_loading: bool,
     project_list_error: bool,
     project_list_next_offset: Option<usize>,
@@ -68,6 +69,7 @@ pub(super) fn sidebar_overlay(
             snapshot,
             projects,
             selected_project,
+            project_home,
             project_list_loading,
             project_list_error,
             project_list_next_offset,
@@ -192,6 +194,7 @@ pub(super) fn sidebar(
     snapshot: &AppSnapshot,
     projects: &[hull_runtime::ProjectListItem],
     selected_project: Option<hull_core::ProjectId>,
+    project_home: Option<&crate::project_home::ProjectHomeModel>,
     project_list_loading: bool,
     project_list_error: bool,
     project_list_next_offset: Option<usize>,
@@ -240,6 +243,7 @@ pub(super) fn sidebar(
                 theme,
                 &shell,
                 &[],
+                project_home,
                 width,
                 selection,
             ))
@@ -263,6 +267,7 @@ pub(super) fn sidebar(
                 theme,
                 &shell,
                 &[],
+                project_home,
                 width,
                 selection,
             ))
@@ -294,6 +299,7 @@ pub(super) fn sidebar(
                 &theme,
                 &shell,
                 &snapshot.seats,
+                project_home,
                 width,
                 selection,
             ));
@@ -359,7 +365,7 @@ pub(super) fn settings_sidebar_row(
 }
 
 pub(super) fn sidebar_seat_roster(
-    seats: &[AppSeat],
+    seats: &[(usize, AppSeat)],
     sidebar_width: f32,
     theme: &Theme,
     selection: &SidebarSelection,
@@ -367,9 +373,8 @@ pub(super) fn sidebar_seat_roster(
 ) -> impl IntoElement {
     let entries = seats
         .iter()
-        .enumerate()
         .map(|(fixture_index, seat)| SidebarEntry::Seat {
-            fixture_index,
+            fixture_index: *fixture_index,
             seat: seat.clone(),
         })
         .collect::<Vec<_>>();
