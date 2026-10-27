@@ -311,5 +311,16 @@ async fn verify_team_composition_replay_and_reopen(
     let persisted = reopened.project_roster(project, 20).await.unwrap();
     assert_eq!(persisted.pods, roster.pods);
     assert_eq!(persisted.seats[0].pod, None);
+    let reopened_receipt = reopened.submit(replay_create()).await.unwrap();
+    assert_eq!(reopened_receipt, original_receipt);
+    assert_eq!(
+        reopened
+            .project_roster(project, 20)
+            .await
+            .unwrap()
+            .pods
+            .len(),
+        2
+    );
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
