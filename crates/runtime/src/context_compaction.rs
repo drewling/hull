@@ -118,6 +118,7 @@ pub(super) struct CheckpointCandidate {
 pub(super) struct CheckpointState {
     pub candidate: Option<CheckpointCandidate>,
     pub revision: u64,
+    pub repaired: bool,
 }
 
 /// A validated, directly readable seat continuity file selected from committed Store admissions.
@@ -686,6 +687,7 @@ impl Runtime {
                     return Ok(CheckpointState {
                         candidate: select_checkpoint_candidate(candidates, &history, project, seat),
                         revision,
+                        repaired: repairs > 0,
                     });
                 }
                 Err(AdmittedCheckpointReadFailure::Unavailable(error)) => return Err(error),

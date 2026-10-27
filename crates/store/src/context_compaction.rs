@@ -510,11 +510,7 @@ fn invalidate_checkpoint_in_transaction(
     }
 
     let relations = checkpoint_relations(transaction, input.project, input.seat)?;
-    if !relations.iter().any(|(revision, hash, _)| {
-        *revision == input.observed_revision && hash == input.observed_hash.as_str()
-    }) {
-        return Err(StoreError::RevisionConflict);
-    }
+    ensure_active_observed_checkpoint(transaction, input, &relations)?;
     let invalidated = checkpoint_descendants(&relations, input.observed_revision)?;
     let scope = Scope::new(input.project, None, None).map_err(|_| StoreError::MalformedRecord)?;
     let aggregate_version = next_aggregate_version(transaction, "seat", &input.seat.to_string())?;
@@ -569,6 +565,41 @@ fn invalidate_checkpoint_in_transaction(
         )?;
     }
     Ok(receipt)
+}
+
+fn ensure_active_observed_checkpoint(
+    transaction: &Transaction<'_>,
+    input: &InvalidateContextCheckpointInput,
+    relations: &[(u64, String, Option<String>)],
+) -> Result<(), StoreError> {
+    let observed_root_is_active: bool = transaction.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM context_compaction_checkpoints c
+             WHERE c.project_id=?1 AND c.seat_id=?2 AND c.revision=?3 AND c.checkpoint_hash=?4
+               AND NOT EXISTS (
+                   SELECT 1 FROM context_compaction_checkpoint_invalidations i
+                    WHERE i.project_id=c.project_id AND i.seat_id=c.seat_id
+                      AND i.checkpoint_revision=c.revision AND i.checkpoint_hash=c.checkpoint_hash
+               )
+        )",
+        params![
+            input.project.to_string(),
+            input.seat.to_string(),
+            i64::try_from(input.observed_revision)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            input.observed_hash.as_str(),
+        ],
+        |row| row.get(0),
+    )?;
+    if observed_root_is_active
+        && relations.iter().any(|(revision, hash, _)| {
+            *revision == input.observed_revision && hash == input.observed_hash.as_str()
+        })
+    {
+        Ok(())
+    } else {
+        Err(StoreError::RevisionConflict)
+    }
 }
 
 fn validate_invalidation_authority(
@@ -1423,6 +1454,34 @@ mod tests {
 
         stale.expected_valid_tip = Some(first.checkpoint_hash.clone());
         running.store.invalidate_context_checkpoint(&stale).unwrap();
+        let duplicate = invalidation_input(
+            &running,
+            1,
+            None,
+            first.revision,
+            first.checkpoint_hash.clone(),
+            CommandId::new(),
+        );
+        assert!(matches!(
+            running.store.invalidate_context_checkpoint(&duplicate),
+            Err(StoreError::RevisionConflict)
+        ));
+        let events = running
+            .store
+            .events_after(running.project, EventCursor::new(0), 10_000)
+            .unwrap();
+        assert_eq!(
+            events
+                .events
+                .iter()
+                .filter(|event| matches!(
+                    &event.event,
+                    DomainEvent::ContextCheckpointInvalidated { .. }
+                ))
+                .count(),
+            1,
+            "a fresh command cannot emit a second event for an invalidated root"
+        );
         let mut fresh = admission_input(&running, 1, &snapshot);
         fresh.expected_parent = None;
         fresh.checkpoint_hash = ContentHash::sha256(b"replacement root");
