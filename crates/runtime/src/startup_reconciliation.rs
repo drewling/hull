@@ -57,7 +57,9 @@ impl Runtime {
         }
 
         let snapshot = self
-            .store_call(move |store| store.startup_snapshot(project, max_records))
+            .store_call(move |store| {
+                store.startup_recovery_snapshot(project, max_records, max_records)
+            })
             .await?;
         if !snapshot.staged_writes.is_empty() {
             let Some(root) = self.project_write_root(project)? else {
@@ -70,7 +72,9 @@ impl Runtime {
         }
 
         let snapshot = self
-            .store_call(move |store| store.startup_snapshot(project, max_records))
+            .store_call(move |store| {
+                store.startup_recovery_snapshot(project, max_records, max_records)
+            })
             .await?;
         let now = chrono::Utc::now();
         let interrupted_runs = snapshot
@@ -84,17 +88,14 @@ impl Runtime {
             let Some(run) = snapshot.runs.iter().find(|run| run.context.run == run_id) else {
                 continue;
             };
-            if snapshot
-                .unsettled_effects
-                .iter()
-                .any(|effect| effect.run == run_id)
-            {
+            if snapshot.unsettled_effect_runs.contains(&run_id) {
                 continue;
             }
 
-            // Store::open holds the exclusive coordinator lock for this Runtime lifetime. A second
-            // Runtime cannot share this database, so a persisted Running attempt cannot still
-            // have a live Runtime worker when startup reconciliation begins.
+            // This Runtime's Store-open lock excludes a separately opened Store, but Store::clone
+            // can still let another Runtime share the connection. The per-Runtime recovery lock
+            // does not establish that a persisted worker in that other Runtime is no longer live.
+            // This bounded snapshot does not close that separate concurrency gap.
             let owner_seat = run.context.owner.seat;
             let (fence, holder) = if let Some(owner) = snapshot
                 .owners
@@ -148,7 +149,9 @@ impl Runtime {
         }
 
         let snapshot = self
-            .store_call(move |store| store.startup_snapshot(project, max_records))
+            .store_call(move |store| {
+                store.startup_recovery_snapshot(project, max_records, max_records)
+            })
             .await?;
         let has_running_run = snapshot
             .runs
@@ -158,7 +161,7 @@ impl Runtime {
             .attempts
             .iter()
             .any(|attempt| attempt.state == AttemptState::Running);
-        if has_running_run || has_running_attempt || !snapshot.unsettled_effects.is_empty() {
+        if has_running_run || has_running_attempt || !snapshot.unsettled_effect_runs.is_empty() {
             return Err(RuntimeError::StartupReconciliationRequired);
         }
 
