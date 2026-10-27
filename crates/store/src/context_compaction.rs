@@ -93,7 +93,7 @@ pub struct ContextCheckpointInvalidationReceipt {
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     let mut version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version > 28 {
+    if version > super::CURRENT_SCHEMA_VERSION {
         return Err(StoreError::MalformedRecord);
     }
     if version == 25 {
@@ -108,7 +108,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         migrate_27_to_28(connection)?;
         version = 28;
     }
-    if version != 28 {
+    if version < 28 {
         return Err(StoreError::MalformedRecord);
     }
     Ok(())
