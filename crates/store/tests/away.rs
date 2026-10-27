@@ -53,15 +53,16 @@ fn create_seat(store: &Store, project: ProjectId, seat: SeatId) {
         .expect("public Store seat creation succeeds");
 }
 
-fn acquire_fence(store: &Store, owner: SeatId) -> OwnerFence {
-    store
-        .acquire_owner(
-            owner,
-            "away-period-owner",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence
+fn acquire_fence(store: &Store, project: ProjectId, owner: SeatId) -> OwnerFence {
+    super::test_acquire_owner(
+        store,
+        project,
+        owner,
+        "away-period-owner",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence
 }
 
 fn complete_work(
@@ -97,7 +98,7 @@ fn start_run(
 ) -> (TaskId, RunId, AttemptId, OwnerFence, ProjectOperationPermit) {
     create_seat(store, project, owner);
     let (task, _) = create_work(store, project, owner);
-    let fence = acquire_fence(store, owner);
+    let fence = acquire_fence(store, project, owner);
     let run = RunId::new();
     let source = SourceRevision::new(
         ProjectRelativePath::new("instructions.md").unwrap(),
@@ -400,7 +401,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
 
     create_seat(&store, authorized, owner);
     let (work_task, work_item) = create_work(&store, authorized, owner);
-    let work_fence = acquire_fence(&store, owner);
+    let work_fence = acquire_fence(&store, authorized, owner);
     let (work_receipt, evidence) = complete_work(&store, work_task, work_item, work_fence, "done");
 
     let (failed_task, failed_run, failed_attempt, failed_fence, failed_operation) =
@@ -454,7 +455,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
     let waiting_owner = SeatId::new();
     create_seat(&store, authorized, waiting_owner);
     let (waiting_task, waiting_item) = create_work(&store, authorized, waiting_owner);
-    let waiting_fence = acquire_fence(&store, waiting_owner);
+    let waiting_fence = acquire_fence(&store, authorized, waiting_owner);
     let blocked = store
         .set_obligation_blocked(
             CommandId::new(),
@@ -469,7 +470,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
     let answered_owner = SeatId::new();
     create_seat(&store, authorized, answered_owner);
     let (answered_task, answered_item) = create_work(&store, authorized, answered_owner);
-    let answered_fence = acquire_fence(&store, answered_owner);
+    let answered_fence = acquire_fence(&store, authorized, answered_owner);
     let (answered_decision, _answered_option, answered_cursor) = seed_decision(
         &store,
         authorized,
@@ -496,7 +497,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
     let open_owner = SeatId::new();
     create_seat(&store, authorized, open_owner);
     let (open_task, open_item) = create_work(&store, authorized, open_owner);
-    let open_fence = acquire_fence(&store, open_owner);
+    let open_fence = acquire_fence(&store, authorized, open_owner);
     let (open_decision, open_option, waiting_decision_cursor) = seed_decision(
         &store, authorized, open_task, open_item, open_owner, open_fence, false,
     );
@@ -504,7 +505,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
     let second_owner = SeatId::new();
     create_seat(&store, authorized_second, second_owner);
     let (second_task, second_item) = create_work(&store, authorized_second, second_owner);
-    let second_fence = acquire_fence(&store, second_owner);
+    let second_fence = acquire_fence(&store, authorized_second, second_owner);
     complete_work(
         &store,
         second_task,
@@ -516,7 +517,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
     let excluded_owner = SeatId::new();
     create_seat(&store, excluded, excluded_owner);
     let (excluded_task, excluded_item) = create_work(&store, excluded, excluded_owner);
-    let excluded_fence = acquire_fence(&store, excluded_owner);
+    let excluded_fence = acquire_fence(&store, excluded, excluded_owner);
     let (excluded_receipt, _) = complete_work(
         &store,
         excluded_task,
@@ -712,7 +713,7 @@ fn public_store_briefing_cursor_pins_open_interval_high_water_across_reopen() {
         .unwrap();
 
     let (first_task, first_item) = create_work(&store, project, owner);
-    let fence = acquire_fence(&store, owner);
+    let fence = acquire_fence(&store, project, owner);
     complete_work(&store, first_task, first_item, fence, "first");
     let (second_task, second_item) = create_work(&store, project, owner);
     complete_work(&store, second_task, second_item, fence, "second");

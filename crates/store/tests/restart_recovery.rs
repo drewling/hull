@@ -22,6 +22,9 @@ fn setup(
         .create_project(CommandId::new(), project, "Restart recovery project")
         .unwrap();
     let seat = SeatId::new();
+    store
+        .create_seat(CommandId::new(), project, seat, "Restart worker", "worker")
+        .unwrap();
     let task = TaskId::new();
     store
         .create_task(
@@ -33,11 +36,13 @@ fn setup(
             seat,
         )
         .unwrap();
+    let operation = store.begin_project_operation(project).unwrap();
     let fence = store
         .acquire_owner(
             seat,
             "restart-recovery-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+            &operation.as_ref(),
         )
         .unwrap()
         .fence;
@@ -53,7 +58,6 @@ fn setup(
         vec![source_revision.clone()],
     );
     let run = context.run;
-    let operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(CommandId::new(), context, &operation.as_ref())
         .unwrap();

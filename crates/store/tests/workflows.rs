@@ -106,15 +106,16 @@ fn create_scoped_work(
     (task, item)
 }
 
-fn owner_fence(store: &Store, owner: SeatId) -> OwnerFence {
-    store
-        .acquire_owner(
-            owner,
-            "workflow-owner",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence
+fn owner_fence(store: &Store, project: ProjectId, owner: SeatId) -> OwnerFence {
+    super::test_acquire_owner(
+        store,
+        project,
+        owner,
+        "workflow-owner",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence
 }
 
 #[test]
@@ -210,7 +211,7 @@ fn handoff_keeps_one_chain_and_writes_successor_wake_atomically() {
         )
         .unwrap();
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
     let successor = QueueItemId::new();
     let command = CommandId::new();
     let receipt = store
@@ -388,7 +389,7 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
     let store = Store::open(database(&directory)).unwrap();
     let (project, owner) = create_project_and_owner(&store);
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
     let blocked = store
         .set_obligation_blocked(
             CommandId::new(),
@@ -616,7 +617,7 @@ fn blocked_handoff_successor_cannot_claim_its_wake() {
         .create_seat(CommandId::new(), project, target, "Target", "worker")
         .unwrap();
     let (task, source) = create_work(&store, project, owner);
-    let source_fence = owner_fence(&store, owner);
+    let source_fence = owner_fence(&store, project, owner);
     let successor = QueueItemId::new();
     store
         .handoff(
@@ -635,7 +636,7 @@ fn blocked_handoff_successor_cannot_claim_its_wake() {
         .into_iter()
         .find(|wake| wake.task == task && wake.target == target)
         .unwrap();
-    let target_fence = owner_fence(&store, target);
+    let target_fence = owner_fence(&store, project, target);
     store
         .set_obligation_blocked(
             CommandId::new(),
@@ -647,7 +648,8 @@ fn blocked_handoff_successor_cannot_claim_its_wake() {
         )
         .unwrap();
     let before_claim = store.events_after(project, EventCursor::ZERO, 50).unwrap();
-    let result = store.claim_wake(
+    let result = super::test_claim_wake(
+        &store,
         CommandId::new(),
         project,
         wake.id,
@@ -670,7 +672,7 @@ fn completed_work_can_be_user_accepted_after_reopen_and_replayed() {
     let store = Store::open(&path).unwrap();
     let (project, owner) = create_project_and_owner(&store);
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
     let evidence = artifact("evidence/result.txt", b"verified result");
     store
         .complete_work_with_evidence(
@@ -746,7 +748,7 @@ fn attach_work_evidence_receipt_preflight_is_read_only_and_payload_bound() {
     let store = Store::open(&path).unwrap();
     let (project, owner) = create_project_and_owner(&store);
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
     let command_id = CommandId::new();
     let evidence_ref = artifact("evidence/attach.txt", b"verified attachment");
 
@@ -818,7 +820,7 @@ fn work_completion_receipt_preflight_is_read_only_and_payload_bound() {
     let store = Store::open(&path).unwrap();
     let (project, owner) = create_project_and_owner(&store);
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
     let command_id = CommandId::new();
     let evidence = vec![artifact("evidence/complete.txt", b"verified completion")];
 
@@ -870,7 +872,7 @@ fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
     let store = Store::open(database(&database_dir)).unwrap();
     let (project, owner) = create_project_and_owner(&store);
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
     let run = RunId::new();
     let operation = store.begin_project_operation(project).unwrap();
     store
@@ -985,7 +987,7 @@ fn handoff_rejects_foreign_seat_without_mutation_and_preserves_scope_versions() 
         .unwrap();
     let (mission, slice) = create_mission_and_slice(&store, project);
     let (task, item) = create_scoped_work(&store, project, mission, slice, owner);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
     let command = CommandId::new();
     let successor = QueueItemId::new();
 
@@ -1053,7 +1055,7 @@ fn close_after_blocker_preserves_scope_and_allocates_next_aggregate_version() {
     let (project, owner) = create_project_and_owner(&store);
     let (mission, slice) = create_mission_and_slice(&store, project);
     let (task, item) = create_scoped_work(&store, project, mission, slice, owner);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
     store
         .set_obligation_blocked(
             CommandId::new(),
@@ -1108,7 +1110,7 @@ fn empty_evidence_cannot_complete_or_accept_work() {
     let store = Store::open(database(&directory)).unwrap();
     let (project, owner) = create_project_and_owner(&store);
     let (task, item) = create_work(&store, project, owner);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
 
     assert!(matches!(
         store.complete_work_with_evidence(CommandId::new(), task, item, 1, fence, Vec::new()),
@@ -1145,7 +1147,7 @@ fn startup_reconcile_skips_blocked_write_and_installs_other_pending_write() {
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
     let (project, owner) = create_project_and_owner(&store);
-    let fence = owner_fence(&store, owner);
+    let fence = owner_fence(&store, project, owner);
     let (blocked_task, blocked_item) = create_work(&store, project, owner);
     let (normal_task, _) = create_work(&store, project, owner);
     let source = SourceRevision::new(

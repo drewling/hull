@@ -850,13 +850,18 @@ mod tests {
             })
             .unwrap();
 
+        let operation = store
+            .begin_project_operation(project)
+            .expect("project operation is admitted");
         let lease = store
             .acquire_owner(
                 seat,
                 "recovery-scan-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+                &operation.as_ref(),
             )
             .unwrap();
+        operation.complete_without_generation(&store).unwrap();
         let owner = lease.fence;
         let running_attempt = AttemptId::new();
         let route = fixture_route();

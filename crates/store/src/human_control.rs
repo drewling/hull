@@ -1,7 +1,8 @@
 use super::{
     CommandId, CommitReceipt, Generation, HumanControlLease, OptionalExtension, OwnerFence,
-    ProjectId, SeatId, Store, StoreError, Timestamp, Transaction, TransactionBehavior, params,
-    parse_timestamp, payload_hash, replay_receipt, save_receipt, validate_fence,
+    ProjectId, ProjectOperationRef, SeatId, Store, StoreError, Timestamp, Transaction,
+    TransactionBehavior, params, parse_id, parse_timestamp, payload_hash, replay_receipt,
+    save_receipt, validate_fence,
 };
 
 impl Store {
@@ -9,9 +10,10 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::RevisionConflict`] for a stale control revision,
-    /// [`StoreError::StaleFence`] for an expired lease or invalid owner generation, or a
-    /// project/database error.
+    /// Returns [`StoreError::RecoveryRequired`] or [`StoreError::InvalidOperationPermit`] when
+    /// the operation capability is closed or does not match the seat's project. Returns
+    /// [`StoreError::RevisionConflict`] for a stale control revision, [`StoreError::StaleFence`]
+    /// for an expired lease or invalid owner generation, or a project/database error.
     #[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
     pub fn set_human_control_lease(
         &self,
@@ -20,22 +22,15 @@ impl Store {
         seat: SeatId,
         expected_revision: u64,
         lease: Option<HumanControlLease>,
+        operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
+        let _operation_use = operation.enter(self, project)?;
         let payload_hash = payload_hash(
             "set_human_control_lease",
             &(project, seat, expected_revision, &lease),
         )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
-            if lease
-                .as_ref()
-                .is_some_and(|value| value.project != project || value.seat != seat)
-            {
-                return Err(StoreError::WrongOwner);
-            }
             let exists: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
                 [project.to_string()],
@@ -43,6 +38,27 @@ impl Store {
             )?;
             if !exists {
                 return Err(StoreError::ProjectNotFound);
+            }
+            let seat_project: Option<String> = transaction
+                .query_row(
+                    "SELECT project_id FROM seats WHERE id=?1",
+                    [seat.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(seat_project) = seat_project
+                && parse_id::<ProjectId>(&seat_project)? != project
+            {
+                return Err(StoreError::InvalidOperationPermit);
+            }
+            if lease
+                .as_ref()
+                .is_some_and(|value| value.project != project || value.seat != seat)
+            {
+                return Err(StoreError::WrongOwner);
+            }
+            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                return Ok(receipt);
             }
             let stored: Option<(Option<i64>, i64, Option<String>)> = transaction
                 .query_row(

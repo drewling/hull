@@ -287,6 +287,31 @@ pub enum RoutineNextRunPreview {
 }
 
 impl Runtime {
+    async fn with_routine_admission<T, F>(
+        &self,
+        project: ProjectId,
+        action: F,
+    ) -> Result<T, RuntimeError>
+    where
+        T: Send + 'static,
+        F: FnOnce(
+                &hull_store::Store,
+                &hull_store::ProjectOperationRef,
+            ) -> Result<T, hull_store::StoreError>
+            + Send
+            + 'static,
+    {
+        self.reconcile_project_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
+            .await?;
+        self.store_call(move |store| {
+            let permit = store.begin_project_operation(project)?;
+            let result = action(&store, &permit.as_ref());
+            permit.complete_without_generation(&store)?;
+            result
+        })
+        .await
+    }
+
     /// Reads one bounded, immutable-ID page for the scheduler.
     ///
     /// # Errors
@@ -349,6 +374,18 @@ impl Runtime {
         input: AdmitScheduledOccurrenceInput,
     ) -> Result<AdmitScheduledOccurrenceOutcome, RuntimeError> {
         let _operation = self.begin_public_operation()?;
+        let (routine_project, item) = self
+            .store_call({
+                let routine = input.routine;
+                move |store| store.routine_with_project(routine)
+            })
+            .await?
+            .ok_or(RuntimeError::Store(hull_store::StoreError::RoutineNotFound))?;
+        if routine_project != project {
+            return Err(RuntimeError::Store(
+                hull_store::StoreError::InvalidOperationPermit,
+            ));
+        }
         if let Some(replayed) = self
             .store_call({
                 let input = input.clone();
@@ -358,13 +395,6 @@ impl Runtime {
         {
             return Ok(replayed);
         }
-        let item = self
-            .store_call({
-                let routine = input.routine;
-                move |store| store.routine(project, routine)
-            })
-            .await?
-            .ok_or(RuntimeError::Store(hull_store::StoreError::RoutineNotFound))?;
         if item.definition.revision == input.expected_revision
             && matches!(input.occurrence.disposition, OccurrenceDisposition::Pending)
         {
@@ -375,8 +405,10 @@ impl Runtime {
             )
             .await?;
         }
-        self.store_call(move |store| store.admit_scheduled_occurrence(input))
-            .await
+        self.with_routine_admission(project, move |store, operation| {
+            store.admit_scheduled_occurrence(input, operation)
+        })
+        .await
     }
 
     /// Creates and admits one due occurrence using the normal pinned-input and wake path.
@@ -591,7 +623,9 @@ impl Runtime {
             .ok_or(RuntimeError::Store(hull_store::StoreError::RoutineNotFound))?;
         if item.definition.revision != input.expected_revision || item.deleted_at.is_some() {
             let outcome = self
-                .store_call(move |store| store.run_routine_now(input))
+                .with_routine_admission(project, move |store, operation| {
+                    store.run_routine_now(input, operation)
+                })
                 .await?;
             self.inner.routine_scheduler_changed.notify_one();
             return Ok(outcome);
@@ -603,7 +637,9 @@ impl Runtime {
         )
         .await?;
         let outcome = self
-            .store_call(move |store| store.run_routine_now(input))
+            .with_routine_admission(project, move |store, operation| {
+                store.run_routine_now(input, operation)
+            })
             .await?;
         self.inner.routine_scheduler_changed.notify_one();
         Ok(outcome)

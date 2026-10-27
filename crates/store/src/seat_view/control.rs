@@ -1,12 +1,13 @@
 use super::{
     AcquireSeatControlInput, AcquireSeatControlResult, CommandId, Generation, OptionalExtension,
     ReleaseSeatControlInput, RequestSeatControlInput, SeatControlOutcome, SeatControlReason,
-    SeatControlSessionRow, SeatControlStatus, Store, StoreError, Timestamp, TransactionBehavior,
-    append_control_event, control_outcome_text, control_reason_text, current_control_revision,
-    current_occupant_generation, ensure_delivery_paused, parse_id, payload_hash, replay_receipt,
-    save_receipt, store_quiescence_blocker, timestamp_text, validate_expected_generation,
-    validate_project_seat,
+    SeatControlSessionRow, SeatControlStatus, Store, StoreError, Timestamp, Transaction,
+    TransactionBehavior, append_control_event, control_outcome_text, control_reason_text,
+    current_control_revision, current_occupant_generation, ensure_delivery_paused, parse_id,
+    payload_hash, replay_receipt, save_receipt, store_quiescence_blocker, timestamp_text,
+    validate_expected_generation, validate_project_seat,
 };
+use crate::ProjectOperationRef;
 use rusqlite::params;
 
 impl Store {
@@ -130,7 +131,8 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the request, generation, control revision, or lease transition is
-    /// stale, or if the database cannot persist the outcome and receipt atomically.
+    /// stale, the project is not reconciled/quiescent, another operation is active, or the
+    /// database cannot persist the outcome and receipt atomically.
     // Keep the established owned command-input API.
     // The quiescence check, revision CAS, event, and receipt form one atomic transition.
     #[allow(
@@ -155,30 +157,35 @@ impl Store {
                 input.holder,
             ),
         )?;
-        self.with_connection(|connection| {
+        let replay = self.with_project_gate_status(input.project, |gate_quiescent| {
+            self.with_connection(|connection| {
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                validate_project_seat(&transaction, input.project, input.seat)?;
+                let mut replay =
+                    replay_acquire_seat_control(&transaction, command_id, &payload_hash, &input)?;
+                if let Some(result) = replay.as_mut() {
+                    result.lease_valid &= gate_quiescent;
+                    transaction.commit()?;
+                }
+                Ok(replay)
+            })
+        })?;
+        if let Some(replay) = replay {
+            return Ok(replay);
+        }
+        self.while_project_quiescent(input.project, || self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(status) = replay_receipt::<SeatControlStatus>(
+            validate_project_seat(&transaction, input.project, input.seat)?;
+            if let Some(replay) = replay_acquire_seat_control(
                 &transaction,
                 command_id,
                 &payload_hash,
+                &input,
             )? {
-                let lease_valid = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM seat_control_sessions
-                     WHERE project_id=?1 AND seat_id=?2 AND request_id=?3
-                       AND control_revision=?4 AND outcome='acquired' AND lease_hash=?5)",
-                    params![
-                        input.project.to_string(),
-                        input.seat.to_string(),
-                        input.request.to_string(),
-                        i64::try_from(status.control_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                        input.lease_hash.as_str(),
-                    ],
-                    |row| row.get::<_, bool>(0),
-                )?;
                 transaction.commit()?;
-                return Ok(AcquireSeatControlResult { status, lease_valid });
+                return Ok(replay);
             }
-            validate_project_seat(&transaction, input.project, input.seat)?;
             validate_expected_generation(
                 &transaction,
                 input.seat,
@@ -274,14 +281,15 @@ impl Store {
                 lease_valid: outcome == SeatControlOutcome::Acquired,
                 status,
             })
-        })
+        }))
     }
 
     /// Commits explicit handback, revoking the lease and reopening automatic admission atomically.
     ///
     /// # Errors
     /// Returns an error if the command conflicts with a prior receipt, the seat/generation,
-    /// request, lease, or control revision is stale, or the database cannot commit the handback.
+    /// request, lease, or control revision is stale, the operation permit is closed or scoped to
+    /// another project, or the database cannot commit the handback.
     // Keep the established owned command-input API.
     // Lease revocation, admission reopening, event, and receipt form one atomic transition.
     #[allow(
@@ -293,14 +301,18 @@ impl Store {
         &self,
         command_id: CommandId,
         input: ReleaseSeatControlInput,
+        operation: &ProjectOperationRef,
     ) -> Result<SeatControlStatus, StoreError> {
+        if operation.project() != input.project {
+            return Err(StoreError::InvalidOperationPermit);
+        }
         let payload_hash = payload_hash("release_seat_control", &input)?;
-        self.with_connection(|connection| {
+        self.while_exclusive_ready_operation(operation, || self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_project_seat(&transaction, input.project, input.seat)?;
             if let Some(status) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(status);
             }
-            validate_project_seat(&transaction, input.project, input.seat)?;
             validate_expected_generation(
                 &transaction,
                 input.seat,
@@ -396,6 +408,36 @@ impl Store {
             save_receipt(&transaction, &payload_hash, &status)?;
             transaction.commit()?;
             Ok(status)
-        })
+        }))
     }
+}
+
+fn replay_acquire_seat_control(
+    transaction: &Transaction<'_>,
+    command_id: CommandId,
+    payload_hash: &hull_core::ContentHash,
+    input: &AcquireSeatControlInput,
+) -> Result<Option<AcquireSeatControlResult>, StoreError> {
+    let Some(status) = replay_receipt::<SeatControlStatus>(transaction, command_id, payload_hash)?
+    else {
+        return Ok(None);
+    };
+    let lease_valid = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM seat_control_sessions
+         WHERE project_id=?1 AND seat_id=?2 AND request_id=?3
+           AND control_revision=?4 AND outcome='acquired' AND lease_hash=?5)",
+        params![
+            input.project.to_string(),
+            input.seat.to_string(),
+            input.request.to_string(),
+            i64::try_from(status.control_revision)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            input.lease_hash.as_str(),
+        ],
+        |row| row.get::<_, bool>(0),
+    )?;
+    Ok(Some(AcquireSeatControlResult {
+        status,
+        lease_valid,
+    }))
 }

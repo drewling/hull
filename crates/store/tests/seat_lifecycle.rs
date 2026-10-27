@@ -35,15 +35,16 @@ fn task_with_owner(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId,
     (task, item)
 }
 
-fn lease(store: &Store, seat: SeatId) -> OwnerFence {
-    store
-        .acquire_owner(
-            seat,
-            "seat-lifecycle-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence
+fn lease(store: &Store, project: ProjectId, seat: SeatId) -> OwnerFence {
+    super::test_acquire_owner(
+        store,
+        project,
+        seat,
+        "seat-lifecycle-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence
 }
 
 fn begin_run(
@@ -82,23 +83,23 @@ fn startup_snapshot_is_project_scoped_bounded_and_survives_reopen() {
             .create_project(CommandId::new(), project, "snapshot")
             .unwrap();
         let (task, _) = task_with_owner(&store, project, seat);
-        fence = lease(&store, seat);
+        fence = lease(&store, project, seat);
         let _operation = begin_run(&store, project, task, fence);
-        store
-            .set_seat_lifecycle(
-                CommandId::new(),
-                project,
-                seat,
-                0,
-                SeatLifecycleState::IdlePending,
-                Timestamp::now(),
-                SourceRevision::new(
-                    ProjectRelativePath::new("settings.json").unwrap(),
-                    ContentHash::sha256(b"settings-v1"),
-                ),
-                fence,
-            )
-            .unwrap();
+        super::test_set_seat_lifecycle(
+            &store,
+            CommandId::new(),
+            project,
+            seat,
+            0,
+            SeatLifecycleState::IdlePending,
+            Timestamp::now(),
+            SourceRevision::new(
+                ProjectRelativePath::new("settings.json").unwrap(),
+                ContentHash::sha256(b"settings-v1"),
+            ),
+            fence,
+        )
+        .unwrap();
         let snapshot = store.startup_snapshot(project, 100).unwrap();
         assert_eq!(snapshot.project, project);
         assert_eq!(snapshot.runs.len(), 1);
@@ -132,18 +133,32 @@ fn wake_defer_is_idempotent_due_filtered_and_survives_reopen() {
         let from = SeatId::new();
         let to = SeatId::new();
         let (task, source) = task_with_owner(&store, project, from);
-        let fence = lease(&store, from);
+        let fence = lease(&store, project, from);
         let successor = QueueItemId::new();
         store
             .handoff(CommandId::new(), task, source, successor, from, to, fence)
             .unwrap();
         wake = store.pending_wakes(project).unwrap()[0].id;
-        let first = store
-            .defer_wake(command, project, wake, 0, due_at, WakeFailure::Transient)
-            .unwrap();
-        let replay = store
-            .defer_wake(command, project, wake, 0, due_at, WakeFailure::Transient)
-            .unwrap();
+        let first = super::test_defer_wake(
+            &store,
+            command,
+            project,
+            wake,
+            0,
+            due_at,
+            WakeFailure::Transient,
+        )
+        .unwrap();
+        let replay = super::test_defer_wake(
+            &store,
+            command,
+            project,
+            wake,
+            0,
+            due_at,
+            WakeFailure::Transient,
+        )
+        .unwrap();
         assert_eq!(first, replay);
         assert_eq!(
             store
@@ -158,7 +173,8 @@ fn wake_defer_is_idempotent_due_filtered_and_survives_reopen() {
         assert_eq!(pending[0].next_attempt_at, Some(due_at));
         assert_eq!(pending[0].last_failure, Some(WakeFailure::Transient));
         assert!(matches!(
-            store.defer_wake(
+            super::test_defer_wake(
+                &store,
                 CommandId::new(),
                 project,
                 wake,
@@ -194,24 +210,23 @@ fn lifecycle_human_lease_and_owner_validation_use_explicit_time() {
     let store = open_store(&directory);
     let project = new_project(&store);
     let seat = SeatId::new();
-    let (task, _) = task_with_owner(&store, project, seat);
-    let fence = lease(&store, seat);
-    begin_run(&store, project, task, fence);
-    store
-        .set_seat_lifecycle(
-            CommandId::new(),
-            project,
-            seat,
-            0,
-            SeatLifecycleState::Awake,
-            Timestamp::now(),
-            SourceRevision::new(
-                ProjectRelativePath::new("settings.json").unwrap(),
-                ContentHash::sha256(b"settings"),
-            ),
-            fence,
-        )
-        .unwrap();
+    let (_task, _) = task_with_owner(&store, project, seat);
+    let fence = lease(&store, project, seat);
+    super::test_set_seat_lifecycle(
+        &store,
+        CommandId::new(),
+        project,
+        seat,
+        0,
+        SeatLifecycleState::Awake,
+        Timestamp::now(),
+        SourceRevision::new(
+            ProjectRelativePath::new("settings.json").unwrap(),
+            ContentHash::sha256(b"settings"),
+        ),
+        fence,
+    )
+    .unwrap();
     let human_lease = HumanControlLease {
         project,
         seat,
@@ -220,13 +235,25 @@ fn lifecycle_human_lease_and_owner_validation_use_explicit_time() {
         expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
     };
     let lease_command = CommandId::new();
-    let lease_receipt = store
-        .set_human_control_lease(lease_command, project, seat, 0, Some(human_lease.clone()))
-        .unwrap();
+    let lease_receipt = super::test_set_human_control_lease(
+        &store,
+        lease_command,
+        project,
+        seat,
+        0,
+        Some(human_lease.clone()),
+    )
+    .unwrap();
     assert_eq!(
-        store
-            .set_human_control_lease(lease_command, project, seat, 0, Some(human_lease.clone()))
-            .unwrap(),
+        super::test_set_human_control_lease(
+            &store,
+            lease_command,
+            project,
+            seat,
+            0,
+            Some(human_lease.clone()),
+        )
+        .unwrap(),
         lease_receipt
     );
     assert_eq!(
@@ -251,7 +278,8 @@ fn lifecycle_human_lease_and_owner_validation_use_explicit_time() {
     let snapshot = store.startup_snapshot(project, 100).unwrap();
     assert_eq!(snapshot.seats[0].revision, 1);
     assert!(matches!(
-        store.set_seat_lifecycle(
+        super::test_set_seat_lifecycle(
+            &store,
             CommandId::new(),
             project,
             seat,
@@ -267,12 +295,11 @@ fn lifecycle_human_lease_and_owner_validation_use_explicit_time() {
         Err(StoreError::RevisionConflict)
     ));
     let revoke_command = CommandId::new();
-    let revoke_receipt = store
-        .set_human_control_lease(revoke_command, project, seat, 1, None)
-        .unwrap();
+    let revoke_receipt =
+        super::test_set_human_control_lease(&store, revoke_command, project, seat, 1, None)
+            .unwrap();
     assert_eq!(
-        store
-            .set_human_control_lease(revoke_command, project, seat, 1, None)
+        super::test_set_human_control_lease(&store, revoke_command, project, seat, 1, None)
             .unwrap(),
         revoke_receipt
     );
@@ -292,7 +319,8 @@ fn lifecycle_human_lease_and_owner_validation_use_explicit_time() {
     );
     assert_eq!(revoked.human_control_leases[0].expires_at, None);
     assert!(matches!(
-        store.set_human_control_lease(
+        super::test_set_human_control_lease(
+            &store,
             CommandId::new(),
             project,
             seat,
@@ -306,9 +334,15 @@ fn lifecycle_human_lease_and_owner_validation_use_explicit_time() {
     ));
 
     let never_leased_seat = SeatId::new();
-    store
-        .set_human_control_lease(CommandId::new(), project, never_leased_seat, 0, None)
-        .unwrap();
+    super::test_set_human_control_lease(
+        &store,
+        CommandId::new(),
+        project,
+        never_leased_seat,
+        0,
+        None,
+    )
+    .unwrap();
     let tombstone = store
         .startup_snapshot(project, 100)
         .unwrap()
@@ -330,7 +364,7 @@ fn wake_claim_is_rejected_before_retry_deadline_and_allowed_at_deadline() {
     let source_owner = SeatId::new();
     let target_owner = SeatId::new();
     let (task, source) = task_with_owner(&store, project, source_owner);
-    let source_fence = lease(&store, source_owner);
+    let source_fence = lease(&store, project, source_owner);
     let successor = QueueItemId::new();
     store
         .handoff(
@@ -345,20 +379,21 @@ fn wake_claim_is_rejected_before_retry_deadline_and_allowed_at_deadline() {
         .unwrap();
     let wake = store.pending_wakes(project).unwrap()[0].id;
     let retry_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5));
-    store
-        .defer_wake(
-            CommandId::new(),
-            project,
-            wake,
-            0,
-            retry_at,
-            WakeFailure::Transient,
-        )
-        .unwrap();
+    super::test_defer_wake(
+        &store,
+        CommandId::new(),
+        project,
+        wake,
+        0,
+        retry_at,
+        WakeFailure::Transient,
+    )
+    .unwrap();
 
     let before_deadline = Timestamp::from_utc(retry_at.as_utc() - chrono::Duration::seconds(1));
     assert!(matches!(
-        store.claim_wake(
+        super::test_claim_wake(
+            &store,
             CommandId::new(),
             project,
             wake,
@@ -373,16 +408,16 @@ fn wake_claim_is_rejected_before_retry_deadline_and_allowed_at_deadline() {
         Some(retry_at)
     );
 
-    let claim = store
-        .claim_wake(
-            CommandId::new(),
-            project,
-            wake,
-            "seat-lifecycle-test-after-retry-deadline",
-            retry_at,
-            Timestamp::from_utc(retry_at.as_utc() + chrono::Duration::minutes(1)),
-        )
-        .unwrap();
+    let claim = super::test_claim_wake(
+        &store,
+        CommandId::new(),
+        project,
+        wake,
+        "seat-lifecycle-test-after-retry-deadline",
+        retry_at,
+        Timestamp::from_utc(retry_at.as_utc() + chrono::Duration::minutes(1)),
+    )
+    .unwrap();
     assert_eq!(claim.wake, wake);
     assert!(claim.newly_claimed);
 }
@@ -395,7 +430,7 @@ fn active_human_control_blocks_wake_claim_using_injected_clock() {
     let source_owner = SeatId::new();
     let target_owner = SeatId::new();
     let (task, source) = task_with_owner(&store, project, source_owner);
-    let source_fence = lease(&store, source_owner);
+    let source_fence = lease(&store, project, source_owner);
     let successor = QueueItemId::new();
     store
         .handoff(
@@ -409,26 +444,27 @@ fn active_human_control_blocks_wake_claim_using_injected_clock() {
         )
         .unwrap();
     let wake = store.pending_wakes(project).unwrap()[0].id;
-    let target_fence = lease(&store, target_owner);
+    let target_fence = lease(&store, project, target_owner);
     let now = Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::days(30));
-    store
-        .set_human_control_lease(
-            CommandId::new(),
+    super::test_set_human_control_lease(
+        &store,
+        CommandId::new(),
+        project,
+        target_owner,
+        0,
+        Some(HumanControlLease {
             project,
-            target_owner,
-            0,
-            Some(HumanControlLease {
-                project,
-                seat: target_owner,
-                generation: target_fence.generation,
-                control_revision: 1,
-                expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-            }),
-        )
-        .unwrap();
+            seat: target_owner,
+            generation: target_fence.generation,
+            control_revision: 1,
+            expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+        }),
+    )
+    .unwrap();
 
     assert!(matches!(
-        store.claim_wake(
+        super::test_claim_wake(
+            &store,
             CommandId::new(),
             project,
             wake,

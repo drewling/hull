@@ -980,6 +980,9 @@ mod tests {
             .create_project(CommandId::new(), project, "Paused installer")
             .expect("project is created");
         let seat = SeatId::new();
+        store
+            .create_seat(CommandId::new(), project, seat, "Installer", "Worker")
+            .expect("seat is created");
         let task = TaskId::new();
         store
             .create_task(
@@ -991,11 +994,16 @@ mod tests {
                 seat,
             )
             .expect("task is created");
+        let permit = store
+            .begin_project_operation(project)
+            .expect("operation is admitted");
+        let operation = permit.as_ref();
         let fence: OwnerFence = store
             .acquire_owner(
                 seat,
                 "paused-installer",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+                &operation,
             )
             .expect("owner is acquired")
             .fence;
@@ -1010,10 +1018,6 @@ mod tests {
                 ContentHash::sha256(b"instructions"),
             )],
         );
-        let permit = store
-            .begin_project_operation(project)
-            .expect("operation is admitted");
-        let operation = permit.as_ref();
         store
             .begin_run(CommandId::new(), context, &operation)
             .expect("run is recorded");

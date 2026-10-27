@@ -29,9 +29,10 @@ impl Store {
         if context.scope.project() != operation.project() {
             return Err(StoreError::InvalidOperationPermit);
         }
-        let _operation_use = operation.enter_run(self, context.run)?;
+        let _operation_use = operation.enter(self, context.scope.project())?;
         let payload_hash = payload_hash("begin_run", &context)?;
-        self.with_connection(|connection| {
+        let run = context.run;
+        let receipt = self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
@@ -50,6 +51,12 @@ impl Store {
             if parse_id::<ProjectId>(&project_text)? != context.scope.project() {
                 return Err(StoreError::ProjectNotFound);
             }
+            super::seat_view::ensure_automatic_admission(
+                &transaction,
+                context.scope.project(),
+                context.owner.seat,
+                Timestamp::now(),
+            )?;
             validate_unblocked_pending_obligation(&transaction, context.task, context.owner.seat)?;
             let existing: Option<String> = transaction
                 .query_row(
@@ -101,7 +108,9 @@ impl Store {
             save_receipt(&transaction, &payload_hash, &receipt)?;
             transaction.commit()?;
             Ok(receipt)
-        })
+        })?;
+        operation.bind_run(run)?;
+        Ok(receipt)
     }
 
     /// Persists an approved provider route before the attempt can be dispatched.

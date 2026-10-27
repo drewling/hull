@@ -204,6 +204,65 @@ fn durable_pause_blocks_generate_admission_without_partial_run_or_event() {
 }
 
 #[test]
+fn durable_pause_blocks_direct_begin_run_admission() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("direct-begin-run.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    create_roster(&store, project, &[seat]);
+    let owner = super::test_acquire_owner(
+        &store,
+        project,
+        seat,
+        "direct-begin-run-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap();
+    let task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Paused direct run",
+            QueueItemId::new(),
+            seat,
+        )
+        .unwrap();
+    store
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            Some(owner.fence.generation),
+            0,
+            DeliveryPolicy::Paused,
+        )
+        .unwrap();
+    let before = store.events_after(project, EventCursor::ZERO, 100).unwrap();
+    let context = RunContext::new(
+        RunId::new(),
+        task,
+        Scope::new(project, None, None).unwrap(),
+        owner.fence,
+        vec![SourceRevision::new(
+            ProjectRelativePath::new("instructions.md").unwrap(),
+            ContentHash::sha256(b"direct paused run"),
+        )],
+    );
+    let operation = store.begin_project_operation(project).unwrap();
+    assert!(matches!(
+        store.begin_run(CommandId::new(), context, &operation.as_ref()),
+        Err(StoreError::ControlBlocked)
+    ));
+    operation.complete_without_generation(&store).unwrap();
+    assert_eq!(
+        store.events_after(project, EventCursor::ZERO, 100).unwrap(),
+        before
+    );
+}
+
+#[test]
 #[allow(
     clippy::too_many_lines,
     reason = "One end-to-end test verifies pause state, atomic receipt, and exact replay through the public Store API."
@@ -284,6 +343,9 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
         Err(StoreError::RunNotFound)
     ));
 
+    operation
+        .complete_without_generation(&store)
+        .expect("held delivery command completes without leaving the project closed");
     store
         .set_seat_delivery_policy(
             CommandId::new(),
@@ -294,6 +356,7 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
             DeliveryPolicy::Automatic,
         )
         .unwrap();
+    let replay_operation = store.begin_project_operation(project).unwrap();
     let replay = store
         .admit_seat_message(
             command,
@@ -307,7 +370,7 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
             "seat-message-test",
             expires_at,
             &message,
-            &operation.as_ref(),
+            &replay_operation.as_ref(),
         )
         .unwrap();
     assert_eq!(
@@ -315,7 +378,7 @@ fn seat_message_pause_is_atomic_and_replay_returns_the_same_held_receipt() {
         SeatMessageAdmission::Held { record, receipt },
         "replay preserves the original held disposition and receipt"
     );
-    operation
+    replay_operation
         .complete_without_generation(&store)
         .expect("held delivery command completes without leaving the project closed");
 }
@@ -328,15 +391,15 @@ fn seat_message_for_busy_seat_is_held_without_creating_another_run() {
     let seat = SeatId::new();
     let store = Store::open(&database).unwrap();
     create_roster(&store, project, &[seat]);
-    let lease = store
-        .acquire_owner(
-            seat,
-            "busy-seat-admission-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-        )
-        .unwrap();
+    let lease = super::test_acquire_owner(
+        &store,
+        project,
+        seat,
+        "busy-seat-admission-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+    )
+    .unwrap();
     let fence = lease.fence;
-    let _attempt = start_usage_attempt(&store, project, seat, fence);
     store
         .set_seat_delivery_policy(
             CommandId::new(),
@@ -347,6 +410,7 @@ fn seat_message_for_busy_seat_is_held_without_creating_another_run() {
             DeliveryPolicy::Automatic,
         )
         .unwrap();
+    let _attempt = start_usage_attempt(&store, project, seat, fence);
 
     let task = TaskId::new();
     store
@@ -580,14 +644,15 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
     let seat = SeatId::new();
     let store = Store::open(&database).unwrap();
     create_roster(&store, project, &[seat]);
-    let fence = store
-        .acquire_owner(
-            seat,
-            "usage-projection-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-        )
-        .unwrap()
-        .fence;
+    let fence = super::test_acquire_owner(
+        &store,
+        project,
+        seat,
+        "usage-projection-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+    )
+    .unwrap()
+    .fence;
 
     let mut operations = Vec::new();
     for (index, (currency, catalog, bucket)) in [("USD", "catalog-b", 5), ("EUR", "catalog-a", 7)]
@@ -686,14 +751,15 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
             seat,
         )
         .unwrap();
-    let fence = store
-        .acquire_owner(
-            seat,
-            "transcript-page-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-        )
-        .unwrap()
-        .fence;
+    let fence = super::test_acquire_owner(
+        &store,
+        project,
+        seat,
+        "transcript-page-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+    )
+    .unwrap()
+    .fence;
     let source = SourceRevision::new(
         ProjectRelativePath::new("instructions.md").unwrap(),
         ContentHash::sha256(b"transcript instructions"),
@@ -835,7 +901,7 @@ fn policy_command_replays_after_reopen_and_keeps_runtime_effectiveness_unknown()
             0,
             DeliveryPolicy::Automatic
         ),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::RecoveryBlocked)
     ));
 }
 
@@ -1035,14 +1101,15 @@ fn active_generation_is_not_equivalent_to_no_occupant() {
     let seat = SeatId::new();
     let store = Store::open(&database).unwrap();
     create_roster(&store, project, &[seat]);
-    let fence = store
-        .acquire_owner(
-            seat,
-            "delivery-control-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-        )
-        .unwrap()
-        .fence;
+    let fence = super::test_acquire_owner(
+        &store,
+        project,
+        seat,
+        "delivery-control-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+    )
+    .unwrap()
+    .fence;
 
     store
         .set_seat_delivery_policy(

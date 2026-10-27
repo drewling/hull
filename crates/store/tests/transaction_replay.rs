@@ -4,7 +4,7 @@ use hull_core::{
     ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SourceRevision,
     TaskId, TerminalReason, Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus,
 };
-use hull_store::{GeneratePayloadHashV1, Store, StoreError};
+use hull_store::{GeneratePayloadHashV1, OwnerLease, Store, StoreError};
 use std::sync::{Arc, Barrier};
 use tempfile::TempDir;
 
@@ -20,6 +20,29 @@ fn create_project(store: &Store) -> ProjectId {
     project
 }
 
+fn acquire_owner(store: &Store, project: ProjectId, owner: SeatId, holder: &str) -> OwnerLease {
+    super::ensure_test_seat(store, project, owner).unwrap();
+    let operation = store.begin_project_operation(project).unwrap();
+    let lease = store
+        .acquire_owner(
+            owner,
+            holder,
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            &operation.as_ref(),
+        )
+        .unwrap();
+    operation.complete_without_generation(store).unwrap();
+    lease
+}
+
+fn release_owner(store: &Store, project: ProjectId, fence: OwnerFence, holder: &str) {
+    let operation = store.begin_project_operation(project).unwrap();
+    store
+        .release_owner(fence, holder, &operation.as_ref())
+        .unwrap();
+    operation.complete_without_generation(store).unwrap();
+}
+
 fn create_run(
     store: &Store,
     project: ProjectId,
@@ -31,6 +54,7 @@ fn create_run(
     hull_store::ProjectOperationPermit,
 ) {
     let task = TaskId::new();
+    super::ensure_test_seat(store, project, owner).unwrap();
     store
         .create_task(
             CommandId::new(),
@@ -41,11 +65,13 @@ fn create_run(
             owner,
         )
         .unwrap();
+    let operation = store.begin_project_operation(project).unwrap();
     let fence = store
         .acquire_owner(
             owner,
             "replay-test-owner",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            &operation.as_ref(),
         )
         .unwrap()
         .fence;
@@ -59,7 +85,6 @@ fn create_run(
             ContentHash::sha256(b"pinned instructions"),
         )],
     );
-    let operation = store.begin_project_operation(project).unwrap();
     (task, fence, context, operation)
 }
 
@@ -135,6 +160,7 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
     let project = create_project(&store);
     let owner = SeatId::new();
     let task = TaskId::new();
+    super::ensure_test_seat(&store, project, owner).unwrap();
     store
         .create_task(
             CommandId::new(),
@@ -251,9 +277,7 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
         )
         .unwrap();
     operation.complete_generation(&store).unwrap();
-    store
-        .release_owner(first.context.owner, "runtime-generate")
-        .unwrap();
+    release_owner(&store, project, first.context.owner, "runtime-generate");
 
     let next_operation = store.begin_project_operation(project).unwrap();
     let next = store
@@ -297,15 +321,8 @@ fn usage_deduplicates_and_upgrades_report_revision_after_takeover() {
         .unwrap();
     assert!(first.first_cursor.is_some());
 
-    assert!(store.release_owner(old_fence, "replay-test-owner").is_ok());
-    let new_fence = store
-        .acquire_owner(
-            owner,
-            "replacement",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap()
-        .fence;
+    release_owner(&store, project, old_fence, "replay-test-owner");
+    let new_fence = acquire_owner(&store, project, owner, "replacement").fence;
     assert!(new_fence.generation.get() > old_fence.generation.get());
 
     let mut unknown = initial.clone();
@@ -471,6 +488,8 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_terminal_handof
         )
         .unwrap();
     let source = store.snapshot(project).unwrap().tasks[0].queue_items[0].id;
+    let successor_seat = SeatId::new();
+    super::ensure_test_seat(&store, project, successor_seat).unwrap();
     store
         .handoff(
             CommandId::new(),
@@ -478,7 +497,7 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_terminal_handof
             source,
             QueueItemId::new(),
             owner,
-            SeatId::new(),
+            successor_seat,
             original_fence,
         )
         .unwrap();
@@ -487,6 +506,7 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_terminal_handof
             store.snapshot(project).unwrap().tasks[0].queue_items[1].owner,
             "successor",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            &operation.as_ref(),
         )
         .unwrap()
         .fence;

@@ -57,14 +57,15 @@ fn fixture() -> Fixture {
             "worker",
         )
         .unwrap();
-    let fence = store
-        .acquire_owner(
-            requester,
-            "m1-evidence-fixture",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
+    let fence = super::test_acquire_owner(
+        &store,
+        project,
+        requester,
+        "m1-evidence-fixture",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence;
     let decision = hull_core::DecisionId::new();
     let option = DecisionOptionId::new();
     let now = Timestamp::now();
@@ -294,15 +295,15 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
             seat,
         )
         .unwrap();
-    let fence = fixture
-        .store
-        .acquire_owner(
-            seat,
-            "m1-store-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
+    let fence = super::test_acquire_owner(
+        &fixture.store,
+        project,
+        seat,
+        "m1-store-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence;
     let run = RunId::new();
     let operation = fixture.store.begin_project_operation(project).unwrap();
     let source_revision = SourceRevision::new(
@@ -1026,15 +1027,15 @@ fn evidence_actor_fences_are_required_for_seats_and_forbidden_for_users() {
         .store
         .create_seat(CommandId::new(), project, seat, "M1 seat", "worker")
         .unwrap();
-    let fence = fixture
-        .store
-        .acquire_owner(
-            seat,
-            "m1-fence-test",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-        )
-        .unwrap()
-        .fence;
+    let fence = super::test_acquire_owner(
+        &fixture.store,
+        project,
+        seat,
+        "m1-fence-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence;
     let expected_state = enable_learning(&fixture);
     let source = source(&fixture, ModelSourceId::new());
     let seat_event_episode =

@@ -3,7 +3,7 @@ use hull_core::{
     QueueItemCloseReason, QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
     Timestamp,
 };
-use hull_store::{ProjectOperationPermit, Store, StoreError, WakeState};
+use hull_store::{OwnerLease, ProjectOperationPermit, Store, StoreError, WakeState};
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -19,12 +19,29 @@ fn create_project(store: &Store) -> ProjectId {
     project
 }
 
+fn acquire_owner(
+    store: &Store,
+    project: ProjectId,
+    seat: SeatId,
+    holder: &str,
+    expires_at: Timestamp,
+) -> OwnerLease {
+    super::ensure_test_seat(store, project, seat).unwrap();
+    let operation = store.begin_project_operation(project).unwrap();
+    let lease = store
+        .acquire_owner(seat, holder, expires_at, &operation.as_ref())
+        .unwrap();
+    operation.complete_without_generation(store).unwrap();
+    lease
+}
+
 fn create_run(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
 ) -> (TaskId, OwnerFence, RunContext, ProjectOperationPermit) {
     let task = TaskId::new();
+    super::ensure_test_seat(store, project, owner).unwrap();
     store
         .create_task(
             CommandId::new(),
@@ -35,11 +52,13 @@ fn create_run(
             owner,
         )
         .unwrap();
+    let operation = store.begin_project_operation(project).unwrap();
     let lease = store
         .acquire_owner(
             owner,
             "recovery-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            &operation.as_ref(),
         )
         .unwrap();
     let context = RunContext::new(
@@ -52,7 +71,6 @@ fn create_run(
             ContentHash::sha256(b"pinned instructions"),
         )],
     );
-    let operation = store.begin_project_operation(project).unwrap();
     (task, lease.fence, context, operation)
 }
 
@@ -229,12 +247,15 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
         )
         .unwrap();
     assert!(estimated_receipt.first_cursor.is_some());
-    store.release_owner(fence, "recovery-test").unwrap();
+    store
+        .release_owner(fence, "recovery-test", &operation.as_ref())
+        .unwrap();
     let newer_lease = store
         .acquire_owner(
             owner,
             "recovery-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            &operation.as_ref(),
         )
         .unwrap();
     assert!(newer_lease.fence.generation.get() > fence.generation.get());
@@ -418,6 +439,7 @@ fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
         .unwrap();
     let source = store.snapshot(project).unwrap().tasks[0].queue_items[0].id;
     let successor_owner = SeatId::new();
+    super::ensure_test_seat(&store, project, successor_owner).unwrap();
     store
         .handoff(
             CommandId::new(),
@@ -476,6 +498,7 @@ fn transcript_commit_persists_artifact_event_and_replays_after_reopen() {
             successor_owner,
             "successor-owner",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            &operation.as_ref(),
         )
         .unwrap()
         .fence;
@@ -591,7 +614,7 @@ fn transcript_commit_uses_immutable_run_fence_after_release_and_handoff() {
         .unwrap();
 
     store
-        .release_owner(original_fence, "recovery-test")
+        .release_owner(original_fence, "recovery-test", &operation.as_ref())
         .unwrap();
     assert_eq!(
         store
@@ -630,6 +653,7 @@ fn transcript_commit_uses_immutable_run_fence_after_release_and_handoff() {
             owner,
             "recovery-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            &operation.as_ref(),
         )
         .unwrap();
     assert_eq!(
@@ -1413,13 +1437,13 @@ fn wake_claim_is_project_scoped_idempotent_and_blocks_a_second_live_claim() {
             source_owner,
         )
         .unwrap();
-    let lease = store
-        .acquire_owner(
-            source_owner,
-            "source-holder",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap();
+    let lease = acquire_owner(
+        &store,
+        project,
+        source_owner,
+        "source-holder",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+    );
     store
         .handoff(
             CommandId::new(),
@@ -1436,20 +1460,27 @@ fn wake_claim_is_project_scoped_idempotent_and_blocks_a_second_live_claim() {
     let now = Timestamp::from_utc(chrono::Utc::now() - chrono::Duration::days(365));
     let expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(60));
 
-    let claim = store
-        .claim_wake(command, project, wake, "target-holder", now, expiry)
-        .unwrap();
+    let claim =
+        super::test_claim_wake(&store, command, project, wake, "target-holder", now, expiry)
+            .unwrap();
     assert!(claim.newly_claimed);
     assert_eq!(claim.lease.fence.seat, target_owner);
     assert_eq!(claim.lease.fence.generation.get(), 1);
     assert_eq!(
-        store
-            .claim_wake(command, project, wake, "target-holder", now, expiry)
+        super::test_claim_wake(&store, command, project, wake, "target-holder", now, expiry,)
             .unwrap(),
         claim
     );
     assert!(matches!(
-        store.claim_wake(CommandId::new(), project, wake, "other-holder", now, expiry,),
+        super::test_claim_wake(
+            &store,
+            CommandId::new(),
+            project,
+            wake,
+            "other-holder",
+            now,
+            expiry,
+        ),
         Err(StoreError::WakeAlreadyClaimed)
     ));
     assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
@@ -1669,6 +1700,8 @@ fn handoff_is_atomic_ordered_and_replayable_after_source_closes() {
     let second_owner = SeatId::new();
     let source = QueueItemId::new();
     let successor = QueueItemId::new();
+    super::ensure_test_seat(&store, project, first_owner).unwrap();
+    super::ensure_test_seat(&store, project, second_owner).unwrap();
     let create_receipt = store
         .create_task(
             CommandId::new(),
@@ -1680,13 +1713,13 @@ fn handoff_is_atomic_ordered_and_replayable_after_source_closes() {
         )
         .unwrap();
     let initial_cursor = create_receipt.last_cursor.unwrap();
-    let lease = store
-        .acquire_owner(
-            first_owner,
-            "test-holder",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap();
+    let lease = acquire_owner(
+        &store,
+        project,
+        first_owner,
+        "test-holder",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+    );
     let command_id = CommandId::new();
 
     let receipt = store
@@ -1803,13 +1836,13 @@ fn invalid_handoff_edges_fail_without_mutating_source_or_wake_outbox() {
             SeatId::new(),
         )
         .unwrap();
-    let lease = store
-        .acquire_owner(
-            owner,
-            "test-holder",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap();
+    let lease = acquire_owner(
+        &store,
+        project,
+        owner,
+        "test-holder",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+    );
 
     let cursor_before_invalid_handoffs = store.snapshot(project).unwrap().cursor;
     assert!(matches!(
@@ -1879,21 +1912,21 @@ fn stale_owner_generation_cannot_handoff_and_replacement_gets_new_generation() {
     store
         .create_task(CommandId::new(), project, task, "Task", source, owner)
         .unwrap();
-    let old_lease = store
-        .acquire_owner(
-            owner,
-            "old-holder",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::milliseconds(1)),
-        )
-        .unwrap();
+    let old_lease = acquire_owner(
+        &store,
+        project,
+        owner,
+        "old-holder",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::milliseconds(1)),
+    );
     std::thread::sleep(Duration::from_millis(5));
-    let new_lease = store
-        .acquire_owner(
-            owner,
-            "new-holder",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap();
+    let new_lease = acquire_owner(
+        &store,
+        project,
+        owner,
+        "new-holder",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+    );
     assert!(new_lease.fence.generation.get() > old_lease.fence.generation.get());
 
     assert!(matches!(
@@ -1932,13 +1965,13 @@ fn wake_delivery_state_survives_store_reopen() {
         store
             .create_task(CommandId::new(), project, task, "Task", source, owner)
             .unwrap();
-        let lease = store
-            .acquire_owner(
-                owner,
-                "holder",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-            )
-            .unwrap();
+        let lease = acquire_owner(
+            &store,
+            project,
+            owner,
+            "holder",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+        );
         store
             .handoff(
                 CommandId::new(),
@@ -1951,7 +1984,7 @@ fn wake_delivery_state_survives_store_reopen() {
             )
             .unwrap();
         wake_id = store.pending_wakes(project).unwrap()[0].id;
-        store.mark_wake_delivered(wake_id).unwrap();
+        super::test_mark_wake_delivered(&store, wake_id, project).unwrap();
         assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
     }
     let reopened = Store::open(&database).unwrap();
@@ -1969,13 +2002,13 @@ fn command_replay_uses_command_id_and_payload_not_current_source_state() {
     store
         .create_task(CommandId::new(), project, task, "Task", source, owner)
         .unwrap();
-    let lease = store
-        .acquire_owner(
-            owner,
-            "holder",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap();
+    let lease = acquire_owner(
+        &store,
+        project,
+        owner,
+        "holder",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+    );
     let command_id = CommandId::new();
     let successor = QueueItemId::new();
     let target = SeatId::new();
@@ -2050,13 +2083,13 @@ fn failed_handoff_rolls_back_source_successor_events_receipt_and_wake() {
             SeatId::new(),
         )
         .unwrap();
-    let lease = store
-        .acquire_owner(
-            owner,
-            "holder",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap();
+    let lease = acquire_owner(
+        &store,
+        project,
+        owner,
+        "holder",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+    );
     let before = store.snapshot(project).unwrap();
     let before_cursor = before.cursor;
     let failed_command = CommandId::new();
@@ -2192,16 +2225,17 @@ fn close_queue_item_commits_terminal_reason_without_successor_or_wake_and_replay
     let task = TaskId::new();
     let owner = SeatId::new();
     let item = QueueItemId::new();
+    super::ensure_test_seat(&store, project, owner).unwrap();
     let created = store
         .create_task(CommandId::new(), project, task, "Finish task", item, owner)
         .unwrap();
-    let lease = store
-        .acquire_owner(
-            owner,
-            "holder",
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
-        )
-        .unwrap();
+    let lease = acquire_owner(
+        &store,
+        project,
+        owner,
+        "holder",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+    );
     let before_close = created.last_cursor.unwrap();
     let command_id = CommandId::new();
 

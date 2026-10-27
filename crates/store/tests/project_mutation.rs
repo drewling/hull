@@ -27,11 +27,13 @@ fn create_project_and_run(
             owner,
         )
         .unwrap();
+    let operation = store.begin_project_operation(project).unwrap();
     let fence = store
         .acquire_owner(
             owner,
             "project-mutation-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+            &operation.as_ref(),
         )
         .unwrap()
         .fence;
@@ -45,7 +47,6 @@ fn create_project_and_run(
             ContentHash::sha256(b"instructions"),
         )],
     );
-    let operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(CommandId::new(), run.clone(), &operation.as_ref())
         .unwrap();

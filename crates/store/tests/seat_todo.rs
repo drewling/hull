@@ -29,11 +29,13 @@ fn fixture() -> Fixture {
     store
         .create_seat(CommandId::new(), project, seat, "Builder", "builder")
         .unwrap();
+    let operation = store.begin_project_operation(project).unwrap();
     let fence = store
         .acquire_owner(
             seat,
             "todo-test-owner",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
+            &operation.as_ref(),
         )
         .unwrap()
         .fence;
@@ -49,7 +51,6 @@ fn fixture() -> Fixture {
         )
         .unwrap();
     let run = RunId::new();
-    let operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),

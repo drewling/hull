@@ -150,12 +150,20 @@ fn start_routine_run(fixture: &Fixture, holder: &str) -> (RunRoutineNowOutcome, 
         .1;
     fixture
         .store
-        .mark_wake_delivered(outcome.occurrence.wake.unwrap())
+        .mark_wake_delivered(
+            outcome.occurrence.wake.unwrap(),
+            &fixture.operation.as_ref(),
+        )
         .unwrap();
     let expires_at = Timestamp::from_utc(Timestamp::now().as_utc() + chrono::Duration::minutes(5));
     let owner = fixture
         .store
-        .acquire_owner(routine.definition.target, holder, expires_at)
+        .acquire_owner(
+            routine.definition.target,
+            holder,
+            expires_at,
+            &fixture.operation.as_ref(),
+        )
         .unwrap();
     let run = RunId::new();
     fixture
@@ -749,7 +757,7 @@ fn scheduled_work_stays_linked_but_undeliverable_under_human_control() {
     let expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5));
     let owner = fixture
         .store
-        .acquire_owner(seat, "routine-test", expiry)
+        .acquire_owner(seat, "routine-test", expiry, &fixture.operation.as_ref())
         .unwrap();
     fixture
         .store
@@ -765,6 +773,7 @@ fn scheduled_work_stays_linked_but_undeliverable_under_human_control() {
                 control_revision: 1,
                 expires_at: expiry,
             }),
+            &fixture.operation.as_ref(),
         )
         .unwrap();
 
@@ -822,9 +831,15 @@ fn scheduled_work_stays_linked_but_undeliverable_under_human_control() {
         1
     );
     assert!(matches!(
-        fixture
-            .store
-            .claim_wake(CommandId::new(), project, wake, "routine-test", now, expiry,),
+        fixture.store.claim_wake(
+            CommandId::new(),
+            project,
+            wake,
+            "routine-test",
+            now,
+            expiry,
+            &fixture.operation.as_ref(),
+        ),
         Err(StoreError::HumanControlActive)
     ));
 }
