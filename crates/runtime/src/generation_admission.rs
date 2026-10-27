@@ -207,15 +207,14 @@ async fn prepare_retry_admission(
     routes: &PreparedGenerationRoutes,
 ) -> Result<AdmissionState, RuntimeError> {
     let project = input.scope.project();
+    let run = input.run;
+    let attempt = input.attempt;
     let snapshot = runtime
-        .store_call(move |store| {
-            store.startup_snapshot(project, super::DEFAULT_STARTUP_RECOVERY_LIMIT)
-        })
+        .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
         .await?;
     let run_record = snapshot
-        .runs
-        .iter()
-        .find(|record| record.context.run == input.run)
+        .run
+        .as_ref()
         .ok_or(RuntimeError::StartupReconciliationRequired)?;
     if run_record.state != RunState::Interrupted
         || run_record.context.task != input.task
@@ -233,10 +232,8 @@ async fn prepare_retry_admission(
         credential_ref: None,
     };
     let prior_attempt = snapshot
-        .attempts
-        .iter()
-        .rev()
-        .find(|record| record.run == input.run)
+        .latest_attempt
+        .as_ref()
         .ok_or(RuntimeError::StartupReconciliationRequired)?;
     if prior_attempt.route != route_snapshot {
         return Err(RuntimeError::StartupReconciliationRequired);

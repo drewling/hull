@@ -1,16 +1,57 @@
 use super::{
-    AttemptRecord, ContentHash, EffectRecord, EffectState, Generation, HumanControlLeaseRecord,
-    OwnerFence, OwnerLease, PendingStagedWrite, ProjectId, ProjectRelativePath, QueueItemSnapshot,
-    RunContext, RunId, RunRecord, SeatLifecycleRecord, StartupRecoverySnapshot, StartupSnapshot,
-    Store, StoreError, Timestamp, WakeIntent, current_cursor, load_unsettled_effects,
-    parse_attempt_state, parse_effect_state, parse_id, parse_run_state, parse_seat_lifecycle_state,
-    parse_timestamp, parse_wake_failure, parse_wake_state, parse_wake_stop_reason,
+    AttemptId, AttemptRecord, ContentHash, EffectRecord, EffectState, Generation,
+    GenerationRetrySnapshot, HumanControlLeaseRecord, OwnerFence, OwnerLease, PendingStagedWrite,
+    ProjectId, ProjectRelativePath, QueueItemSnapshot, RunContext, RunId, RunRecord,
+    SeatLifecycleRecord, StartupRecoverySnapshot, StartupSnapshot, Store, StoreError, Timestamp,
+    WakeIntent, current_cursor, load_unsettled_effects, parse_attempt_state, parse_effect_state,
+    parse_id, parse_run_state, parse_seat_lifecycle_state, parse_timestamp, parse_wake_failure,
+    parse_wake_state, parse_wake_stop_reason,
 };
 use hull_core::{AttemptState, RunState};
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use std::collections::HashSet;
 
 impl Store {
+    /// Loads only retry-detection state for one generation from a consistent SQLite read.
+    ///
+    /// This avoids making a generation depend on materializing the complete project-wide
+    /// [`StartupSnapshot`]. The latest attempt is returned separately from the requested attempt
+    /// because either may be needed to validate a retry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::ProjectNotFound`] for an unknown project, or a database or
+    /// deserialization error if the requested run or attempt is malformed.
+    pub fn generation_retry_snapshot(
+        &self,
+        project: ProjectId,
+        run: RunId,
+        requested_attempt: AttemptId,
+    ) -> Result<GenerationRetrySnapshot, StoreError> {
+        self.with_connection(|connection| {
+            let transaction = connection.unchecked_transaction()?;
+            let project_text = project.to_string();
+            ensure_project_exists(&transaction, &project_text)?;
+
+            let run_record = load_generation_retry_run(&transaction, project, run)?;
+            let (requested_attempt_record, latest_attempt) = if run_record.is_some() {
+                (
+                    load_generation_retry_attempt(&transaction, run, Some(requested_attempt))?,
+                    load_generation_retry_attempt(&transaction, run, None)?,
+                )
+            } else {
+                (None, None)
+            };
+
+            transaction.commit()?;
+            Ok(GenerationRetrySnapshot {
+                run: run_record,
+                requested_attempt: requested_attempt_record,
+                latest_attempt,
+            })
+        })
+    }
+
     /// Returns all actionable recovery inputs, scanning historical rows in bounded pages.
     ///
     /// Pages share a single read transaction, so a retained Store clone cannot produce a mixed
@@ -156,6 +197,62 @@ impl Store {
             })
         })
     }
+}
+
+fn load_generation_retry_run(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    run: RunId,
+) -> Result<Option<RunRecord>, StoreError> {
+    let row: Option<(String, String)> = transaction
+        .query_row(
+            "SELECT context_json,state FROM runs WHERE project_id=?1 AND id=?2",
+            params![project.to_string(), run.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    row.map(|(context, state)| {
+        Ok(RunRecord {
+            context: serde_json::from_str(&context)?,
+            state: parse_run_state(&state)?,
+        })
+    })
+    .transpose()
+}
+
+fn load_generation_retry_attempt(
+    transaction: &Transaction<'_>,
+    run: RunId,
+    attempt: Option<AttemptId>,
+) -> Result<Option<AttemptRecord>, StoreError> {
+    let attempt_text = attempt.map(|attempt| attempt.to_string());
+    let row: Option<(String, String, String, String, i64)> = transaction
+        .query_row(
+            "SELECT attempt_id,state,route_json,owner_seat,owner_generation FROM attempts
+             WHERE run_id=?1 AND (?2 IS NULL OR attempt_id=?2)
+             ORDER BY rowid DESC LIMIT 1",
+            params![run.to_string(), attempt_text],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    row.map(|(attempt, state, route, seat, generation)| {
+        Ok(AttemptRecord {
+            run,
+            attempt: parse_id(&attempt)?,
+            state: parse_attempt_state(&state)?,
+            route: serde_json::from_str(&route)?,
+            owner: OwnerFence::new(parse_id(&seat)?, parse_generation(generation)?),
+        })
+    })
+    .transpose()
 }
 
 fn load_pending_wakes(
@@ -803,11 +900,36 @@ mod tests {
                 run: fixture.running_context.run,
                 attempt: fixture.running_attempt,
                 state: AttemptState::Running,
-                route: fixture.route,
+                route: fixture.route.clone(),
                 owner: fixture.owner,
             }]
         );
         assert!(snapshot.unsettled_effect_runs.is_empty());
+        let retry_snapshot = fixture
+            .store
+            .generation_retry_snapshot(
+                fixture.project,
+                fixture.running_context.run,
+                fixture.running_attempt,
+            )
+            .unwrap();
+        let running_run = RunRecord {
+            context: fixture.running_context.clone(),
+            state: RunState::Running,
+        };
+        let running_attempt = AttemptRecord {
+            run: fixture.running_context.run,
+            attempt: fixture.running_attempt,
+            state: AttemptState::Running,
+            route: fixture.route.clone(),
+            owner: fixture.owner,
+        };
+        assert_eq!(retry_snapshot.run, Some(running_run));
+        assert_eq!(
+            retry_snapshot.requested_attempt,
+            Some(running_attempt.clone())
+        );
+        assert_eq!(retry_snapshot.latest_attempt, Some(running_attempt));
         let next_snapshot = fixture
             .store
             .startup_recovery_snapshot(fixture.project, 17, 10_000)
