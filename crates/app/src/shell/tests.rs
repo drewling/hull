@@ -1121,7 +1121,7 @@ fn every_seat_status_uses_its_dedicated_svg_asset() {
 }
 
 #[gpui::test]
-fn tab_walk_enters_main_pane_and_advances_to_the_next_control(test_cx: &mut gpui::TestAppContext) {
+fn project_home_question_actions_are_keyboard_reachable(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
         shell: cx.new(|cx| {
@@ -1172,31 +1172,51 @@ fn tab_walk_enters_main_pane_and_advances_to_the_next_control(test_cx: &mut gpui
 
     window.simulate_keystrokes("tab tab tab");
 
-    let first_row = window.update(|window, cx| {
+    let first_question = window.update(|window, cx| {
         let shell = harness.read(cx).shell.read(cx);
         assert!(shell.main_content_focus.contains_focused(window, cx));
-        window.focused(cx).expect("first decision row has focus")
+        window
+            .focused(cx)
+            .expect("first decision question has focus")
     });
 
     window.simulate_keystrokes("tab");
-    let second_row = window.update(|window, cx| {
+    let answer = window.update(|window, cx| {
         let shell = harness.read(cx).shell.read(cx);
         assert!(
             shell.main_content_focus.contains_focused(window, cx),
-            "Tab must keep focus inside the main pane"
+            "Tab must keep focus inside the main pane while reaching Answer"
         );
-        window.focused(cx).expect("second decision row has focus")
+        window.focused(cx).expect("Answer action has focus")
     });
     assert_ne!(
-        first_row, second_row,
-        "Tab advances to the next decision row"
+        first_question, answer,
+        "Tab reaches Answer after the question"
     );
+
+    window.simulate_keystrokes("tab");
+    let snooze = window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(shell.main_content_focus.contains_focused(window, cx));
+        window.focused(cx).expect("Snooze action has focus")
+    });
+    assert_ne!(answer, snooze, "Tab reaches Snooze after Answer");
+
+    window.simulate_keystrokes("tab");
+    let second_question = window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(shell.main_content_focus.contains_focused(window, cx));
+        window
+            .focused(cx)
+            .expect("second decision question has focus")
+    });
+    assert_ne!(snooze, second_question, "Tab advances to the next question");
 
     window.simulate_keystrokes("shift-tab");
     window.update(|window, cx| {
         let shell = harness.read(cx).shell.read(cx);
         assert!(shell.main_content_focus.contains_focused(window, cx));
-        assert_eq!(window.focused(cx), Some(first_row));
+        assert_eq!(window.focused(cx), Some(snooze));
     });
 }
 
