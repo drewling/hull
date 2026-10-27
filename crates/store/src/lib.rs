@@ -567,6 +567,21 @@ pub struct StartupSnapshot {
     pub staged_writes: Vec<PendingStagedWrite>,
 }
 
+/// Complete startup-recovery inputs collected from one SQLite read transaction.
+///
+/// Runs and attempts contain only active recovery candidates. Every run and attempt row is still
+/// parsed while scanning, so malformed persisted state fails the complete read rather than being
+/// hidden by filtering. Unsettled effects are represented by their run IDs because recovery only
+/// needs to avoid interrupting those runs and to verify that none remain.
+#[derive(Clone, Debug)]
+pub struct StartupRecoverySnapshot {
+    pub runs: Vec<RunRecord>,
+    pub attempts: Vec<AttemptRecord>,
+    pub unsettled_effect_runs: std::collections::HashSet<RunId>,
+    pub owners: Vec<OwnerLease>,
+    pub staged_writes: Vec<PendingStagedWrite>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WakeClaim {
     pub lease: OwnerLease,
