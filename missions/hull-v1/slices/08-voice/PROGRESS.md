@@ -11,10 +11,10 @@ Slice 08 remains in progress. Runtime and New Work now have a bounded macOS capt
 - Core voice contract and `Transcriber` seam.
 - `crates/voice`: local sherpa-onnx Parakeet adapter. Its build script downloads an archive without a hash; pin the hash.
 - Model/runtime options, published artifact digests, licenses, and unverified Apple Silicon latency are recorded in [RESEARCH.md](RESEARCH.md) (2026-10-24).
-- The New Work composer now offers explicit Record, Stop, and Cancel controls. Stop transcribes locally into an editable draft at the pinned selection; Cancel discards the session. Neither action submits work. Draft discard restores the pre-record text. Project, Auto/seat target, composer field incarnation, and draft revision are fenced against stale completion. Run is disabled while capture or transcription is active.
+- The New Work composer now offers explicit Record, Stop, and Cancel controls. Stop transcribes locally into an editable draft at the pinned selection; Cancel discards the session. Neither action submits work. Draft discard restores the pre-record text. Project, Auto/seat target, composer field incarnation, and draft revision are fenced against stale completion. A caller-owned cancellation token lets Cancel and invalidation stop pending startup; Runtime checks it after model preparation and immediately before capture starts. Run is disabled while capture or transcription is active.
 - Runtime owns macOS CPAL capture and local Parakeet transcription with a 30-second cap and local-only disclosure. Missing model fails closed before opening the microphone. The app reports model and device/permission errors inline.
 - The annotated New Work voice lifecycle direction is included at [docs/design/ia/new-work-voice-recording.svg](../../../../docs/design/ia/new-work-voice-recording.svg).
-- On 2026-10-27, strict Runtime and App Clippy plus the full Runtime and App test suites passed via `scripts/cargo-gate`.
+- On 2026-10-27, `cancellation_during_model_load_prevents_capture_start` passed, as did strict Runtime and App Clippy and the full Runtime and App test suites, all via `scripts/cargo-gate`.
 
 ## Acceptance gaps
 

@@ -4,7 +4,7 @@ use std::{
 };
 
 use gpui::{AppContext, Context, Window};
-use hull_core::{VoiceSessionId, VoiceTarget, VoiceUpdate};
+use hull_core::{VoiceCancellation, VoiceSessionId, VoiceTarget, VoiceUpdate};
 
 use super::NewWorkComposer;
 use crate::{composer_pill::VoiceControlState, shell::runtime_data::bootstrap::VoiceTaskError};
@@ -31,6 +31,7 @@ pub(super) enum VoiceState {
 pub(super) struct VoiceContext {
     attempt: u64,
     target: VoiceTarget,
+    cancellation: VoiceCancellation,
     selection: Range<usize>,
     previous_text: String,
 }
@@ -81,11 +82,13 @@ impl NewWorkComposer {
             target: self.voice_target_id,
             draft_revision: self.draft_revision,
         };
+        let cancellation = VoiceCancellation::new();
         let previous_text = self.editor.read(cx).value().to_string();
         let selection = self.editor.read(cx).selected_range();
         self.voice_context = Some(VoiceContext {
             attempt,
             target: target.clone(),
+            cancellation: cancellation.clone(),
             selection,
             previous_text,
         });
@@ -95,7 +98,7 @@ impl NewWorkComposer {
         let window = self.window_handle;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = data.begin_voice_capture(target).await;
+            let result = data.begin_voice_capture(target, cancellation).await;
             match result {
                 Ok(session) => {
                     let accepted = this
@@ -268,6 +271,9 @@ impl NewWorkComposer {
     }
 
     pub(super) fn cancel_voice_capture(&mut self, cx: &mut Context<Self>) {
+        if let Some(context) = &self.voice_context {
+            context.cancellation.cancel();
+        }
         let session = match self.voice_state {
             VoiceState::Recording { session, .. } | VoiceState::Transcribing { session } => {
                 Some(session)
@@ -290,6 +296,9 @@ impl NewWorkComposer {
     }
 
     fn cancel_voice_after_focus_loss(&mut self, session: VoiceSessionId, cx: &mut Context<Self>) {
+        if let Some(context) = &self.voice_context {
+            context.cancellation.cancel();
+        }
         self.voice_attempt = self.voice_attempt.wrapping_add(1);
         self.voice_state = VoiceState::Failed;
         self.voice_context = None;
@@ -319,6 +328,9 @@ impl NewWorkComposer {
     }
 
     pub(super) fn invalidate_voice(&mut self, cx: &mut Context<Self>) {
+        if let Some(context) = &self.voice_context {
+            context.cancellation.cancel();
+        }
         let session = match self.voice_state {
             VoiceState::Recording { session, .. } | VoiceState::Transcribing { session } => {
                 Some(session)
