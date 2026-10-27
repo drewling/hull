@@ -56,6 +56,7 @@ pub(crate) struct InboxState {
     pub error: Option<String>,
     pub draft: String,
     pub pending_answer: Option<AnswerDecisionInput>,
+    pending_answer_receipt: Option<String>,
     pub answer_status: Option<String>,
     pub answer_confirmation: Option<String>,
     pub answer_in_flight: bool,
@@ -81,6 +82,7 @@ impl Default for InboxState {
             error: None,
             draft: String::new(),
             pending_answer: None,
+            pending_answer_receipt: None,
             answer_status: None,
             answer_confirmation: None,
             answer_in_flight: false,
@@ -336,6 +338,22 @@ impl InboxState {
                 Some("This answer no longer matches the question. Your draft is kept.".into());
             return false;
         }
+        self.pending_answer_receipt = Some(
+            self.selected()
+                .and_then(|row| {
+                    row.request
+                        .response_options
+                        .iter()
+                        .find(|option| option.id == input.answer.selected_option)
+                        .and_then(|option| {
+                            answer_receipt_option_label(option, &input.answer.payload)
+                        })
+                })
+                .map_or_else(
+                    || "Answer recorded".to_owned(),
+                    |(action, label)| format!("{action}: {label}"),
+                ),
+        );
         self.pending_answer = Some(input);
         self.answer_in_flight = true;
         self.answer_confirmation = None;
@@ -370,6 +388,7 @@ impl InboxState {
             return false;
         }
         self.pending_answer = None;
+        self.pending_answer_receipt = None;
         self.answer_in_flight = false;
         self.status = InboxStatus::Loading;
         self.loading_since = Instant::now();
@@ -401,22 +420,9 @@ impl InboxState {
                     .iter()
                     .position(|candidate| *candidate == id);
                 self.answer_confirmation = Some(
-                    self.rows
-                        .iter()
-                        .find(|row| row.request.id == id)
-                        .and_then(|row| {
-                            row.request
-                                .response_options
-                                .iter()
-                                .find(|option| option.id == input.answer.selected_option)
-                                .and_then(|option| {
-                                    answer_receipt_option_label(option, &input.answer.payload)
-                                })
-                        })
-                        .map_or_else(
-                            || "Answer recorded".to_owned(),
-                            |(action, label)| format!("{action}: {label}"),
-                        ),
+                    self.pending_answer_receipt
+                        .take()
+                        .unwrap_or_else(|| "Answer recorded".to_owned()),
                 );
                 self.drafts.remove(&id);
                 if self.selected == Some(id) {
@@ -772,7 +778,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn approval_receipt_names_the_approved_option_without_repeating_the_question() {
+    fn approval_receipt_survives_row_removal_during_completion() {
         let (mut snapshot, mut input) = fixture();
         snapshot.request.question_kind = DecisionQuestionKind::ApproveAction;
         snapshot.request.response_options[0].response = DecisionResponseKind::Approve;
@@ -793,6 +799,7 @@ pub(crate) mod tests {
         let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
         assert!(state.finish_load(load, Ok(page(vec![snapshot])), false));
         assert!(state.begin_answer(input.clone()));
+        state.rows.clear();
         assert!(state.finish_answer(input.answer.command, Ok(())));
 
         assert_eq!(
@@ -848,7 +855,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn answer_receipt_stays_neutral_when_the_row_disappears() {
+    fn choice_receipt_survives_row_removal_during_completion() {
         let (snapshot, input) = fixture();
         let mut state = InboxState::default();
         let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
@@ -857,10 +864,7 @@ pub(crate) mod tests {
         state.rows.clear();
         assert!(state.finish_answer(input.answer.command, Ok(())));
 
-        assert_eq!(
-            state.answer_confirmation.as_deref(),
-            Some("Answer recorded")
-        );
+        assert_eq!(state.answer_confirmation.as_deref(), Some("Answered: Keep"));
         assert_eq!(
             state.answer_status.as_deref(),
             Some("Answer recorded · not delivered yet")
