@@ -151,6 +151,11 @@ impl CaptureSession {
             return Err(CaptureError::UnsupportedFormat);
         }
 
+        validate_capture_duration(
+            sample_rate_hz,
+            TRANSCRIBER_SAMPLE_RATE_HZ,
+            options.max_duration,
+        )?;
         let capacity = capture_capacity(sample_rate_hz, options.max_duration)?;
         let (producer, consumer) = capture_buffer(capacity)?;
         let limit_reached = Arc::new(AtomicBool::new(false));
@@ -185,6 +190,7 @@ impl CaptureSession {
         limit_reached: Arc<AtomicBool>,
         failed: Arc<AtomicBool>,
     ) -> Result<Self, CaptureError> {
+        validate_capture_duration(sample_rate_hz, TRANSCRIBER_SAMPLE_RATE_HZ, max_duration)?;
         let stop_requested = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop_requested);
         let worker_limit = Arc::clone(&limit_reached);
@@ -432,6 +438,16 @@ fn capture_capacity(sample_rate_hz: u32, max_duration: Duration) -> Result<usize
     Ok(capacity)
 }
 
+fn validate_capture_duration(
+    source_rate_hz: u32,
+    target_rate_hz: u32,
+    max_duration: Duration,
+) -> Result<(), CaptureError> {
+    capture_capacity(source_rate_hz, max_duration)?;
+    capture_capacity(target_rate_hz, max_duration)?;
+    Ok(())
+}
+
 fn capture_buffer(capacity: usize) -> Result<(HeapProd<f32>, HeapCons<f32>), CaptureError> {
     Ok(HeapRb::<f32>::try_new(capacity)
         .map_err(|_| CaptureError::AllocationFailed)?
@@ -532,7 +548,7 @@ mod tests {
 
     use super::{
         CaptureError, CaptureOptions, CaptureSession, CaptureStreamControl, capture_buffer,
-        capture_capacity, push_mono_frames, resample_linear,
+        capture_capacity, push_mono_frames, resample_linear, validate_capture_duration,
     };
 
     #[derive(Default)]
@@ -649,6 +665,35 @@ mod tests {
             CaptureSession::start(CaptureOptions::with_max_duration(Duration::ZERO)).err(),
             Some(CaptureError::InvalidLimit)
         );
+    }
+
+    #[test]
+    fn capture_rejects_duration_unrepresentable_at_transcriber_rate_before_start() {
+        let max_duration = Duration::from_micros(30);
+        assert_eq!(capture_capacity(48_000, max_duration), Ok(1));
+        assert_eq!(
+            validate_capture_duration(48_000, 16_000, max_duration),
+            Err(CaptureError::InvalidLimit)
+        );
+
+        let (_producer, consumer) = HeapRb::<f32>::new(1).split();
+        let state = Arc::new(FakeStreamState::default());
+        let error = CaptureSession::with_stream(
+            FakeStream {
+                state: Arc::clone(&state),
+                start_error: None,
+            },
+            consumer,
+            48_000,
+            max_duration,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .expect_err("duration must hold at both the device and transcriber rates");
+
+        assert_eq!(error, CaptureError::InvalidLimit);
+        assert!(!state.started.load(Ordering::Acquire));
+        assert!(state.dropped.load(Ordering::Acquire));
     }
 
     #[test]
