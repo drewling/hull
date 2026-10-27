@@ -225,6 +225,14 @@ pub enum DomainEvent {
         #[serde(default)]
         role: String,
     },
+    PodCreated {
+        pod: crate::PodId,
+        name: String,
+    },
+    SeatPodChanged {
+        seat: SeatId,
+        pod: Option<crate::PodId>,
+    },
     SeatDeliveryPolicyChanged {
         seat: SeatId,
         policy: DeliveryPolicy,
