@@ -12,6 +12,7 @@ const MAX_DEPTH: usize = 5;
 const MAX_ENTRIES: usize = 500;
 const MAX_VISITED_ENTRIES: usize = 20_000;
 const COLLAPSED_DIRS: [&str; 5] = [".git", "node_modules", "target", "dist", ".venv"];
+const HEX: &[u8; 16] = b"0123456789abcdef";
 
 #[derive(Default)]
 struct Node {
@@ -313,7 +314,6 @@ fn parse_cursor(
 
 fn root_identity(root: &Path) -> String {
     let digest = Sha256::digest(root.as_os_str().as_encoded_bytes());
-    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut identity = String::with_capacity(digest.len() * 2);
     for byte in digest {
         identity.push(char::from(HEX[usize::from(byte >> 4)]));
