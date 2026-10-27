@@ -210,6 +210,10 @@ impl Store {
     ///
     /// This follows the durable run insertion order used by startup snapshots, rather than
     /// treating the run identifier as a recency key.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Store error if the query fails or the persisted run ID is malformed.
     pub fn latest_run_for_seat(
         &self,
         project: ProjectId,

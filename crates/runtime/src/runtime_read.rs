@@ -13,6 +13,10 @@ impl Runtime {
     ///
     /// This is a targeted lookup for consumers that need one run, not a replacement for the
     /// bounded startup snapshot or its recovery semantics.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Runtime error if shutdown, Store worker admission, or the Store query fails.
     pub async fn latest_run_for_seat(
         &self,
         project: ProjectId,
