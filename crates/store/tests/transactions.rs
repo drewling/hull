@@ -1149,6 +1149,53 @@ fn effect_admissions_validate_project_before_replaying_receipts() {
 }
 
 #[test]
+fn begin_run_rejects_a_second_run_under_a_run_bound_permit_before_writing() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context, operation) = create_run(&store, project, owner);
+    let first_run = context.run;
+    let source = context.sources[0].clone();
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
+
+    let second_task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            second_task,
+            "Second run must not escape the permit",
+            QueueItemId::new(),
+            owner,
+        )
+        .unwrap();
+    let second_run = RunId::new();
+    let second_context = RunContext::new(
+        second_run,
+        second_task,
+        Scope::new(project, None, None).unwrap(),
+        fence,
+        vec![source],
+    );
+
+    assert!(matches!(
+        store.begin_run(CommandId::new(), second_context, &operation.as_ref()),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+    let snapshot = store.startup_snapshot(project, 100).unwrap();
+    assert!(snapshot.runs.iter().any(|run| run.context.run == first_run));
+    assert!(
+        !snapshot
+            .runs
+            .iter()
+            .any(|run| run.context.run == second_run)
+    );
+}
+
+#[test]
 fn recovery_lease_can_interrupt_a_stale_attempt_without_reopening_admission_early() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);

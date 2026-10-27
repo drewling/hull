@@ -707,25 +707,6 @@ impl ProjectOperationRef {
         self.project
     }
 
-    pub(crate) fn bind_run(&self, run: hull_core::RunId) -> Result<(), StoreError> {
-        let mut gate = lock_inner_gate(&self.inner)?;
-        let operation = gate
-            .projects
-            .get_mut(&self.project)
-            .and_then(|state| state.operations.get_mut(&self.token))
-            .filter(|operation| operation.owner_live)
-            .ok_or(StoreError::InvalidOperationPermit)?;
-        if operation.run.is_some_and(|bound_run| bound_run != run)
-            || operation
-                .generation
-                .is_some_and(|(bound_run, _)| bound_run != run)
-        {
-            return Err(StoreError::InvalidOperationPermit);
-        }
-        operation.run = Some(run);
-        Ok(())
-    }
-
     /// Binds an admitted generation before its Store call returns to the Runtime owner.
     ///
     /// # Errors
