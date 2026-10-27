@@ -659,6 +659,18 @@ impl Runtime {
         let mut repairs = 0;
         loop {
             ensure_not_cancelled(&cancellation)?;
+            let subject_registered = self
+                .store_call(move |store| {
+                    store.context_checkpoint_subject_is_registered(project, seat)
+                })
+                .await?;
+            if !subject_registered {
+                return Ok(CheckpointState {
+                    candidate: None,
+                    revision: 0,
+                    repaired: false,
+                });
+            }
             let recovery_required = self
                 .store_call(move |store| store.context_checkpoint_recovery_required(project, seat))
                 .await?;
