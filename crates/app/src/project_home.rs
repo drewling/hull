@@ -182,6 +182,19 @@ impl ProjectHomeModel {
         }
     }
 
+    pub(crate) fn role_for_seat(&self, project: ProjectId, seat: SeatId) -> Option<&str> {
+        if self.project != project {
+            return None;
+        }
+        match &self.seats {
+            ProjectHomeSection::Ready(seats) => seats
+                .iter()
+                .find(|candidate| candidate.view.seat == seat)
+                .and_then(|candidate| candidate.role.as_deref()),
+            ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
+        }
+    }
+
     /// Applies independent home sections without allowing an older load to replace a newer
     /// seats/cost projection supplied by the live project-event consumer. Results for a stale
     /// selection token are ignored, and independent sections retain their own failure state.

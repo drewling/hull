@@ -39,7 +39,6 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Add Show fewer after expanding learned-screen evidence beyond three choices (comment 6409080640). #596, ui-impl-2, UI.
 - Tighten the learned-screen gap above the new-choice summary to the section-gap token (comment 6409080640). #596, ui-impl-2, UI.
 - Resume catalog integration after the quality pass: uncapped Anthropic still defaults to 4096; document unknown-model fallback/logging, OpenAI no-cap coverage and the separately authorized Haiku proof. #597, core-qa, not UI.
-- Seat header metadata still omits the role (comment 6409682153). #599, ui-impl, UI.
 - Remove duplicate first-load transcript messages: Loading transcript plus Loading transcript entries (comment 6409682153). #599, ui-impl, UI.
 - Closed by #657: the malformed-keymap state shows one Open keymap file action, in the error banner (offscreen before/after capture in #657). #621, design-designer, UI.
 - Visually verify routine-editor and delete-dialog token changes; #622 checked them by diff only because its capture click did not open the editor. #622, design-designer, UI.
