@@ -27,6 +27,7 @@ mod lifecycle;
 mod migration;
 mod persistence;
 mod project_mutation;
+mod project_reads;
 mod project_tree;
 mod project_work;
 mod routine;
@@ -37,6 +38,7 @@ mod staged_write;
 mod startup_snapshot;
 mod todo;
 mod transcript;
+mod usage;
 mod user_model;
 mod wake_claim;
 mod wake_queries;
@@ -1510,72 +1512,6 @@ impl Store {
         })
     }
 
-    /// Reads a coherent project snapshot and the event cursor from one `SQLite` transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the database is unavailable or a persisted record cannot be decoded.
-    pub fn snapshot(&self, project: ProjectId) -> Result<SnapshotWithCursor, StoreError> {
-        self.with_connection(|connection| {
-            let transaction = connection.unchecked_transaction()?;
-            let cursor = current_cursor(&transaction)?;
-            let mut task_statement = transaction.prepare("SELECT id,title FROM tasks WHERE project_id=?1 ORDER BY id")?;
-            let task_rows = task_statement.query_map([project.to_string()], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
-            let mut tasks = Vec::new();
-            for row in task_rows {
-                let (id, title) = row?;
-                let task_id = parse_id::<TaskId>(&id)?;
-                let mut queue_statement = transaction.prepare("SELECT id,owner,state,predecessor,successor FROM queue_items WHERE task_id=?1 ORDER BY rowid")?;
-                let rows = queue_statement.query_map([id], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,Option<String>>(3)?,row.get::<_,Option<String>>(4)?)))?;
-                let mut queue_items = Vec::new();
-                for row in rows {
-                    let (id, owner, state, predecessor, successor) = row?;
-                    queue_items.push(QueueItemSnapshot {
-                        id: parse_id(&id)?, task: task_id, owner: parse_id(&owner)?, state,
-                        predecessor: predecessor.map(|value| parse_id(&value)).transpose()?,
-                        successor: successor.map(|value| parse_id(&value)).transpose()?,
-                    });
-                }
-                drop(queue_statement);
-                tasks.push(TaskSnapshot { id: task_id, title, queue_items });
-            }
-            drop(task_statement);
-            transaction.commit()?;
-            Ok(SnapshotWithCursor { project, cursor, tasks })
-        })
-    }
-
-    /// Reads at most `limit` events strictly after `cursor` for one project.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for an invalid limit/cursor, a database failure, or malformed event data.
-    pub fn events_after(
-        &self,
-        project: ProjectId,
-        cursor: EventCursor,
-        limit: usize,
-    ) -> Result<EventPage, StoreError> {
-        if limit == 0 || limit > 10_000 {
-            return Err(StoreError::LimitExceeded);
-        }
-        self.with_connection(|connection| {
-            let transaction = connection.unchecked_transaction()?;
-            let cursor_value = i64::try_from(cursor.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-            let limit = i64::try_from(limit).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-            let events = {
-                let mut statement = transaction.prepare("SELECT payload FROM events WHERE project_id=?1 AND cursor>?2 ORDER BY cursor LIMIT ?3")?;
-                let rows = statement.query_map(params![project.to_string(), cursor_value, limit], |row| row.get::<_, String>(0))?;
-                let mut events = Vec::new();
-                for row in rows { events.push(serde_json::from_str(&row?)?); }
-                events
-            };
-            let next_cursor = events.last().map_or(cursor, |event: &EventEnvelope| event.cursor);
-            transaction.commit()?;
-            Ok(EventPage { events, next_cursor })
-        })
-    }
-
     /// Persists operational seat lifecycle state using an expected revision and owner fence.
     ///
     /// User-configured thresholds remain in authored settings.
@@ -2343,144 +2279,6 @@ impl Store {
         })
     }
 
-    /// Persists deduplicated usage independently of the attempt terminal outcome.
-    ///
-    /// Usage reports are authorized by the immutable fence stored for the attempt. Late reports
-    /// remain valid after that generation has expired, but a different generation is rejected.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::UsageConflict`] for conflicting or invalid revisions,
-    /// [`StoreError::WrongOwner`] for a mismatched attempt fence, or a database/serialization error.
-    #[allow(clippy::too_many_lines)]
-    pub fn record_usage(
-        &self,
-        command_id: CommandId,
-        usage: UsageRecord,
-        attempt_fence: OwnerFence,
-    ) -> Result<CommitReceipt, StoreError> {
-        let payload_hash = payload_hash("record_usage", &(&usage, attempt_fence))?;
-        if usage.report_key.trim().is_empty()
-            || (usage.status == UsageStatus::Unknown
-                && (usage.tokens.is_some() || usage.cost.is_some()))
-        {
-            return Err(StoreError::UsageConflict);
-        }
-        self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let context = load_run_context(&transaction, usage.run)?;
-            if usage.scope != context.scope {
-                return Err(StoreError::WrongOwner);
-            }
-            let attempt_row: Option<(String, String, i64)> = transaction
-                .query_row(
-                    "SELECT route_json,owner_seat,owner_generation FROM attempts WHERE run_id=?1 AND attempt_id=?2",
-                    params![usage.run.to_string(), usage.attempt.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .optional()?;
-            let Some((route_json, attempt_owner, attempt_generation)) = attempt_row else {
-                return Err(StoreError::AttemptNotFound);
-            };
-            let route: AttemptRouteSnapshot = serde_json::from_str(&route_json)?;
-            let persisted_fence = OwnerFence {
-                seat: parse_id(&attempt_owner)?,
-                generation: Generation::new(
-                    u64::try_from(attempt_generation).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                )
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            };
-            if attempt_fence != persisted_fence || usage.seat != persisted_fence.seat {
-                return Err(StoreError::WrongOwner);
-            }
-            if usage.route.provider != route.provider || usage.route.model != route.model {
-                return Err(StoreError::InvalidTransition);
-            }
-            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
-                return Ok(receipt);
-            }
-            let prior: Option<(String, i64)> = transaction
-                .query_row(
-                    "SELECT payload_json,revision FROM usage_records WHERE run_id=?1 AND attempt_id=?2 AND report_key=?3",
-                    params![usage.run.to_string(), usage.attempt.to_string(), &usage.report_key],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let revision = if let Some((prior, prior_revision)) = prior {
-                let previous: UsageRecord = serde_json::from_str(&prior)?;
-                if previous == usage {
-                    let receipt = CommitReceipt {
-                        command_id,
-                        first_cursor: None,
-                        last_cursor: None,
-                        task: Some(context.task),
-                        queue_item: None,
-                    };
-                    save_receipt(&transaction, &payload_hash, &receipt)?;
-                    transaction.commit()?;
-                    return Ok(receipt);
-                }
-                let immutable_match = previous.run == usage.run
-                    && previous.attempt == usage.attempt
-                    && previous.report_key == usage.report_key
-                    && previous.scope == usage.scope
-                    && previous.seat == usage.seat
-                    && previous.route == usage.route
-                    && previous.terminal_reason == usage.terminal_reason;
-                if !immutable_match
-                    || usage_status_rank(usage.status) <= usage_status_rank(previous.status)
-                {
-                    return Err(StoreError::UsageConflict);
-                }
-                let revision = u32::try_from(prior_revision)
-                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
-                    .checked_add(1)
-                    .ok_or(StoreError::LimitExceeded)?;
-                transaction.execute(
-                    "UPDATE usage_records SET payload_json=?4,revision=?5 WHERE run_id=?1 AND attempt_id=?2 AND report_key=?3",
-                    params![
-                        usage.run.to_string(),
-                        usage.attempt.to_string(),
-                        &usage.report_key,
-                        serde_json::to_string(&usage)?,
-                        i64::from(revision),
-                    ],
-                )?;
-                revision
-            } else {
-                transaction.execute(
-                    "INSERT INTO usage_records(run_id,attempt_id,report_key,payload_json,revision) VALUES(?1,?2,?3,?4,1)",
-                    params![
-                        usage.run.to_string(),
-                        usage.attempt.to_string(),
-                        &usage.report_key,
-                        serde_json::to_string(&usage)?,
-                    ],
-                )?;
-                1
-            };
-            let cursor = append_event(
-                &transaction,
-                &context.scope,
-                AggregateId::Run(usage.run),
-                next_aggregate_version(&transaction, "run", &usage.run.to_string())?,
-                command_id,
-                Actor::Seat(usage.seat),
-                DomainEvent::UsageRecorded { usage, revision },
-            )?;
-            let receipt = CommitReceipt {
-                command_id,
-                first_cursor: Some(cursor),
-                last_cursor: Some(cursor),
-                task: Some(context.task),
-                queue_item: None,
-            };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
-            transaction.commit()?;
-            Ok(receipt)
-        })
-    }
-
     fn with_connection<T>(
         &self,
         operation: impl FnOnce(&mut MutexGuard<'_, Connection>) -> Result<T, StoreError>,
@@ -2779,14 +2577,6 @@ fn validate_run_owner_fence_for_attempt_start(
         return Err(StoreError::WrongOwner);
     }
     Ok((parse_id(&project)?, interrupted))
-}
-
-fn usage_status_rank(status: UsageStatus) -> u8 {
-    match status {
-        UsageStatus::Unknown => 0,
-        UsageStatus::Estimated => 1,
-        UsageStatus::ProviderReported => 2,
-    }
 }
 
 fn load_run_context(transaction: &Transaction<'_>, run: RunId) -> Result<RunContext, StoreError> {

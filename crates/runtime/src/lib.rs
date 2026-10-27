@@ -9,6 +9,7 @@ pub mod auth;
 mod auto_seat;
 mod bounded_process;
 pub mod cli;
+mod command_submission;
 pub mod commands;
 mod context_compaction;
 pub mod diagnostics;
@@ -147,17 +148,16 @@ use project_shell::project_shell_environment;
 use project_shell::project_shell_timeout_seconds;
 use provider_error_class::provider_error_class;
 use skills::SkillRegistry;
-#[cfg(test)]
-use std::ffi::OsString;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    fs,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
+#[cfg(test)]
+use std::{ffi::OsString, fs};
 use thiserror::Error;
 use tokio::{
     sync::{Mutex as AsyncMutex, Notify, Semaphore, broadcast},
@@ -1076,163 +1076,6 @@ impl Runtime {
             self.inner.routine_scheduler_changed.notify_one();
         }
         result
-    }
-
-    async fn submit_store_command(
-        &self,
-        command: RuntimeCommand,
-    ) -> Result<CommandReceipt, RuntimeError> {
-        match command {
-            RuntimeCommand::CreateProject {
-                command_id,
-                project,
-                name,
-                root,
-            } => self.create_project(command_id, project, name, root).await,
-            RuntimeCommand::RenameProject {
-                command_id,
-                project,
-                name,
-            } => {
-                self.store_call(move |store| store.rename_project(command_id, project, &name))
-                    .await
-            }
-            RuntimeCommand::ArchiveProject {
-                command_id,
-                project,
-                archived,
-            } => {
-                self.store_call(move |store| {
-                    store.set_project_archived(command_id, project, archived)
-                })
-                .await
-            }
-            RuntimeCommand::ReorderProject {
-                command_id,
-                project,
-                before,
-            } => {
-                self.store_call(move |store| store.reorder_project(command_id, project, before))
-                    .await
-            }
-            RuntimeCommand::CreateSeat {
-                command_id,
-                project,
-                seat,
-                name,
-                role,
-            } => {
-                self.store_call(move |store| {
-                    store.create_seat(command_id, project, seat, &name, &role)
-                })
-                .await
-            }
-            RuntimeCommand::CreateTask {
-                command_id,
-                project,
-                task,
-                title,
-                queue_item,
-                owner,
-            } => {
-                self.store_call(move |store| {
-                    store.create_task(command_id, project, task, &title, queue_item, owner)
-                })
-                .await
-            }
-            RuntimeCommand::SetWorkExecutionInput {
-                command_id,
-                project,
-                task,
-                actor,
-                expected_revision,
-                input,
-            } => {
-                self.set_work_execution_input(
-                    command_id,
-                    project,
-                    task,
-                    actor,
-                    expected_revision,
-                    input,
-                )
-                .await
-            }
-            RuntimeCommand::CreateDecision(input) => {
-                self.store_call(move |store| store.create_decision(input))
-                    .await
-            }
-            RuntimeCommand::AdvanceDecisionRoute(input) => {
-                self.store_call(move |store| store.advance_decision_route(input))
-                    .await
-            }
-            RuntimeCommand::AnswerDecision(input) => {
-                self.store_call(move |store| store.answer_decision(input))
-                    .await
-            }
-            RuntimeCommand::CancelDecision(input) => {
-                self.store_call(move |store| store.cancel_decision(input))
-                    .await
-            }
-            _ => unreachable!("submit_store_command only receives direct Store commands"),
-        }
-    }
-
-    async fn set_work_execution_input(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        task: TaskId,
-        actor: Actor,
-        expected_revision: u64,
-        input: ArtifactRef,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        if actor != Actor::User {
-            return Err(RuntimeError::Store(
-                StoreError::WorkExecutionInputNotAuthorized,
-            ));
-        }
-        let artifact_root = self.inner.artifact_root.clone();
-        let artifact = input.clone();
-        self.blocking_call(move || {
-            workflows::read_work_execution_input(&artifact_root, project, &artifact)
-        })
-        .await?;
-        self.store_call(move |store| {
-            store.set_work_execution_input(
-                command_id,
-                project,
-                task,
-                actor,
-                expected_revision,
-                input,
-            )
-        })
-        .await
-    }
-
-    async fn create_project(
-        &self,
-        command_id: CommandId,
-        project: ProjectId,
-        name: String,
-        root: Option<PathBuf>,
-    ) -> Result<CommitReceipt, RuntimeError> {
-        let root = root
-            .map(|path| {
-                let canonical =
-                    fs::canonicalize(path).map_err(|_| RuntimeError::InvalidProjectRoot)?;
-                if !canonical.is_dir() || canonical.to_str().is_none() {
-                    return Err(RuntimeError::InvalidProjectRoot);
-                }
-                Ok(canonical)
-            })
-            .transpose()?;
-        self.store_call(move |store| match root {
-            Some(root) => store.create_project_with_root(command_id, project, &name, &root),
-            None => store.create_project(command_id, project, &name),
-        })
-        .await
     }
 
     /// Discovers the project's command and skill shortcuts from the shared on-disk registry.
