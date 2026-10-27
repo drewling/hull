@@ -122,6 +122,11 @@ impl Render for AppShell {
         self.initialize_inbox(window, cx);
         self.initialize_new_work(window, cx);
         let body = self.render_body(layout, focus, &theme, window, cx);
+        if self.seat_control_notice.as_ref().is_some_and(|notice| {
+            !notice.belongs_to_visible_seat(self.destination, self.seat_view_target)
+        }) {
+            self.seat_control_notice = None;
+        }
 
         let mut root = div()
             .size_full()
