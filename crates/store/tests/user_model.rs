@@ -13,6 +13,7 @@ use hull_store::{
     RecordEvidenceInput, RemoveModelSourceInput, ReplaceUserModelInput, SetLearningControlsInput,
     Store, StoreError,
 };
+use std::cell::RefCell;
 use tempfile::TempDir;
 
 struct Fixture {
@@ -23,6 +24,7 @@ struct Fixture {
     model: UserModelId,
     origin_event: hull_core::EventId,
     non_choice_event: hull_core::EventId,
+    operations: RefCell<Vec<hull_store::ProjectOperationPermit>>,
 }
 
 #[allow(
@@ -169,6 +171,7 @@ fn fixture() -> Fixture {
         model: UserModelId::new(),
         origin_event,
         non_choice_event,
+        operations: RefCell::new(Vec::new()),
     }
 }
 
@@ -301,6 +304,7 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
         .unwrap()
         .fence;
     let run = RunId::new();
+    let operation = fixture.store.begin_project_operation(project).unwrap();
     let source_revision = SourceRevision::new(
         ProjectRelativePath::new("generation/instructions.md").unwrap(),
         ContentHash::sha256(b"generation instructions"),
@@ -316,6 +320,7 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
                 fence,
                 vec![source_revision.clone()],
             ),
+            &operation.as_ref(),
         )
         .unwrap();
     let attempt = AttemptId::new();
@@ -333,6 +338,7 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
                 credential_ref: None,
             },
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     fixture
@@ -343,12 +349,20 @@ fn completed_generation(fixture: &Fixture) -> (RunId, AttemptId) {
             attempt,
             AttemptState::Completed,
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     fixture
         .store
-        .transition_run(CommandId::new(), run, RunState::Completed, fence)
+        .transition_run(
+            CommandId::new(),
+            run,
+            RunState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
+    fixture.operations.borrow_mut().push(operation);
     (run, attempt)
 }
 

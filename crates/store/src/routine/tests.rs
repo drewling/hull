@@ -11,6 +11,7 @@ struct Fixture {
     _directory: tempfile::TempDir,
     database: PathBuf,
     store: Store,
+    operation: super::super::ProjectOperationPermit,
     payload: ArtifactRef,
     input: RunRoutineNowInput,
 }
@@ -27,6 +28,7 @@ fn fixture() -> Fixture {
     store
         .create_seat(CommandId::new(), project, seat, "Routine seat", "worker")
         .unwrap();
+    let operation = store.begin_project_operation(project).unwrap();
 
     let routine = RoutineId::new();
     let at = Timestamp::now();
@@ -107,6 +109,7 @@ fn fixture() -> Fixture {
         _directory: directory,
         database,
         store,
+        operation,
         payload,
         input,
     }
@@ -144,6 +147,7 @@ fn start_routine_run(fixture: &Fixture, holder: &str) -> (RunRoutineNowOutcome, 
                 owner.fence,
                 Vec::new(),
             ),
+            &fixture.operation.as_ref(),
         )
         .unwrap();
     (outcome, run, owner.fence)
@@ -363,6 +367,7 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
             deleted_at: Timestamp::now(),
         })
         .unwrap();
+    drop(fixture.operation);
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
     let deleted = reopened.routine(project, routine).unwrap().unwrap();
@@ -557,7 +562,13 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
     let task = run_now.receipt.task.unwrap();
     fixture
         .store
-        .transition_run(CommandId::new(), run, RunState::Interrupted, fence)
+        .transition_run(
+            CommandId::new(),
+            run,
+            RunState::Interrupted,
+            fence,
+            &fixture.operation.as_ref(),
+        )
         .unwrap();
     let scheduled = scheduled_input(
         &fixture,
@@ -565,6 +576,7 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
         Timestamp::now(),
     );
 
+    drop(fixture.operation);
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
     let replay = reopened.run_routine_now(fixture.input.clone()).unwrap();
@@ -608,7 +620,13 @@ fn uncertain_effect_run_remains_blocking_after_its_run_state_changes() {
     let (run_now, run, fence) = start_routine_run(&fixture, "uncertain-routine-test");
     fixture
         .store
-        .transition_run(CommandId::new(), run, RunState::Uncertain, fence)
+        .transition_run(
+            CommandId::new(),
+            run,
+            RunState::Uncertain,
+            fence,
+            &fixture.operation.as_ref(),
+        )
         .unwrap();
 
     let replay = fixture
@@ -672,7 +690,13 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
         let (_, run, fence) = start_routine_run(&fixture, "terminal-routine-test");
         fixture
             .store
-            .transition_run(CommandId::new(), run, run_state, fence)
+            .transition_run(
+                CommandId::new(),
+                run,
+                run_state,
+                fence,
+                &fixture.operation.as_ref(),
+            )
             .unwrap();
         let replay = fixture
             .store
@@ -891,6 +915,7 @@ fn run_now_preserves_caller_ids_and_exact_replay_survives_reopen() {
         fixture.payload
     );
 
+    drop(fixture.operation);
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
     let replayed = reopened.run_routine_now(fixture.input.clone()).unwrap();

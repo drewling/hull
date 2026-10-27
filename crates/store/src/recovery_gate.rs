@@ -104,6 +104,7 @@ struct OperationState {
     children: usize,
     in_flight: usize,
     owner_live: bool,
+    run: Option<hull_core::RunId>,
     generation: Option<(hull_core::RunId, hull_core::AttemptId)>,
 }
 
@@ -161,6 +162,7 @@ impl Store {
                 children: 0,
                 in_flight: 0,
                 owner_live: true,
+                run: None,
                 generation: None,
             },
         );
@@ -394,6 +396,10 @@ impl ProjectOperationPermit {
             .and_then(|state| state.operations.get_mut(&self.token))
             .filter(|operation| operation.owner_live)
             .ok_or(StoreError::InvalidOperationPermit)?;
+        if operation.run.is_some_and(|bound_run| bound_run != run) {
+            return Err(StoreError::InvalidOperationPermit);
+        }
+        operation.run = Some(run);
         if operation
             .generation
             .is_some_and(|(bound_run, _)| bound_run != run)
@@ -445,6 +451,7 @@ impl ProjectOperationPermit {
                 children: 0,
                 in_flight: 0,
                 owner_live: true,
+                run: None,
                 generation: None,
             },
         );
@@ -458,6 +465,12 @@ impl ProjectOperationPermit {
 }
 
 impl ProjectOperationRef {
+    /// Returns the project this reference is scoped to.
+    #[must_use]
+    pub(crate) fn project(&self) -> ProjectId {
+        self.project
+    }
+
     /// Begins a counted use for a Store call. The caller must retain the returned guard until the
     /// complete call, including any filesystem work, has returned.
     ///
@@ -488,6 +501,49 @@ impl ProjectOperationRef {
         Ok(ProjectOperationUse {
             inner: Arc::clone(&self.inner),
             project,
+            token: self.token,
+            active: true,
+        })
+    }
+
+    /// Enters a counted Store call bound to this operation's single run.
+    ///
+    /// The first run mutation binds an otherwise unbound operation. Later calls must name the
+    /// same run, preventing a project-scoped operation from mutating an unrelated generation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidOperationPermit`] for a foreign, abandoned, or differently
+    /// bound run, and [`StoreError::Poisoned`] if the gate mutex is poisoned.
+    pub fn enter_run(
+        &self,
+        store: &Store,
+        run: hull_core::RunId,
+    ) -> Result<ProjectOperationUse, StoreError> {
+        if !Arc::ptr_eq(&self.inner, &store.inner) {
+            return Err(StoreError::InvalidOperationPermit);
+        }
+        let mut gate = store.lock_recovery_gate()?;
+        let operation = gate
+            .projects
+            .get_mut(&self.project)
+            .and_then(|state| state.operations.get_mut(&self.token))
+            .filter(|operation| operation.owner_live)
+            .ok_or(StoreError::InvalidOperationPermit)?;
+        match operation.run {
+            Some(bound_run) if bound_run != run => {
+                return Err(StoreError::InvalidOperationPermit);
+            }
+            None => operation.run = Some(run),
+            Some(_) => {}
+        }
+        operation.in_flight = operation
+            .in_flight
+            .checked_add(1)
+            .ok_or(StoreError::RecoveryTokenExhausted)?;
+        Ok(ProjectOperationUse {
+            inner: Arc::clone(&self.inner),
+            project: self.project,
             token: self.token,
             active: true,
         })
@@ -811,6 +867,26 @@ mod tests {
             store.begin_project_recovery(project),
             Ok(RecoveryStart::AlreadyReady)
         ));
+    }
+
+    #[test]
+    fn operation_reference_remains_bound_to_its_first_run() {
+        let (_directory, store, project) = store_with_project();
+        let permit = store
+            .begin_project_operation(project)
+            .expect("operation is admitted");
+        let reference = permit.as_ref();
+        let run = hull_core::RunId::new();
+        let call = reference
+            .enter_run(&store, run)
+            .expect("first run binds the operation");
+        drop(call);
+
+        assert!(matches!(
+            reference.enter_run(&store, hull_core::RunId::new()),
+            Err(StoreError::InvalidOperationPermit)
+        ));
+        drop(permit);
     }
 
     #[test]

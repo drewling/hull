@@ -46,7 +46,12 @@ fn lease(store: &Store, seat: SeatId) -> OwnerFence {
         .fence
 }
 
-fn begin_run(store: &Store, project: ProjectId, task: TaskId, fence: OwnerFence) {
+fn begin_run(
+    store: &Store,
+    project: ProjectId,
+    task: TaskId,
+    fence: OwnerFence,
+) -> hull_store::ProjectOperationPermit {
     let context = RunContext::new(
         RunId::new(),
         task,
@@ -57,7 +62,11 @@ fn begin_run(store: &Store, project: ProjectId, task: TaskId, fence: OwnerFence)
             ContentHash::sha256(b"source"),
         )],
     );
-    store.begin_run(CommandId::new(), context).unwrap();
+    let operation = store.begin_project_operation(project).unwrap();
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
+    operation
 }
 
 #[test]
@@ -74,7 +83,7 @@ fn startup_snapshot_is_project_scoped_bounded_and_survives_reopen() {
             .unwrap();
         let (task, _) = task_with_owner(&store, project, seat);
         fence = lease(&store, seat);
-        begin_run(&store, project, task, fence);
+        let _operation = begin_run(&store, project, task, fence);
         store
             .set_seat_lifecycle(
                 CommandId::new(),

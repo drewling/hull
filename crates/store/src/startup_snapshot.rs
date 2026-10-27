@@ -847,10 +847,11 @@ mod tests {
                 triggered = true;
                 let writer_store = writer_store.clone();
                 let run = RunId::new();
+                let project = fixture.project;
                 let context = RunContext::new(
                     run,
                     fixture.task,
-                    Scope::new(fixture.project, None, None).unwrap(),
+                    Scope::new(project, None, None).unwrap(),
                     fixture.owner,
                     Vec::new(),
                 );
@@ -858,7 +859,14 @@ mod tests {
                 let writer_finished = writer_finished.clone();
                 writer = Some(thread::spawn(move || {
                     writer_started.send(()).unwrap();
-                    let result = writer_store.begin_run(CommandId::new(), context);
+                    let result =
+                        writer_store
+                            .begin_project_operation(project)
+                            .and_then(|operation| {
+                                writer_store
+                                    .begin_run(CommandId::new(), context, &operation.as_ref())
+                                    .map(|_| operation)
+                            });
                     writer_finished.send((run, result.is_ok())).unwrap();
                 }));
                 started_rx.recv_timeout(Duration::from_secs(2)).unwrap();

@@ -24,7 +24,12 @@ fn create_run(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
-) -> (TaskId, OwnerFence, RunContext) {
+) -> (
+    TaskId,
+    OwnerFence,
+    RunContext,
+    hull_store::ProjectOperationPermit,
+) {
     let task = TaskId::new();
     store
         .create_task(
@@ -54,18 +59,26 @@ fn create_run(
             ContentHash::sha256(b"pinned instructions"),
         )],
     );
-    (task, fence, context)
+    let operation = store.begin_project_operation(project).unwrap();
+    (task, fence, context, operation)
 }
 
 fn start_attempt(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
-) -> (OwnerFence, RunId, AttemptId) {
-    let (_, fence, context) = create_run(store, project, owner);
+) -> (
+    OwnerFence,
+    RunId,
+    AttemptId,
+    hull_store::ProjectOperationPermit,
+) {
+    let (_, fence, context, operation) = create_run(store, project, owner);
     let run = context.run;
     let revision = context.sources[0].clone();
-    store.begin_run(CommandId::new(), context).unwrap();
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
     let attempt = AttemptId::new();
     store
         .start_attempt(
@@ -80,9 +93,10 @@ fn start_attempt(
                 credential_ref: None,
             },
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
-    (fence, run, attempt)
+    (fence, run, attempt, operation)
 }
 
 fn usage(project: ProjectId, owner: SeatId, run: RunId, attempt: AttemptId) -> UsageRecord {
@@ -218,7 +232,7 @@ fn usage_deduplicates_and_upgrades_report_revision_after_takeover() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (old_fence, run, attempt) = start_attempt(&store, project, owner);
+    let (old_fence, run, attempt, _operation) = start_attempt(&store, project, owner);
     let initial = usage(project, owner, run, attempt);
     let first = store
         .record_usage(CommandId::new(), initial.clone(), old_fence)
@@ -307,15 +321,23 @@ fn usage_deduplicates_and_upgrades_report_revision_after_takeover() {
 #[test]
 fn transcript_sequence_is_unique_and_original_run_fence_survives_terminal_handoff() {
     let directory = TempDir::new().unwrap();
-    let project = create_project(&open_store(&directory));
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
+    let project = create_project(&store);
     let owner = SeatId::new();
-    let (task, original_fence, context) = create_run(&store, project, owner);
+    let (task, original_fence, context, operation) = create_run(&store, project, owner);
     let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
     store
-        .transition_run(CommandId::new(), run, RunState::Completed, original_fence)
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
+    store
+        .transition_run(
+            CommandId::new(),
+            run,
+            RunState::Completed,
+            original_fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     let source = store.snapshot(project).unwrap().tasks[0].queue_items[0].id;
     store
@@ -379,6 +401,7 @@ fn transcript_sequence_is_unique_and_original_run_fence_survives_terminal_handof
     ));
     assert_eq!(store.snapshot(project).unwrap().cursor, before_conflict);
     assert_eq!(store.transcripts_for_run(run).unwrap().len(), 1);
+    drop(operation);
     drop(store);
 
     let reopened = Store::open(database).unwrap();
@@ -401,9 +424,11 @@ fn staged_write_conflict_settlement_records_observed_human_edit_once() {
     let store = open_store(&directory);
     let project = create_project(&store);
     let owner = SeatId::new();
-    let (_, fence, context) = create_run(&store, project, owner);
+    let (_, fence, context, operation) = create_run(&store, project, owner);
     let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
     let command = CommandId::new();
     store
         .prepare_staged_write(

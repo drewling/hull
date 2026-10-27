@@ -448,20 +448,21 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
         Err(StoreError::WorkBlocked)
     ));
 
+    let run = RunId::new();
+    let operation = store.begin_project_operation(project).unwrap();
     let run_context = hull_core::RunContext::new(
-        hull_core::RunId::new(),
+        run,
         task,
         Scope::new(project, None, None).unwrap(),
         fence,
         vec![],
     );
     assert!(matches!(
-        store.begin_run(CommandId::new(), run_context),
+        store.begin_run(CommandId::new(), run_context, &operation.as_ref()),
         Err(StoreError::WorkBlocked)
     ));
 
     let admission_events = store.events_after(project, EventCursor::ZERO, 50).unwrap();
-    let run = RunId::new();
     let generated = store.admit_generate(
         CommandId::new(),
         &GeneratePayloadHashV1(ContentHash::sha256(b"blocked Generate")),
@@ -498,7 +499,6 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
         ProjectRelativePath::new("instructions.md").unwrap(),
         ContentHash::sha256(b"source"),
     );
-    let run = RunId::new();
     store
         .begin_run(
             CommandId::new(),
@@ -509,6 +509,7 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
                 fence,
                 vec![source_revision.clone()],
             ),
+            &operation.as_ref(),
         )
         .unwrap();
     store
@@ -529,7 +530,14 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
         credential_ref: None,
     };
     assert!(matches!(
-        store.start_attempt(CommandId::new(), run, AttemptId::new(), route, fence),
+        store.start_attempt(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            route,
+            fence,
+            &operation.as_ref(),
+        ),
         Err(StoreError::WorkBlocked)
     ));
     store
@@ -552,6 +560,7 @@ fn blocker_cas_gates_run_admission_and_noop_replay_keeps_queue_version() {
                 credential_ref: None,
             },
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
     let effect = hull_core::EffectId::new();
@@ -853,6 +862,7 @@ fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
     let (task, item) = create_work(&store, project, owner);
     let fence = owner_fence(&store, owner);
     let run = RunId::new();
+    let operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -863,6 +873,7 @@ fn blocked_work_keeps_prepared_file_write_pending_until_unblocked() {
                 fence,
                 vec![],
             ),
+            &operation.as_ref(),
         )
         .unwrap();
     let write_command = CommandId::new();
@@ -1121,6 +1132,7 @@ fn startup_reconcile_skips_blocked_write_and_installs_other_pending_write() {
     );
 
     let blocked_run = RunId::new();
+    let blocked_operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -1131,6 +1143,7 @@ fn startup_reconcile_skips_blocked_write_and_installs_other_pending_write() {
                 fence,
                 vec![source.clone()],
             ),
+            &blocked_operation.as_ref(),
         )
         .unwrap();
     let blocked_command = CommandId::new();
@@ -1148,6 +1161,7 @@ fn startup_reconcile_skips_blocked_write_and_installs_other_pending_write() {
         .unwrap();
 
     let normal_run = RunId::new();
+    let normal_operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -1158,6 +1172,7 @@ fn startup_reconcile_skips_blocked_write_and_installs_other_pending_write() {
                 fence,
                 vec![source],
             ),
+            &normal_operation.as_ref(),
         )
         .unwrap();
     let normal_command = CommandId::new();

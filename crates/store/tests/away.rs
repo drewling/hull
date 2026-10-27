@@ -9,8 +9,8 @@ use hull_core::{
     TaskId, Timestamp,
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput, Store,
-    StoreError,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput,
+    ProjectOperationPermit, Store, StoreError,
 };
 use tempfile::TempDir;
 
@@ -94,7 +94,7 @@ fn start_run(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
-) -> (TaskId, RunId, AttemptId, OwnerFence) {
+) -> (TaskId, RunId, AttemptId, OwnerFence, ProjectOperationPermit) {
     create_seat(store, project, owner);
     let (task, _) = create_work(store, project, owner);
     let fence = acquire_fence(store, owner);
@@ -103,6 +103,7 @@ fn start_run(
         ProjectRelativePath::new("instructions.md").unwrap(),
         ContentHash::sha256(b"pinned instructions"),
     );
+    let operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -113,6 +114,7 @@ fn start_run(
                 fence,
                 vec![source.clone()],
             ),
+            &operation.as_ref(),
         )
         .unwrap();
     let attempt = AttemptId::new();
@@ -129,9 +131,10 @@ fn start_run(
                 credential_ref: None,
             },
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
-    (task, run, attempt, fence)
+    (task, run, attempt, fence, operation)
 }
 
 fn seed_decision(
@@ -400,7 +403,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
     let work_fence = acquire_fence(&store, owner);
     let (work_receipt, evidence) = complete_work(&store, work_task, work_item, work_fence, "done");
 
-    let (failed_task, failed_run, failed_attempt, failed_fence) =
+    let (failed_task, failed_run, failed_attempt, failed_fence, failed_operation) =
         start_run(&store, authorized, SeatId::new());
     store
         .transition_attempt(
@@ -409,13 +412,25 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             failed_attempt,
             AttemptState::Failed,
             failed_fence,
+            &failed_operation.as_ref(),
         )
         .unwrap();
     let failed_receipt = store
-        .transition_run(CommandId::new(), failed_run, RunState::Failed, failed_fence)
+        .transition_run(
+            CommandId::new(),
+            failed_run,
+            RunState::Failed,
+            failed_fence,
+            &failed_operation.as_ref(),
+        )
         .unwrap();
-    let (_interrupted_task, interrupted_run, interrupted_attempt, interrupted_fence) =
-        start_run(&store, authorized, SeatId::new());
+    let (
+        _interrupted_task,
+        interrupted_run,
+        interrupted_attempt,
+        interrupted_fence,
+        interrupted_operation,
+    ) = start_run(&store, authorized, SeatId::new());
     store
         .transition_attempt(
             CommandId::new(),
@@ -423,6 +438,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             interrupted_attempt,
             AttemptState::Interrupted,
             interrupted_fence,
+            &interrupted_operation.as_ref(),
         )
         .unwrap();
     let interrupted_receipt = store
@@ -431,6 +447,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
             interrupted_run,
             RunState::Interrupted,
             interrupted_fence,
+            &interrupted_operation.as_ref(),
         )
         .unwrap();
 
@@ -580,6 +597,8 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
         events_before_reads,
         "briefing reads must not append project events"
     );
+    drop(failed_operation);
+    drop(interrupted_operation);
     drop(store);
 
     let reopened = Store::open(&database).unwrap();

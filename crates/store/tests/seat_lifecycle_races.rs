@@ -49,8 +49,14 @@ fn source_revision() -> SourceRevision {
     )
 }
 
-fn begin_run(store: &Store, project: ProjectId, task: TaskId, fence: OwnerFence) -> RunId {
+fn begin_run(
+    store: &Store,
+    project: ProjectId,
+    task: TaskId,
+    fence: OwnerFence,
+) -> (RunId, hull_store::ProjectOperationPermit) {
     let run = RunId::new();
+    let operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -61,12 +67,18 @@ fn begin_run(store: &Store, project: ProjectId, task: TaskId, fence: OwnerFence)
                 fence,
                 vec![source_revision()],
             ),
+            &operation.as_ref(),
         )
         .unwrap();
-    run
+    (run, operation)
 }
 
-fn start_attempt(store: &Store, run: RunId, fence: OwnerFence) -> AttemptId {
+fn start_attempt(
+    store: &Store,
+    run: RunId,
+    fence: OwnerFence,
+    operation: &hull_store::ProjectOperationRef,
+) -> AttemptId {
     let attempt = AttemptId::new();
     store
         .start_attempt(
@@ -81,6 +93,7 @@ fn start_attempt(store: &Store, run: RunId, fence: OwnerFence) -> AttemptId {
                 credential_ref: None,
             },
             fence,
+            operation,
         )
         .unwrap();
     attempt
@@ -615,8 +628,8 @@ fn startup_snapshot_rejects_effect_overflow_against_remaining_global_cap() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let (project, _seat, task, _item, fence) = project_and_owned_task(&store);
-    let run = begin_run(&store, project, task, fence);
-    let attempt = start_attempt(&store, run, fence);
+    let (run, operation) = begin_run(&store, project, task, fence);
+    let attempt = start_attempt(&store, run, fence, &operation.as_ref());
     let baseline = store.startup_snapshot(project, 100).unwrap();
     let baseline_records = baseline.runs.len()
         + baseline.attempts.len()
@@ -654,7 +667,7 @@ fn human_lease_blocks_attempt_and_effect_dispatch_without_mutating_effect_state(
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let (project, seat, task, _item, fence) = project_and_owned_task(&store);
-    let run = begin_run(&store, project, task, fence);
+    let (run, operation) = begin_run(&store, project, task, fence);
     store
         .set_human_control_lease(
             CommandId::new(),
@@ -686,6 +699,7 @@ fn human_lease_blocks_attempt_and_effect_dispatch_without_mutating_effect_state(
                 credential_ref: None,
             },
             fence,
+            &operation.as_ref(),
         ),
         Err(StoreError::HumanControlActive)
     ));
@@ -703,7 +717,7 @@ fn human_lease_blocks_attempt_and_effect_dispatch_without_mutating_effect_state(
     store
         .set_human_control_lease(CommandId::new(), project, seat, 1, None)
         .unwrap();
-    let attempt = start_attempt(&store, run, fence);
+    let attempt = start_attempt(&store, run, fence, &operation.as_ref());
     let effect = EffectId::new();
     store
         .record_effect_intent(

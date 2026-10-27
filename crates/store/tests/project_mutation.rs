@@ -9,7 +9,7 @@ fn create_project_and_run(
     store: &Store,
     owner: SeatId,
     project: ProjectId,
-) -> (OwnerFence, RunContext) {
+) -> (OwnerFence, RunContext, hull_store::ProjectOperationPermit) {
     store
         .create_project(CommandId::new(), project, "Mutation snapshots")
         .unwrap();
@@ -45,8 +45,11 @@ fn create_project_and_run(
             ContentHash::sha256(b"instructions"),
         )],
     );
-    store.begin_run(CommandId::new(), run.clone()).unwrap();
-    (fence, run)
+    let operation = store.begin_project_operation(project).unwrap();
+    store
+        .begin_run(CommandId::new(), run.clone(), &operation.as_ref())
+        .unwrap();
+    (fence, run, operation)
 }
 
 #[test]
@@ -59,7 +62,7 @@ fn multiple_file_before_images_are_retained_for_the_same_tool_round() {
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
     let owner = SeatId::new();
-    let (fence, run) = create_project_and_run(&store, owner, project);
+    let (fence, run, _operation) = create_project_and_run(&store, owner, project);
 
     for (path, before, after) in [
         ("one.txt", b"one before".as_slice(), b"one after".as_slice()),
@@ -117,10 +120,11 @@ fn installed_before_images_survive_store_reopen_and_retention_marks_evictions() 
     let project = ProjectId::new();
     let owner = SeatId::new();
     let run;
+    let operation;
     let fence;
     {
         let store = Store::open(&database).unwrap();
-        (fence, run) = create_project_and_run(&store, owner, project);
+        (fence, run, operation) = create_project_and_run(&store, owner, project);
         let path = ProjectRelativePath::new("notes.txt").unwrap();
         let capture = store
             .capture_project_mutation_before(
@@ -153,7 +157,9 @@ fn installed_before_images_survive_store_reopen_and_retention_marks_evictions() 
         assert!(!evicted);
     }
     {
+        drop(operation);
         let store = Store::open(&database).unwrap();
+        let operation = store.begin_project_operation(project).unwrap();
         let snapshots = store
             .project_mutation_snapshots(project, run.run, owner, 1, fence)
             .unwrap();
@@ -192,7 +198,13 @@ fn installed_before_images_survive_store_reopen_and_retention_marks_evictions() 
                 .unwrap()
         );
         store
-            .transition_run(CommandId::new(), run.run, RunState::Completed, fence)
+            .transition_run(
+                CommandId::new(),
+                run.run,
+                RunState::Completed,
+                fence,
+                &operation.as_ref(),
+            )
             .unwrap();
         let retained_after_completion = store
             .project_mutation_snapshots(project, run.run, owner, 2, fence)
@@ -216,7 +228,7 @@ fn oversized_before_image_is_refused_before_snapshot_or_mutation() {
     let store = Store::open(&database).unwrap();
     let project = ProjectId::new();
     let owner = SeatId::new();
-    let (fence, run) = create_project_and_run(&store, owner, project);
+    let (fence, run, _operation) = create_project_and_run(&store, owner, project);
 
     let result = store.capture_project_mutation_before(
         &project_root,
@@ -255,7 +267,7 @@ fn completed_delete_snapshot_records_a_missing_after_image() {
     let store = Store::open(&database).unwrap();
     let project = ProjectId::new();
     let owner = SeatId::new();
-    let (fence, run) = create_project_and_run(&store, owner, project);
+    let (fence, run, _operation) = create_project_and_run(&store, owner, project);
     let path = ProjectRelativePath::new("remove.txt").unwrap();
     store
         .capture_project_mutation_before(&project_root, project, run.run, owner, 1, &path, fence)
@@ -294,7 +306,7 @@ fn undo_history_lists_newest_installed_rounds_and_reads_completed_runs() {
     let store = Store::open(&database).unwrap();
     let project = ProjectId::new();
     let owner = SeatId::new();
-    let (fence, run) = create_project_and_run(&store, owner, project);
+    let (fence, run, operation) = create_project_and_run(&store, owner, project);
 
     for (tool_round, after) in [(1, b"first".as_slice()), (2, b"second".as_slice())] {
         let path = ProjectRelativePath::new("notes.txt").unwrap();
@@ -323,7 +335,13 @@ fn undo_history_lists_newest_installed_rounds_and_reads_completed_runs() {
         std::fs::write(project_root.join("notes.txt"), after).unwrap();
     }
     store
-        .transition_run(CommandId::new(), run.run, RunState::Completed, fence)
+        .transition_run(
+            CommandId::new(),
+            run.run,
+            RunState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
 
     let rounds = store

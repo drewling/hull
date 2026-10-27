@@ -62,8 +62,9 @@ fn prepare_staged_write(
     fence: OwnerFence,
     path: &str,
     bytes: &[u8],
-) -> (RunId, CommandId) {
+) -> (RunId, CommandId, hull_store::ProjectOperationPermit) {
     let run = RunId::new();
+    let operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -74,6 +75,7 @@ fn prepare_staged_write(
                 fence,
                 vec![source_revision()],
             ),
+            &operation.as_ref(),
         )
         .unwrap();
     let command = CommandId::new();
@@ -89,7 +91,7 @@ fn prepare_staged_write(
             fence,
         )
         .unwrap();
-    (run, command)
+    (run, command, operation)
 }
 
 #[test]
@@ -228,7 +230,10 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
         vec![source_revision()],
     );
     let run = context.run;
-    store.begin_run(CommandId::new(), context).unwrap();
+    let operation = store.begin_project_operation(project).unwrap();
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
     let snapshot = store.startup_snapshot(project, 100).unwrap();
     let guard = LifecyclePreconditions {
         expected_snapshot_cursor: snapshot.cursor,
@@ -251,7 +256,13 @@ fn checked_dormancy_rechecks_snapshot_cursor_and_live_blockers() {
     ));
 
     store
-        .transition_run(CommandId::new(), run, hull_core::RunState::Cancelled, fence)
+        .transition_run(
+            CommandId::new(),
+            run,
+            hull_core::RunState::Cancelled,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     store
         .close_queue_item(
@@ -383,6 +394,7 @@ fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
         let (task, _) = create_task(&store, project, seat);
         old_fence = acquire(&store, seat, "staged-reconcile-old");
         let run = RunId::new();
+        let operation = store.begin_project_operation(project).unwrap();
         store
             .begin_run(
                 CommandId::new(),
@@ -393,6 +405,7 @@ fn startup_lists_pending_staged_writes_and_reconciles_after_owner_takeover() {
                     old_fence,
                     vec![source_revision()],
                 ),
+                &operation.as_ref(),
             )
             .unwrap();
         store
@@ -509,7 +522,7 @@ fn project_human_control_lease_blocks_reconciliation_without_installing_or_settl
     let seat = SeatId::new();
     let (task, _) = create_task(&store, project, seat);
     let owner_fence = acquire(&store, seat, "reconcile-human-gate");
-    let (_, command) = prepare_staged_write(
+    let (_, command, _operation) = prepare_staged_write(
         &store,
         &root,
         project,
@@ -557,9 +570,9 @@ fn staged_write_reconciliation_limit_fails_before_any_write_is_installed() {
     let seat = SeatId::new();
     let (task, _) = create_task(&store, project, seat);
     let fence = acquire(&store, seat, "reconcile-limit");
-    let (_, first) =
+    let (_, first, _first_operation) =
         prepare_staged_write(&store, &root, project, task, fence, "first.txt", b"first");
-    let (_, second) =
+    let (_, second, _second_operation) =
         prepare_staged_write(&store, &root, project, task, fence, "second.txt", b"second");
 
     assert!(matches!(
@@ -610,7 +623,7 @@ fn pending_staged_write_blocks_dormancy_until_reconciled() {
     let seat = SeatId::new();
     let (task, queue_item) = create_task(&store, project, seat);
     let fence = acquire(&store, seat, "lifecycle-staged-write");
-    let (run, _) = prepare_staged_write(
+    let (run, _, operation) = prepare_staged_write(
         &store,
         &root,
         project,
@@ -620,7 +633,13 @@ fn pending_staged_write_blocks_dormancy_until_reconciled() {
         b"pending",
     );
     store
-        .transition_run(CommandId::new(), run, hull_core::RunState::Cancelled, fence)
+        .transition_run(
+            CommandId::new(),
+            run,
+            hull_core::RunState::Cancelled,
+            fence,
+            &operation.as_ref(),
+        )
         .unwrap();
     store
         .close_queue_item(

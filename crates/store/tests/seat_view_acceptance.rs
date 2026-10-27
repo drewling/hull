@@ -36,7 +36,7 @@ fn start_usage_attempt(
     project: ProjectId,
     seat: SeatId,
     fence: OwnerFence,
-) -> (RunId, AttemptId) {
+) -> (RunId, AttemptId, hull_store::ProjectOperationPermit) {
     let task = TaskId::new();
     store
         .create_task(
@@ -53,6 +53,7 @@ fn start_usage_attempt(
         ContentHash::sha256(b"usage projection instructions"),
     );
     let run = RunId::new();
+    let operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -63,6 +64,7 @@ fn start_usage_attempt(
                 fence,
                 vec![source.clone()],
             ),
+            &operation.as_ref(),
         )
         .unwrap();
     let attempt = AttemptId::new();
@@ -79,9 +81,10 @@ fn start_usage_attempt(
                 credential_ref: None,
             },
             fence,
+            &operation.as_ref(),
         )
         .unwrap();
-    (run, attempt)
+    (run, attempt, operation)
 }
 
 #[test]
@@ -325,7 +328,7 @@ fn seat_message_for_busy_seat_is_held_without_creating_another_run() {
         )
         .unwrap();
     let fence = lease.fence;
-    start_usage_attempt(&store, project, seat, fence);
+    let _attempt = start_usage_attempt(&store, project, seat, fence);
     store
         .set_seat_delivery_policy(
             CommandId::new(),
@@ -472,11 +475,13 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
         .unwrap()
         .fence;
 
+    let mut operations = Vec::new();
     for (index, (currency, catalog, bucket)) in [("USD", "catalog-b", 5), ("EUR", "catalog-a", 7)]
         .into_iter()
         .enumerate()
     {
-        let (run, attempt) = start_usage_attempt(&store, project, seat, fence);
+        let (run, attempt, operation) = start_usage_attempt(&store, project, seat, fence);
+        operations.push(operation);
         let usage = UsageRecord {
             report_key: format!("usage-{index}"),
             run,
@@ -507,7 +512,8 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
         };
         store.record_usage(CommandId::new(), usage, fence).unwrap();
     }
-    let _missing_usage_attempt = start_usage_attempt(&store, project, seat, fence);
+    let (_, _, missing_usage_operation) = start_usage_attempt(&store, project, seat, fence);
+    operations.push(missing_usage_operation);
 
     let usage = store
         .seat_view_snapshot(project, 10)
@@ -573,6 +579,7 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
         ContentHash::sha256(b"transcript instructions"),
     );
     let run = RunId::new();
+    let operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -583,6 +590,7 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
                 fence,
                 vec![source],
             ),
+            &operation.as_ref(),
         )
         .unwrap();
 
@@ -614,6 +622,7 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     store
         .commit_transcript(CommandId::new(), run, artifact(3), 3, fence)
         .unwrap();
+    drop(operation);
     drop(store);
 
     let reopened = Store::open(&database).unwrap();
