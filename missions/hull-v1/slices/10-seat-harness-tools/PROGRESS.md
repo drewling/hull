@@ -12,7 +12,7 @@
 
 - Explicit `/compact [what to keep]` needs a first-class durable, idempotent maintenance operation. Do not create a fake task/run, mutate queue/routine state, write summary text to the transcript, or dispatch tools. Runtime, Store, app and CLI integration and lifecycle review are pending.
 - Compaction artifact app/CLI discovery and fresh Runtime resume acceptance have not been demonstrated end-to-end. The Runtime query currently lists only Store-admitted, hash-verified checkpoints.
-- Crash-before-admission, cancellation/finalization interleavings, same-user symlink-swap races, and non-Unix artifact-root ACL privacy remain unproven. A closed recovery barrier API is not integrated; live retained-Store-clone concurrency remains a separate gap.
+- Crash-before-admission, cancellation/finalization interleavings, non-Unix artifact-root ACL privacy, and cross-Runtime retained-clone/live-worker recovery fencing remain unproven. Unix tests cover deterministic directory/symlink swaps, reject swapped checkpoint paths before admission, verify no-replace publication, and check private artifact permissions; these do not establish general crash or concurrent replacement safety.
 - The end-to-end real-app and `hull` proof for editing, searching, directory mapping, compaction, loop-protection stop, and visible cache hit rate has not been demonstrated.
 - Required real-cheap-model coverage for model-path tests has not been recorded.
 
