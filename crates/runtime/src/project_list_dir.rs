@@ -62,6 +62,16 @@ fn list_dir_sync(
     depth: usize,
     limit: usize,
 ) -> Result<String, ()> {
+    list_dir_sync_with_scan_limit(root, selected, depth, limit, MAX_VISITED_ENTRIES)
+}
+
+fn list_dir_sync_with_scan_limit(
+    root: &Path,
+    selected: Option<&str>,
+    depth: usize,
+    limit: usize,
+    scan_limit: usize,
+) -> Result<String, ()> {
     let (canonical_root, base) = resolve_base(root, selected)?;
     let mut tree = Node {
         directory: true,
@@ -84,7 +94,7 @@ fn list_dir_sync(
             continue;
         }
         entries_seen += 1;
-        if entries_seen > MAX_VISITED_ENTRIES {
+        if entries_seen > scan_limit {
             walk_cutoff = true;
             break;
         }
@@ -114,19 +124,21 @@ fn list_dir_sync(
         &mut truncated,
         &mut lines,
     );
-    if truncated > 0 || walk_cutoff {
-        let omitted = truncated.max(usize::from(walk_cutoff));
+    let heading = selected.unwrap_or(".");
+    if truncated > 0 {
+        if walk_cutoff {
+            lines.push(format!(
+                "[Known entries omitted by display limit: {truncated}; unchecked entries may remain.]"
+            ));
+        } else {
+            lines.push(format!("[{truncated} entries omitted]"));
+        }
+    }
+    if walk_cutoff {
         lines.push(format!(
-            "[{} entries omitted{}]",
-            omitted,
-            if walk_cutoff {
-                "; scan limit reached"
-            } else {
-                ""
-            }
+            "[Directory listing incomplete under {heading:?}: traversal stopped at its scan limit; additional entries were not checked.]"
         ));
     }
-    let heading = selected.unwrap_or(".");
     Ok(if lines.is_empty() {
         format!("{heading}/ (empty)")
     } else {
@@ -191,7 +203,7 @@ fn render_children(
     });
     for (name, child) in children {
         if *rendered >= max_entries {
-            *truncated += 1 + child_count(child);
+            *truncated += displayable_node_count(child, indent, max_depth);
             continue;
         }
         *rendered += 1;
@@ -212,11 +224,15 @@ fn render_children(
     }
 }
 
-fn child_count(node: &Node) -> usize {
-    node.children
-        .values()
-        .map(|child| 1 + child_count(child))
-        .sum()
+fn displayable_node_count(node: &Node, indent: usize, max_depth: usize) -> usize {
+    1 + if node.directory && !node.collapsed && indent + 1 < max_depth {
+        node.children
+            .values()
+            .map(|child| displayable_node_count(child, indent + 1, max_depth))
+            .sum()
+    } else {
+        0
+    }
 }
 
 fn resolve_base(root: &Path, selected: Option<&str>) -> Result<(PathBuf, PathBuf), ()> {
@@ -294,5 +310,45 @@ mod tests {
         assert!(output.contains("a.txt"));
         assert!(output.contains("[1 entries omitted]"));
         assert!(!output.contains("b.txt"));
+    }
+
+    #[test]
+    fn directory_listing_omission_count_respects_requested_depth() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir(temp.path().join("a-dir")).unwrap();
+        fs::create_dir_all(temp.path().join("z-dir/sub")).unwrap();
+        fs::write(temp.path().join("z-dir/sub/file.txt"), "content").unwrap();
+
+        let output = list_dir_sync(temp.path(), None, 1, 1).unwrap();
+
+        assert!(output.contains("[1 entries omitted]"));
+        assert!(!output.contains("[2 entries omitted]"));
+    }
+
+    #[test]
+    fn directory_listing_discloses_known_and_unchecked_entries_at_both_limits() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            fs::write(temp.path().join(name), name).unwrap();
+        }
+
+        let output = super::list_dir_sync_with_scan_limit(temp.path(), None, 2, 1, 2).unwrap();
+
+        assert!(output.contains("Known entries omitted by display limit: 1"));
+        assert!(output.contains("Directory listing incomplete under \".\""));
+        assert!(output.contains("additional entries were not checked"));
+    }
+
+    #[test]
+    fn directory_listing_discloses_scan_cutoff_without_inventing_omitted_count() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("a.txt"), "a").unwrap();
+        fs::write(temp.path().join("b.txt"), "b").unwrap();
+
+        let output = super::list_dir_sync_with_scan_limit(temp.path(), None, 2, 500, 1).unwrap();
+
+        assert!(output.contains("Directory listing incomplete under \".\""));
+        assert!(output.contains("additional entries were not checked"));
+        assert!(!output.contains("entries omitted"));
     }
 }
