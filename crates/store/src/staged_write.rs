@@ -1,8 +1,11 @@
 use super::{
-    CommandId, ContentHash, FileWriteConflictReason, FileWriteStatus, ProjectRelativePath,
-    StagedWriteRecord, StoreError,
+    Actor, AggregateId, CommandId, ContentHash, DomainEvent, FileWriteConflictReason,
+    FileWriteReceipt, FileWriteStatus, OwnerFence, ProjectId, ProjectRelativePath, RunContext,
+    RunId, Scope, StagedWriteRecord, Store, StoreError, Timestamp, append_event,
+    ensure_no_project_human_control, load_run_context, parse_id, payload_hash, replay_receipt,
+    save_receipt, validate_fence, validate_run_owner, validate_unblocked_pending_obligation,
 };
-use rusqlite::Transaction;
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -265,5 +268,555 @@ pub(super) fn parse_file_write_conflict_reason(
         "post_install_hash_mismatch" => Ok(FileWriteConflictReason::PostInstallHashMismatch),
         "project_root_changed" => Ok(FileWriteConflictReason::ProjectRootChanged),
         _ => Err(StoreError::MalformedRecord),
+    }
+}
+
+struct StagedWriteIntent {
+    command_id: CommandId,
+    project: ProjectId,
+    root_identity: String,
+    run: RunId,
+    path: ProjectRelativePath,
+    expected_hash: Option<ContentHash>,
+    new_hash: ContentHash,
+    scope: Scope,
+    owner_fence: OwnerFence,
+    settled: Option<StagedWriteRecord>,
+}
+
+enum StagedWriteInstallOutcome {
+    Existing(StagedWriteRecord),
+    Settle {
+        status: FileWriteStatus,
+        observed_hash: Option<ContentHash>,
+        conflict_reason: Option<FileWriteConflictReason>,
+    },
+}
+
+type StagedWriteIntentRow = (
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+impl Store {
+    /// Persists a write intent and its command receipt before creating the stage file.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed store error for invalid roots/paths, stale fences, command conflicts, or
+    /// filesystem/database failures.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_staged_write(
+        &self,
+        command_id: CommandId,
+        project_root: impl AsRef<Path>,
+        project: ProjectId,
+        run: RunId,
+        path: ProjectRelativePath,
+        expected_hash: Option<ContentHash>,
+        bytes: &[u8],
+        fence: OwnerFence,
+    ) -> Result<FileWriteReceipt, StoreError> {
+        let root = canonical_project_root(project_root.as_ref())?;
+        let root_identity = root.to_string_lossy().into_owned();
+        let new_hash = ContentHash::sha256(bytes);
+        let payload_hash = payload_hash(
+            "prepare_staged_write",
+            &(
+                &root_identity,
+                project,
+                run,
+                &path,
+                &expected_hash,
+                &new_hash,
+                fence,
+            ),
+        )?;
+        let receipt = self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                let stored_root: String = transaction.query_row(
+                    "SELECT root_identity FROM staged_writes WHERE command_id=?1",
+                    [command_id.to_string()],
+                    |row| row.get(0),
+                )?;
+                if stored_root != root_identity {
+                    return Err(StoreError::CommandPayloadConflict);
+                }
+                return Ok(receipt);
+            }
+            validate_fence(&transaction, fence)?;
+            validate_run_owner(&transaction, run, project, fence)?;
+            let context_json: String = transaction.query_row(
+                "SELECT context_json FROM runs WHERE id=?1",
+                [run.to_string()],
+                |row| row.get(0),
+            )?;
+            let context: RunContext = serde_json::from_str(&context_json)?;
+            let record_scope = context.scope;
+            validate_unblocked_pending_obligation(&transaction, context.task, fence.seat)?;
+            transaction.execute(
+                "INSERT INTO staged_writes(command_id,project_id,root_identity,run_id,path,expected_hash,new_hash,state) VALUES(?1,?2,?3,?4,?5,?6,?7,'pending')",
+                params![
+                    command_id.to_string(),
+                    project.to_string(),
+                    root_identity,
+                    run.to_string(),
+                    path.as_str(),
+                    expected_hash.as_ref().map(ContentHash::as_str),
+                    new_hash.as_str(),
+                ],
+            )?;
+            append_event(
+                &transaction,
+                &record_scope,
+                AggregateId::Run(run),
+                1,
+                command_id,
+                Actor::Seat(fence.seat),
+                DomainEvent::FileWriteIntent {
+                    path: path.clone(),
+                    expected_hash,
+                    new_hash: new_hash.clone(),
+                },
+            )?;
+            let receipt = FileWriteReceipt {
+                command_id,
+                path,
+                new_hash,
+            };
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })?;
+        ensure_stage_file(&root, command_id, bytes, &receipt.new_hash, &receipt.path)?;
+        Ok(receipt)
+    }
+
+    /// Installs one prepared write after checking its pinned root, stage and prior target hash.
+    ///
+    /// The expected-hash check and rename are separate filesystem operations. A concurrent writer
+    /// can still race that interval, so installed bytes are hashed again and any discrepancy is
+    /// surfaced as a conflict rather than claimed as a successful installation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unknown write command, stale owner fence, invalid project root,
+    /// filesystem failure, corrupt staging metadata, or database failure.
+    pub fn install_staged_write(
+        &self,
+        project_root: impl AsRef<Path>,
+        command_id: CommandId,
+        fence: OwnerFence,
+    ) -> Result<StagedWriteRecord, StoreError> {
+        self.install_staged_write_internal(project_root.as_ref(), command_id, fence, false)
+    }
+
+    fn install_staged_write_internal(
+        &self,
+        project_root: &Path,
+        command_id: CommandId,
+        fence: OwnerFence,
+        use_recorded_owner: bool,
+    ) -> Result<StagedWriteRecord, StoreError> {
+        let intent = self.staged_write_intent(command_id)?;
+        if let Some(record) = intent.settled {
+            return Ok(record);
+        }
+        let root = canonical_project_root(project_root)?;
+        let outcome = self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let state: Option<String> = transaction
+                .query_row(
+                    "SELECT state FROM staged_writes WHERE command_id=?1",
+                    [command_id.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            match state.as_deref() {
+                Some("settled") => {
+                    let record = load_staged_write_record(&transaction, command_id)?;
+                    transaction.commit()?;
+                    return Ok(StagedWriteInstallOutcome::Existing(record));
+                }
+                Some("pending") => {}
+                Some(_) => return Err(StoreError::MalformedRecord),
+                None => return Err(StoreError::StagedWriteNotFound),
+            }
+            Self::validate_staged_write_install_owner(
+                &transaction,
+                &intent,
+                fence,
+                use_recorded_owner,
+            )?;
+            let result = Self::dispatch_pending_staged_write(
+                &transaction,
+                &root,
+                command_id,
+                &intent,
+                fence,
+            )?;
+            transaction.commit()?;
+            Ok(result)
+        })?;
+        match outcome {
+            StagedWriteInstallOutcome::Existing(record) => Ok(record),
+            StagedWriteInstallOutcome::Settle {
+                status,
+                observed_hash,
+                conflict_reason,
+            } => self.settle_staged_write(
+                &intent,
+                fence,
+                status,
+                observed_hash,
+                conflict_reason,
+                use_recorded_owner,
+            ),
+        }
+    }
+
+    fn validate_staged_write_install_owner(
+        transaction: &Transaction<'_>,
+        intent: &StagedWriteIntent,
+        fence: OwnerFence,
+        use_recorded_owner: bool,
+    ) -> Result<(), StoreError> {
+        if use_recorded_owner {
+            if fence != intent.owner_fence {
+                return Err(StoreError::WrongOwner);
+            }
+            ensure_no_project_human_control(transaction, intent.project, Timestamp::now())
+        } else {
+            validate_fence(transaction, fence)?;
+            validate_run_owner(transaction, intent.run, intent.project, fence)
+        }
+    }
+
+    fn dispatch_pending_staged_write(
+        transaction: &Transaction<'_>,
+        root: &Path,
+        command_id: CommandId,
+        intent: &StagedWriteIntent,
+        fence: OwnerFence,
+    ) -> Result<StagedWriteInstallOutcome, StoreError> {
+        if root.to_string_lossy() != intent.root_identity {
+            return Ok(StagedWriteInstallOutcome::Settle {
+                status: FileWriteStatus::Conflict,
+                observed_hash: None,
+                conflict_reason: Some(FileWriteConflictReason::ProjectRootChanged),
+            });
+        }
+        let target = checked_target_path(root, &intent.path, false)?;
+        let target_hash = hash_file_if_present(&target)?;
+        if target_hash.as_ref() == Some(&intent.new_hash) {
+            return Ok(StagedWriteInstallOutcome::Settle {
+                status: FileWriteStatus::Installed,
+                observed_hash: target_hash,
+                conflict_reason: None,
+            });
+        }
+
+        let context = load_run_context(transaction, intent.run)?;
+        validate_unblocked_pending_obligation(transaction, context.task, fence.seat)?;
+
+        let stage_directory = stage_directory(root, true)?;
+        let stage = stage_path(root, command_id);
+        let target = checked_target_path(root, &intent.path, true)?;
+        let stage_bytes = match fs::read(&stage) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(StagedWriteInstallOutcome::Settle {
+                    status: FileWriteStatus::MissingStage,
+                    observed_hash: target_hash,
+                    conflict_reason: None,
+                });
+            }
+            Err(error) => return Err(error.into()),
+        };
+        if ContentHash::sha256(&stage_bytes) != intent.new_hash {
+            return Ok(StagedWriteInstallOutcome::Settle {
+                status: FileWriteStatus::CorruptStage,
+                observed_hash: target_hash,
+                conflict_reason: None,
+            });
+        }
+        if target_hash != intent.expected_hash {
+            return Ok(StagedWriteInstallOutcome::Settle {
+                status: FileWriteStatus::Conflict,
+                observed_hash: target_hash,
+                conflict_reason: Some(FileWriteConflictReason::TargetChanged),
+            });
+        }
+        if let Some(expected) = &intent.expected_hash
+            && !preserve_original(root, command_id, &target, expected)?
+        {
+            return Ok(StagedWriteInstallOutcome::Settle {
+                status: FileWriteStatus::Conflict,
+                observed_hash: hash_file_if_present(&target)?,
+                conflict_reason: Some(FileWriteConflictReason::TargetChanged),
+            });
+        }
+        fs::rename(&stage, &target)?;
+        File::open(stage_directory)?.sync_all()?;
+        if let Some(parent) = target.parent() {
+            File::open(parent)?.sync_all()?;
+        }
+        let observed_hash = hash_file_if_present(&target)?;
+        if observed_hash.as_ref() != Some(&intent.new_hash) {
+            return Ok(StagedWriteInstallOutcome::Settle {
+                status: FileWriteStatus::Conflict,
+                observed_hash,
+                conflict_reason: Some(FileWriteConflictReason::PostInstallHashMismatch),
+            });
+        }
+        Ok(StagedWriteInstallOutcome::Settle {
+            status: FileWriteStatus::Installed,
+            observed_hash,
+            conflict_reason: None,
+        })
+    }
+
+    /// Reconciles all writes for the project and returns their command/path-correlated outcomes.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed store error for invalid roots, stale fences, malformed staged records, or
+    /// filesystem/database failures.
+    pub fn reconcile_staged_writes(
+        &self,
+        project_root: impl AsRef<Path>,
+        project: ProjectId,
+        fence: OwnerFence,
+    ) -> Result<Vec<StagedWriteRecord>, StoreError> {
+        let commands = self.with_connection(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT command_id FROM staged_writes WHERE project_id=?1 ORDER BY rowid",
+            )?;
+            let rows = statement.query_map([project.to_string()], |row| row.get::<_, String>(0))?;
+            rows.map(|row| parse_id::<CommandId>(&row?))
+                .collect::<Result<Vec<_>, StoreError>>()
+        })?;
+        commands
+            .into_iter()
+            .map(|command| self.install_staged_write(project_root.as_ref(), command, fence))
+            .collect()
+    }
+
+    /// Reconciles only existing pending intents for a project using each run's immutable owner.
+    ///
+    /// This startup-recovery path does not authorize new writes and is safe after ownership
+    /// takeover because the durable intent was committed before the filesystem install.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::LimitExceeded`] for invalid or excessive pending writes,
+    /// [`StoreError::HumanControlActive`] while a project human-control lease is live, or a typed
+    /// root, filesystem, staged-record, or database error.
+    pub fn reconcile_staged_writes_for_project(
+        &self,
+        project_root: impl AsRef<Path>,
+        project: ProjectId,
+        max_records: usize,
+    ) -> Result<Vec<StagedWriteRecord>, StoreError> {
+        if max_records == 0 || max_records > 10_000 {
+            return Err(StoreError::LimitExceeded);
+        }
+        let root = canonical_project_root(project_root.as_ref())?;
+        let commands = self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            ensure_no_project_human_control(&transaction, project, Timestamp::now())?;
+            let mut statement = transaction.prepare(
+                "SELECT command_id FROM staged_writes WHERE project_id=?1 AND state='pending' ORDER BY rowid LIMIT ?2",
+            )?;
+            let rows = statement.query_map(
+                params![project.to_string(), i64::try_from(max_records + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?],
+                |row| row.get::<_, String>(0),
+            )?;
+            let mut commands = Vec::new();
+            for row in rows {
+                if commands.len() == max_records {
+                    return Err(StoreError::LimitExceeded);
+                }
+                commands.push(parse_id::<CommandId>(&row?)?);
+            }
+            drop(statement);
+            transaction.commit()?;
+            Ok(commands)
+        })?;
+        let mut reconciled = Vec::with_capacity(commands.len());
+        for command in commands {
+            let intent = self.staged_write_intent(command)?;
+            if intent.project != project {
+                return Err(StoreError::ProjectNotFound);
+            }
+            match self.install_staged_write_internal(&root, command, intent.owner_fence, true) {
+                Ok(record) => reconciled.push(record),
+                Err(StoreError::WorkBlocked | StoreError::WrongOwner) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(reconciled)
+    }
+
+    fn staged_write_intent(&self, command_id: CommandId) -> Result<StagedWriteIntent, StoreError> {
+        self.with_connection(|connection| {
+            let row: Option<StagedWriteIntentRow> = connection
+                .query_row(
+                    "SELECT project_id,root_identity,run_id,path,expected_hash,new_hash,state,status,observed_hash,conflict_reason FROM staged_writes WHERE command_id=?1",
+                    [command_id.to_string()],
+                    |row| {
+                        Ok((
+                            row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?,
+                            row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            let Some((project, root_identity, run, path, expected, new, state, status, observed, reason)) = row else {
+                return Err(StoreError::StagedWriteNotFound);
+            };
+            let context_json: String = connection.query_row(
+                "SELECT context_json FROM runs WHERE id=?1",
+                [&run],
+                |row| row.get(0),
+            )?;
+            let context: RunContext = serde_json::from_str(&context_json)?;
+            let path = ProjectRelativePath::new(path)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            let new_hash = ContentHash::new(new)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            let settled = if state == "settled" {
+                Some(staged_write_record(
+                    command_id,
+                    path.clone(),
+                    parse_file_write_status(status.as_deref().ok_or(StoreError::MalformedRecord)?)?,
+                    new_hash.clone(),
+                    observed
+                        .map(ContentHash::new)
+                        .transpose()
+                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    reason
+                        .as_deref()
+                        .map(parse_file_write_conflict_reason)
+                        .transpose()?,
+                ))
+            } else if state == "pending" {
+                None
+            } else {
+                return Err(StoreError::MalformedRecord);
+            };
+            Ok(StagedWriteIntent {
+                command_id,
+                project: parse_id(&project)?,
+                root_identity,
+                run: parse_id(&run)?,
+                path,
+                expected_hash: expected
+                    .map(ContentHash::new)
+                    .transpose()
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                new_hash,
+                scope: context.scope,
+                owner_fence: context.owner,
+                settled,
+            })
+        })
+    }
+
+    fn settle_staged_write(
+        &self,
+        intent: &StagedWriteIntent,
+        fence: OwnerFence,
+        status: FileWriteStatus,
+        observed_hash: Option<ContentHash>,
+        conflict_reason: Option<FileWriteConflictReason>,
+        use_recorded_owner: bool,
+    ) -> Result<StagedWriteRecord, StoreError> {
+        if (status == FileWriteStatus::Conflict) != conflict_reason.is_some()
+            || (status == FileWriteStatus::Installed
+                && observed_hash.as_ref() != Some(&intent.new_hash))
+            || (status != FileWriteStatus::Installed
+                && status != FileWriteStatus::Conflict
+                && conflict_reason.is_some())
+        {
+            return Err(StoreError::MalformedRecord);
+        }
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let state: Option<String> = transaction
+                .query_row(
+                    "SELECT state FROM staged_writes WHERE command_id=?1",
+                    [intent.command_id.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(state) = state else {
+                return Err(StoreError::StagedWriteNotFound);
+            };
+            if state == "settled" {
+                let record = load_staged_write_record(&transaction, intent.command_id)?;
+                transaction.commit()?;
+                return Ok(record);
+            }
+            if use_recorded_owner {
+                if fence != intent.owner_fence {
+                    return Err(StoreError::WrongOwner);
+                }
+                ensure_no_project_human_control(
+                    &transaction,
+                    intent.project,
+                    Timestamp::now(),
+                )?;
+            } else {
+                validate_fence(&transaction, fence)?;
+            }
+            let record = staged_write_record(
+                intent.command_id,
+                intent.path.clone(),
+                status,
+                intent.new_hash.clone(),
+                observed_hash.clone(),
+                conflict_reason,
+            );
+            transaction.execute(
+                "UPDATE staged_writes SET state='settled',status=?2,observed_hash=?3,conflict_reason=?4 WHERE command_id=?1 AND state='pending'",
+                params![
+                    intent.command_id.to_string(),
+                    file_write_status_text(status),
+                    observed_hash.as_ref().map(ContentHash::as_str),
+                    conflict_reason.map(file_write_conflict_reason_text),
+                ],
+            )?;
+            append_event(
+                &transaction,
+                &intent.scope,
+                AggregateId::Run(intent.run),
+                2,
+                intent.command_id,
+                Actor::Seat(fence.seat),
+                DomainEvent::FileWriteSettled {
+                    command: intent.command_id,
+                    project: intent.project,
+                    run: intent.run,
+                    path: intent.path.clone(),
+                    new_hash: intent.new_hash.clone(),
+                    status,
+                    observed_hash,
+                    conflict_reason,
+                },
+            )?;
+            transaction.commit()?;
+            Ok(record)
+        })
     }
 }
