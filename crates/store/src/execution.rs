@@ -130,10 +130,10 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_operation_run(&transaction, run, operation.project())?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            validate_operation_run(&transaction, run, operation.project())?;
             let (receipt, _) = start_attempt_in_transaction(
                 &transaction,
                 command_id,
@@ -288,10 +288,10 @@ impl Store {
         let payload_hash = payload_hash("cancel_run_attempt", &(run, attempt, fence))?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            validate_operation_run(&transaction, run, operation.project())?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            validate_operation_run(&transaction, run, operation.project())?;
             validate_run_owner_fence(&transaction, run, fence)?;
             let attempt_row: Option<(String, String, i64)> = transaction
                 .query_row(

@@ -912,6 +912,72 @@ fn cancelling_run_and_active_attempt_is_atomic_and_replayable() {
 }
 
 #[test]
+fn ordinary_run_transitions_validate_project_before_replaying_receipts() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let foreign_project = create_project(&store);
+    let run_project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context, operation) = create_run(&store, run_project, owner);
+    let foreign_operation = store.begin_project_operation(foreign_project).unwrap();
+    let run = context.run;
+    let begin_command = CommandId::new();
+    store
+        .begin_run(begin_command, context.clone(), &operation.as_ref())
+        .unwrap();
+    assert!(matches!(
+        store.begin_run(begin_command, context.clone(), &foreign_operation.as_ref()),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+
+    let attempt = hull_core::AttemptId::new();
+    let route = hull_core::AttemptRouteSnapshot {
+        provider: "test-provider".to_owned(),
+        route: "test-route".to_owned(),
+        model: "test-model".to_owned(),
+        source_revision: context.sources[0].clone(),
+        credential_ref: None,
+    };
+    let start_command = CommandId::new();
+    store
+        .start_attempt(
+            start_command,
+            run,
+            attempt,
+            route.clone(),
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    assert!(matches!(
+        store.start_attempt(
+            start_command,
+            run,
+            attempt,
+            route,
+            fence,
+            &foreign_operation.as_ref(),
+        ),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+
+    let cancel_command = CommandId::new();
+    store
+        .cancel_run_attempt(cancel_command, run, attempt, fence, &operation.as_ref())
+        .unwrap();
+    assert!(matches!(
+        store.cancel_run_attempt(
+            cancel_command,
+            run,
+            attempt,
+            fence,
+            &foreign_operation.as_ref(),
+        ),
+        Err(StoreError::InvalidOperationPermit)
+    ));
+}
+
+#[test]
 fn recovery_lease_can_interrupt_a_stale_attempt_without_reopening_admission_early() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
