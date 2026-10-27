@@ -1559,9 +1559,12 @@ fn option_payloads(
             reason: (!draft.trim().is_empty()).then(|| draft.to_owned()),
         }],
         DecisionResponseKind::Defer => vec![DecisionResponsePayload::Defer { until: None }],
-        DecisionResponseKind::ResolveBlock => vec![DecisionResponsePayload::ResolveBlock {
-            answer: draft.to_owned(),
-        }],
+        DecisionResponseKind::ResolveBlock if !draft.trim().is_empty() => {
+            vec![DecisionResponsePayload::ResolveBlock {
+                answer: draft.to_owned(),
+            }]
+        }
+        DecisionResponseKind::ResolveBlock => Vec::new(),
     }
 }
 
@@ -1848,6 +1851,55 @@ mod tests {
             option_payloads(&option, "typed answer"),
             vec![DecisionResponsePayload::Choose {
                 value: DecisionValue::Text("typed answer".into())
+            }]
+        );
+    }
+
+    #[test]
+    fn resolve_block_requires_nonempty_editor_text_before_it_can_be_submitted() {
+        let (mut snapshot, _) = crate::decisions::tests::fixture();
+        let resolve_option = &mut snapshot.request.response_options[0];
+        resolve_option.response = DecisionResponseKind::ResolveBlock;
+        resolve_option.constraints.clear();
+        assert_eq!(detail::answer_choices(&snapshot.request, ""), Vec::new());
+        assert_eq!(
+            detail::answer_choices(&snapshot.request, "  \n"),
+            Vec::new()
+        );
+        assert_eq!(
+            manual_answer_payload(&snapshot.request, "The issue is resolved")
+                .map(|(_, payload)| payload),
+            Some(DecisionResponsePayload::ResolveBlock {
+                answer: "The issue is resolved".into()
+            })
+        );
+
+        let option = hull_core::DecisionOption {
+            id: DecisionOptionId::new(),
+            response: DecisionResponseKind::ResolveBlock,
+            label: "Resolve with an explanation".into(),
+            action: None,
+            constraints: vec![],
+        };
+
+        assert_eq!(option_payloads(&option, ""), Vec::new());
+        assert_eq!(option_payloads(&option, "  \n"), Vec::new());
+        assert_eq!(
+            option_payloads(&option, "The issue is resolved"),
+            vec![DecisionResponsePayload::ResolveBlock {
+                answer: "The issue is resolved".into()
+            }]
+        );
+
+        let constrained = hull_core::DecisionOption {
+            constraints: vec![DecisionConstraint::NonEmptyText],
+            ..option
+        };
+        assert_eq!(option_payloads(&constrained, ""), Vec::new());
+        assert_eq!(
+            option_payloads(&constrained, "safe"),
+            vec![DecisionResponsePayload::ResolveBlock {
+                answer: "safe".into()
             }]
         );
     }
