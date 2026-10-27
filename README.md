@@ -62,7 +62,7 @@ There is also a `hull` command line that shares the app's data, so you can check
 
 ## Where it is today
 
-Hull is built in slices under [`missions/hull-v1`](missions/hull-v1/NOTES.md). Each slice's `PROGRESS.md` is the honest record of what works.
+Hull is built in slices under [V1](missions/hull-v1/NOTES.md) and [V2](missions/hull-v2/NOTES.md). Each slice's `PROGRESS.md` is the honest record of what works.
 
 **Working now**
 
@@ -156,7 +156,7 @@ Read [AGENTS.md](AGENTS.md) first. It covers how work flows, building, tests and
 | [`crates/mcp`](crates/mcp) | MCP client sessions, scoped to a project |
 | [`crates/voice`](crates/voice) | Local voice transcription adapter |
 
-Other folders: [`missions/hull-v1`](missions/hull-v1/NOTES.md) holds the slices (each has a `SPEC.md` and a `PROGRESS.md`), [`docs/architecture`](docs/architecture) the runtime contracts, [`DECISIONS.md`](DECISIONS.md) the calls already made, and [`scripts`](scripts) the build gate, signing and UI capture tools.
+Other folders: [`missions/hull-v1`](missions/hull-v1/NOTES.md) and [`missions/hull-v2`](missions/hull-v2/NOTES.md) hold the slices (each has a `SPEC.md` and a `PROGRESS.md`), [`docs/architecture`](docs/architecture) the runtime contracts, [`DECISIONS.md`](DECISIONS.md) the calls already made, and [`scripts`](scripts) the build gate, signing and UI capture tools.
 
 ### Workflow
 

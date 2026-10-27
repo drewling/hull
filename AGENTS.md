@@ -8,7 +8,7 @@ The team is managed by agents; the only manual team-setting UI control is changi
 
 - `GOAL.md` is the source of truth. `PRODUCT.md` is the product shape.
 - `docs/design/ia.md` is the UX authority: every screen, its user job, its reference pattern, and the build order.
-- The mission is `missions/hull-v1`, with 12 slices accepted in numeric order: 01 research and spec, 02 architecture, 03 foundation (done), then 04 UI and seat view, 05 doing the work, 06 user model, 07 autonomy, 08 voice, 09 headless CLI, 10 seat harness tools, 11 UI polish pass, 12 harness completeness. Start at `missions/hull-v1/NOTES.md`. Each slice has a `SPEC.md` (what done means) and a `PROGRESS.md` (what is built, what is next, in order).
+- `missions/hull-v1/NOTES.md` is the entry point for V1's 12 slices. `missions/hull-v2/NOTES.md` leads to the V2 mission and current work. Each slice has a `SPEC.md` (what done means) and a `PROGRESS.md` (what is built and what is next).
 - `docs/architecture/` holds the runtime contracts. `DECISIONS.md` holds calls made for Tayo. `docs/CONVENTIONS.md` holds naming.
 - Code is in `crates/`. The app is `crates/app` and uses only the Runtime facade for Store and provider APIs, never direct `hull_store` or `hull_providers` dependencies.
 
