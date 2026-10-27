@@ -620,7 +620,7 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
         items: vec![BlockedWorkItem {
             task: Some(task),
             obligation: Some(item),
-            scope: request.scope.clone(),
+            scope: request.scope,
             summary: "Resolve the blocked obligation".to_owned(),
         }],
         summary: "One blocked obligation".to_owned(),
@@ -698,7 +698,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
         items: vec![BlockedWorkItem {
             task: Some(task),
             obligation: Some(item),
-            scope: request.scope.clone(),
+            scope: request.scope,
             summary: "Resolve the blocked obligation".to_owned(),
         }],
         summary: "One blocked obligation".to_owned(),
@@ -778,7 +778,7 @@ fn resolve_block_rejects_changed_owner_generation_without_answer_or_wake() {
         items: vec![BlockedWorkItem {
             task: Some(task),
             obligation: Some(item),
-            scope: request.scope.clone(),
+            scope: request.scope,
             summary: "Resolve the blocked obligation".to_owned(),
         }],
         summary: "One blocked obligation".to_owned(),

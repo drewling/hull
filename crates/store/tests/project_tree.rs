@@ -95,7 +95,7 @@ fn create_slice_decisions(
         .create_work(CreateWorkInput {
             command_id: CommandId::new(),
             task,
-            scope: scope.clone(),
+            scope,
             title: "Implement projection".to_owned(),
             outcome: "Sidebar has durable tree data".to_owned(),
             done_condition: "Projection returns counts".to_owned(),
@@ -113,7 +113,7 @@ fn create_slice_decisions(
     )
     .unwrap()
     .fence;
-    let request = decision_request(scope.clone(), seat, task, item, fence.generation);
+    let request = decision_request(scope, seat, task, item, fence.generation);
     let decision = request.id;
     let option = request.response_options[0].id;
     store

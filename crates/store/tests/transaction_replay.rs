@@ -171,7 +171,6 @@ fn generate_admission_replay_is_atomic_and_does_not_advance_owner_generation() {
     let operation_ref = operation.as_ref();
 
     let spawn_admission = |store: Store, barrier: Arc<Barrier>| {
-        let scope = scope.clone();
         let source = source.clone();
         let payload = payload.clone();
         let operation_ref = operation_ref.clone();
