@@ -22,7 +22,7 @@ One async facade and harness for the desktop app and headless `hull` CLI. Start 
 | Generation replay and durable admission | [generation_admission.rs](src/generation_admission.rs) |
 | Generation admission through active-run activation | [generation_activation.rs](src/generation_activation.rs) |
 | Hook execution, configuration loading and audit | [hook_runtime.rs](src/hook_runtime.rs) |
-| Tool authorization, admission, execution and settlement | [tool_dispatch.rs](src/tool_dispatch.rs) |
+| Tool authorization, backend validation, dispatch admission, execution and settlement | [tool_dispatch.rs](src/tool_dispatch.rs) |
 | Runtime integration tests, hook lifecycle, wake scheduling and project file tools | [tests.rs](src/tests.rs), [tests/hooks.rs](src/tests/hooks.rs), [tests/wake_scheduling.rs](src/tests/wake_scheduling.rs), [tests/project_file_tools.rs](src/tests/project_file_tools.rs) |
 | Bounded process launch, output drainage and process-group cleanup | [bounded_process.rs](src/bounded_process.rs) |
 | Transcript history and durable artifact persistence | [transcript_artifacts.rs](src/transcript_artifacts.rs) |

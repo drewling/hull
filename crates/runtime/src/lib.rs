@@ -120,12 +120,12 @@ pub use wake_runtime::{WakeDispatchInput, WakeDispatchOutcome, WakeUnavailableRe
 
 use hull_core::{
     Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CacheWriteDetails,
-    ContentBlock, ContentHash, DecisionId, EffectId, EventCursor, McpCall, Message, MessageId,
-    OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState,
-    Scope, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall,
-    ToolCallId, ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus, WakeId,
+    ContentBlock, ContentHash, DecisionId, EffectId, EventCursor, Message, MessageId, OwnerFence,
+    ProjectId, QueueItemId, Role, RunContext, RunId, RunState, Scope, SeatId, SourceRevision,
+    TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall, ToolCallId, ToolOutcome, ToolResult,
+    UsageRecord, UsageRoute, UsageStatus, WakeId,
 };
-use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
+use hull_mcp::{McpError, McpSession};
 use hull_providers::{
     PRICE_CATALOG_REVISION, ProviderEffort, ProviderRateLimitWindow, calculate_usage_cost,
 };
@@ -140,9 +140,9 @@ use hull_store::{
 use lifecycle::{IdleDecision, IdlePolicy};
 use lifecycle::{WakeBackoffPolicy, WakeRetryDecision};
 use project_mutation::ProjectMutationContext;
+use project_shell::project_shell_environment;
 #[cfg(test)]
 use project_shell::project_shell_timeout_seconds;
-use project_shell::{project_shell_environment, validate_project_shell_arguments};
 use provider_error_class::provider_error_class;
 use skills::SkillRegistry;
 #[cfg(test)]
@@ -150,9 +150,7 @@ use std::ffi::OsString;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
-    future::Future,
     path::{Path, PathBuf},
-    pin::Pin,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -177,6 +175,7 @@ const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Never do any of these without asking t
 #[cfg(test)]
 mod fallback_shutdown_regression {
     use super::*;
+    use hull_core::ProjectRelativePath;
 
     struct GatedFailure {
         started: Arc<Notify>,
@@ -2617,205 +2616,6 @@ impl Runtime {
         clippy::too_many_lines,
         reason = "Scope validation, durable dispatch admission, and uncertain-result mapping form one broker state machine."
     )]
-    async fn invoke_mcp_tool(
-        &self,
-        context: &RunContext,
-        attempt: AttemptId,
-        call: &ToolCall,
-        effect: EffectId,
-        arguments_hash: ContentHash,
-        schema_hash: &ContentHash,
-        catalog_revision: &ContentHash,
-        session: &McpSession,
-        cancellation: CancellationToken,
-    ) -> Result<ToolOutcome, RuntimeError> {
-        const MCP_CALL_TIMEOUT: i64 = 30;
-        let request = McpCall::new(
-            context.clone(),
-            effect,
-            call.clone(),
-            catalog_revision.clone(),
-            schema_hash.clone(),
-            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(MCP_CALL_TIMEOUT)),
-        );
-        let expected_context = context.clone();
-        let expected_call = call.clone();
-        let expected_schema = schema_hash.clone();
-        let expected_catalog = catalog_revision.clone();
-        let intent_attempted = Arc::new(AtomicBool::new(false));
-        let dispatch_attempted = Arc::new(AtomicBool::new(false));
-        let intent_attempted_for_callback = intent_attempted.clone();
-        let dispatch_attempted_for_callback = dispatch_attempted.clone();
-        let runtime = self.clone();
-        let cancellation_for_callback = cancellation.clone();
-        let session_project = session.key().project();
-        let broker: &EffectBroker = &move |request: &McpCall| -> Pin<
-            Box<dyn Future<Output = Result<(), McpError>> + Send + '_>,
-        > {
-            let request = request.clone();
-            let runtime = runtime.clone();
-            let expected_context = expected_context.clone();
-            let expected_call = expected_call.clone();
-            let expected_schema = expected_schema.clone();
-            let expected_catalog = expected_catalog.clone();
-            let intent_attempted = intent_attempted_for_callback.clone();
-            let dispatch_attempted = dispatch_attempted_for_callback.clone();
-            let cancellation = cancellation_for_callback.clone();
-            let arguments_hash = arguments_hash.clone();
-            Box::pin(async move {
-                if request.context != expected_context
-                    || request.effect_id != effect
-                    || request.call != expected_call
-                    || request.schema_hash != expected_schema
-                    || request.catalog_revision != expected_catalog
-                    || request.context.scope.project() != session_project
-                {
-                    return Err(McpError::Broker("Runtime scope validation failed".into()));
-                }
-                let run = request.context.run;
-                let fence = request.context.owner;
-                let call_id = request.call.id();
-                let tool_name = request.call.name().to_owned();
-                intent_attempted.store(true, Ordering::Release);
-                runtime
-                    .store_call(move |store| {
-                        store.record_effect_intent(
-                            CommandId::new(),
-                            run,
-                            attempt,
-                            effect,
-                            call_id,
-                            &tool_name,
-                            arguments_hash,
-                            fence,
-                        )
-                    })
-                    .await
-                    .map_err(|_| McpError::Broker("Runtime could not record tool intent".into()))?;
-                if cancellation.is_cancelled() {
-                    return Err(McpError::Broker(
-                        "Runtime cancellation prevented dispatch".into(),
-                    ));
-                }
-                dispatch_attempted.store(true, Ordering::Release);
-                runtime
-                    .store_call(move |store| {
-                        store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
-                        store.mark_effect_dispatched(CommandId::new(), effect, fence)
-                    })
-                    .await
-                    .map_err(|_| {
-                        McpError::Broker("Runtime dispatch admission is uncertain".into())
-                    })?;
-                Ok(())
-            })
-        };
-
-        match session.invoke(&request, broker, &cancellation).await {
-            Ok(result) => Ok(result.outcome().clone()),
-            Err(InvocationError::Uncertain { .. }) => Ok(ToolOutcome::Unknown {
-                reason: "MCP dispatch outcome is uncertain; the call will not be replayed".into(),
-            }),
-            Err(InvocationError::BeforeDispatch(
-                McpError::CancelledBeforeDispatch | McpError::Closed,
-            )) => Err(RuntimeError::Provider(ProviderError::Cancelled)),
-            Err(InvocationError::BeforeDispatch(_))
-                if dispatch_attempted.load(Ordering::Acquire) =>
-            {
-                Ok(ToolOutcome::Unknown {
-                    reason: "MCP dispatch admission is uncertain; the call will not be replayed"
-                        .into(),
-                })
-            }
-            Err(InvocationError::BeforeDispatch(McpError::Broker(_)))
-                if intent_attempted.load(Ordering::Acquire) =>
-            {
-                Err(RuntimeError::EffectOutcomeUncertain)
-            }
-            Err(InvocationError::BeforeDispatch(_)) => Err(RuntimeError::McpCallRejected),
-        }
-    }
-
-    async fn project_file_write(
-        &self,
-        project: ProjectId,
-        root: PathBuf,
-        context: &ProjectMutationContext,
-        call: &ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolOutcome {
-        if cancellation.is_cancelled() {
-            return ToolOutcome::Unknown {
-                reason: "write was admitted but did not start".into(),
-            };
-        }
-        let Ok(path) =
-            ProjectRelativePath::new(call.arguments()["path"].as_str().unwrap_or_default())
-        else {
-            return ToolOutcome::Error {
-                code: "invalid_path".into(),
-                message: "project-relative path is invalid".into(),
-            };
-        };
-        let file_contents = call.arguments()["content"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        let expected_hash = call.arguments()["expected_hash"]
-            .as_str()
-            .map(|value| ContentHash::new(value.to_owned()))
-            .transpose();
-        let Ok(expected_hash) = expected_hash else {
-            return ToolOutcome::Error {
-                code: "invalid_hash".into(),
-                message: "expected content hash is invalid".into(),
-            };
-        };
-        if file_contents.len() > MAX_PROJECT_FILE_BYTES {
-            return ToolOutcome::Error {
-                code: "file_too_large".into(),
-                message: "project file exceeds the write limit".into(),
-            };
-        }
-        let bytes = file_contents.into_bytes();
-        match self
-            .write_project_file_for_turn(
-                project,
-                root,
-                context,
-                path,
-                expected_hash,
-                bytes,
-                cancellation,
-            )
-            .await
-        {
-            Ok(Some(record)) => project_mutation::staged_write_outcome(&record),
-            Ok(None) => ToolOutcome::Error {
-                code: "write_conflict".into(),
-                message: "project file changed before the write could be installed".into(),
-            },
-            Err(RuntimeError::Provider(ProviderError::Cancelled)) => ToolOutcome::Unknown {
-                reason: "write was admitted but did not start".into(),
-            },
-            Err(RuntimeError::EffectOutcomeUncertain) => ToolOutcome::Unknown {
-                reason: "project write installation outcome requires reconciliation".into(),
-            },
-            Err(RuntimeError::Store(error))
-                if error.is_kind(&StoreError::InvalidStagedWritePath) =>
-            {
-                ToolOutcome::Error {
-                    code: "invalid_path".into(),
-                    message: "project-relative path or root is invalid".into(),
-                }
-            }
-            Err(_) => ToolOutcome::Error {
-                code: "write_prepare_failed".into(),
-                message: "project write could not be staged".into(),
-            },
-        }
-    }
-
     async fn cleanup_failed_attempt_admission(
         &self,
         project: ProjectId,
@@ -3034,163 +2834,6 @@ fn empty_turn() -> ProviderTurn {
         tokens: None,
         tool_calls: Vec::new(),
     }
-}
-
-#[allow(
-    clippy::too_many_lines,
-    reason = "Backend-specific argument validation is kept in one exhaustive guard before tool dispatch."
-)]
-fn validate_tool_backend(
-    backend: &ToolBackend,
-    context: &RunContext,
-    call: &ToolCall,
-) -> Result<(), RuntimeError> {
-    let scan_project = match backend {
-        ToolBackend::ProjectGrep { project, .. }
-        | ToolBackend::ProjectGlob { project, .. }
-        | ToolBackend::ProjectListDir { project, .. } => Some(*project),
-        _ => None,
-    };
-    if let Some(project) = scan_project {
-        let arguments = call.arguments();
-        let path_is_valid = arguments.get("path").is_none_or(|path| {
-            path.as_str()
-                .is_some_and(|path| ProjectRelativePath::new(path.to_owned()).is_ok())
-        });
-        let safe_pattern = |field: &str| {
-            arguments
-                .get(field)
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|pattern| {
-                    !pattern.is_empty()
-                        && !Path::new(pattern).is_absolute()
-                        && !pattern.split('/').any(|component| component == "..")
-                        && pattern.len() <= 1024
-                })
-        };
-        let integer_in = |field: &str, minimum: u64, maximum: u64| {
-            arguments.get(field).is_none_or(|value| {
-                value
-                    .as_u64()
-                    .is_some_and(|number| (minimum..=maximum).contains(&number))
-            })
-        };
-        let valid = match backend {
-            ToolBackend::ProjectGrep { .. } => {
-                safe_pattern("pattern")
-                    && arguments.get("glob").is_none_or(|_| safe_pattern("glob"))
-                    && integer_in("context", 0, 10)
-                    && integer_in("head_limit", 1, 250)
-            }
-            ToolBackend::ProjectGlob { .. } => {
-                safe_pattern("pattern") && integer_in("head_limit", 1, 250)
-            }
-            ToolBackend::ProjectListDir { .. } => {
-                integer_in("depth", 1, 5) && integer_in("max_entries", 1, 500)
-            }
-            _ => false,
-        };
-        return if context.scope.project() == project && path_is_valid && valid {
-            Ok(())
-        } else {
-            Err(RuntimeError::InvalidToolArguments)
-        };
-    }
-    if let ToolBackend::BoundedProcess {
-        project,
-        max_input_bytes,
-        ..
-    } = backend
-    {
-        let input = call.arguments()["input"].as_str();
-        return if context.scope.project() == *project
-            && input.is_some_and(|value| value.len() <= *max_input_bytes)
-        {
-            Ok(())
-        } else {
-            Err(RuntimeError::InvalidToolArguments)
-        };
-    }
-    if matches!(backend, ToolBackend::ProjectShell) {
-        return validate_project_shell_arguments(call.arguments());
-    }
-    if let ToolBackend::ProjectApplyPatch { project, root } = backend {
-        return if context.scope.project() == *project
-            && root.is_dir()
-            && call
-                .arguments()
-                .get("patch")
-                .and_then(serde_json::Value::as_str)
-                .is_some()
-        {
-            Ok(())
-        } else {
-            Err(RuntimeError::InvalidToolArguments)
-        };
-    }
-    let (project, is_write) = match backend {
-        ToolBackend::Host(_) | ToolBackend::Skill { .. } => return Ok(()),
-        ToolBackend::ProjectShell => return Err(RuntimeError::InvalidToolArguments),
-        ToolBackend::Mcp { project, .. } => {
-            return if context.scope.project() == *project {
-                Ok(())
-            } else {
-                Err(RuntimeError::InvalidToolArguments)
-            };
-        }
-        ToolBackend::ProjectFileRead { project, .. } => (*project, false),
-        ToolBackend::ProjectFileWrite { project, .. }
-        | ToolBackend::ProjectEdit { project, .. } => (*project, true),
-        ToolBackend::ProjectGrep { .. }
-        | ToolBackend::ProjectGlob { .. }
-        | ToolBackend::ProjectListDir { .. } => unreachable!("handled above"),
-        ToolBackend::ProjectApplyPatch { .. } | ToolBackend::BoundedProcess { .. } => {
-            unreachable!("handled above")
-        }
-    };
-    if context.scope.project() != project
-        || ProjectRelativePath::new(
-            call.arguments()["path"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-        )
-        .is_err()
-    {
-        return Err(RuntimeError::InvalidToolArguments);
-    }
-    if is_write && !matches!(backend, ToolBackend::ProjectEdit { .. }) {
-        if call.arguments()["content"]
-            .as_str()
-            .is_none_or(|content| content.len() > MAX_PROJECT_FILE_BYTES)
-        {
-            return Err(RuntimeError::InvalidToolArguments);
-        }
-        let expected_hash = &call.arguments()["expected_hash"];
-        if !expected_hash.is_null()
-            && expected_hash
-                .as_str()
-                .and_then(|value| ContentHash::new(value.to_owned()).ok())
-                .is_none()
-        {
-            return Err(RuntimeError::InvalidToolArguments);
-        }
-    }
-    if matches!(backend, ToolBackend::ProjectEdit { .. })
-        && (call.arguments()["old_string"]
-            .as_str()
-            .is_none_or(|value| value.is_empty() || value.len() > MAX_PROJECT_FILE_BYTES)
-            || call.arguments()["new_string"]
-                .as_str()
-                .is_none_or(|value| value.len() > MAX_PROJECT_FILE_BYTES)
-            || call
-                .arguments()
-                .get("replace_all")
-                .is_some_and(|value| !value.is_boolean()))
-    {
-        return Err(RuntimeError::InvalidToolArguments);
-    }
-    Ok(())
 }
 
 fn has_hook_completion(messages: &[Message]) -> bool {
