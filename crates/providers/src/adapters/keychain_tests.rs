@@ -81,3 +81,48 @@ fn removal_is_idempotent_for_an_unset_credential() {
         .expect("remove missing key");
     assert!(store.resolve(&reference).is_err());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn interaction_not_allowed_is_classified_as_keychain_access_denial() {
+    let denied = keyring_core::error::Error::PlatformFailure(Box::new(
+        security_framework::base::Error::from_code(super::ERR_SEC_INTERACTION_NOT_ALLOWED),
+    ));
+    let unrelated = keyring_core::error::Error::PlatformFailure(Box::new(
+        security_framework::base::Error::from_code(-50),
+    ));
+
+    assert!(super::is_keyring_keychain_access_denied(&denied));
+    assert!(!super::is_keyring_keychain_access_denied(&unrelated));
+
+    let backend: Arc<CredentialStore> = mock::Store::new().expect("create mock credential store");
+    let reference = CredentialRef::from("headless-denial-test");
+    let entry = backend
+        .build(
+            "com.hull.desktop.provider-api-keys",
+            reference.as_str(),
+            None,
+        )
+        .expect("build mock credential entry");
+    entry
+        .as_any()
+        .downcast_ref::<mock::Cred>()
+        .expect("mock credential")
+        .set_error(keyring_core::error::Error::PlatformFailure(Box::new(
+            security_framework::base::Error::from_code(super::ERR_SEC_INTERACTION_NOT_ALLOWED),
+        )));
+
+    let Err(error) = KeychainCredentialStore::with_store(backend).resolve(&reference) else {
+        panic!("denied Keychain access must fail");
+    };
+    assert!(error.is_keychain_access_denied());
+    assert_eq!(error.to_string(), "credential unavailable (key_REDACTED)");
+    assert!(!format!("{error:?}").contains("-25308"));
+
+    let provider_error = error.into_provider_error();
+    assert_eq!(
+        provider_error.to_string(),
+        "provider credential is unavailable; unlock Keychain or approve Hull access, then retry"
+    );
+    assert!(!format!("{provider_error:?}").contains("-25308"));
+}

@@ -5,6 +5,10 @@ use std::{error::Error as StdError, fmt, sync::Arc};
 
 const HULL_KEYCHAIN_SERVICE: &str = "com.hull.desktop.provider-api-keys";
 
+#[cfg(target_os = "macos")]
+/// Security.framework's `errSecInteractionNotAllowed` status code.
+const ERR_SEC_INTERACTION_NOT_ALLOWED: i32 = -25308;
+
 /// A safe, non-specific failure from saving or deleting a provider API key.
 #[derive(Clone)]
 pub struct CredentialStoreError {
@@ -23,6 +27,37 @@ impl CredentialStoreError {
         Self {
             source: Some(Arc::new(source)),
         }
+    }
+
+    fn is_keychain_access_denied(&self) -> bool {
+        let Some(source) = self
+            .source
+            .as_deref()
+            .and_then(|source| source.downcast_ref::<keyring_core::error::Error>())
+        else {
+            return false;
+        };
+        is_keyring_keychain_access_denied(source)
+    }
+}
+
+pub(crate) fn is_keyring_keychain_access_denied(error: &keyring_core::error::Error) -> bool {
+    match error {
+        keyring_core::error::Error::NoStorageAccess(_) => true,
+        keyring_core::error::Error::PlatformFailure(source) => {
+            #[cfg(target_os = "macos")]
+            {
+                source
+                    .downcast_ref::<security_framework::base::Error>()
+                    .is_some_and(|error| error.code() == ERR_SEC_INTERACTION_NOT_ALLOWED)
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = source;
+                false
+            }
+        }
+        _ => false,
     }
 }
 
@@ -146,7 +181,10 @@ impl CredentialSource for KeychainCredentialStore {
                     .map(Secret::new)
                     .map_err(CredentialStoreError::with_source)
             })
-            .map_err(AuthError::with_source)
+            .map_err(|error| {
+                let denied = error.is_keychain_access_denied();
+                AuthError::with_source_and_keychain_access_denied(error, denied)
+            })
     }
 }
 
