@@ -16,6 +16,7 @@ use hull_core::{
 };
 use hull_mcp::{EffectBroker, InvocationError, McpError, McpSession};
 use hull_providers::ProviderError;
+use hull_store::ProjectOperationRef;
 use std::{
     future::Future,
     path::{Path, PathBuf},
@@ -42,6 +43,7 @@ impl Runtime {
             tool_round,
         )
     )]
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn dispatch_tool(
         &self,
         context: &RunContext,
@@ -50,6 +52,7 @@ impl Runtime {
         tool_round: u64,
         transcript_sequence: &mut u64,
         cancellation: CancellationToken,
+        operation: ProjectOperationRef,
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
         let project = context.scope.project();
         let registration = self
@@ -98,6 +101,7 @@ impl Runtime {
                     call: call.clone(),
                     sequence: transcript_sequence,
                     cancellation: cancellation.clone(),
+                    operation: operation.clone(),
                 })
                 .await?
             {
@@ -165,6 +169,7 @@ impl Runtime {
         let tool_name = call.name().to_owned();
         if !is_mcp {
             let arguments_hash = arguments_hash.clone();
+            let operation_for_intent = operation.clone();
             self.store_call(move |store| {
                 store.record_effect_intent(
                     CommandId::new(),
@@ -175,6 +180,7 @@ impl Runtime {
                     &tool_name,
                     arguments_hash.clone(),
                     fence,
+                    &operation_for_intent,
                 )
             })
             .await?;
@@ -183,9 +189,15 @@ impl Runtime {
                 return Err(RuntimeError::Provider(ProviderError::Cancelled));
             }
             let effect_for_dispatch = effect;
+            let operation_for_dispatch = operation.clone();
             self.store_call(move |store| {
                 store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
-                store.mark_effect_dispatched(CommandId::new(), effect_for_dispatch, fence)
+                store.mark_effect_dispatched(
+                    CommandId::new(),
+                    effect_for_dispatch,
+                    fence,
+                    &operation_for_dispatch,
+                )
             })
             .await
             .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;
@@ -217,7 +229,7 @@ impl Runtime {
             self.project_file_write(
                 *project,
                 root.clone(),
-                &ProjectMutationContext::new(context.clone(), tool_round)
+                &ProjectMutationContext::new(context.clone(), tool_round, operation.clone())
                     .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
                 cancellation.clone(),
@@ -229,7 +241,7 @@ impl Runtime {
                 *project,
                 root.clone(),
                 context,
-                &ProjectMutationContext::new(context.clone(), tool_round)
+                &ProjectMutationContext::new(context.clone(), tool_round, operation.clone())
                     .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
                 cancellation.clone(),
@@ -239,7 +251,7 @@ impl Runtime {
             self.apply_project_patch(
                 *project,
                 root.clone(),
-                &ProjectMutationContext::new(context.clone(), tool_round)
+                &ProjectMutationContext::new(context.clone(), tool_round, operation.clone())
                     .ok_or(RuntimeError::InvalidToolArguments)?,
                 &call,
                 cancellation.clone(),
@@ -318,6 +330,7 @@ impl Runtime {
                 catalog_revision,
                 session,
                 cancellation,
+                operation,
             )
             .await?
         } else {
@@ -384,6 +397,7 @@ impl Runtime {
         catalog_revision: &ContentHash,
         session: &McpSession,
         cancellation: CancellationToken,
+        operation: ProjectOperationRef,
     ) -> Result<ToolOutcome, RuntimeError> {
         const MCP_CALL_TIMEOUT: i64 = 30;
         let request = McpCall::new(
@@ -418,6 +432,8 @@ impl Runtime {
             let dispatch_attempted = dispatch_attempted_for_callback.clone();
             let cancellation = cancellation_for_callback.clone();
             let arguments_hash = arguments_hash.clone();
+            let operation_for_intent = operation.clone();
+            let operation_for_dispatch = operation.clone();
             Box::pin(async move {
                 if request.context != expected_context
                     || request.effect_id != effect
@@ -444,6 +460,7 @@ impl Runtime {
                             &tool_name,
                             arguments_hash,
                             fence,
+                            &operation_for_intent,
                         )
                     })
                     .await
@@ -457,7 +474,12 @@ impl Runtime {
                 runtime
                     .store_call(move |store| {
                         store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
-                        store.mark_effect_dispatched(CommandId::new(), effect, fence)
+                        store.mark_effect_dispatched(
+                            CommandId::new(),
+                            effect,
+                            fence,
+                            &operation_for_dispatch,
+                        )
                     })
                     .await
                     .map_err(|_| {

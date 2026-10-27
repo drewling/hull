@@ -281,6 +281,7 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
     let first_owner = h
         .runtime
         .acquire_owner(
+            h.project,
             h.first_seat,
             holder.clone(),
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
@@ -301,7 +302,7 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
         .await
         .unwrap();
     h.runtime
-        .release_owner(first_owner.fence, holder)
+        .release_owner(h.project, first_owner.fence, holder)
         .await
         .unwrap();
 
@@ -309,6 +310,7 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
     let owner = h
         .runtime
         .acquire_owner(
+            h.project,
             h.successor_seat,
             successor_holder.clone(),
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
@@ -423,7 +425,7 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
         .await
         .unwrap();
     h.runtime
-        .release_owner(owner.fence, successor_holder.clone())
+        .release_owner(h.project, owner.fence, successor_holder.clone())
         .await
         .unwrap();
 
@@ -461,6 +463,7 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
     let owner = h
         .runtime
         .acquire_owner(
+            h.project,
             h.successor_seat,
             successor_holder.clone(),
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
@@ -541,7 +544,7 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
         QueueItemState::Completed
     );
     h.runtime
-        .release_owner(owner.fence, successor_holder)
+        .release_owner(h.project, owner.fence, successor_holder)
         .await
         .unwrap();
     h.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -624,6 +627,7 @@ async fn public_runtime_rejects_unscoped_or_unverified_work_artifacts_without_mu
     let owner = h
         .runtime
         .acquire_owner(
+            h.project,
             h.first_seat,
             holder.clone(),
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
@@ -821,6 +825,9 @@ async fn public_runtime_rejects_unscoped_or_unverified_work_artifacts_without_mu
         .unwrap();
     assert_eq!(after.revision, scope.revision);
     assert_eq!(after.evidence, Vec::new());
-    h.runtime.release_owner(owner.fence, holder).await.unwrap();
+    h.runtime
+        .release_owner(h.project, owner.fence, holder)
+        .await
+        .unwrap();
     h.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

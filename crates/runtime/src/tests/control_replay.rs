@@ -20,6 +20,7 @@ async fn explicit_retry_uses_new_attempt_and_replays_without_redispatch() {
     let holder = format!("hull-runtime:{run}");
     let lease = runtime
         .acquire_owner(
+            project,
             seat,
             holder,
             Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
@@ -44,20 +45,24 @@ async fn explicit_retry_uses_new_attempt_and_replays_without_redispatch() {
         source_revision: route_source,
         credential_ref: None,
     };
+    let operation = runtime.begin_project_operation(project).await.unwrap();
+    let operation_ref = operation.reference();
     runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), context)?;
+            store.begin_run(CommandId::new(), context, &operation_ref)?;
             store.start_attempt(
                 CommandId::new(),
                 run,
                 old_attempt,
                 route_snapshot,
                 lease.fence,
+                &operation_ref,
             )?;
             Ok(())
         })
         .await
         .unwrap();
+    drop(operation);
     runtime.reconcile_startup(project, 100).await.unwrap();
 
     let command_id = CommandId::new();
@@ -178,6 +183,9 @@ async fn generate_retry_has_own_command_receipt_and_preserves_original_uncertain
         vec![ContentBlock::ToolResult(tool_result)],
     );
     let holder_for_admission = holder.clone();
+    let operation = runtime.begin_project_operation(project).await.unwrap();
+    let operation_ref = operation.reference();
+    let admission_operation_ref = operation_ref.clone();
     let fence = runtime
         .store_call(move |store| {
             let admission = store.admit_generate(
@@ -191,6 +199,7 @@ async fn generate_retry_has_own_command_receipt_and_preserves_original_uncertain
                 seat,
                 &holder_for_admission,
                 expiry,
+                &admission_operation_ref,
             )?;
             store.start_attempt(
                 CommandId::new(),
@@ -198,13 +207,22 @@ async fn generate_retry_has_own_command_receipt_and_preserves_original_uncertain
                 original_attempt,
                 route_snapshot,
                 admission.context.owner,
+                &admission_operation_ref,
             )?;
             Ok(admission.context.owner)
         })
         .await
         .unwrap();
     runtime
-        .persist_transcript(project, run, original_attempt, 1, original_assistant, fence)
+        .persist_transcript(
+            project,
+            run,
+            original_attempt,
+            1,
+            original_assistant,
+            fence,
+            operation.reference(),
+        )
         .await
         .unwrap();
     runtime
@@ -215,6 +233,7 @@ async fn generate_retry_has_own_command_receipt_and_preserves_original_uncertain
             2,
             original_tool_result,
             fence,
+            operation.reference(),
         )
         .await
         .unwrap();
@@ -226,13 +245,21 @@ async fn generate_retry_has_own_command_receipt_and_preserves_original_uncertain
                 original_attempt,
                 AttemptState::Interrupted,
                 fence,
+                &operation_ref,
             )?;
-            store.transition_run(CommandId::new(), run, RunState::Interrupted, fence)?;
-            store.release_owner(fence, &holder)?;
+            store.transition_run(
+                CommandId::new(),
+                run,
+                RunState::Interrupted,
+                fence,
+                &operation_ref,
+            )?;
+            store.release_owner(fence, &holder, &operation_ref)?;
             Ok(())
         })
         .await
         .unwrap();
+    drop(operation);
     runtime.reconcile_startup(project, 100).await.unwrap();
     assert!(matches!(
         runtime
@@ -255,7 +282,7 @@ async fn generate_retry_has_own_command_receipt_and_preserves_original_uncertain
         Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
     let control_holder = "f5c-retry-human-control".to_owned();
     let control_owner = runtime
-        .acquire_owner(seat, control_holder.clone(), human_control_expiry)
+        .acquire_owner(project, seat, control_holder.clone(), human_control_expiry)
         .await
         .unwrap();
     runtime
@@ -275,7 +302,7 @@ async fn generate_retry_has_own_command_receipt_and_preserves_original_uncertain
         .await
         .unwrap();
     runtime
-        .release_owner(control_owner.fence, control_holder)
+        .release_owner(project, control_owner.fence, control_holder)
         .await
         .unwrap();
     let blocked_retry = runtime

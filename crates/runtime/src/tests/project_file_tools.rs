@@ -134,7 +134,8 @@ async fn stale_project_write_hash_does_not_install_or_leave_a_snapshot() {
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
-    let context = runtime
+    let attempt = AttemptId::new();
+    let (context, permit) = runtime
         .store_call(move |store| {
             store.create_project(CommandId::new(), project, "Mutation conflict")?;
             store.create_seat(CommandId::new(), project, seat, "Builder", "builder")?;
@@ -146,11 +147,13 @@ async fn stale_project_write_hash_does_not_install_or_leave_a_snapshot() {
                 QueueItemId::new(),
                 seat,
             )?;
+            let operation = store.begin_project_operation(project)?;
             let fence = store
                 .acquire_owner(
                     seat,
                     "project-mutation-conflict-test",
                     Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+                    &operation.as_ref(),
                 )?
                 .fence;
             let context = RunContext::new(
@@ -158,19 +161,48 @@ async fn stale_project_write_hash_does_not_install_or_leave_a_snapshot() {
                 task,
                 Scope::new(project, None, None).unwrap(),
                 fence,
-                Vec::new(),
+                vec![SourceRevision::new(
+                    ProjectRelativePath::new("route.toml").unwrap(),
+                    ContentHash::sha256(b"fixture route"),
+                )],
             );
-            store.begin_run(CommandId::new(), context.clone())?;
-            Ok(context)
+            store.begin_run(CommandId::new(), context.clone(), &operation.as_ref())?;
+            let source = SourceRevision::new(
+                ProjectRelativePath::new("route.toml").unwrap(),
+                ContentHash::sha256(b"fixture route"),
+            );
+            store.start_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                AttemptRouteSnapshot {
+                    provider: "fixture".into(),
+                    route: "fixture-route".into(),
+                    model: "test-model".into(),
+                    source_revision: source,
+                    credential_ref: None,
+                },
+                fence,
+                &operation.as_ref(),
+            )?;
+            operation.bind_generation(run, attempt)?;
+            Ok((context, operation))
         })
         .await
         .unwrap();
+    let operation = crate::project_operation::ProjectOperationOwner::new(permit);
+    let operation_ref = operation.reference();
 
     let result = runtime
         .write_project_file_for_turn(
             project,
             project_root,
-            &super::project_mutation::ProjectMutationContext::new(context.clone(), 1).unwrap(),
+            &super::project_mutation::ProjectMutationContext::new(
+                context.clone(),
+                1,
+                operation_ref.clone(),
+            )
+            .unwrap(),
             ProjectRelativePath::new("notes.txt").unwrap(),
             Some(ContentHash::sha256(b"stale")),
             b"replacement".to_vec(),
@@ -190,6 +222,32 @@ async fn stale_project_write_hash_does_not_install_or_leave_a_snapshot() {
         .await
         .unwrap();
     assert_eq!(snapshots, Vec::new());
+    runtime
+        .store_call({
+            let operation_ref = operation_ref.clone();
+            let holder = "project-mutation-conflict-test".to_owned();
+            move |store| {
+                store.transition_attempt(
+                    CommandId::new(),
+                    run,
+                    attempt,
+                    AttemptState::Completed,
+                    context.owner,
+                    &operation_ref,
+                )?;
+                store.transition_run(
+                    CommandId::new(),
+                    run,
+                    RunState::Completed,
+                    context.owner,
+                    &operation_ref,
+                )?;
+                store.release_owner(context.owner, &holder, &operation_ref)
+            }
+        })
+        .await
+        .unwrap();
+    operation.complete_generation(&runtime).await.unwrap();
 }
 
 #[tokio::test]
@@ -367,6 +425,7 @@ async fn public_project_apply_patch_dispatch_installs_validated_files_and_undo_r
         })
         .await
         .unwrap();
+    create_test_seat(&runtime, project, seat).await;
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),

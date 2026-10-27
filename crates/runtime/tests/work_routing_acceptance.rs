@@ -61,6 +61,7 @@ fn work_create_reports_when_the_app_holds_the_project_store() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn work_commands_report_queued_creation_and_status_from_binary() {
     let directory = TempDir::new().unwrap();
     let (runtime, project) = cli::open_runtime(directory.path()).await.unwrap();
@@ -79,6 +80,7 @@ async fn work_commands_report_queued_creation_and_status_from_binary() {
     let holder = "work-cli-binary-acceptance".to_owned();
     let owner = runtime
         .acquire_owner(
+            project,
             seat,
             holder.clone(),
             Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(2)),
@@ -105,7 +107,10 @@ async fn work_commands_report_queued_creation_and_status_from_binary() {
         )
         .await
         .unwrap();
-    runtime.release_owner(owner.fence, holder).await.unwrap();
+    runtime
+        .release_owner(project, owner.fence, holder)
+        .await
+        .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     let project_text = project.to_string();
 
@@ -286,6 +291,7 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
     let lifecycle_holder = "work-routing-acceptance".to_owned();
     let owner = runtime
         .acquire_owner(
+            project,
             seat,
             lifecycle_holder.clone(),
             Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(2)),
@@ -313,7 +319,7 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
         .await
         .unwrap();
     runtime
-        .release_owner(owner.fence, lifecycle_holder)
+        .release_owner(project, owner.fence, lifecycle_holder)
         .await
         .unwrap();
 
@@ -528,6 +534,7 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
     let owner_name = "slice05-mission-acceptance".to_owned();
     let owner = runtime
         .acquire_owner(
+            project,
             seat,
             owner_name.clone(),
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
@@ -562,7 +569,7 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
     assert_eq!(work.obligations[0].state, QueueItemState::Completed);
     fs::remove_file(evidence_path).unwrap();
     runtime
-        .release_owner(owner.fence, owner_name)
+        .release_owner(project, owner.fence, owner_name)
         .await
         .unwrap();
 
@@ -620,6 +627,7 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
     let decision_owner_name = "slice05-decision-acceptance".to_owned();
     let decision_owner = runtime
         .acquire_owner(
+            project,
             seat,
             decision_owner_name.clone(),
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
@@ -714,7 +722,7 @@ async fn ad_hoc_work_and_decision_continuation_follow_runtime_flow() {
         .await
         .unwrap();
     runtime
-        .release_owner(decision_owner.fence, decision_owner_name)
+        .release_owner(project, decision_owner.fence, decision_owner_name)
         .await
         .unwrap();
 

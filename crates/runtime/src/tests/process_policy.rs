@@ -107,6 +107,7 @@ async fn project_shell_resolves_path_and_allows_commands_over_forty_seconds() {
         })
         .await
         .unwrap();
+    create_test_seat(&runtime, project, seat).await;
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),

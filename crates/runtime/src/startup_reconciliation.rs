@@ -29,8 +29,8 @@ impl Runtime {
     ///
     /// Pending or uncertain non-file effects are never replayed automatically. If Store state
     /// cannot be reconciled safely, this returns [`RuntimeError::StartupReconciliationRequired`]
-    /// and keeps the shared StoreInner admission gate closed. This process-local gate coordinates
-    /// only Runtime instances sharing that StoreInner. It does not fence independently opened
+    /// and keeps the shared `StoreInner` admission gate closed. This process-local gate coordinates
+    /// only Runtime instances sharing that `StoreInner`. It does not fence independently opened
     /// Store handles or other processes, and cannot prove quiescence of external descendants that
     /// outlive Runtime shutdown or a process crash.
     ///

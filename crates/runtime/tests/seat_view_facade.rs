@@ -117,16 +117,17 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
             seat,
         )
         .unwrap();
+    let operation = store.begin_project_operation(project).unwrap();
     let fence = store
         .acquire_owner(
             seat,
             "runtime-transcript-page-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+            &operation.as_ref(),
         )
         .unwrap()
         .fence;
     let run = RunId::new();
-    let operation = store.begin_project_operation(project).unwrap();
     store
         .begin_run(
             CommandId::new(),
@@ -254,6 +255,19 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
             hull_store::StoreError::ProjectNotFound
         ))
     ));
+    store
+        .transition_run(
+            CommandId::new(),
+            run,
+            hull_core::RunState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    store
+        .release_owner(fence, "runtime-transcript-page-test", &operation.as_ref())
+        .unwrap();
+    operation.complete_generation(&store).unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     drop(store);
@@ -636,13 +650,16 @@ async fn expired_occupant_lease_can_be_revoked_and_control_reacquired_without_re
     )
     .unwrap();
     create_project_and_seat(&runtime, project, seat).await;
+    let operation = store.begin_project_operation(project).unwrap();
     store
         .acquire_owner(
             seat,
             "short-lived-owner",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(1)),
+            &operation.as_ref(),
         )
         .unwrap();
+    operation.complete_without_generation(&store).unwrap();
 
     let request = CommandId::new();
     runtime

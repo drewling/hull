@@ -51,6 +51,7 @@ pub(super) struct GenerationActivation {
     pub(super) active_run: ActiveRun,
     pub(super) _active_guard: ActiveRunGuard,
     pub(super) heartbeat: LeaseHeartbeat,
+    pub(super) operation: crate::project_operation::ProjectOperationOwner,
 }
 
 pub(super) async fn activate(
@@ -78,6 +79,7 @@ async fn activate_prepared(
         lease,
         transcript_history,
         prior_transcript_sequence,
+        operation,
     } = prepared;
     let GenerateInnerInput {
         command_id,
@@ -111,6 +113,7 @@ async fn activate_prepared(
         newly_admitted,
     } = admission;
     if !newly_admitted {
+        operation.complete_without_generation(runtime).await?;
         return Ok(ActivationResult::Handled(GenerateOutcome::Submitted(
             admission_receipt,
         )));
@@ -140,6 +143,7 @@ async fn activate_prepared(
             fence: lease.fence,
             project: scope.project(),
             holder_for_lease: holder_for_lease.clone(),
+            operation: operation.clone(),
         },
     )
     .await?;
@@ -158,6 +162,7 @@ async fn activate_prepared(
         &lease,
         &holder_for_lease,
         reservation,
+        &operation,
     )?;
 
     Ok(ActivationResult::Started(Box::new(GenerationActivation {
@@ -190,6 +195,7 @@ async fn activate_prepared(
         active_run: active.active_run,
         _active_guard: active.active_guard,
         heartbeat: active.heartbeat,
+        operation,
     })))
 }
 
@@ -246,6 +252,7 @@ struct AttemptStartInput {
     fence: OwnerFence,
     project: hull_core::ProjectId,
     holder_for_lease: String,
+    operation: crate::project_operation::ProjectOperationOwner,
 }
 
 async fn start_attempt(
@@ -262,7 +269,10 @@ async fn start_attempt(
         fence,
         project,
         holder_for_lease,
+        operation,
     } = input;
+    let cleanup_operation = operation.clone();
+    let operation_ref = operation.reference();
     let start_attempt = runtime
         .store_call(move |store| {
             store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
@@ -274,9 +284,17 @@ async fn start_attempt(
                     attempt,
                     &route_snapshot,
                     fence,
+                    &operation_ref,
                 )
             } else {
-                store.start_attempt(CommandId::new(), run, attempt, route_snapshot, fence)
+                store.start_attempt(
+                    CommandId::new(),
+                    run,
+                    attempt,
+                    route_snapshot,
+                    fence,
+                    &operation_ref,
+                )
             }
         })
         .await;
@@ -284,7 +302,14 @@ async fn start_attempt(
         Ok(receipt) => Ok(receipt),
         Err(error) => {
             let _ = runtime
-                .cleanup_failed_attempt_admission(project, run, attempt, fence, holder_for_lease)
+                .cleanup_failed_attempt_admission(
+                    project,
+                    run,
+                    attempt,
+                    fence,
+                    holder_for_lease,
+                    cleanup_operation,
+                )
                 .await;
             Err(error)
         }
@@ -306,6 +331,7 @@ fn register_active_run(
     lease: &OwnerLease,
     holder_for_lease: &str,
     reservation: RunReservation,
+    operation: &crate::project_operation::ProjectOperationOwner,
 ) -> Result<ActiveRunRegistration, RuntimeError> {
     let cancellation = CancellationToken::new();
     let finalization = Arc::new(AsyncMutex::new(()));
@@ -316,6 +342,7 @@ fn register_active_run(
         cancellation_committed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         terminal_persisted: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         finalization: finalization.clone(),
+        operation: operation.clone(),
     };
     {
         let mut active = runtime
@@ -337,6 +364,7 @@ fn register_active_run(
         lease.fence,
         holder_for_lease.to_owned(),
         cancellation.clone(),
+        operation.reference(),
     );
     Ok(ActiveRunRegistration {
         cancellation,

@@ -16,16 +16,6 @@ fn write_hook_config(path: &std::path::Path, config: &serde_json::Value) {
 
 async fn create_controlled_seat(runtime: &Runtime, project: ProjectId, seat: SeatId, task: TaskId) {
     create_project_and_task(runtime, project, seat, task).await;
-    runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Builder".into(),
-            role: "assistant".into(),
-        })
-        .await
-        .unwrap();
 }
 
 async fn wait_for_stop_hook(ready: &std::path::Path) {

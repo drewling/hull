@@ -207,6 +207,7 @@ async fn create_routed_block(
     let owner_name = "automatic-answer-continuation-test".to_owned();
     let owner = runtime
         .acquire_owner(
+            project,
             seat,
             owner_name.clone(),
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
@@ -261,7 +262,7 @@ async fn create_routed_block(
         .await
         .unwrap();
     runtime
-        .release_owner(owner.fence, owner_name)
+        .release_owner(project, owner.fence, owner_name)
         .await
         .unwrap();
     (decision, option)

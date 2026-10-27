@@ -6,7 +6,7 @@ use crate::{
 use hull_core::{
     AttemptId, AttemptRouteSnapshot, AttemptState, ContentHash, EventCursor, RunState,
 };
-use hull_store::{CommitReceipt, GeneratePayloadHashV1, OwnerLease};
+use hull_store::{CommitReceipt, GeneratePayloadHashV1, OwnerLease, ProjectOperationRef};
 
 pub(super) enum AdmissionResult {
     Replayed(GenerateOutcome),
@@ -22,6 +22,7 @@ pub(super) struct PreparedGenerationAdmission {
     pub(super) lease: OwnerLease,
     pub(super) transcript_history: Vec<hull_core::Message>,
     pub(super) prior_transcript_sequence: u64,
+    pub(super) operation: crate::project_operation::ProjectOperationOwner,
 }
 
 struct AdmissionState {
@@ -66,6 +67,9 @@ pub(super) async fn prepare(
         && let Some(outcome) =
             replay_existing(runtime, &input, route_plan.is_none(), payload_hash.clone()).await?
     {
+        if let Some(operation) = input.operation {
+            operation.complete_without_generation(runtime).await?;
+        }
         return Ok(AdmissionResult::Replayed(outcome));
     }
 
@@ -82,8 +86,18 @@ pub(super) async fn prepare(
         })
         .await?;
 
-    let state = if input.retry_interrupted {
-        prepare_retry_admission(runtime, &input, &routes).await?
+    let operation = match input.operation.take() {
+        Some(operation) => operation,
+        None => {
+            runtime
+                .begin_project_operation(input.scope.project())
+                .await?
+        }
+    };
+    let operation_ref = operation.reference();
+
+    let state_result = if input.retry_interrupted {
+        prepare_retry_admission(runtime, &input, &routes, &operation_ref).await
     } else {
         match prepare_first_admission(
             runtime,
@@ -92,13 +106,28 @@ pub(super) async fn prepare(
             payload_hash.clone(),
             held_submission,
             wake_admission,
+            operation_ref.clone(),
         )
-        .await?
+        .await
         {
-            FirstAdmission::Held(outcome) => return Ok(AdmissionResult::Replayed(outcome)),
-            FirstAdmission::Admitted(state) => *state,
+            Ok(FirstAdmission::Held(outcome)) => {
+                operation.complete_without_generation(runtime).await?;
+                return Ok(AdmissionResult::Replayed(outcome));
+            }
+            Ok(FirstAdmission::Admitted(state)) => Ok(*state),
+            Err(error) => Err(error),
         }
     };
+    let state = match state_result {
+        Ok(state) => state,
+        Err(error) => {
+            operation
+                .complete_rejected_run_admission(runtime, input.run)
+                .await?;
+            return Err(error);
+        }
+    };
+    operation.bind_generation(input.run, input.attempt)?;
 
     Ok(AdmissionResult::Prepared(Box::new(
         PreparedGenerationAdmission {
@@ -110,6 +139,7 @@ pub(super) async fn prepare(
             lease: state.lease,
             transcript_history: state.transcript_history,
             prior_transcript_sequence: state.prior_transcript_sequence,
+            operation,
         },
     )))
 }
@@ -205,6 +235,7 @@ async fn prepare_retry_admission(
     runtime: &Runtime,
     input: &GenerateInnerInput,
     routes: &PreparedGenerationRoutes,
+    operation: &ProjectOperationRef,
 ) -> Result<AdmissionState, RuntimeError> {
     let project = input.scope.project();
     let snapshot = runtime
@@ -249,8 +280,9 @@ async fn prepare_retry_admission(
     let holder = routes.admission_holder.clone();
     let expiry = routes.expiry;
     let owner = input.owner;
+    let operation = operation.clone();
     let lease = runtime
-        .store_call(move |store| store.acquire_owner(owner, &holder, expiry))
+        .store_call(move |store| store.acquire_owner(owner, &holder, expiry, &operation))
         .await?;
     let admission = hull_store::GenerateAdmission {
         receipt: CommitReceipt {
@@ -280,6 +312,7 @@ async fn prepare_first_admission(
     payload_hash: GeneratePayloadHashV1,
     held_submission: Option<hull_store::HeldGenerateAdmission>,
     wake_admission: Option<hull_store::WakeGenerateAdmission>,
+    operation: ProjectOperationRef,
 ) -> Result<FirstAdmission, RuntimeError> {
     let admission_input = FirstAdmissionInput {
         payload_hash,
@@ -297,7 +330,7 @@ async fn prepare_first_admission(
         wake_admission,
     };
     let decision = runtime
-        .store_call(move |store| admit_first_generate(&store, admission_input))
+        .store_call(move |store| admit_first_generate(&store, admission_input, &operation))
         .await?;
 
     match decision {
@@ -325,6 +358,7 @@ async fn prepare_first_admission(
 fn admit_first_generate(
     store: &hull_store::Store,
     input: FirstAdmissionInput,
+    operation: &ProjectOperationRef,
 ) -> Result<hull_store::SeatMessageAdmission, hull_store::StoreError> {
     let FirstAdmissionInput {
         payload_hash,
@@ -361,6 +395,7 @@ fn admit_first_generate(
             &holder,
             expiry,
             &message,
+            operation,
         );
     }
 
@@ -377,6 +412,7 @@ fn admit_first_generate(
                 owner,
                 expiry,
                 &wake,
+                operation,
             )
             .map(hull_store::SeatMessageAdmission::Admitted),
         (Some(held), None) => store
@@ -392,6 +428,7 @@ fn admit_first_generate(
                 &holder,
                 expiry,
                 &held,
+                operation,
             )
             .map(hull_store::SeatMessageAdmission::Admitted),
         (None, None) => store
@@ -406,6 +443,7 @@ fn admit_first_generate(
                 owner,
                 &holder,
                 expiry,
+                operation,
             )
             .map(hull_store::SeatMessageAdmission::Admitted),
     }
