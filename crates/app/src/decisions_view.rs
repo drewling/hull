@@ -243,6 +243,10 @@ pub(crate) struct DecisionsView {
     focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,
     choice_focus_handle: FocusHandle,
+    confirmation_group_focus: FocusHandle,
+    confirmation_cancel_focus: FocusHandle,
+    confirmation_confirm_focus: FocusHandle,
+    confirmation_focus_pending: bool,
     choice_selection: Option<(DecisionId, usize)>,
     focus_first_row_pending: bool,
     state: InboxState,
@@ -282,6 +286,9 @@ impl DecisionsView {
         let focus_handle = cx.focus_handle();
         let row_focus_handle = cx.focus_handle().tab_stop(true);
         let choice_focus_handle = cx.focus_handle().tab_stop(true);
+        let confirmation_group_focus = cx.focus_handle();
+        let confirmation_cancel_focus = cx.focus_handle();
+        let confirmation_confirm_focus = cx.focus_handle();
         let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Write your answer"));
         let editor_focus = editor.read(cx).focus_handle(cx);
         let weak_view = cx.entity().downgrade();
@@ -341,6 +348,10 @@ impl DecisionsView {
             focus_handle,
             row_focus_handle,
             choice_focus_handle,
+            confirmation_group_focus,
+            confirmation_cancel_focus,
+            confirmation_confirm_focus,
+            confirmation_focus_pending: false,
             choice_selection: None,
             focus_first_row_pending: false,
             state: InboxState::default(),
@@ -563,6 +574,37 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.confirmation.is_some() {
+            let cancel_focused = self.confirmation_cancel_focus.is_focused(window);
+            let confirm_focused = self.confirmation_confirm_focus.is_focused(window);
+            let action = confirmation_key_action(
+                &event.keystroke.key.to_ascii_lowercase(),
+                event.is_held,
+                event.keystroke.modifiers.shift,
+                cancel_focused,
+                confirm_focused,
+            );
+            match action {
+                ConfirmationKeyAction::Cancel => self.cancel_confirmation(window, cx),
+                ConfirmationKeyAction::Confirm => {
+                    if let Some(input) = self.confirmation.clone() {
+                        self.begin_submission(input, cx);
+                    }
+                }
+                ConfirmationKeyAction::FocusNext | ConfirmationKeyAction::FocusPrevious => {
+                    crate::focus_trap::cycle_focus_within(
+                        &self.confirmation_group_focus,
+                        &self.confirmation_cancel_focus,
+                        action == ConfirmationKeyAction::FocusPrevious,
+                        window,
+                        cx,
+                    );
+                }
+                ConfirmationKeyAction::Swallow => {}
+            }
+            window.prevent_default();
+            return true;
+        }
         let keymap = cx.try_global::<crate::keymap::KeymapState>();
         let named_action = named_inbox_key_action(event, keymap);
         let key = event.keystroke.key.to_ascii_lowercase();
@@ -578,32 +620,6 @@ impl DecisionsView {
         } else {
             InboxFocusStop::Other
         });
-        if let Some(action) = confirmation_key_action(
-            &key,
-            event.is_held,
-            event.keystroke.modifiers.shift,
-            self.confirmation.is_some(),
-        ) {
-            match action {
-                ConfirmationKeyAction::Cancel => {
-                    self.confirmation = None;
-                    window.prevent_default();
-                    cx.notify();
-                    return true;
-                }
-                ConfirmationKeyAction::Confirm => {
-                    if let Some(input) = self.confirmation.clone() {
-                        self.begin_submission(input, cx);
-                    }
-                    window.prevent_default();
-                    return true;
-                }
-                ConfirmationKeyAction::FocusNext => window.focus_next(cx),
-                ConfirmationKeyAction::FocusPrevious => window.focus_prev(cx),
-            }
-            window.prevent_default();
-            return true;
-        }
         if self.handle_inbox_tab_key(event, focus, window, cx) {
             return true;
         }
@@ -1087,6 +1103,7 @@ impl DecisionsView {
         };
         if requires_answer_confirmation(&input.answer.payload, confirmed) {
             self.confirmation = Some(input);
+            self.confirmation_focus_pending = true;
             cx.notify();
             return;
         }
@@ -1136,6 +1153,7 @@ impl DecisionsView {
     fn begin_submission(&mut self, input: AnswerDecisionInput, cx: &mut Context<Self>) {
         if self.state.begin_answer(input.clone()) {
             self.confirmation = None;
+            self.confirmation_focus_pending = false;
             self.submit(input, cx);
         } else {
             self.state.error =
@@ -1196,6 +1214,27 @@ impl DecisionsView {
         } else {
             self.reload(false, cx);
         }
+    }
+}
+
+impl DecisionsView {
+    fn cancel_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirmation = None;
+        self.confirmation_focus_pending = false;
+        self.row_focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn schedule_confirmation_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.confirmation_focus_pending {
+            return;
+        }
+        self.confirmation_focus_pending = false;
+        cx.on_next_frame(window, |this, window, cx| {
+            if this.confirmation.is_some() {
+                this.confirmation_cancel_focus.focus(window, cx);
+            }
+        });
     }
 }
 
@@ -1433,6 +1472,7 @@ impl Render for DecisionsView {
             false,
         );
         self.schedule_pending_row_focus(window, cx);
+        self.schedule_confirmation_focus(window, cx);
         let tabs = self.render_tabs(&theme, cx);
         let list = self.render_list(window, &theme, cx);
         let detail = self.render_detail(window, &theme, cx);
@@ -1612,23 +1652,23 @@ enum ConfirmationKeyAction {
     Confirm,
     FocusNext,
     FocusPrevious,
+    Swallow,
 }
 
 fn confirmation_key_action(
     key: &str,
     is_held: bool,
     shift: bool,
-    has_confirmation: bool,
+    cancel_focused: bool,
+    confirm_focused: bool,
 ) -> Option<ConfirmationKeyAction> {
-    if !has_confirmation {
-        return None;
-    }
     match key {
         "escape" => Some(ConfirmationKeyAction::Cancel),
-        "enter" if !is_held => Some(ConfirmationKeyAction::Confirm),
-        "tab" if shift => Some(ConfirmationKeyAction::FocusPrevious),
-        "tab" => Some(ConfirmationKeyAction::FocusNext),
-        _ => None,
+        "enter" | "space" if !is_held && cancel_focused => Some(ConfirmationKeyAction::Cancel),
+        "enter" | "space" if !is_held && confirm_focused => Some(ConfirmationKeyAction::Confirm),
+        "tab" if !is_held && shift => Some(ConfirmationKeyAction::FocusPrevious),
+        "tab" if !is_held => Some(ConfirmationKeyAction::FocusNext),
+        _ => Some(ConfirmationKeyAction::Swallow),
     }
 }
 
@@ -1916,21 +1956,39 @@ mod tests {
     #[test]
     fn confirmation_keys_cancel_and_confirm_once_but_ignore_held_enter() {
         assert_eq!(
-            confirmation_key_action("escape", false, false, true),
+            confirmation_key_action("escape", false, false, false, false),
             Some(ConfirmationKeyAction::Cancel)
         );
         assert_eq!(
-            confirmation_key_action("enter", false, false, true),
+            confirmation_key_action("enter", false, false, false, true),
             Some(ConfirmationKeyAction::Confirm)
         );
-        assert_eq!(confirmation_key_action("enter", true, false, true), None);
-        assert_eq!(confirmation_key_action("enter", false, false, false), None);
         assert_eq!(
-            confirmation_key_action("tab", false, false, true),
+            confirmation_key_action("enter", false, false, true, false),
+            Some(ConfirmationKeyAction::Cancel)
+        );
+        assert_eq!(
+            confirmation_key_action("space", false, false, true, false),
+            Some(ConfirmationKeyAction::Cancel)
+        );
+        assert_eq!(
+            confirmation_key_action("space", false, false, false, true),
+            Some(ConfirmationKeyAction::Confirm)
+        );
+        assert_eq!(
+            confirmation_key_action("enter", true, false, false, true),
+            Some(ConfirmationKeyAction::Swallow)
+        );
+        assert_eq!(
+            confirmation_key_action("j", false, false, false, false),
+            Some(ConfirmationKeyAction::Swallow)
+        );
+        assert_eq!(
+            confirmation_key_action("tab", false, false, false, false),
             Some(ConfirmationKeyAction::FocusNext)
         );
         assert_eq!(
-            confirmation_key_action("tab", false, true, true),
+            confirmation_key_action("tab", false, true, false, false),
             Some(ConfirmationKeyAction::FocusPrevious)
         );
     }
@@ -2146,6 +2204,9 @@ mod tests {
                 let (mut snapshot, _) = crate::decisions::tests::fixture();
                 snapshot.request.scope =
                     hull_core::Scope::new(project, None, None).expect("project scope");
+                let (mut other, _) = crate::decisions::tests::fixture();
+                other.request.scope = snapshot.request.scope.clone();
+                other.request.question = "Another pending question".into();
                 snapshot.request.question_kind = DecisionQuestionKind::ApproveAction;
                 snapshot.request.response_options[0].response = DecisionResponseKind::Approve;
                 snapshot.request.response_options[0].label = "Approve".into();
@@ -2161,7 +2222,7 @@ mod tests {
                     source_revision: SourceRevision::new(path, hash),
                 });
                 let decision = snapshot.request.id;
-                view.state.rows = vec![snapshot];
+                view.state.rows = vec![snapshot, other];
                 view.state.authorized_projects = vec![project];
                 view.state.status = crate::decisions::InboxStatus::Ready;
                 view.state.inbox_count = crate::decisions::InboxCountState::Ready(1);
@@ -2187,13 +2248,69 @@ mod tests {
             (true, false, true),
             "plain Enter on the focused Approve row must not submit"
         );
+        window.run_until_parked();
+        assert!(
+            window.update(|window, cx| {
+                view.read(cx).confirmation_cancel_focus.is_focused(window)
+            })
+        );
 
+        window.simulate_keystrokes("j");
+        let isolated = window.update(|_, cx| {
+            let view = view.read(cx);
+            (
+                view.confirmation.is_some(),
+                view.state.selected == view.state.rows.first().map(|row| row.request.id),
+                view.state.answer_in_flight,
+                view.state.pending_answer.is_none(),
+            )
+        });
+        assert_eq!(isolated, (true, true, false, true));
+
+        window.simulate_keystrokes("enter");
+        let cancel_enter = window.update(|_, cx| {
+            let view = view.read(cx);
+            (
+                view.confirmation.is_none(),
+                view.state.answer_in_flight,
+                view.state.pending_answer.is_none(),
+            )
+        });
+        assert_eq!(cancel_enter, (true, false, true));
+
+        window.simulate_keystrokes("enter");
+        window.run_until_parked();
+        assert!(
+            window.update(|window, cx| {
+                view.read(cx).confirmation_cancel_focus.is_focused(window)
+            })
+        );
+        window.simulate_keystrokes("space");
+        let cancel_space = window.update(|_, cx| {
+            let view = view.read(cx);
+            (
+                view.confirmation.is_none(),
+                view.state.answer_in_flight,
+                view.state.pending_answer.is_none(),
+            )
+        });
+        assert_eq!(cancel_space, (true, false, true));
+
+        window.simulate_keystrokes("enter");
+        window.run_until_parked();
         window.simulate_keystrokes("escape");
         assert!(window.update(|_, cx| view.read(cx).confirmation.is_none()));
         assert!(!window.update(|_, cx| view.read(cx).state.answer_in_flight));
 
         window.simulate_keystrokes("enter");
-        window.simulate_keystrokes("cmd-enter");
+        window.run_until_parked();
+        window.simulate_keystrokes("tab");
+        assert!(
+            window.update(|window, cx| {
+                view.read(cx).confirmation_confirm_focus.is_focused(window)
+            })
+        );
+        window.simulate_keystrokes("enter");
         let submitted = window.update(|_, cx| {
             let view = view.read(cx);
             (

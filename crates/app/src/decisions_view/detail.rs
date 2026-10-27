@@ -382,7 +382,7 @@ impl DecisionsView {
             content = self.render_answer_entry(content, request, window, theme, cx);
         }
         if let Some(input) = self.confirmation.clone() {
-            content = Self::render_confirmation(content, input, cx);
+            content = self.render_confirmation(content, input, window, theme, cx);
         }
         content
     }
@@ -573,34 +573,52 @@ impl DecisionsView {
     }
 
     fn render_confirmation(
+        &self,
         content: gpui::Stateful<gpui::Div>,
         input: AnswerDecisionInput,
+        window: &Window,
+        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        content
-            .child(
-                div()
-                    .w_full()
-                    .text_size(px(META_SIZE))
-                    .child("Approve this exact action? This permits the action shown above."),
-            )
-            .child(
-                Button::new("cancel-approval")
-                    .label("Cancel")
-                    .small()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.confirmation = None;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("confirm-approval")
-                    .label("Approve exact action")
-                    .small()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.begin_submission(input.clone(), cx);
-                    })),
-            )
+        content.child(
+            div()
+                .w_full()
+                .text_size(px(META_SIZE))
+                .child("Approve this exact action? This permits the action shown above.")
+                .child(
+                    div()
+                        .id("approval-confirmation-controls")
+                        .flex()
+                        .gap_2()
+                        .track_focus(&self.confirmation_group_focus)
+                        .tab_group()
+                        .tab_stop(false)
+                        .child(crate::theme::focus_ring(
+                            Button::new("cancel-approval")
+                                .label("Cancel")
+                                .small()
+                                .tab_stop(false)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.cancel_confirmation(window, cx);
+                                })),
+                            &self.confirmation_cancel_focus,
+                            window,
+                            theme,
+                        ))
+                        .child(crate::theme::focus_ring(
+                            Button::new("confirm-approval")
+                                .label("Approve exact action")
+                                .small()
+                                .tab_stop(false)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.begin_submission(input.clone(), cx);
+                                })),
+                            &self.confirmation_confirm_focus,
+                            window,
+                            theme,
+                        )),
+                ),
+        )
     }
 
     fn render_detail_status(
