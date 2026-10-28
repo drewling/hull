@@ -6,32 +6,37 @@ use gpui::{InteractiveElement, WeakEntity};
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Default)]
-pub(super) struct SidebarKeyboardTraversal(Rc<RefCell<Vec<(FocusHandle, usize)>>>);
+pub(super) struct SidebarKeyboardTraversal(Rc<RefCell<Vec<(FocusHandle, usize, String)>>>);
 
 impl SidebarKeyboardTraversal {
-    pub(super) fn register(&self, focus: FocusHandle, scroll_index: usize) -> usize {
+    pub(super) fn register(
+        &self,
+        focus: FocusHandle,
+        scroll_index: usize,
+        element_id: impl Into<String>,
+    ) -> usize {
         let mut targets = self.0.borrow_mut();
         let position = targets.len();
-        targets.push((focus, scroll_index));
+        targets.push((focus, scroll_index, element_id.into()));
         position
     }
 
     pub(super) fn first(&self) -> Option<FocusHandle> {
-        self.0.borrow().first().map(|(focus, _)| focus.clone())
+        self.0.borrow().first().map(|(focus, _, _)| focus.clone())
     }
 
     pub(super) fn first_scroll_index(&self) -> Option<usize> {
         self.0
             .borrow()
             .first()
-            .map(|(_, scroll_index)| *scroll_index)
+            .map(|(_, scroll_index, _)| *scroll_index)
     }
 
     pub(super) fn position_for_scroll_index(&self, scroll_index: usize) -> Option<usize> {
         self.0
             .borrow()
             .iter()
-            .position(|(_, target_scroll_index)| *target_scroll_index == scroll_index)
+            .position(|(_, target_scroll_index, _)| *target_scroll_index == scroll_index)
     }
 
     pub(super) fn move_to(
@@ -48,9 +53,17 @@ impl SidebarKeyboardTraversal {
         } else {
             position.checked_sub(1)
         };
-        let Some((focus, scroll_index)) = target_position.and_then(|next| targets.get(next)) else {
+        let Some((focus, scroll_index, element_id)) =
+            target_position.and_then(|next| targets.get(next))
+        else {
             return false;
         };
+        if std::env::var_os("HULL_SIDEBAR_FOCUS_TRACE").is_some() {
+            eprintln!(
+                "sidebar-focus position={position} target={} element={element_id} scroll_index={scroll_index}",
+                target_position.unwrap_or_default()
+            );
+        }
         focus.focus(window, cx);
         scroll_handle.scroll_to_item(scroll_index.saturating_sub(1));
         true
