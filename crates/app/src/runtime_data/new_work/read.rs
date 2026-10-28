@@ -11,6 +11,12 @@ impl NewWorkComposer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(target_os = "macos")]
+        {
+            self.invalidate_voice(cx);
+            self.voice_target_id = hull_core::VoiceTargetId::new();
+            self.draft_revision = hull_core::DraftRevision::default();
+        }
         self.status.selected_project = Some(project);
         let draft = self.drafts.entry(project).or_insert_with(|| WorkDraft {
             project: Some(project),
@@ -21,8 +27,6 @@ impl NewWorkComposer {
         });
         self.status.seats.clear();
         self.status.roster_authority = RosterAuthority::Loading;
-        self.sample_voice = super::SampleVoiceState::Idle;
-        self.sample_voice_previous_text = None;
         self.status.error = None;
         self.status.pending = None;
         self.status.seat_ready_for_pending = false;
@@ -136,6 +140,11 @@ impl NewWorkComposer {
                 .position(|seat| *seat == current)
                 .and_then(|index| choices.get(index + 1).copied()),
         };
+        #[cfg(target_os = "macos")]
+        {
+            self.invalidate_voice(cx);
+            self.voice_target_id = hull_core::VoiceTargetId::new();
+        }
         self.status.pending = None;
         self.status.error = None;
         self.status.seat_ready_for_pending = false;
