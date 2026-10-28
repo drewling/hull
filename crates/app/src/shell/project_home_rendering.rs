@@ -7,6 +7,7 @@ pub(super) fn project_home_view(
     model: Option<&ProjectHomeModel>,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    main_content_focus: &gpui::FocusHandle,
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> gpui::AnyElement {
@@ -31,7 +32,14 @@ pub(super) fn project_home_view(
             new_work_shortcut,
         ));
     if let Some(model) = model {
-        content = content.child(project_home_sections(model, theme, shell, window, cx));
+        content = content.child(project_home_sections(
+            model,
+            theme,
+            shell,
+            main_content_focus,
+            window,
+            cx,
+        ));
     }
     div()
         .id("project-home-scroll")
@@ -325,6 +333,7 @@ fn project_home_sections(
     model: &ProjectHomeModel,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    main_content_focus: &gpui::FocusHandle,
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
@@ -663,6 +672,17 @@ fn project_home_sections(
         ProjectHomeSection::Ready(_) => {}
     }
 
+    sections = sections.child(
+        super::project_recently_done_rendering::project_home_recently_done(
+            model,
+            theme,
+            shell,
+            main_content_focus,
+            window,
+            cx,
+        ),
+    );
+
     sections = sections.child(project_home_todos(model, theme, shell));
 
     sections
@@ -777,7 +797,7 @@ fn project_home_seat_plan_row(
                         )
                         .child(
                             div()
-                                .max_w(px(100.))
+                                .max_w(px(190.))
                                 .min_w_0()
                                 .truncate()
                                 .flex_none()
