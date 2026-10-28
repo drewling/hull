@@ -2,9 +2,9 @@ use super::{HostProviderRouteSettings, Runtime};
 use hull_core::ProjectId;
 use hull_runtime::ShutdownMode;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use tokio::sync::{Notify, RwLock};
 
@@ -21,11 +21,15 @@ pub(super) struct ProjectRuntimeContexts {
     startup_project: ProjectId,
     root_runtime: Runtime,
     contexts: RwLock<HashMap<ProjectId, ProjectRuntimeContext>>,
+    archived_projects: RwLock<HashSet<ProjectId>>,
     changed: Notify,
     closed: AtomicBool,
+    discovery_offset: AtomicUsize,
 }
 
 impl ProjectRuntimeContexts {
+    const PROJECT_DISCOVERY_PAGE_SIZE: usize = 100;
+
     pub fn new(
         data_dir: PathBuf,
         startup_project: ProjectId,
@@ -46,8 +50,10 @@ impl ProjectRuntimeContexts {
             startup_project,
             root_runtime: runtime,
             contexts: RwLock::new(contexts),
+            archived_projects: RwLock::new(HashSet::new()),
             changed: Notify::new(),
             closed: AtomicBool::new(false),
+            discovery_offset: AtomicUsize::new(0),
         }
     }
 
@@ -71,8 +77,10 @@ impl ProjectRuntimeContexts {
             startup_project,
             root_runtime: runtime,
             contexts: RwLock::new(contexts),
+            archived_projects: RwLock::new(HashSet::new()),
             changed: Notify::new(),
             closed: AtomicBool::new(false),
+            discovery_offset: AtomicUsize::new(0),
         }
     }
 
@@ -142,6 +150,85 @@ impl ProjectRuntimeContexts {
 
     pub async fn opened(&self) -> Vec<ProjectRuntimeContext> {
         self.contexts.read().await.values().cloned().collect()
+    }
+
+    /// Discovers paused projects and opens contexts only for projects with due work.
+    ///
+    /// Each call inspects one bounded page. Project-list offsets can shift while projects are
+    /// archived or reordered, so the supervisor repeats complete sweeps and never treats one
+    /// incomplete traversal as permanent coverage.
+    pub async fn discover_due_projects(&self) -> HashSet<ProjectId> {
+        let mut paused = self.archived_projects.read().await.clone();
+        let Ok(now) = self.root_runtime.scheduler_now() else {
+            tracing::warn!("could not read the project wake discovery clock");
+            return paused;
+        };
+        let offset = self.discovery_offset.load(Ordering::Relaxed);
+        let page = match self
+            .root_runtime
+            .list_projects(offset, Self::PROJECT_DISCOVERY_PAGE_SIZE)
+            .await
+        {
+            Ok(page) => page,
+            Err(error) => {
+                tracing::warn!(%error, "project wake discovery page failed; it will retry on the next sweep");
+                self.discovery_offset.store(0, Ordering::Relaxed);
+                return paused;
+            }
+        };
+        let next_offset = page.next_offset.filter(|next| *next > offset).unwrap_or(0);
+        if page.next_offset.is_some() && next_offset == 0 {
+            tracing::error!(
+                offset,
+                "project discovery pagination stalled; restarting the sweep"
+            );
+        }
+        self.discovery_offset.store(next_offset, Ordering::Relaxed);
+        {
+            let mut archived = self.archived_projects.write().await;
+            for project in &page.projects {
+                if project.archived_at.is_some() {
+                    archived.insert(project.id);
+                } else {
+                    archived.remove(&project.id);
+                }
+            }
+            paused = archived.clone();
+        }
+        for project in page.projects {
+            if project.archived_at.is_some() {
+                paused.insert(project.id);
+                continue;
+            }
+            let due = match self
+                .root_runtime
+                .pending_wakes_due_page(project.id, now, None, 1)
+                .await
+            {
+                Ok(page) => !page.wakes.is_empty(),
+                Err(error) => {
+                    tracing::warn!(project = %project.id, %error, "project wake discovery failed; it will retry on the next sweep");
+                    false
+                }
+            };
+            if due {
+                match self.ensure(project.id).await {
+                    Err(error) => {
+                        paused.insert(project.id);
+                        tracing::error!(project = %project.id, %error, "due project wakes are blocked because their project context could not open");
+                    }
+                    Ok(context) => {
+                        if let Err(error) =
+                            context.runtime.reconcile_startup(project.id, 10_000).await
+                        {
+                            paused.insert(project.id);
+                            tracing::error!(project = %project.id, %error, "due project wakes are paused until startup recovery completes");
+                        }
+                    }
+                }
+            }
+        }
+        paused
     }
 
     pub fn is_startup_project(&self, project: ProjectId) -> bool {

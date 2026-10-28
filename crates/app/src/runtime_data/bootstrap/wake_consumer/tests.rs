@@ -3,7 +3,7 @@ use crate::shell::runtime_data::bootstrap::{ProjectSelection, RuntimeProjectData
 use futures_util::stream;
 use hull_core::{
     AttemptId, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, ProviderCallId,
-    Role, RunId, RunState, Scope, SeatId, SourceRevision, TaskId,
+    Role, RunId, RunState, Scope, SeatId, SourceRevision, TaskId, Timestamp,
 };
 use hull_runtime::{
     Capability, CapabilityAvailability, CapabilityRequirements, ConfiguredRouteSummary,
@@ -424,9 +424,9 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
-    reason = "This regression proves project loading, lead delegation, root-bound tools, and shared wake delivery remain scoped after selection changes."
+    reason = "This acceptance flow verifies lead delegation, durable wakes across Runtime restart, root isolation, discovery, and receiver results together."
 )]
-async fn opened_secondary_project_keeps_its_own_lead_and_wake_context() {
+async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
     let temp = tempfile::tempdir().unwrap();
     let data_dir = temp.path().join("data");
     let startup_root = temp.path().join("startup");
@@ -470,11 +470,11 @@ async fn opened_secondary_project_keeps_its_own_lead_and_wake_context() {
     let startup_runtime = Runtime::new_with_tools(
         Store::open(data_dir.join("hull.sqlite")).unwrap(),
         data_dir.join("artifacts"),
-        vec![route],
+        vec![route.clone()],
         vec![ProviderRegistration {
             id: provider_id,
             name: "Secondary lead fixture".into(),
-            adapter: provider,
+            adapter: provider.clone(),
         }],
         host_tool_registrations(startup_project, &startup_root, &data_dir),
     )
@@ -484,7 +484,7 @@ async fn opened_secondary_project_keeps_its_own_lead_and_wake_context() {
             command_id: CommandId::new(),
             project: startup_project,
             name: "Startup project".into(),
-            root: Some(startup_root),
+            root: Some(startup_root.clone()),
         })
         .await
         .unwrap();
@@ -613,17 +613,158 @@ async fn opened_secondary_project_keeps_its_own_lead_and_wake_context() {
         "{tool_results}"
     );
 
+    startup_runtime
+        .submit(RuntimeCommand::ArchiveProject {
+            command_id: CommandId::new(),
+            project: secondary_project,
+            archived: true,
+        })
+        .await
+        .unwrap();
+    let archived_wakes = startup_runtime
+        .pending_wakes_due_page(
+            secondary_project,
+            startup_runtime.scheduler_now().unwrap(),
+            None,
+            1,
+        )
+        .await
+        .unwrap();
+    assert!(!archived_wakes.wakes.is_empty());
+    let dispatch_now = startup_runtime.scheduler_now().unwrap();
+    let archive_race = startup_runtime
+        .dispatch_wake(WakeDispatchInput {
+            project: secondary_project,
+            wake: archived_wakes.wakes[0].clone(),
+            claim_command_id: CommandId::new(),
+            generate_command_id: CommandId::new(),
+            holder: "archive-admission-acceptance".to_owned(),
+            now: dispatch_now,
+            expires_at: Timestamp::from_utc(
+                dispatch_now.as_utc()
+                    + chrono::Duration::seconds(hull_runtime::WAKE_OWNER_LEASE_SECONDS),
+            ),
+            route: route_id.clone(),
+            route_source: route_settings.route_source.clone().unwrap(),
+            effort: None,
+            max_output_tokens: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        archive_race,
+        RuntimeError::Store(StoreError::ProjectArchived)
+    ));
+    let still_pending = startup_runtime
+        .pending_wakes_due_page(
+            secondary_project,
+            startup_runtime.scheduler_now().unwrap(),
+            None,
+            1,
+        )
+        .await
+        .unwrap();
+    assert!(
+        !still_pending.wakes.is_empty(),
+        "archive preserves pending wakes"
+    );
+    startup_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let restarted_runtime = Runtime::new_with_tools(
+        Store::open(data_dir.join("hull.sqlite")).unwrap(),
+        data_dir.join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: ProviderId::from("secondary-lead-provider"),
+            name: "Secondary lead fixture".into(),
+            adapter: provider.clone(),
+        }],
+        host_tool_registrations(startup_project, &startup_root, &data_dir),
+    )
+    .unwrap();
+    let contexts = Arc::new(ProjectRuntimeContexts::new(
+        data_dir.clone(),
+        startup_project,
+        restarted_runtime.clone(),
+        route_settings.clone(),
+    ));
+    assert_eq!(contexts.opened().await.len(), 1);
+    let due_after_restart = restarted_runtime
+        .pending_wakes_due_page(
+            secondary_project,
+            restarted_runtime.scheduler_now().unwrap(),
+            None,
+            1,
+        )
+        .await
+        .unwrap();
+    assert!(
+        !due_after_restart.wakes.is_empty(),
+        "delegated wakes remain due after Runtime restart: {:?}",
+        restarted_runtime
+            .wake_history(secondary_project, 16)
+            .await
+            .unwrap()
+    );
+    let paused_projects = contexts.discover_due_projects().await;
+    assert!(paused_projects.contains(&secondary_project));
+    assert_eq!(contexts.opened().await.len(), 1);
+    assert!(
+        due_after_restart
+            .wakes
+            .iter()
+            .all(|wake| wake.attempts == 0)
+    );
+
+    let (archive_stop_tx, archive_stop_rx) = oneshot::channel();
+    let archived_consumer = tokio::spawn(run(
+        contexts.clone(),
+        "archived-project-acceptance".into(),
+        archive_stop_rx,
+    ));
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let _ = archive_stop_tx.send(());
+    archived_consumer.await.unwrap();
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+    assert!(instruction_rx.try_recv().is_err());
+
+    restarted_runtime
+        .submit(RuntimeCommand::ArchiveProject {
+            command_id: CommandId::new(),
+            project: secondary_project,
+            archived: false,
+        })
+        .await
+        .unwrap();
+    assert!(contexts.discover_due_projects().await.is_empty());
+    assert!(
+        contexts
+            .opened()
+            .await
+            .iter()
+            .any(|context| context.project == secondary_project),
+        "the restarted host discovers a persisted secondary-project wake"
+    );
     let (stop_tx, stop_rx) = oneshot::channel();
     let consumer = tokio::spawn(run(
         contexts.clone(),
         "secondary-project-acceptance".into(),
         stop_rx,
     ));
-    let received = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+    let received = match tokio::time::timeout(std::time::Duration::from_secs(10), async {
         [instruction_rx.recv().await, instruction_rx.recv().await]
     })
     .await
-    .expect("opened secondary project wakes are consumed")
+    {
+        Ok(received) => received,
+        Err(error) => panic!(
+            "opened secondary project wakes are consumed: {error}; history={:?}; provider_calls={}",
+            restarted_runtime
+                .wake_history(secondary_project, 16)
+                .await
+                .unwrap(),
+            provider.calls.load(Ordering::SeqCst)
+        ),
+    }
     .into_iter()
     .flatten()
     .collect::<Vec<_>>();
@@ -631,7 +772,7 @@ async fn opened_secondary_project_keeps_its_own_lead_and_wake_context() {
     consumer.await.unwrap();
     assert_eq!(received.len(), 2);
 
-    let events = startup_runtime
+    let events = restarted_runtime
         .events_after(secondary_project, hull_core::EventCursor::ZERO)
         .await
         .unwrap();
@@ -646,7 +787,7 @@ async fn opened_secondary_project_keeps_its_own_lead_and_wake_context() {
         })
         .collect::<Vec<_>>();
     assert_eq!(delegated_tasks.len(), 2);
-    let history = startup_runtime
+    let history = restarted_runtime
         .wake_history(secondary_project, 16)
         .await
         .unwrap();
@@ -655,7 +796,7 @@ async fn opened_secondary_project_keeps_its_own_lead_and_wake_context() {
             .iter()
             .any(|wake| wake.task == *task && wake.target == worker)
     }));
-    let startup = startup_runtime
+    let startup = restarted_runtime
         .startup_snapshot(secondary_project, 500)
         .await
         .unwrap();
@@ -665,7 +806,7 @@ async fn opened_secondary_project_keeps_its_own_lead_and_wake_context() {
             .iter()
             .find(|run| run.context.task == task && run.state == RunState::Completed)
             .expect("secondary receiver completed its delegated task");
-        let transcript = startup_runtime
+        let transcript = restarted_runtime
             .transcript_content_page(secondary_project, run.context.run, None, 50, 64 * 1024)
             .await
             .unwrap();
