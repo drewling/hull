@@ -189,11 +189,20 @@ async fn load_project_home_sources(
     );
     let roster = roster.map_err(Arc::new);
     let needs_you = needs_you.map_err(Arc::new);
-    let observed_issue = match &roster {
-        Ok(roster) => observed_project_root_issue(roster).await,
-        Err(_) => None,
+    let recovery_issue = match &roster {
+        Ok(roster) => {
+            let observed_issue = observed_project_root_issue(roster).await;
+            observed_issue.or_else(|| {
+                cached_issue.filter(|issue| {
+                    !matches!(
+                        issue,
+                        ProjectRecoveryIssue::MissingRoot | ProjectRecoveryIssue::RootUnavailable
+                    )
+                })
+            })
+        }
+        Err(_) => cached_issue,
     };
-    let recovery_issue = cached_issue.or(observed_issue);
     let recovery_issue = match recovery_issue {
         Some(_) if project_is_archived(&runtime, project).await == Some(true) => None,
         issue => issue,
@@ -328,6 +337,20 @@ mod tests {
         let opened = data.project_contexts.opened().await;
         assert_eq!(opened.len(), 1);
         assert_eq!(opened[0].project, data.project());
+
+        assert!(
+            data.project_contexts
+                .ensure(secondary_project)
+                .await
+                .is_err()
+        );
+        fs::create_dir_all(&secondary_root).expect("original project root is restored");
+        let recovered = secondary
+            .load_project_home(ProjectSelection::new(secondary_project, CommandId::new()))
+            .await;
+        assert_eq!(recovered.recovery_issue, None);
+        assert_eq!(data.project_contexts.opened().await.len(), 1);
+
         host.shutdown_and_join();
     }
 
