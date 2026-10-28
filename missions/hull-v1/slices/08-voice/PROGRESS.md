@@ -4,7 +4,7 @@ State 2026-10-28: in progress. Design: [docs/architecture/voice.md](../../../../
 
 ## Current state
 
-Slice 08 remains in progress. Runtime and New Work have a bounded macOS capture-to-local-transcript draft path. A checksum-pinned, explicit local model installer is now implemented, but no model download or signed microphone-to-model run has been performed. The signed microphone and end-to-end recognition proofs remain outstanding.
+Slice 08 remains in progress. Runtime and New Work have a bounded macOS capture-to-local-transcript draft path. A checksum-pinned, explicit local model installer is implemented, and the pinned model files are present in isolated test data. A signed microphone run was attempted on 2026-10-28, but New Work aborted while starting its recording monitor because a Tokio timer was used from a GPUI task without a Tokio reactor. The monitor now uses GPUI's background timer and has a focused regression. A successful transcript draft is still unproven.
 
 ## Built
 
@@ -17,10 +17,11 @@ Slice 08 remains in progress. Runtime and New Work have a bounded macOS capture-
 - The annotated New Work voice lifecycle direction is included at [docs/design/ia/new-work-voice-recording.svg](../../../../docs/design/ia/new-work-voice-recording.svg).
 - On 2026-10-27, the initial model-load cancellation path passed `cancellation_during_model_load_prevents_capture_start`. The final merged head `54fbef24b21f0ad00f8a8234e7a4e107038bc4e7` passed `cargo fmt --check`, strict Clippy, and full tests for `hull-voice` (13 tests), `hull-runtime` (348 unit, 66 acceptance, 2 restart integration), and `hull-app` (286 tests) through `scripts/cargo-gate`. Focused tests cover cancellation during model loading and both atomic input-stream admission winners. Core3 independently reviewed the admission race and reconfirmed the prior merged head; the latest main merge did not change the reviewed voice files.
 - The signed normal release candidate at this head passed strict codesign verification (SHA-256 `b9e03e7bf0bbdf5388a0328195846f4a2c2488690b5362d9c2e071ad99de9594`). A separate `offscreen-capture` build produced light and dark New Work composer and closed-state images with isolated data directories; the frontmost app remained unchanged. These static captures do not exercise native window presentation, microphone capture, transcription, or provider submission.
+- On 2026-10-28, the first signed New Work microphone attempt used isolated model files and reached Record, then aborted in `start_voice_monitor`: the app log reported “there is no reactor running” at `voice.rs:197`, and the macOS crash report showed `tokio::time::Sleep::new_timeout` on the GPUI-spawned monitor and SIGABRT. Replacing the Tokio sleep with `BackgroundExecutor::timer` fixes the executor mismatch. The focused GPUI-context regression passed (1 test), strict App Clippy passed, all 304 App tests passed on pushed head `32c8b4fc84be0408ac2eb8e1faf941f24e138879`, and its release candidate passed strict code-signature verification (SHA-256 `eae85bb8464460851404244fbfa98401d84d5d3fa2a8877639dc3e355efd480d`). The regression exercises the monitor timer helper, not microphone capture or transcription.
 
 ## Acceptance gaps
 
-- The real microphone-to-model path has not been exercised. The installer is implemented but has not downloaded the model, and local model files are absent. Signed-app microphone capture and its reviewable transcript draft remain unproven. Do not treat the static offscreen composer captures as microphone, transcription, or provider evidence.
+- The real microphone-to-model path has not completed. The pinned model files were present in isolated data, but the signed app aborted when Tayo pressed Record; no transcript was produced. Retest the new signed candidate with Tayo and verify an editable, unsent draft. Do not treat the timer regression or static offscreen composer captures as microphone or transcription evidence.
 - Fixed-corpus latency and accuracy measurements and a recorded demo have not been produced.
 - Push-to-talk and dictation across every input including Inbox remain unproven.
 - The separate `sherpa-onnx-sys` native build archives are not hash-pinned.
