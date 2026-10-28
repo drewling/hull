@@ -11,11 +11,13 @@ struct TeamCompositionProvider {
     saw_tool_result: Arc<AtomicBool>,
     saw_denied_result: Arc<AtomicBool>,
     saw_team_schema: Arc<AtomicBool>,
+    saw_project_roster: Arc<AtomicBool>,
     finish_after: usize,
     runtime: Arc<Mutex<Option<Runtime>>>,
     observations: Arc<Mutex<Vec<TeamSnapshot>>>,
     project: ProjectId,
     seat: SeatId,
+    other_project_seat: Option<SeatId>,
 }
 
 impl Provider for TeamCompositionProvider {
@@ -38,6 +40,8 @@ impl Provider for TeamCompositionProvider {
         let saw_tool_result = self.saw_tool_result.clone();
         let saw_denied_result = self.saw_denied_result.clone();
         let saw_team_schema = self.saw_team_schema.clone();
+        let saw_project_roster = self.saw_project_roster.clone();
+        let other_project_seat = self.other_project_seat;
         let finish_after = self.finish_after;
         Box::pin(async move {
             let runtime = runtime
@@ -74,6 +78,24 @@ impl Provider for TeamCompositionProvider {
                 })
             }) {
                 saw_denied_result.store(true, Ordering::SeqCst);
+            }
+            if invocation == 1
+                && let Some(roster) = project_roster_result(&request)
+            {
+                let ids = roster["seats"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|entry| entry["id"].as_str())
+                    .collect::<Vec<_>>();
+                let local_seat = seat.to_string();
+                let foreign_seat = other_project_seat.map(|seat| seat.to_string());
+                saw_project_roster.store(
+                    ids.contains(&local_seat.as_str())
+                        && foreign_seat.is_none_or(|seat| !ids.contains(&seat.as_str()))
+                        && roster["truncated"] == false,
+                    Ordering::SeqCst,
+                );
             }
 
             if invocation >= finish_after {
@@ -121,49 +143,65 @@ fn created_pod_ids(request: &ProviderRequest) -> Vec<String> {
         .collect()
 }
 
+fn project_roster_result(request: &ProviderRequest) -> Option<serde_json::Value> {
+    request
+        .messages()
+        .iter()
+        .flat_map(hull_core::Message::content)
+        .find_map(|block| match block {
+            ContentBlock::ToolResult(result) => match result.outcome() {
+                ToolOutcome::Success { content } => content.iter().find_map(|block| match block {
+                    ContentBlock::Text { text } => serde_json::from_str(text)
+                        .ok()
+                        .filter(|value: &serde_json::Value| value.get("seats").is_some()),
+                    _ => None,
+                }),
+                ToolOutcome::Error { .. }
+                | ToolOutcome::Denied { .. }
+                | ToolOutcome::Unknown { .. }
+                | ToolOutcome::Cancelled => None,
+            },
+            _ => None,
+        })
+}
+
 fn tool_response(
     invocation: usize,
     seat: SeatId,
     request: &ProviderRequest,
 ) -> Result<ProviderStream, ProviderError> {
     let pod_ids = created_pod_ids(request);
+    let listing_seats = invocation == 0
+        && request
+            .tools()
+            .iter()
+            .any(|tool| tool.name == "project.list_seats");
     let worker_turn = invocation == 0
         && !request
             .tools()
             .iter()
-            .any(|tool| tool.name == "project.delegate_work");
-    let (name, arguments) = if worker_turn {
-        (
-            "project.delegate_work",
-            serde_json::json!({
-                "title": "Unauthorized assignment",
-                "outcome": "A worker result",
-                "done_condition": "A result is returned",
-                "instruction": "Please inspect this project",
-                "owner": seat.to_string(),
-                "mission": null,
-                "slice": null
-            }),
-        )
+            .any(|tool| tool.name == "project.list_seats");
+    let (name, arguments) = if listing_seats || worker_turn {
+        ("project.list_seats", serde_json::json!({}))
     } else {
         match invocation {
-            0 => (
+            1 => (
                 "project.create_pod",
                 serde_json::json!({"name": "Builders"}),
             ),
-            1 => (
+            2 => (
                 "project.rename_pod",
                 serde_json::json!({"pod": pod_ids[0], "name": "Platform"}),
             ),
-            2 => (
+            3 => (
                 "project.create_pod",
                 serde_json::json!({"name": "Reviewers"}),
             ),
-            3 => (
+            4 => (
                 "project.set_seat_pod",
                 serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[0]}),
             ),
-            4 => (
+            5 => (
                 "project.set_seat_pod",
                 serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[1]}),
             ),
@@ -206,6 +244,7 @@ fn team_tools(project: ProjectId) -> Vec<ToolRegistration> {
         ToolRegistration::project_rename_pod(project),
         ToolRegistration::project_set_seat_pod(project),
         ToolRegistration::project_delegate_work(project),
+        ToolRegistration::project_list_seats(project),
     ]
 }
 
@@ -214,11 +253,14 @@ async fn designated_lead_can_create_rename_and_assign_project_pods() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
+    let other_project = ProjectId::new();
+    let other_project_seat = SeatId::new();
     let task = TaskId::new();
     let provider_calls = Arc::new(AtomicUsize::new(0));
     let saw_tool_result = Arc::new(AtomicBool::new(false));
     let saw_denied_result = Arc::new(AtomicBool::new(false));
     let saw_team_schema = Arc::new(AtomicBool::new(false));
+    let saw_project_roster = Arc::new(AtomicBool::new(false));
     let observed_runtime = Arc::new(Mutex::new(None));
     let observations = Arc::new(Mutex::new(Vec::new()));
     let run = RunId::new();
@@ -227,11 +269,13 @@ async fn designated_lead_can_create_rename_and_assign_project_pods() {
         saw_tool_result: saw_tool_result.clone(),
         saw_denied_result,
         saw_team_schema: saw_team_schema.clone(),
-        finish_after: 6,
+        saw_project_roster: saw_project_roster.clone(),
+        finish_after: 7,
         runtime: observed_runtime.clone(),
         observations: observations.clone(),
         project,
         seat,
+        other_project_seat: Some(other_project_seat),
     });
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     store
@@ -239,6 +283,18 @@ async fn designated_lead_can_create_rename_and_assign_project_pods() {
         .unwrap();
     store
         .ensure_project_lead(CommandId::new(), project, seat)
+        .unwrap();
+    store
+        .create_project(CommandId::new(), other_project, "Separate roster")
+        .unwrap();
+    store
+        .create_seat(
+            CommandId::new(),
+            other_project,
+            other_project_seat,
+            "Not in this project",
+            "worker",
+        )
         .unwrap();
     drop(store);
     let runtime = test_runtime_with_tools(root.path(), provider.clone(), team_tools(project));
@@ -282,9 +338,10 @@ async fn designated_lead_can_create_rename_and_assign_project_pods() {
         ["Platform", "Reviewers"]
     );
     assert_eq!(roster.seats[0].pod, None);
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 7);
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 8);
     assert!(saw_tool_result.load(Ordering::SeqCst));
     assert!(saw_team_schema.load(Ordering::SeqCst));
+    assert!(saw_project_roster.load(Ordering::SeqCst));
 
     assert_team_snapshots_preserve_runtime_ownership(&observations, seat);
     verify_team_composition_replay_and_reopen(
@@ -300,7 +357,7 @@ async fn designated_lead_can_create_rename_and_assign_project_pods() {
 }
 
 #[tokio::test]
-async fn worker_cannot_dispatch_structural_team_tools() {
+async fn worker_cannot_dispatch_project_seat_lookup() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let worker = SeatId::new();
@@ -329,11 +386,13 @@ async fn worker_cannot_dispatch_structural_team_tools() {
         saw_tool_result: saw_tool_result.clone(),
         saw_denied_result: saw_denied_result.clone(),
         saw_team_schema: saw_team_schema.clone(),
+        saw_project_roster: Arc::new(AtomicBool::new(false)),
         finish_after: 1,
         runtime: observed_runtime.clone(),
         observations,
         project,
         seat: worker,
+        other_project_seat: None,
     });
     let runtime = test_runtime_with_tools(root.path(), provider, team_tools(project));
     assert!(
@@ -391,7 +450,7 @@ fn assert_team_snapshots_preserve_runtime_ownership(
     seat: SeatId,
 ) {
     let observations = observations.lock().unwrap();
-    assert_eq!(observations.len(), 7);
+    assert_eq!(observations.len(), 8);
     let (expected_owners, expected_leases, expected_lifecycle) = &observations[0];
     assert_eq!(expected_owners.len(), 1);
     assert_eq!(expected_owners[0].seat, seat);

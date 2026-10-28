@@ -145,7 +145,7 @@ fn lifecycle_cas_replay_precedes_stale_revision_and_conflict_is_atomic() {
         command,
         project,
         seat,
-        0,
+        1,
         SeatLifecycleState::IdlePending,
         last_activity,
         fence,
@@ -157,7 +157,7 @@ fn lifecycle_cas_replay_precedes_stale_revision_and_conflict_is_atomic() {
             command,
             project,
             seat,
-            0,
+            1,
             SeatLifecycleState::IdlePending,
             last_activity,
             fence,
@@ -174,7 +174,7 @@ fn lifecycle_cas_replay_precedes_stale_revision_and_conflict_is_atomic() {
             CommandId::new(),
             project,
             seat,
-            0,
+            1,
             SeatLifecycleState::Dormant,
             last_activity,
             fence,
@@ -184,7 +184,7 @@ fn lifecycle_cas_replay_precedes_stale_revision_and_conflict_is_atomic() {
     assert_eq!(store.snapshot(project).unwrap().cursor, cursor_after_commit);
     let snapshot = store.startup_snapshot(project, 100).unwrap();
     assert_eq!(snapshot.seats.len(), 1);
-    assert_eq!(snapshot.seats[0].revision, 1);
+    assert_eq!(snapshot.seats[0].revision, 2);
     assert_eq!(snapshot.seats[0].state, SeatLifecycleState::IdlePending);
 }
 
@@ -208,7 +208,7 @@ fn concurrent_lifecycle_writers_with_same_revision_have_one_winner() {
                     CommandId::new(),
                     project,
                     seat,
-                    0,
+                    1,
                     state,
                     Timestamp::now(),
                     fence,
@@ -232,7 +232,7 @@ fn concurrent_lifecycle_writers_with_same_revision_have_one_winner() {
     );
     let snapshot = store.startup_snapshot(project, 100).unwrap();
     assert_eq!(snapshot.seats.len(), 1);
-    assert_eq!(snapshot.seats[0].revision, 1);
+    assert_eq!(snapshot.seats[0].revision, 2);
     assert_eq!(
         store
             .events_after(project, starting_cursor, 10)
