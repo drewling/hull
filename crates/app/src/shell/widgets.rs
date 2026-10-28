@@ -293,18 +293,9 @@ pub(super) fn sidebar(
         .border_color(theme.border);
 
     if narrow {
-        let status_unconfirmed = selected_project
-            .and_then(|project| project_home.filter(|home| home.project == project))
-            .is_some_and(|home| home.folder_issue.is_some() || home.recovery_issue.is_some());
-        return narrow_sidebar(
-            snapshot,
-            status_unconfirmed,
-            project_home,
-            theme,
-            selection,
-            shell,
-            switcher,
-        );
+        let project_home = selected_project
+            .and_then(|project| project_home.filter(|home| home.project == project));
+        return narrow_sidebar(snapshot, project_home, theme, selection, shell, switcher);
     }
 
     sidebar = sidebar.child(switcher);
@@ -690,7 +681,6 @@ pub(super) fn displayed_inbox_count(
 
 pub(super) fn narrow_sidebar(
     snapshot: &AppSnapshot,
-    status_unconfirmed: bool,
     project_home: Option<&crate::project_home::ProjectHomeModel>,
     theme: &Theme,
     selection: &SidebarSelection,
@@ -709,8 +699,17 @@ pub(super) fn narrow_sidebar(
         }
         _ => None,
     });
+    let (status_unconfirmed, unconfirmed_seat_ids) =
+        super::sidebar_rendering::sidebar_unconfirmed_seat_state(project_home);
     let settings_shell = shell.clone();
-    let rail_seats = rail_seat_list(snapshot, status_unconfirmed, selection, shell, &theme);
+    let rail_seats = rail_seat_list(
+        snapshot,
+        status_unconfirmed,
+        &unconfirmed_seat_ids,
+        selection,
+        shell,
+        &theme,
+    );
     div()
         .w(px(SIDEBAR_RAIL_WIDTH))
         .h_full()
@@ -776,6 +775,7 @@ pub(super) fn narrow_sidebar(
 pub(super) fn rail_seat_list(
     snapshot: &AppSnapshot,
     status_unconfirmed: bool,
+    unconfirmed_seat_ids: &[String],
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
     theme: &Theme,
@@ -785,7 +785,7 @@ pub(super) fn rail_seat_list(
         .iter()
         .map(|seat| {
             (
-                if status_unconfirmed {
+                if status_unconfirmed || unconfirmed_seat_ids.iter().any(|id| id == &seat.id) {
                     AppSeatStatus::Unknown
                 } else {
                     seat.status
