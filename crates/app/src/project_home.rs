@@ -7,7 +7,7 @@ use hull_core::{
     CostAmount, DecisionSnapshot, PodId, ProjectId, SeatId, SeatView, SeatViewSnapshot,
     UsageCoverage, ViewAvailability,
 };
-use hull_runtime::{ActiveWorkSeatFreshness, ProjectActiveWorkSnapshot};
+use hull_runtime::{ActiveWorkSeatFreshness, ProjectActiveWorkSnapshot, ProjectLeadDesignation};
 use hull_runtime::{PodRecord, ProjectMissionSnapshot, ProjectRecord};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -19,6 +19,14 @@ pub(crate) enum ProjectHomeSection<T> {
     Loading,
     Ready(T),
     Failed(ProjectLoadError),
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) enum ProjectLeadRestoreState {
+    #[default]
+    Idle,
+    Restoring,
+    Failed(String),
 }
 
 #[derive(Clone, Debug)]
@@ -125,12 +133,15 @@ pub(crate) struct ProjectHomeModel {
     pub pods: ProjectHomeSection<Vec<PodRecord>>,
     pub mission_tree: ProjectHomeSection<ProjectMissionSnapshot>,
     pub active_work: ProjectHomeSection<ProjectActiveWorkSnapshot>,
+    pub lead_designation: ProjectHomeSection<ProjectLeadDesignation>,
+    pub lead_restore: ProjectLeadRestoreState,
     pub seats: ProjectHomeSection<Vec<ProjectHomeSeat>>,
     pub todo_plans: ProjectHomeSection<Vec<ProjectHomeTodo>>,
     pub needs_you: ProjectHomeSection<NeedsYouSection>,
     pub cost: ProjectCostSummary,
     pub snoozed: HashSet<hull_core::DecisionId>,
     metadata_cursor: Option<hull_core::EventCursor>,
+    lead_cursor: Option<hull_core::EventCursor>,
     mission_tree_cursor: Option<hull_core::EventCursor>,
     active_work_cursor: Option<hull_core::EventCursor>,
     active_work_seat_freshness: Option<ActiveWorkSeatFreshness>,
@@ -196,12 +207,15 @@ impl ProjectHomeModel {
             pods: ProjectHomeSection::Loading,
             mission_tree: ProjectHomeSection::Loading,
             active_work: ProjectHomeSection::Loading,
+            lead_designation: ProjectHomeSection::Loading,
+            lead_restore: ProjectLeadRestoreState::Idle,
             seats: ProjectHomeSection::Loading,
             todo_plans: ProjectHomeSection::Loading,
             needs_you: ProjectHomeSection::Loading,
             cost: ProjectCostSummary::unknown(),
             snoozed: HashSet::new(),
             metadata_cursor: None,
+            lead_cursor: None,
             mission_tree_cursor: None,
             active_work_cursor: None,
             active_work_seat_freshness: None,
@@ -221,6 +235,16 @@ impl ProjectHomeModel {
                 .and_then(|candidate| candidate.role.as_deref()),
             ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
         }
+    }
+
+    pub(crate) fn record_restored_lead(
+        &mut self,
+        designation: ProjectLeadDesignation,
+        cursor: Option<hull_core::EventCursor>,
+    ) {
+        self.lead_cursor = cursor;
+        self.lead_designation = ProjectHomeSection::Ready(designation);
+        self.lead_restore = ProjectLeadRestoreState::Idle;
     }
 
     /// Applies independent home sections without allowing an older load to replace a newer
@@ -285,6 +309,7 @@ impl ProjectHomeModel {
             seat_view,
             mission_tree,
             active_work,
+            lead_designation,
             needs_you,
             todo_plans,
             observed_at,
@@ -293,6 +318,8 @@ impl ProjectHomeModel {
         let apply_metadata = home_seat_snapshot_is_current(metadata_cursor, self.metadata_cursor);
         let apply_todo_plans =
             home_seat_snapshot_is_current(snapshot_cursor, self.todo_plans_cursor);
+        let apply_lead_designation =
+            home_seat_snapshot_is_current(snapshot_cursor, self.lead_cursor);
         let apply_mission_tree = match &mission_tree {
             Ok(snapshot) if snapshot.project == self.project => {
                 home_seat_snapshot_is_current(Some(snapshot.cursor), self.mission_tree_cursor)
@@ -337,6 +364,19 @@ impl ProjectHomeModel {
             apply_active_work_work,
             apply_active_work_seats,
         );
+
+        if apply_lead_designation {
+            match lead_designation {
+                Ok(designation) => {
+                    self.lead_cursor = snapshot_cursor;
+                    self.lead_designation = ProjectHomeSection::Ready(designation);
+                }
+                Err(error) if self.lead_cursor.is_none() => {
+                    self.lead_designation = ProjectHomeSection::Failed(error);
+                }
+                Err(_) => {}
+            }
+        }
 
         if apply_todo_plans {
             self.todo_plans = match todo_plans {
@@ -1291,6 +1331,7 @@ mod tests {
                 selection.project(),
                 hull_core::EventCursor::ZERO,
             )),
+            lead_designation: Err(ProjectLoadError::Busy),
             needs_you: Err(ProjectLoadError::Busy),
             todo_plans,
             observed_at: hull_core::Timestamp::now(),

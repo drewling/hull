@@ -333,6 +333,10 @@ fn project_home_sections(
         .flex_col()
         .w_full()
         .gap(px(PROJECT_HOME_SECTION_GAP));
+    if let Some(recovery) = super::project_lead_recovery::project_lead_recovery(model, theme, shell)
+    {
+        sections = sections.child(recovery);
+    }
     let needs_you = match &model.needs_you {
         ProjectHomeSection::Ready(needs_you) => Some(needs_you),
         _ => None,
