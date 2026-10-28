@@ -228,6 +228,8 @@ impl Render for SeatView {
             empty_send_label: "Send message unavailable: Write a message".to_owned(),
             max_width: 720.,
             show_schedule: false,
+            show_routine: false,
+            routine_selected: false,
             project: self.data.project_name().to_owned(),
             seat: self.seat.display_name.clone(),
             model: self.model_label().unwrap_or("Model unavailable").to_owned(),
@@ -236,12 +238,14 @@ impl Render for SeatView {
                 .clone()
                 .or(feedback.inline_notice)
                 .or_else(|| self.composer_error.clone()),
+            notice: self.composer_notice.clone(),
             send_disabled_reason: feedback.disabled_reason,
             progress: None,
             sending: self.composer_sending,
             model_picker_enabled: false,
             theme: self.theme,
             schedule_focus: self.schedule_focus.clone(),
+            routine_focus: self.schedule_focus.clone(),
             focus_handles: self.composer_focus_handles.clone(),
             focus_mode: ComposerFocusMode::Inline,
         })

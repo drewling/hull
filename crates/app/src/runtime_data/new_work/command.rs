@@ -1,8 +1,8 @@
 use gpui::{AppContext, Context, Window};
 use hull_core::{CommandId, ProjectId, SeatId, TaskId};
 
-use super::{NewWorkComposer, RosterAuthority, StartedWork, WorkDraft};
-use crate::shell::runtime_data::StartedRun;
+use super::{NewWorkComposer, QueuedRoutineIntent, RosterAuthority, StartedWork, WorkDraft};
+use crate::shell::runtime_data::{RuntimeProjectData, SeatMessageResult, StartedRun};
 
 pub(crate) fn available_seat_ids(project: ProjectId, seats: &[hull_core::SeatView]) -> Vec<SeatId> {
     hull_runtime::eligible_seat_ids(&hull_core::SeatViewSnapshot {
@@ -14,24 +14,17 @@ pub(crate) fn available_seat_ids(project: ProjectId, seats: &[hull_core::SeatVie
     })
 }
 
-pub(crate) fn resolve_schedule_target(
-    requested: Option<SeatId>,
-    eligible: &[SeatId],
-) -> Result<SeatId, ScheduleTargetError> {
-    match requested {
-        Some(seat) if eligible.contains(&seat) => Ok(seat),
-        Some(_) => Err(ScheduleTargetError::Unavailable),
-        None => eligible
-            .first()
-            .copied()
-            .ok_or(ScheduleTargetError::NoAvailableSeat),
+fn clear_accepted_routine_draft(draft: Option<&mut WorkDraft>, submitted_ask: &str) -> bool {
+    let Some(draft) = draft else {
+        return false;
+    };
+    if draft.ask != submitted_ask || !draft.routine_intent {
+        return false;
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ScheduleTargetError {
-    NoAvailableSeat,
-    Unavailable,
+    draft.ask.clear();
+    draft.command_instruction = None;
+    draft.routine_intent = false;
+    true
 }
 
 pub(super) fn start_owner(
@@ -123,77 +116,21 @@ fn task_title(ask: &str) -> String {
 }
 
 impl NewWorkComposer {
-    pub(super) fn schedule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn schedule(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.status.selected_project else {
-            self.show_schedule_error("Choose a project before scheduling work.", cx);
+            self.show_routine_error("Choose a project before selecting routine intent.", cx);
             return;
         };
-        let instruction = self.editor.read(cx).value().to_string();
-        if instruction.trim().is_empty() {
-            self.show_schedule_error("Describe the work before scheduling it.", cx);
-            return;
-        }
-        if self.status.roster_authority != RosterAuthority::Authoritative {
-            let message = if self.status.roster_authority == RosterAuthority::Loading {
-                "Wait for project seats to finish loading."
-            } else {
-                "Project seats could not be confirmed. Retry after reconnecting."
-            };
-            self.show_schedule_error(message, cx);
-            return;
-        }
-
-        let eligible = available_seat_ids(project, &self.status.seats);
-        let target = match resolve_schedule_target(
-            self.drafts.get(&project).and_then(|draft| draft.seat),
-            &eligible,
-        ) {
-            Ok(target) => target,
-            Err(ScheduleTargetError::Unavailable) => {
-                self.show_schedule_error(
-                    "That seat is unavailable. Choose Auto or another seat.",
-                    cx,
-                );
-                return;
-            }
-            Err(ScheduleTargetError::NoAvailableSeat) => {
-                self.show_schedule_error(
-                    "No available seat. Add an idle seat before scheduling work.",
-                    cx,
-                );
-                return;
-            }
-        };
-
-        let opened = self.shell.update(cx, |shell, cx| {
-            shell.open_new_routine_for_project(
-                project,
-                Some(target),
-                instruction,
-                &self.schedule_focus,
-                window,
-                cx,
-            )
+        let draft = self.drafts.entry(project).or_insert_with(|| WorkDraft {
+            project: Some(project),
+            ..WorkDraft::default()
         });
-        match opened {
-            Ok(true) => {
-                self.close(window, cx);
-                self.status.error = None;
-                self.submit_attempted = false;
-            }
-            Ok(false) => self.show_schedule_error(
-                "The project or seat changed. Keep this draft and try again.",
-                cx,
-            ),
-            Err(_) => self.show_schedule_error(
-                "Couldn't open the routine editor. Keep this draft and try again.",
-                cx,
-            ),
-        }
+        draft.routine_intent = true;
+        self.status.error = None;
         cx.notify();
     }
 
-    fn show_schedule_error(&mut self, message: &str, cx: &mut Context<Self>) {
+    fn show_routine_error(&mut self, message: &str, cx: &mut Context<Self>) {
         self.status.error = Some(message.to_owned());
         self.submit_attempted = true;
         cx.notify();
@@ -233,6 +170,10 @@ impl NewWorkComposer {
         {
             self.status.error = None;
             cx.notify();
+            return;
+        }
+        if draft.routine_intent {
+            self.submit_routine_intent(project, draft.ask, draft.seat, cx);
             return;
         }
         if self.status.roster_authority == RosterAuthority::Loading {
@@ -287,6 +228,99 @@ impl NewWorkComposer {
             plan
         };
         self.submit(plan, cx);
+    }
+
+    fn submit_routine_intent(
+        &mut self,
+        project: ProjectId,
+        ask: String,
+        requested_seat: Option<SeatId>,
+        cx: &mut Context<Self>,
+    ) {
+        self.status.submitting = true;
+        self.status.error = None;
+        self.status.progress = Some("Sending to the project lead…".to_owned());
+        let project_name = self
+            .status
+            .projects
+            .iter()
+            .find(|item| item.id == project)
+            .map_or_else(
+                || self.data.project_name().to_owned(),
+                |item| item.name.clone(),
+            );
+        let data: RuntimeProjectData = self.data.for_project(project, project_name.clone());
+        let window_handle = self.window_handle;
+        cx.spawn(async move |this, cx| {
+            let result = data
+                .send_routine_intent_to_lead(ask.clone(), requested_seat)
+                .await;
+            let _ = cx.update_window(window_handle, |_, window, app| {
+                let _ = this.update(app, |this, cx| {
+                    this.status.submitting = false;
+                    this.status.progress = None;
+                    let current_editor = this.open && this.status.selected_project == Some(project);
+                    let submitted_draft_is_current = this
+                        .drafts
+                        .get(&project)
+                        .is_some_and(|draft| draft.ask == ask && draft.routine_intent);
+                    if !current_editor || !submitted_draft_is_current {
+                        if result.is_ok() {
+                            clear_accepted_routine_draft(this.drafts.get_mut(&project), &ask);
+                        }
+                        this.status.routine_notice = Some(match &result {
+                            Ok((_, SeatMessageResult::Started(_))) => format!(
+                                "Routine request sent to the project lead in {project_name}."
+                            ),
+                            Ok((_, SeatMessageResult::Held)) => format!(
+                                "Routine request queued for the project lead in {project_name}."
+                            ),
+                            Err(reason) => {
+                                format!("Routine request was not sent to {project_name}: {reason}")
+                            }
+                        });
+                        cx.notify();
+                        return;
+                    }
+                    let Some(draft) = this.drafts.get_mut(&project) else {
+                        return;
+                    };
+                    match result {
+                        Ok((_, SeatMessageResult::Started(run))) => {
+                            draft.ask.clear();
+                            draft.command_instruction = None;
+                            draft.routine_intent = false;
+                            this.editor.update(cx, |editor, cx| {
+                                editor.set_value(String::new(), window, cx);
+                            });
+                            this.status.started_work = Some(StartedWork { project_name, run });
+                            this.close(window, cx);
+                        }
+                        Ok((owner, SeatMessageResult::Held)) => {
+                            draft.ask.clear();
+                            draft.command_instruction = None;
+                            draft.routine_intent = false;
+                            this.editor.update(cx, |editor, cx| {
+                                editor.set_value(String::new(), window, cx);
+                            });
+                            this.status.queued_routine = Some(QueuedRoutineIntent {
+                                project,
+                                owner,
+                                project_name,
+                            });
+                            this.close(window, cx);
+                        }
+                        Err(reason) => {
+                            this.status.error = Some(reason);
+                            this.submit_attempted = true;
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     fn load_prompt_command(&mut self, project: ProjectId, ask: String, cx: &mut Context<Self>) {
@@ -424,5 +458,39 @@ impl NewWorkComposer {
         if self.open {
             self.schedule(window, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepted_routine_clears_only_the_exact_submitted_draft() {
+        let mut submitted = WorkDraft {
+            ask: "Review support tickets monthly".to_owned(),
+            routine_intent: true,
+            command_instruction: Some("internal layer".to_owned()),
+            ..WorkDraft::default()
+        };
+        assert!(clear_accepted_routine_draft(
+            Some(&mut submitted),
+            "Review support tickets monthly"
+        ));
+        assert_eq!(submitted.ask, "");
+        assert!(!submitted.routine_intent);
+        assert!(submitted.command_instruction.is_none());
+
+        let mut newer = WorkDraft {
+            ask: "Review support tickets weekly".to_owned(),
+            routine_intent: true,
+            ..WorkDraft::default()
+        };
+        assert!(!clear_accepted_routine_draft(
+            Some(&mut newer),
+            "Review support tickets monthly"
+        ));
+        assert_eq!(newer.ask, "Review support tickets weekly");
+        assert!(newer.routine_intent);
     }
 }

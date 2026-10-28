@@ -130,7 +130,6 @@ pub(crate) struct RoutinesView {
 
 enum EditorReturnTarget {
     Focus(FocusHandle),
-    Composer,
 }
 
 #[derive(Clone)]
@@ -250,7 +249,6 @@ impl RoutinesView {
                     view.open_new_routine(
                         target,
                         "Review the latest customer feedback".to_owned(),
-                        None,
                         window,
                         cx,
                     );
@@ -589,18 +587,15 @@ impl RoutinesView {
         cx.notify();
     }
 
-    pub(crate) fn open_new_routine(
+    #[cfg(debug_assertions)]
+    fn open_new_routine(
         &mut self,
         target: SeatId,
         instruction: String,
-        return_focus: Option<&FocusHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.open_editor(None, window, cx);
-        if return_focus.is_some() {
-            self.editor_return = Some(EditorReturnTarget::Composer);
-        }
         self.selected_target = Some(target);
         self.weekly = None;
         self.instruction_input
@@ -613,12 +608,7 @@ impl RoutinesView {
         self.editor_open = false;
         self.editing = None;
         self.editor_error = None;
-        if matches!(&self.editor_return, Some(EditorReturnTarget::Composer)) {
-            self.editor_return = None;
-            let _ = self.shell.update(cx, |shell, cx| {
-                shell.restore_schedule_composer_focus(window, cx);
-            });
-        } else if let Some(EditorReturnTarget::Focus(focus)) = self.editor_return.take() {
+        if let Some(EditorReturnTarget::Focus(focus)) = self.editor_return.take() {
             cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
         }
         cx.notify();

@@ -165,38 +165,21 @@ async fn load_todo_plans(
 ) -> Result<Vec<ProjectHomeTodo>, ProjectLoadError> {
     let context =
         DecisionReadContext::for_local_user(vec![project]).map_err(ProjectLoadError::from)?;
-    let mut todos = Vec::with_capacity(seats.len());
-    for (batch_index, batch) in seats.chunks(8).enumerate() {
-        let batch_start = batch_index * 8;
-        let mut tasks = tokio::task::JoinSet::new();
-        for (offset, seat) in batch.iter().enumerate() {
-            let runtime = runtime.clone();
-            let context = context.clone();
-            let seat_id = seat.seat;
-            let seat_name = seat.display_name.clone();
-            tasks.spawn(async move {
-                let plan = runtime
-                    .seat_todo_plan_for_user(&context, project, seat_id)
-                    .await
-                    .map_err(ProjectLoadError::from);
-                (
-                    batch_start + offset,
-                    ProjectHomeTodo {
-                        seat: seat_id,
-                        seat_name,
-                        plan,
-                    },
-                )
-            });
-        }
-        let mut results = Vec::with_capacity(batch.len());
-        while let Some(result) = tasks.join_next().await {
-            results.push(result.map_err(super::map_join_error)?);
-        }
-        results.sort_by_key(|(index, _)| *index);
-        todos.extend(results.into_iter().map(|(_, todo)| todo));
-    }
-    Ok(todos)
+    let seat_ids = seats.iter().map(|seat| seat.seat).collect::<Vec<_>>();
+    let plans = runtime
+        .seat_todo_plans_for_user(&context, project, &seat_ids)
+        .await
+        .map_err(ProjectLoadError::from)?;
+
+    Ok(seats
+        .iter()
+        .zip(plans)
+        .map(|(seat, plan)| ProjectHomeTodo {
+            seat: seat.seat,
+            seat_name: seat.display_name.clone(),
+            plan: plan.map_err(ProjectLoadError::from),
+        })
+        .collect())
 }
 
 impl ProjectHomeLoadOutcome {
