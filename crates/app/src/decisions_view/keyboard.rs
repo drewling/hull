@@ -165,18 +165,18 @@ pub(super) fn inbox_tab_target(
     has_snooze_undo: bool,
 ) -> InboxTabTarget {
     match (reverse, current) {
-        (false, InboxFocusStop::Row) if has_choices => InboxTabTarget::Choices,
-        (false, InboxFocusStop::Row | InboxFocusStop::Choices) => InboxTabTarget::Editor,
-        (false, InboxFocusStop::Editor) if has_snooze_undo => InboxTabTarget::SnoozeUndo,
-        (false, InboxFocusStop::Editor | InboxFocusStop::SnoozeUndo) => InboxTabTarget::Row,
-        (true, InboxFocusStop::Row) if has_snooze_undo => InboxTabTarget::SnoozeUndo,
+        (false, InboxFocusStop::Row) | (true, InboxFocusStop::Editor) if has_choices => {
+            InboxTabTarget::Choices
+        }
+        (false, InboxFocusStop::Row | InboxFocusStop::Choices)
+        | (true, InboxFocusStop::SnoozeUndo) => InboxTabTarget::Editor,
+        (false, InboxFocusStop::Editor) | (true, InboxFocusStop::Row) if has_snooze_undo => {
+            InboxTabTarget::SnoozeUndo
+        }
+        (false, InboxFocusStop::Editor | InboxFocusStop::SnoozeUndo)
+        | (true, InboxFocusStop::Choices | InboxFocusStop::Editor) => InboxTabTarget::Row,
         (true, InboxFocusStop::Row) if has_choices => InboxTabTarget::Choices,
-        (true, InboxFocusStop::Row) => InboxTabTarget::Unhandled,
-        (true, InboxFocusStop::Choices) => InboxTabTarget::Row,
-        (true, InboxFocusStop::Editor) if has_choices => InboxTabTarget::Choices,
-        (true, InboxFocusStop::Editor) => InboxTabTarget::Row,
-        (true, InboxFocusStop::SnoozeUndo) => InboxTabTarget::Editor,
-        (_, InboxFocusStop::Other) => InboxTabTarget::Unhandled,
+        (true, InboxFocusStop::Row) | (_, InboxFocusStop::Other) => InboxTabTarget::Unhandled,
     }
 }
 
