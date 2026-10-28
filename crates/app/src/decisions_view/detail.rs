@@ -356,16 +356,25 @@ impl DecisionsView {
                 .text_color(theme.text_muted)
                 .child(status.to_owned()),
         );
-        if self.state.can_retry_answer() || self.proposal_transition.is_some() {
-            let retry_label = cx
-                .try_global::<crate::keymap::KeymapState>()
-                .and_then(|keymap| {
-                    crate::keymap::display_state_chord(crate::keymap::ActionId::RetryInbox, keymap)
-                })
-                .map_or_else(
-                    || "Retry".to_owned(),
-                    |shortcut| format!("Retry ({shortcut})"),
-                );
+        if self.state.can_retry_answer()
+            || self.state.answer_retry_in_flight
+            || self.proposal_transition.is_some()
+        {
+            let retry_label = if self.state.answer_retry_in_flight {
+                "Retrying…".to_owned()
+            } else {
+                cx.try_global::<crate::keymap::KeymapState>()
+                    .and_then(|keymap| {
+                        crate::keymap::display_state_chord(
+                            crate::keymap::ActionId::RetryInbox,
+                            keymap,
+                        )
+                    })
+                    .map_or_else(
+                        || "Retry".to_owned(),
+                        |shortcut| format!("Retry ({shortcut})"),
+                    )
+            };
             row.child(
                 Button::new("retry-inbox-inline")
                     .label(retry_label)
