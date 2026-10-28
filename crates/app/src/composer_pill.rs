@@ -917,7 +917,6 @@ impl ComposerPill {
             .items_start()
             .justify_between()
             .gap(px(spacing::SM))
-            .px(px(spacing::SM))
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
             .child(
