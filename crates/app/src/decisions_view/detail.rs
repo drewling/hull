@@ -432,7 +432,6 @@ impl DecisionsView {
                         .h(px(INBOX_ANSWER_INPUT_HEIGHT)),
                 ),
         );
-        content = content.child(self.render_answer_voice_controls(theme, cx));
         content = Self::render_action_artifacts(content, request, theme);
         content
     }
@@ -595,16 +594,25 @@ impl DecisionsView {
                     .on_click(cx.listener(|this, _, _, cx| this.snooze_selected(cx))),
             )
             .child(
-                Button::new("answer-decision-footer")
-                    .label(if can_answer {
-                        "Answer · ⌘↵"
-                    } else {
-                        "Choose an answer · ⌘↵"
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .when(self.state.can_answer(), |actions| {
+                        actions.child(self.render_answer_voice_controls(theme, cx))
                     })
-                    .small()
-                    .primary()
-                    .disabled(!can_answer || self.state.answer_in_flight)
-                    .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
+                    .child(
+                        Button::new("answer-decision-footer")
+                            .label(if can_answer {
+                                "Answer · ⌘↵"
+                            } else {
+                                "Choose an answer · ⌘↵"
+                            })
+                            .small()
+                            .primary()
+                            .disabled(!can_answer || self.state.answer_in_flight)
+                            .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
+                    ),
             )
     }
 

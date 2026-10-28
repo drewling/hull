@@ -105,7 +105,7 @@ impl DecisionsView {
         let shortcut = cx
             .try_global::<KeymapState>()
             .and_then(|keymap| crate::keymap::display_state_chord(ActionId::Dictate, keymap));
-        div().w_full().child(
+        div().flex().items_center().flex_shrink_0().child(
             render_voice_controls(&crate::voice_controls::VoiceControlProps {
                 id_prefix: "inbox",
                 state,
