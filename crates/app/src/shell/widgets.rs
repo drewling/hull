@@ -55,7 +55,7 @@ pub(super) fn sidebar_overlay(
     inbox_count: crate::decisions::InboxCountState,
     theme: &Theme,
     selection: &SidebarSelection,
-    shell: gpui::WeakEntity<AppShell>,
+    shell: &gpui::WeakEntity<AppShell>,
     switcher: AnyElement,
     provider_usage: &[crate::provider_usage::ProviderUsage],
 ) -> impl IntoElement {

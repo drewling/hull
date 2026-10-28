@@ -167,7 +167,7 @@ fn escape_dismisses_import_notice_after_palette_and_sidebar_overlay(
     window.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| {
-            shell.toggle_sidebar_overlay(window, true, cx)
+            shell.toggle_sidebar_overlay(window, true, cx);
         });
     });
     window.run_until_parked();
