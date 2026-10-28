@@ -57,35 +57,47 @@ pub(super) async fn prepare(
     runtime: &Runtime,
     mut input: GenerateInnerInput,
 ) -> Result<AdmissionResult, RuntimeError> {
-    let payload_bytes = generation_payload::encode(&input)?;
+    let payload_bytes = match generation_payload::encode(&input) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            complete_operation_without_generation(runtime, &mut input).await?;
+            return Err(error);
+        }
+    };
     let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(&payload_bytes));
     let route_plan = input.route_plan.take();
     let held_submission = input.held_submission.take();
     let wake_admission = input.wake_admission.take();
+    let route_registry = input.route_registry.take();
 
-    if input.seat_message.is_none()
-        && let Some(outcome) =
-            replay_existing(runtime, &input, route_plan.is_none(), payload_hash.clone()).await?
-    {
+    let replay = if input.seat_message.is_none() {
+        replay_existing(runtime, &input, route_plan.is_none(), payload_hash.clone()).await
+    } else {
+        Ok(None)
+    };
+    let replay = match replay {
+        Ok(replay) => replay,
+        Err(error) => {
+            complete_operation_without_generation(runtime, &mut input).await?;
+            return Err(error);
+        }
+    };
+    if let Some(outcome) = replay {
         if let Some(operation) = input.operation {
             operation.complete_without_generation(runtime).await?;
         }
         return Ok(AdmissionResult::Replayed(outcome));
     }
 
-    load_held_submission(runtime, &mut input, held_submission.as_ref()).await?;
-    let routes = runtime
-        .prepare_generation_routes(RoutePreparationInput {
-            run: input.run,
-            attempt: input.attempt,
-            scope: &input.scope,
-            route_id: &input.route_id,
-            route_source: &input.route_source,
-            route_plan: route_plan.as_deref(),
-            wake_admission: wake_admission.as_ref(),
-            tool_dispatch: input.tool_dispatch,
-        })
-        .await?;
+    let routes = prepare_routes(
+        runtime,
+        &mut input,
+        held_submission.as_ref(),
+        route_plan.as_deref(),
+        wake_admission.as_ref(),
+        route_registry.as_ref(),
+    )
+    .await?;
 
     let operation = match input.operation.take() {
         Some(operation) => operation,
@@ -142,6 +154,50 @@ pub(super) async fn prepare(
             operation,
         },
     )))
+}
+
+async fn prepare_routes(
+    runtime: &Runtime,
+    input: &mut GenerateInnerInput,
+    held_submission: Option<&hull_store::HeldGenerateAdmission>,
+    route_plan: Option<&[(AttemptId, hull_providers::RouteId)]>,
+    wake_admission: Option<&hull_store::WakeGenerateAdmission>,
+    route_registry: Option<&crate::RouteRegistry>,
+) -> Result<PreparedGenerationRoutes, RuntimeError> {
+    if let Err(error) = load_held_submission(runtime, input, held_submission).await {
+        complete_operation_without_generation(runtime, input).await?;
+        return Err(error);
+    }
+    match runtime
+        .prepare_generation_routes(RoutePreparationInput {
+            run: input.run,
+            attempt: input.attempt,
+            scope: &input.scope,
+            route_id: &input.route_id,
+            route_source: &input.route_source,
+            route_plan,
+            wake_admission,
+            tool_dispatch: input.tool_dispatch,
+            route_registry,
+        })
+        .await
+    {
+        Ok(routes) => Ok(routes),
+        Err(error) => {
+            complete_operation_without_generation(runtime, input).await?;
+            Err(error)
+        }
+    }
+}
+
+async fn complete_operation_without_generation(
+    runtime: &Runtime,
+    input: &mut GenerateInnerInput,
+) -> Result<(), RuntimeError> {
+    if let Some(operation) = input.operation.take() {
+        operation.complete_without_generation(runtime).await?;
+    }
+    Ok(())
 }
 
 async fn replay_existing(

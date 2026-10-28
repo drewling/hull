@@ -101,7 +101,13 @@ impl Runtime {
             });
         }
 
-        if !self.wake_route_ready(input.project, &input.route, &input.route_source) {
+        let route_registry = self.route_registry_snapshot()?;
+        if !self.wake_route_ready(
+            &route_registry,
+            input.project,
+            &input.route,
+            &input.route_source,
+        ) {
             return Ok(WakeDispatchOutcome::Unavailable {
                 wake: wake_id,
                 reason: WakeUnavailableReason::RouteUnavailable,
@@ -171,6 +177,12 @@ impl Runtime {
                 return Err(error);
             }
         };
+        #[cfg(test)]
+        if let Ok(mut hook) = self.inner.wake_after_claim_hook.lock()
+            && let Some(hook) = hook.take()
+        {
+            hook();
+        }
         let wake_admission = hull_store::WakeGenerateAdmission {
             wake: wake_id,
             wake_revision: input.wake.revision,
@@ -199,6 +211,7 @@ impl Runtime {
                 ToolDispatchMode::Enabled,
                 None,
                 Some(operation),
+                Some(route_registry),
             )
             .await?;
         Ok(WakeDispatchOutcome::Dispatched {
@@ -209,13 +222,11 @@ impl Runtime {
 
     fn wake_route_ready(
         &self,
+        registry: &super::RouteRegistry,
         project: ProjectId,
         route_id: &RouteId,
         route_source: &hull_core::SourceRevision,
     ) -> bool {
-        let Ok(registry) = self.route_registry_snapshot() else {
-            return false;
-        };
         if registry
             .host_settings
             .as_ref()
