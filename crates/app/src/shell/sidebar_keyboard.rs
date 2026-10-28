@@ -52,7 +52,7 @@ impl SidebarKeyboardTraversal {
             return false;
         };
         focus.focus(window, cx);
-        scroll_handle.scroll_to_item(*scroll_index);
+        scroll_handle.scroll_to_item(scroll_index.saturating_sub(1));
         true
     }
 }
