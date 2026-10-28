@@ -71,8 +71,41 @@ fn project_active_work_snapshot(
     work: ProjectActiveWorkPage,
     seat_snapshot: &ViewAvailability<SeatViewSnapshot>,
 ) -> ProjectActiveWorkSnapshot {
+    let seat_snapshot = match seat_snapshot {
+        ViewAvailability::Available(snapshot) => SeatSnapshotSource::Available(snapshot),
+        ViewAvailability::Unknown => SeatSnapshotSource::Unknown,
+        ViewAvailability::Unavailable => SeatSnapshotSource::Unavailable,
+        ViewAvailability::Unsupported => SeatSnapshotSource::Unsupported,
+    };
+    project_active_work_snapshot_from_seat_source(work, seat_snapshot)
+}
+
+pub(super) fn project_active_work_snapshot_with_seat_view(
+    work: ProjectActiveWorkPage,
+    seat_snapshot: &SeatViewSnapshot,
+) -> ProjectActiveWorkSnapshot {
+    let seat_snapshot = if seat_snapshot.project == work.project {
+        SeatSnapshotSource::Available(seat_snapshot)
+    } else {
+        SeatSnapshotSource::Unknown
+    };
+    project_active_work_snapshot_from_seat_source(work, seat_snapshot)
+}
+
+#[derive(Clone, Copy)]
+enum SeatSnapshotSource<'a> {
+    Available(&'a SeatViewSnapshot),
+    Unknown,
+    Unavailable,
+    Unsupported,
+}
+
+fn project_active_work_snapshot_from_seat_source(
+    work: ProjectActiveWorkPage,
+    seat_snapshot: SeatSnapshotSource<'_>,
+) -> ProjectActiveWorkSnapshot {
     let seat_freshness = match seat_snapshot {
-        ViewAvailability::Available(snapshot) => match &snapshot.availability {
+        SeatSnapshotSource::Available(snapshot) => match &snapshot.availability {
             ViewAvailability::Available(()) => {
                 ViewAvailability::Available(ActiveWorkSeatFreshness {
                     cursor: snapshot.cursor,
@@ -83,9 +116,9 @@ fn project_active_work_snapshot(
             ViewAvailability::Unavailable => ViewAvailability::Unavailable,
             ViewAvailability::Unsupported => ViewAvailability::Unsupported,
         },
-        ViewAvailability::Unknown => ViewAvailability::Unknown,
-        ViewAvailability::Unavailable => ViewAvailability::Unavailable,
-        ViewAvailability::Unsupported => ViewAvailability::Unsupported,
+        SeatSnapshotSource::Unknown => ViewAvailability::Unknown,
+        SeatSnapshotSource::Unavailable => ViewAvailability::Unavailable,
+        SeatSnapshotSource::Unsupported => ViewAvailability::Unsupported,
     };
     let items = work
         .items
@@ -113,14 +146,14 @@ fn project_active_work_snapshot(
 
 fn active_seats_for_task(
     project: ProjectId,
-    snapshot: &ViewAvailability<SeatViewSnapshot>,
+    snapshot: SeatSnapshotSource<'_>,
     task: TaskId,
 ) -> ViewAvailability<Vec<SeatId>> {
     let snapshot = match snapshot {
-        ViewAvailability::Available(snapshot) => snapshot,
-        ViewAvailability::Unknown => return ViewAvailability::Unknown,
-        ViewAvailability::Unavailable => return ViewAvailability::Unavailable,
-        ViewAvailability::Unsupported => return ViewAvailability::Unsupported,
+        SeatSnapshotSource::Available(snapshot) => snapshot,
+        SeatSnapshotSource::Unknown => return ViewAvailability::Unknown,
+        SeatSnapshotSource::Unavailable => return ViewAvailability::Unavailable,
+        SeatSnapshotSource::Unsupported => return ViewAvailability::Unsupported,
     };
     if snapshot.project != project {
         return ViewAvailability::Unknown;
@@ -249,8 +282,12 @@ mod tests {
             )],
         };
 
-        let snapshot =
-            project_active_work_snapshot(page, &ViewAvailability::Available(seat_snapshot));
+        let existing_api = project_active_work_snapshot(
+            page.clone(),
+            &ViewAvailability::Available(seat_snapshot.clone()),
+        );
+        let snapshot = project_active_work_snapshot_with_seat_view(page, &seat_snapshot);
+        assert_eq!(snapshot, existing_api);
         assert_eq!(snapshot.work_cursor, EventCursor::new(12));
         assert_eq!(
             snapshot.seat_snapshot,
@@ -271,6 +308,30 @@ mod tests {
                 owner_seat_ids: vec![seat],
             })
         );
+    }
+
+    #[test]
+    fn reused_seat_snapshot_from_another_project_is_not_trusted() {
+        let project = ProjectId::new();
+        let other_project = ProjectId::new();
+        let seat_snapshot = SeatViewSnapshot {
+            project: other_project,
+            cursor: EventCursor::new(10),
+            observed_at: Timestamp::now(),
+            availability: ViewAvailability::Available(()),
+            seats: Vec::new(),
+        };
+        let work = ProjectActiveWorkPage {
+            project,
+            items: Vec::new(),
+            has_more: false,
+            work_cursor: EventCursor::new(12),
+        };
+
+        let snapshot = project_active_work_snapshot_with_seat_view(work, &seat_snapshot);
+
+        assert_eq!(snapshot.work_cursor, EventCursor::new(12));
+        assert_eq!(snapshot.seat_snapshot, ViewAvailability::Unknown);
     }
 
     #[test]
@@ -333,7 +394,7 @@ mod tests {
         };
 
         assert_eq!(
-            active_seats_for_task(project, &ViewAvailability::Available(snapshot), task,),
+            active_seats_for_task(project, SeatSnapshotSource::Available(&snapshot), task,),
             ViewAvailability::Unknown
         );
     }
@@ -421,7 +482,14 @@ mod tests {
             .await
             .unwrap();
 
-        let snapshot = runtime.project_active_work_snapshot(project).await.unwrap();
+        let seat_view = runtime
+            .seat_view_snapshot(project, ACTIVE_WORK_SEAT_LIMIT)
+            .await
+            .unwrap();
+        let snapshot = runtime
+            .project_active_work_snapshot_with_seat_view(project, &seat_view)
+            .await
+            .unwrap();
 
         assert_eq!(snapshot.project, project);
         assert_eq!(snapshot.items.len(), 1);
@@ -438,10 +506,13 @@ mod tests {
             snapshot.items[0].current_running_seat_ids,
             ViewAvailability::Available(Vec::new())
         );
-        assert!(matches!(
+        assert_eq!(
             snapshot.seat_snapshot,
-            ViewAvailability::Available(_)
-        ));
+            ViewAvailability::Available(ActiveWorkSeatFreshness {
+                cursor: seat_view.cursor,
+                observed_at: seat_view.observed_at,
+            })
+        );
         runtime
             .shutdown(super::super::ShutdownMode::Drain)
             .await
