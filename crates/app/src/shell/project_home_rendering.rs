@@ -175,7 +175,7 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
                     metadata = metadata.child(
                         h_flex()
                             .id("project-home-path")
-                            .gap(px(spacing::XXXS))
+                            .gap(px(spacing::XXS))
                             .tooltip(move |window, cx| {
                                 Tooltip::new(tooltip_path.clone()).build(window, cx)
                             })
@@ -185,7 +185,8 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
                     if let Some(label) = model.folder_issue.and_then(
                         crate::shell::runtime_data::ProjectRecoveryIssue::observed_folder_label,
                     ) {
-                        metadata = metadata.child(label);
+                        metadata =
+                            metadata.child(div().text_color(theme.status_waiting).child(label));
                     }
                 }
                 None => metadata = metadata.child("Folder not set"),
@@ -198,7 +199,8 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
         match &model.seats {
             ProjectHomeSection::Ready(seats) => {
                 if model.folder_issue.is_some() || model.recovery_issue.is_some() {
-                    metadata = metadata.child("Seat activity recorded; live status unconfirmed");
+                    metadata =
+                        metadata.child("Seat activity is recorded. Live status is unconfirmed.");
                 } else {
                     let (working, idle) = seats.iter().fold((0, 0), |(working, idle), seat| {
                         match home_seat_status(seat) {
