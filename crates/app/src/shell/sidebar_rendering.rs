@@ -686,8 +686,7 @@ fn needs_you_sidebar_section(
                         row,
                         theme,
                         shell,
-                        scroll_handle,
-                        row_scroll_index,
+                        (scroll_handle, row_scroll_index),
                     )
                     .into_any_element(),
                 );
@@ -715,8 +714,7 @@ fn needs_you_sidebar_row(
     row: &crate::project_home::NeedsYouRow,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
-    scroll_handle: &gpui::ScrollHandle,
-    scroll_index: usize,
+    scroll: (&gpui::ScrollHandle, usize),
 ) -> impl IntoElement {
     let decision = row.decision.request.id;
     let title = row.decision.request.question.clone();
@@ -730,6 +728,7 @@ fn needs_you_sidebar_row(
         .read(cx)
         .clone();
     let weak_keyboard = shell.clone();
+    let (scroll_handle, scroll_index) = scroll;
     let scroll_handle = scroll_handle.clone();
     div()
         .w_full()
