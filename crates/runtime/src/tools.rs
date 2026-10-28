@@ -6,6 +6,7 @@ use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) mod delegation;
+pub(crate) mod routine;
 
 /// Boxed future for an immutable Runtime-owned tool implementation.
 pub type ToolFuture<'a> =
@@ -178,6 +179,12 @@ pub(crate) enum ToolBackend {
     ProjectDelegateWork {
         project: ProjectId,
     },
+    ProjectListSeats {
+        project: ProjectId,
+    },
+    ProjectCreateRoutine {
+        project: ProjectId,
+    },
     BoundedProcess {
         project: ProjectId,
         root: PathBuf,
@@ -204,7 +211,9 @@ impl ToolBackend {
             Self::ProjectCreatePod { project }
             | Self::ProjectRenamePod { project }
             | Self::ProjectSetSeatPod { project }
-            | Self::ProjectDelegateWork { project } => Some(*project),
+            | Self::ProjectDelegateWork { project }
+            | Self::ProjectListSeats { project }
+            | Self::ProjectCreateRoutine { project } => Some(*project),
             _ => None,
         }
     }
@@ -240,6 +249,8 @@ impl ToolRegistration {
             | ToolBackend::ProjectRenamePod { project }
             | ToolBackend::ProjectSetSeatPod { project }
             | ToolBackend::ProjectDelegateWork { project }
+            | ToolBackend::ProjectListSeats { project }
+            | ToolBackend::ProjectCreateRoutine { project }
             | ToolBackend::BoundedProcess { project, .. }
             | ToolBackend::Mcp { project, .. } => Some(*project),
         }
@@ -558,6 +569,68 @@ impl ToolRegistration {
         }
     }
 
+    /// Registers routine creation, available only to the designated project lead.
+    #[must_use]
+    pub fn project_create_routine(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.create_routine",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "instruction": {"type": "string"},
+                    "target": {"type": "string"},
+                    "schedule_kind": {
+                        "type": "string",
+                        "enum": ["one_off", "daily", "weekly"],
+                        "description": "Use one_off for a single RFC 3339 datetime, daily for a local time every day, or weekly for a local time on selected weekdays."
+                    },
+                    "at": {
+                        "type": "string",
+                        "description": "Required for one_off: an RFC 3339 datetime with an explicit UTC offset, for example 2026-10-29T09:00:00-05:00."
+                    },
+                    "time": {
+                        "type": "string",
+                        "description": "Required for daily and weekly: local 24-hour time in HH:MM form, for example 09:30."
+                    },
+                    "timezone": {
+                        "type": "string",
+                        "description": "Required for daily and weekly: an IANA time zone such as America/Chicago."
+                    },
+                    "weekdays": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "Required for weekly: distinct weekday numbers, Monday=1 through Sunday=7."
+                    }
+                },
+                "required": ["title", "instruction", "target", "schedule_kind"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectCreateRoutine { project },
+            schema,
+        }
+    }
+
+    /// Registers a read-only, project-scoped seat roster for the designated project lead.
+    #[must_use]
+    pub fn project_list_seats(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.list_seats",
+            serde_json::json!({
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectListSeats { project },
+            schema,
+        }
+    }
+
     /// Registers a shell that runs commands from the active project's root.
     ///
     /// Calls may set `timeout_seconds` from 1 to 86,400 seconds. The default is 600 seconds.
@@ -814,5 +887,50 @@ mod tests {
                 root: registered_root
             } if *registered_project == project && registered_root == &root
         ));
+    }
+
+    #[test]
+    fn project_create_routine_is_project_scoped_and_requires_schedule_details() {
+        let project = ProjectId::new();
+        let registration = ToolRegistration::project_create_routine(project);
+
+        assert_eq!(registration.schema().name, "project.create_routine");
+        assert_eq!(registration.project_scope(), Some(project));
+        assert_eq!(
+            registration.schema().schema["required"],
+            serde_json::json!(["title", "instruction", "target", "schedule_kind"])
+        );
+        assert_eq!(
+            registration.schema().schema["properties"]["schedule_kind"]["enum"],
+            serde_json::json!(["one_off", "daily", "weekly"])
+        );
+        assert_eq!(
+            registration.schema().schema["properties"]["weekdays"]["description"],
+            "Required for weekly: distinct weekday numbers, Monday=1 through Sunday=7."
+        );
+        assert_eq!(
+            registration.schema().schema["properties"]["time"]["description"],
+            "Required for daily and weekly: local 24-hour time in HH:MM form, for example 09:30."
+        );
+        assert_eq!(
+            registration.schema().schema["properties"]["at"]["description"],
+            "Required for one_off: an RFC 3339 datetime with an explicit UTC offset, for example 2026-10-29T09:00:00-05:00."
+        );
+        assert_eq!(registration.schema().schema["additionalProperties"], false);
+    }
+
+    #[test]
+    fn project_list_seats_is_project_scoped_and_lead_only() {
+        let project = ProjectId::new();
+        let registration = ToolRegistration::project_list_seats(project);
+
+        assert_eq!(registration.schema().name, "project.list_seats");
+        assert_eq!(registration.project_scope(), Some(project));
+        assert_eq!(registration.backend.requires_project_lead(), Some(project));
+        assert_eq!(registration.schema().schema["additionalProperties"], false);
+        assert_eq!(
+            registration.schema().schema["properties"],
+            serde_json::json!({})
+        );
     }
 }
