@@ -1,0 +1,25 @@
+#!/bin/sh
+# Keep Cargo's Clippy workspace-wrapper path unique to this worktree while
+# preserving cargo-clippy's actual compiler driver and toolchain selection.
+set -eu
+
+if [ "$#" -eq 0 ]; then
+    echo "clippy-workspace-rustc: missing rustc argument" >&2
+    exit 2
+fi
+
+compiler_path=$1
+case "$compiler_path" in
+    */*)
+        candidate="${compiler_path%/*}/clippy-driver"
+        if [ -x "$candidate" ]; then
+            exec "$candidate" "$@"
+        fi
+        ;;
+esac
+
+driver=$(command -v clippy-driver) || {
+    echo "clippy-workspace-rustc: clippy-driver is not on PATH" >&2
+    exit 127
+}
+exec "$driver" "$@"
