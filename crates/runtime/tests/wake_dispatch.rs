@@ -59,42 +59,22 @@ struct Harness {
     provider: Arc<WakeProvider>,
     wake: hull_store::WakeIntent,
     input: Message,
+    evidence: Option<ArtifactRef>,
 }
 
 #[allow(clippy::too_many_lines)]
-async fn harness(with_input: bool) -> Harness {
+async fn harness(with_input: bool, with_evidence: bool) -> Harness {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let first_seat = SeatId::new();
     let target = SeatId::new();
     let task = TaskId::new();
     let route = RouteId::from("wake-test-route");
-    let provider_id = ProviderId::from("wake-test-provider");
     let provider = Arc::new(WakeProvider {
         calls: AtomicUsize::new(0),
         received: Arc::new(Mutex::new(Vec::new())),
     });
-    let runtime = Runtime::new(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "wake-test-model",
-            None,
-            RouteCapabilities {
-                required: CapabilityRequirements::from_iter([Capability::Streaming]),
-                available: CapabilityAvailability::from_iter([Capability::Streaming]),
-            },
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "Wake test provider".into(),
-            adapter: provider.clone(),
-        }],
-    )
-    .unwrap();
+    let runtime = runtime_for(root.path(), route.clone(), provider.clone());
 
     runtime
         .submit(RuntimeCommand::CreateProject {
@@ -168,6 +148,16 @@ async fn harness(with_input: bool) -> Harness {
             .unwrap();
     }
 
+    let evidence = with_evidence.then(|| {
+        let bytes = b"handoff evidence";
+        let artifact = ArtifactRef {
+            path: ProjectRelativePath::new(format!("{project}/handoff/evidence.txt")).unwrap(),
+            content_hash: ContentHash::sha256(bytes),
+            media_type: Some("text/plain".into()),
+        };
+        write_artifact(&root.path().join("artifacts"), &artifact, bytes);
+        artifact
+    });
     let holder = "wake-test-first-owner".to_owned();
     let first_owner = runtime
         .acquire_owner(
@@ -178,6 +168,25 @@ async fn harness(with_input: bool) -> Harness {
         )
         .await
         .unwrap();
+    if let Some(artifact) = evidence.clone() {
+        let revision = runtime
+            .work_snapshot(project, task, 32)
+            .await
+            .unwrap()
+            .revision;
+        runtime
+            .submit(RuntimeCommand::AttachWorkEvidence {
+                command_id: CommandId::new(),
+                project,
+                task,
+                item: obligation,
+                expected_work_revision: revision,
+                fence: first_owner.fence,
+                artifact,
+            })
+            .await
+            .unwrap();
+    }
     runtime
         .submit(RuntimeCommand::HandoffWork {
             command_id: CommandId::new(),
@@ -187,6 +196,11 @@ async fn harness(with_input: bool) -> Harness {
             from_owner: first_seat,
             to_owner: target,
             fence: first_owner.fence,
+            context: hull_core::WorkHandoffContext {
+                summary: "Continue the current work.".into(),
+                next_action: "Review the existing task and proceed.".into(),
+                evidence: evidence.clone().into_iter().collect(),
+            },
         })
         .await
         .unwrap();
@@ -212,7 +226,32 @@ async fn harness(with_input: bool) -> Harness {
         provider,
         wake,
         input,
+        evidence,
     }
+}
+
+fn runtime_for(root: &Path, route: RouteId, provider: Arc<WakeProvider>) -> Runtime {
+    Runtime::new(
+        Store::open(root.join("store.sqlite")).unwrap(),
+        root.join("artifacts"),
+        vec![Route::new(
+            route,
+            ProviderId::from("wake-test-provider"),
+            "https://example.invalid",
+            "wake-test-model",
+            None,
+            RouteCapabilities {
+                required: CapabilityRequirements::from_iter([Capability::Streaming]),
+                available: CapabilityAvailability::from_iter([Capability::Streaming]),
+            },
+        )],
+        vec![ProviderRegistration {
+            id: ProviderId::from("wake-test-provider"),
+            name: "Wake test provider".into(),
+            adapter: provider,
+        }],
+    )
+    .unwrap()
 }
 
 fn write_artifact(root: &Path, artifact: &ArtifactRef, bytes: &[u8]) {
@@ -242,7 +281,7 @@ fn dispatch_input(h: &Harness) -> WakeDispatchInput {
 
 #[tokio::test]
 async fn missing_execution_input_is_unavailable_before_wake_claim() {
-    let h = harness(false).await;
+    let h = harness(false, false).await;
     let input = dispatch_input(&h);
     let outcome = h.runtime.dispatch_wake(input.clone()).await.unwrap();
     assert!(matches!(
@@ -277,7 +316,7 @@ async fn missing_execution_input_is_unavailable_before_wake_claim() {
 
 #[tokio::test]
 async fn wake_dispatch_uses_authored_input_and_claimed_owner_fence() {
-    let h = harness(true).await;
+    let h = harness(true, false).await;
     let before = h
         .runtime
         .work_snapshot(h.project, h.task, 16)
@@ -321,4 +360,69 @@ async fn wake_dispatch_uses_authored_input_and_claimed_owner_fence() {
         .shutdown(hull_runtime::ShutdownMode::Drain)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn unavailable_handoff_evidence_leaves_wake_pending_for_retry() {
+    let mut h = harness(true, true).await;
+    let artifact = h.evidence.as_ref().unwrap();
+    let path = h
+        ._root
+        .path()
+        .join("artifacts")
+        .join(artifact.path.as_str());
+    fs::remove_file(&path).unwrap();
+
+    let outcome = h.runtime.dispatch_wake(dispatch_input(&h)).await.unwrap();
+    assert!(matches!(
+        outcome,
+        WakeDispatchOutcome::Unavailable {
+            wake,
+            reason: WakeUnavailableReason::HandoffEvidenceUnavailable,
+        } if wake == h.wake.id
+    ));
+    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        h.runtime
+            .pending_wakes_due(h.project, Timestamp::from_utc(chrono::Utc::now()), 8)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|wake| wake.id == h.wake.id)
+            .count(),
+        1
+    );
+
+    h.runtime
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
+    drop(h.runtime);
+    h.runtime = runtime_for(h._root.path(), h.route.clone(), h.provider.clone());
+
+    write_artifact(
+        &h._root.path().join("artifacts"),
+        artifact,
+        b"handoff evidence",
+    );
+    let retried = h.runtime.dispatch_wake(dispatch_input(&h)).await.unwrap();
+    assert!(matches!(
+        retried,
+        WakeDispatchOutcome::Dispatched { wake, .. } if wake == h.wake.id
+    ));
+    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 1);
+    let received = h.provider.received.lock().unwrap().clone();
+    assert!(received.contains(&h.input));
+    assert!(received.iter().any(|message| {
+        message.role() == Role::System
+            && message.content().iter().any(|content| {
+                matches!(content, ContentBlock::Text { text }
+                    if text.starts_with("Predecessor handoff for task ")
+                        && text.contains("Summary of predecessor outcome:")
+                        && text.contains("Continue the current work.")
+                        && text.contains("Next action:")
+                        && text.contains("Review the existing task and proceed.")
+                        && text.contains("Selected evidence references are pointers only;"))
+            })
+    }));
 }
