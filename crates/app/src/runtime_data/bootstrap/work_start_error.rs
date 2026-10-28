@@ -1,49 +1,62 @@
 use hull_core::ProjectId;
 use hull_runtime::RuntimeError;
 use std::{error::Error, fmt, future::Future};
-use tokio::{runtime::Handle, task::JoinError};
+use tokio::{runtime::Handle, sync::oneshot, task::JoinError};
 
 pub(super) struct WorkStartError {
     operation: &'static str,
-    message: &'static str,
+    message: String,
     cause: Option<Cause>,
 }
 
 enum Cause {
     Runtime(RuntimeError),
     Executor(JoinError),
+    CompletionChannel(oneshot::error::RecvError),
 }
 
 impl WorkStartError {
-    pub(super) const fn safe(operation: &'static str, message: &'static str) -> Self {
+    pub(super) fn safe(operation: &'static str, message: impl Into<String>) -> Self {
         Self {
             operation,
-            message,
+            message: message.into(),
             cause: None,
         }
     }
 
     pub(super) fn runtime(
         operation: &'static str,
-        message: &'static str,
+        message: impl Into<String>,
         cause: RuntimeError,
     ) -> Self {
         Self {
             operation,
-            message,
+            message: message.into(),
             cause: Some(Cause::Runtime(cause)),
         }
     }
 
     pub(super) fn executor(
         operation: &'static str,
-        message: &'static str,
+        message: impl Into<String>,
         cause: JoinError,
     ) -> Self {
         Self {
             operation,
-            message,
+            message: message.into(),
             cause: Some(Cause::Executor(cause)),
+        }
+    }
+
+    pub(super) fn completion_channel(
+        operation: &'static str,
+        message: impl Into<String>,
+        cause: oneshot::error::RecvError,
+    ) -> Self {
+        Self {
+            operation,
+            message: message.into(),
+            cause: Some(Cause::CompletionChannel(cause)),
         }
     }
 
@@ -94,6 +107,7 @@ impl WorkStartError {
             Some(Cause::Runtime(_)) => "runtime",
             Some(Cause::Executor(error)) if error.is_panic() => "executor_panicked",
             Some(Cause::Executor(_)) => "executor_cancelled",
+            Some(Cause::CompletionChannel(_)) => "completion_channel_closed",
             None => "none",
         }
     }
@@ -101,7 +115,7 @@ impl WorkStartError {
 
 impl fmt::Display for WorkStartError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.message)
+        formatter.write_str(&self.message)
     }
 }
 
@@ -110,6 +124,7 @@ impl Error for WorkStartError {
         match &self.cause {
             Some(Cause::Runtime(error)) => Some(error),
             Some(Cause::Executor(error)) => Some(error),
+            Some(Cause::CompletionChannel(error)) => Some(error),
             None => None,
         }
     }
@@ -155,5 +170,30 @@ mod tests {
                 .and_then(|source| source.downcast_ref::<JoinError>())
                 .is_some_and(JoinError::is_panic)
         );
+    }
+
+    #[tokio::test]
+    async fn closed_completion_channel_is_retained_as_a_typed_source() {
+        let (sender, receiver) = oneshot::channel::<()>();
+        drop(sender);
+        let cause = receiver
+            .await
+            .expect_err("dropping the sender closes the completion channel");
+        let error = WorkStartError::completion_channel(
+            "confirm_run",
+            "The Runtime stopped before the run could be confirmed.",
+            cause,
+        );
+
+        assert_eq!(
+            error.to_string(),
+            "The Runtime stopped before the run could be confirmed."
+        );
+        assert!(
+            Error::source(&error)
+                .and_then(|source| source.downcast_ref::<oneshot::error::RecvError>())
+                .is_some()
+        );
+        assert_eq!(error.cause_class(), "completion_channel_closed");
     }
 }

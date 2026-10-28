@@ -732,6 +732,10 @@ impl RuntimeProjectData {
             None,
         )
         .await
+        .map_err(|error| {
+            error.report(self.project);
+            error.to_string()
+        })
         .map(SeatMessageResult::Started)
     }
 
@@ -1024,27 +1028,36 @@ impl RuntimeProjectData {
     }
 
     #[cfg(test)]
-    pub(crate) async fn start_work(&self, plan: WorkStartPlan) -> Result<StartedRun, String> {
+    async fn start_work(&self, plan: WorkStartPlan) -> Result<StartedRun, WorkStartError> {
         self.start_work_with_progress(plan, None).await
     }
 
-    pub(crate) async fn start_work_with_progress(
+    async fn start_work_with_progress(
         &self,
         plan: WorkStartPlan,
         seat_ready: Option<oneshot::Sender<()>>,
-    ) -> Result<StartedRun, String> {
+    ) -> Result<StartedRun, WorkStartError> {
         if plan.create.scope.project() != self.project || plan.authored_message.content().is_empty()
         {
-            return Err("The work request is invalid. Review it and try again.".to_owned());
+            return Err(WorkStartError::safe(
+                "validate_request",
+                "The work request is invalid. Review it and try again.",
+            ));
         }
         let project = self.project;
-        let context = self.project_runtime_context(project).await?;
+        let context = self.project_runtime_context(project).await.map_err(|_| {
+            WorkStartError::safe(
+                "resolve_project",
+                "The project runtime is unavailable. Reopen the project and try again.",
+            )
+        })?;
         let route_settings = if self.project_contexts.is_startup_project(project) {
             self.route_settings.clone()
         } else {
             context.route_settings.clone()
         };
-        let resolved = Self::resolve_start_route_with_settings(&route_settings)?;
+        let resolved = Self::resolve_start_route_with_settings(&route_settings)
+            .map_err(|message| WorkStartError::safe("resolve_route", message))?;
         let runtime = context.runtime;
         let ensure_seat = hull_runtime::EnsureNativeSeatForStart {
             request_id: plan.seat_request_id,
@@ -1064,11 +1077,7 @@ impl RuntimeProjectData {
                     .await
             },
         )
-        .await
-        .map_err(|error| {
-            error.report(project);
-            error.to_string()
-        })?
+        .await?
         .seat;
         if let Some(seat_ready) = seat_ready {
             let _ = seat_ready.send(());
@@ -1076,14 +1085,12 @@ impl RuntimeProjectData {
         let mut dispatch_plan = plan;
         dispatch_plan.create.owner = seat;
         let guard = self.tracker.begin_operation().ok_or_else(|| {
-            "The Runtime is shutting down. Reopen the project to retry.".to_owned()
+            WorkStartError::safe(
+                "admit_start",
+                "The Runtime is shutting down. Reopen the project to retry.",
+            )
         })?;
-        self.persist_start_work(&runtime, &dispatch_plan)
-            .await
-            .map_err(|error| {
-                error.report(project);
-                error.to_string()
-            })?;
+        self.persist_start_work(&runtime, &dispatch_plan).await?;
         self.dispatch_start_run(
             runtime,
             dispatch_plan,
@@ -1093,10 +1100,6 @@ impl RuntimeProjectData {
             guard,
         )
         .await
-        .map_err(|error| {
-            error.report(project);
-            error.to_string()
-        })
     }
 
     fn resolve_default_route(&self) -> Result<&ConfiguredRouteSummary, String> {
@@ -1298,11 +1301,13 @@ impl RuntimeProjectData {
                     )),
                 },
                 result = &mut completion => {
-                    let Ok(result) = result else {
-                        return Err(WorkStartError::safe(
+                    let result = match result {
+                        Ok(result) => result,
+                        Err(error) => return Err(WorkStartError::completion_channel(
                             "confirm_run",
                             "The Runtime stopped before the run could be confirmed.",
-                        ));
+                            error,
+                        )),
                     };
                     let receipt_confirms_run = result
                         .as_ref()
