@@ -387,8 +387,8 @@ impl Runtime {
                 cancellation.clone(),
             )
             .await
-        } else if let ToolBackend::ProjectDelegateWork { project } = &registration.backend {
-            tools::delegation::delegate_work(
+        } else if let ToolBackend::ProjectDelegateWork { .. } = &registration.backend {
+            crate::tools::delegation::delegate_work(
                 self,
                 ToolExecutionContext {
                     run: context.clone(),
