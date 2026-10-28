@@ -30,5 +30,5 @@ Slice 08 remains in progress. Runtime and New Work have a bounded macOS capture-
 ## Next, in order
 
 1. Run the explicit installer, verify the installed model files, then verify the signed release app's microphone permission and the real New Work transcript draft flow.
-2. Push-to-talk and dictation into every input, including the inbox.
+2. Verify push-to-talk and dictation on a live microphone in every input, including the inbox.
 3. Pin and verify the `sherpa-onnx-sys` native build archives, then complete fixed-corpus latency and accuracy, recorded demo, and designer acceptance.
