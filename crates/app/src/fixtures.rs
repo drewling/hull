@@ -1,7 +1,7 @@
 use crate::format::relative_age;
 use hull_core::{
-    AttentionReason, LastActivity, PodId, SeatAttention, SeatLifecycleState, SeatTaskSummary,
-    SeatView, SeatViewSnapshot, Timestamp, ViewAvailability,
+    AttentionReason, ExecutionState, LastActivity, PodId, SeatAttention, SeatLifecycleState,
+    SeatTaskSummary, SeatView, SeatViewSnapshot, Timestamp, ViewAvailability,
 };
 use std::collections::HashMap;
 
@@ -139,13 +139,16 @@ pub(crate) fn app_seat_status_for_view(seat: &SeatView) -> AppSeatStatus {
         } => AppSeatStatus::Stale,
         SeatAttention::Unknown | SeatAttention::None
             if seat.last_activity == LastActivity::NeverActive
-                && !matches!(seat.current_run, ViewAvailability::Available(Some(_))) =>
+                && !matches!(seat.current_run, ViewAvailability::Available(Some(_)))
+                && seat.delivery.execution != ExecutionState::Active =>
         {
             AppSeatStatus::Idle
         }
         SeatAttention::Unknown => AppSeatStatus::Unknown,
+        SeatAttention::None if seat.delivery.execution == ExecutionState::Active => {
+            AppSeatStatus::Running
+        }
         SeatAttention::None => match (&seat.current_run, &seat.current_task, &seat.lifecycle) {
-            (ViewAvailability::Available(Some(_)), _, _) => AppSeatStatus::Running,
             (
                 ViewAvailability::Available(None),
                 ViewAvailability::Available(None),
@@ -346,8 +349,8 @@ mod tests {
     };
     use hull_core::{
         DeliveryGuardState, DeliveryPolicy, ExecutionState, LastActivity, PodId, ProjectId,
-        QuiescenceState, SeatAttention, SeatDeliveryControl, SeatId, SeatTaskSummary, SeatView,
-        TaskId, Timestamp, ViewAvailability,
+        QuiescenceState, SeatAttention, SeatDeliveryControl, SeatId, SeatLifecycleState,
+        SeatTaskSummary, SeatView, TaskId, Timestamp, ViewAvailability,
     };
 
     #[test]
@@ -377,6 +380,41 @@ mod tests {
         };
 
         assert_eq!(app_seat_status_for_view(&seat), AppSeatStatus::Idle);
+    }
+
+    #[test]
+    fn persisted_running_row_is_unknown_until_runtime_observes_local_execution() {
+        let mut seat = SeatView {
+            project: ProjectId::new(),
+            seat: SeatId::new(),
+            pod: ViewAvailability::Unknown,
+            generation: ViewAvailability::Unknown,
+            display_name: "Builder".to_owned(),
+            lifecycle: ViewAvailability::Available(SeatLifecycleState::Awake),
+            attention: SeatAttention::None,
+            current_task: ViewAvailability::Available(Some(SeatTaskSummary {
+                id: TaskId::new(),
+                title: "Previously assigned task".to_owned(),
+            })),
+            current_run: ViewAvailability::Available(Some(hull_core::RunId::new())),
+            route_label: ViewAvailability::Unknown,
+            last_activity: LastActivity::Unknown,
+            usage: ViewAvailability::Unknown,
+            delivery: SeatDeliveryControl {
+                desired_policy: ViewAvailability::Available(DeliveryPolicy::Automatic),
+                effective_guard: DeliveryGuardState::Unknown,
+                execution: ExecutionState::Unknown,
+                quiescence: QuiescenceState::Unknown,
+                control_revision: ViewAvailability::Unknown,
+                held_delivery_count: ViewAvailability::Unknown,
+                reason: None,
+            },
+        };
+
+        assert_eq!(app_seat_status_for_view(&seat), AppSeatStatus::Unknown);
+
+        seat.delivery.execution = ExecutionState::Active;
+        assert_eq!(app_seat_status_for_view(&seat), AppSeatStatus::Running);
     }
 
     #[test]
