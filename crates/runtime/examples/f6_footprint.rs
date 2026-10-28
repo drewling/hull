@@ -1,8 +1,11 @@
 //! Runtime-only footprint baseline using the public Runtime and `SQLite` Store.
 //!
 //! Run with `cargo run -p hull-runtime --example f6_footprint -- --measure`.
-//! The harness includes this process, a two-thread Tokio executor, Runtime, Store, and a fixture
-//! provider. It does not include the desktop UI, launcher, MCP servers, or external providers.
+//! Acceptance mode splits active Runtime-facade scaling from the production CLI idle lifecycle.
+//! It does not measure the desktop UI or launcher and never calls an external provider.
+
+#[path = "f6_footprint/production.rs"]
+mod production;
 
 use futures_util::{StreamExt, stream};
 use hull_core::{
@@ -40,6 +43,7 @@ const WINDOW: Duration = Duration::from_secs(20);
 const PROVIDER_HOLD: Duration = Duration::from_secs(27);
 const DEFAULT_SAMPLES: usize = 3;
 const LIMIT: usize = 10_000;
+const ROSTER_LIMIT: usize = 500;
 const ROUTE_NAME: &str = "f6-fixture-route";
 
 struct FixtureProvider {
@@ -175,11 +179,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let samples = sample_count(&args)?;
     if args.iter().any(|arg| arg == "--plan") {
-        println!("seat_count,state,sample,window_seconds");
-        for seats in [0, 1, 5, 20] {
+        println!("seat_count,state,sample,path,window_seconds");
+        for sample in 1..=samples {
+            println!(
+                "0,reference,{sample},runtime-reference,{}",
+                WINDOW.as_secs()
+            );
+        }
+        for seats in [1, 5, 20] {
             for state in ["idle", "active"] {
                 for sample in 1..=samples {
-                    println!("{seats},{state},{sample},{}", WINDOW.as_secs());
+                    let path = if state == "idle" {
+                        "production-cli-idle"
+                    } else {
+                        "runtime-facade-active+mcp"
+                    };
+                    println!("{seats},{state},{sample},{path},{}", WINDOW.as_secs());
                 }
             }
         }
@@ -188,9 +203,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if args.iter().any(|arg| arg == "--smoke") {
         for state in ["idle", "active"] {
             for sample in 1..=samples {
-                let observation = Box::pin(measure_cell(1, state, sample)).await?;
+                let observation = Box::pin(measure_preliminary_cell(1, state, sample)).await?;
                 println!(
-                    "smoke,1,{state},{sample},startup_ms={:.3},rss_start_kib={},rss_end_kib={},cpu_percent={:.3},tree_rss_start_kib={},tree_rss_end_kib={},child_rss_start_kib={},child_rss_end_kib={},process_count_start={},process_count_end={},pids_start={},pids_end={},fd_count_start={},fd_count_end={}",
+                    "smoke,1,{state},{sample},path={},proof={},startup_ms={:.3},rss_start_kib={},rss_end_kib={},cpu_percent={:.3},tree_rss_start_kib={},tree_rss_end_kib={},child_rss_start_kib={},child_rss_end_kib={},process_count_start={},process_count_end={},pids_start={},pids_end={},fd_count_start={},fd_count_end={}",
+                    observation.path,
+                    observation.proof,
                     observation.startup_ms,
                     observation.process.rss_start_kib,
                     observation.process.rss_end_kib,
@@ -214,40 +231,147 @@ async fn main() -> Result<(), Box<dyn Error>> {
         run_mcp_cycle().await?;
         return Ok(());
     }
+    if args.iter().any(|arg| arg == "--production-probe") {
+        let hull_bin = option_path(&args, "--hull-bin")?;
+        let idle_after_seconds = option_u64(&args, "--idle-after-seconds")?;
+        if idle_after_seconds == 0 {
+            return Err("--idle-after-seconds must be greater than zero".into());
+        }
+        println!("PROBE_ONLY=true; one seat per path; not acceptance evidence");
+        for state in ["active", "idle"] {
+            let observation = if state == "active" {
+                production::measure_active_cell(1, 1).await?
+            } else {
+                production::measure_cli_idle_cell(&hull_bin, 1, 1, idle_after_seconds).await?
+            };
+            println!(
+                "state={state};path={};proof={};startup_ms={:.3};coordinator_rss_kib={}..{};tree_rss_kib={}..{};fds={}..{}",
+                observation.path,
+                observation.proof,
+                observation.startup_ms,
+                observation.process.rss_start_kib,
+                observation.process.rss_end_kib,
+                observation.process.process_tree_rss_start_kib,
+                observation.process.process_tree_rss_end_kib,
+                observation.process.fd_count_start.display(),
+                observation.process.fd_count_end.display(),
+            );
+        }
+        return Ok(());
+    }
+    if args.iter().any(|arg| arg == "--active-matrix") {
+        if samples < 5 {
+            return Err("--active-matrix requires at least five samples".into());
+        }
+        println!(
+            "# Active Runtime-facade path only; idle CLI lifecycle remains separately blocked."
+        );
+        println!(
+            "seat_count,state,sample,path,proof,startup_ms,coordinator_rss_start_kib,coordinator_rss_end_kib,cpu_percent,window_seconds,tree_rss_start_kib,tree_rss_end_kib,child_rss_start_kib,child_rss_end_kib,process_count_start,process_count_end,pids_start,pids_end,fd_count_start,fd_count_end"
+        );
+        for seats in [0, 1, 5, 20] {
+            for sample in 1..=samples {
+                let observation = production::measure_active_cell(seats, sample).await?;
+                println!(
+                    "{seats},active,{sample},{path},{proof},{startup:.3},{rss_start},{rss_end},{cpu:.3},{window:.3},{tree_start},{tree_end},{child_start},{child_end},{count_start},{count_end},{pids_start},{pids_end},{fd_start},{fd_end}",
+                    path = observation.path,
+                    proof = observation.proof,
+                    startup = observation.startup_ms,
+                    rss_start = observation.process.rss_start_kib,
+                    rss_end = observation.process.rss_end_kib,
+                    cpu = observation.process.cpu_percent,
+                    window = observation.process.elapsed_seconds,
+                    tree_start = observation.process.process_tree_rss_start_kib,
+                    tree_end = observation.process.process_tree_rss_end_kib,
+                    child_start = observation.process.child_rss_start_kib,
+                    child_end = observation.process.child_rss_end_kib,
+                    count_start = observation.process.process_count_start,
+                    count_end = observation.process.process_count_end,
+                    pids_start = observation.process.pids_start,
+                    pids_end = observation.process.pids_end,
+                    fd_start = observation.process.fd_count_start.display(),
+                    fd_end = observation.process.fd_count_end.display(),
+                );
+            }
+        }
+        return Ok(());
+    }
     if !args.iter().any(|arg| arg == "--measure") {
         eprintln!(
-            "Runtime-only fixture measurement. Use --plan, --smoke, --measure, or --mcp-cycle."
+            "Use --plan, --smoke, --mcp-cycle, --production-probe --hull-bin PATH --idle-after-seconds N, --active-matrix --samples N, or --measure --samples N --hull-bin PATH --idle-after-seconds N."
         );
         std::process::exit(2);
     }
 
+    if samples < 5 {
+        return Err(
+            "--measure requires at least five samples; use --smoke for short checks".into(),
+        );
+    }
+
+    let hull_bin = option_path(&args, "--hull-bin")?;
+    let idle_after_seconds = option_u64(&args, "--idle-after-seconds")?;
+    if idle_after_seconds == 0 {
+        return Err("--idle-after-seconds must be greater than zero".into());
+    }
+
     println!(
-        "# Runtime-only; no UI/launcher/MCP; fixture provider; current-process and process-tree RSS, process count, PIDs, FD count, and CPU"
+        "# Split proof: active Runtime facade with local MCP; idle production hull CLI with durable Dormant and Drain. No UI/launcher or external provider."
     );
     println!(
-        "seat_count,state,sample,startup_ms,rss_start_kib,rss_end_kib,cpu_percent,window_seconds,tree_rss_start_kib,tree_rss_end_kib,child_rss_start_kib,child_rss_end_kib,process_count_start,process_count_end,pids_start,pids_end,fd_count_start,fd_count_end"
+        "seat_count,state,sample,path,proof,startup_ms,coordinator_rss_start_kib,coordinator_rss_end_kib,cpu_percent,window_seconds,tree_rss_start_kib,tree_rss_end_kib,child_rss_start_kib,child_rss_end_kib,process_count_start,process_count_end,pids_start,pids_end,fd_count_start,fd_count_end"
     );
-    for seats in [0, 1, 5, 20] {
+    for sample in 1..=samples {
+        let observation = measure_preliminary_cell(0, "zero-reference", sample).await?;
+        println!(
+            "0,reference,{sample},{path},{proof},{startup:.3},{rss_start},{rss_end},{cpu:.3},{window:.3},{tree_start},{tree_end},{child_start},{child_end},{count_start},{count_end},{pids_start},{pids_end},{fd_start},{fd_end}",
+            path = observation.path,
+            proof = observation.proof,
+            startup = observation.startup_ms,
+            rss_start = observation.process.rss_start_kib,
+            rss_end = observation.process.rss_end_kib,
+            cpu = observation.process.cpu_percent,
+            window = observation.process.elapsed_seconds,
+            tree_start = observation.process.process_tree_rss_start_kib,
+            tree_end = observation.process.process_tree_rss_end_kib,
+            child_start = observation.process.child_rss_start_kib,
+            child_end = observation.process.child_rss_end_kib,
+            count_start = observation.process.process_count_start,
+            count_end = observation.process.process_count_end,
+            pids_start = observation.process.pids_start,
+            pids_end = observation.process.pids_end,
+            fd_start = observation.process.fd_count_start.display(),
+            fd_end = observation.process.fd_count_end.display(),
+        );
+    }
+    for seats in [1, 5, 20] {
         for state in ["idle", "active"] {
             for sample in 1..=samples {
-                let observation = Box::pin(measure_cell(seats, state, sample)).await?;
+                let observation = if state == "idle" {
+                    production::measure_cli_idle_cell(&hull_bin, seats, sample, idle_after_seconds)
+                        .await?
+                } else {
+                    production::measure_active_cell(seats, sample).await?
+                };
                 println!(
-                    "{seats},{state},{sample},{:.3},{},{},{:.3},{:.3},{},{},{},{},{},{},{},{},{},{}",
-                    observation.startup_ms,
-                    observation.process.rss_start_kib,
-                    observation.process.rss_end_kib,
-                    observation.process.cpu_percent,
-                    observation.process.elapsed_seconds,
-                    observation.process.process_tree_rss_start_kib,
-                    observation.process.process_tree_rss_end_kib,
-                    observation.process.child_rss_start_kib,
-                    observation.process.child_rss_end_kib,
-                    observation.process.process_count_start,
-                    observation.process.process_count_end,
-                    observation.process.pids_start,
-                    observation.process.pids_end,
-                    observation.process.fd_count_start.display(),
-                    observation.process.fd_count_end.display(),
+                    "{seats},{state},{sample},{path},{proof},{startup:.3},{rss_start},{rss_end},{cpu:.3},{window:.3},{tree_start},{tree_end},{child_start},{child_end},{count_start},{count_end},{pids_start},{pids_end},{fd_start},{fd_end}",
+                    path = observation.path,
+                    proof = observation.proof,
+                    startup = observation.startup_ms,
+                    rss_start = observation.process.rss_start_kib,
+                    rss_end = observation.process.rss_end_kib,
+                    cpu = observation.process.cpu_percent,
+                    window = observation.process.elapsed_seconds,
+                    tree_start = observation.process.process_tree_rss_start_kib,
+                    tree_end = observation.process.process_tree_rss_end_kib,
+                    child_start = observation.process.child_rss_start_kib,
+                    child_end = observation.process.child_rss_end_kib,
+                    count_start = observation.process.process_count_start,
+                    count_end = observation.process.process_count_end,
+                    pids_start = observation.process.pids_start,
+                    pids_end = observation.process.pids_end,
+                    fd_start = observation.process.fd_count_start.display(),
+                    fd_end = observation.process.fd_count_end.display(),
                 );
             }
         }
@@ -256,12 +380,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
 }
 
 struct CellObservation {
+    path: String,
+    proof: String,
     startup_ms: f64,
     process: ProcessSample,
 }
 
 #[allow(clippy::too_many_lines)] // Keep one sample's setup, measurement, and teardown auditable.
-async fn measure_cell(
+async fn measure_preliminary_cell(
     seats: usize,
     state: &str,
     sample: usize,
@@ -412,6 +538,16 @@ async fn measure_cell(
     drop(runtime);
     fs::remove_dir_all(root)?;
     Ok(CellObservation {
+        path: if seats == 0 {
+            "runtime-zero-seat-reference".into()
+        } else {
+            "runtime-preliminary".into()
+        },
+        proof: if seats == 0 {
+            format!("no_durable_seats=true;root_removed=true;state={state}")
+        } else {
+            format!("direct_reconcile=true;root_removed=true;observed_seats={seats}")
+        },
         startup_ms,
         process,
     })
@@ -869,7 +1005,13 @@ fn temporary_root(seats: usize, state: &str, sample: usize) -> Result<PathBuf, B
 }
 
 async fn sample_process(window: Duration) -> Result<ProcessSample, Box<dyn Error>> {
-    let pid = std::process::id();
+    sample_process_for_root(std::process::id(), window).await
+}
+
+async fn sample_process_for_root(
+    pid: u32,
+    window: Duration,
+) -> Result<ProcessSample, Box<dyn Error>> {
     let sample_started = Instant::now();
     let start = process_tree_usage(pid)?;
     tokio::time::sleep(window).await;
@@ -1052,6 +1194,28 @@ fn sample_count(args: &[String]) -> Result<usize, Box<dyn Error>> {
         return Err("--samples must be greater than zero".into());
     }
     Ok(samples)
+}
+
+fn option_path(args: &[String], name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let index = args
+        .iter()
+        .position(|arg| arg == name)
+        .ok_or_else(|| format!("--measure requires {name} PATH"))?;
+    let value = args
+        .get(index + 1)
+        .ok_or_else(|| format!("{name} requires a path"))?;
+    Ok(PathBuf::from(value))
+}
+
+fn option_u64(args: &[String], name: &str) -> Result<u64, Box<dyn Error>> {
+    let index = args
+        .iter()
+        .position(|arg| arg == name)
+        .ok_or_else(|| format!("--measure requires {name} SECONDS"))?;
+    let value = args
+        .get(index + 1)
+        .ok_or_else(|| format!("{name} requires a positive integer"))?;
+    Ok(value.parse()?)
 }
 
 fn parse_cpu_time(value: &str) -> Result<f64, Box<dyn Error>> {
