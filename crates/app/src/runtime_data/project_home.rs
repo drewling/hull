@@ -47,16 +47,16 @@ impl RuntimeProjectData {
             ReadAdmission::Closed => return ProjectHomeLoadOutcome::stopped(selection),
         };
         let runtime = self.runtime.clone();
+        let project_contexts = self.project_contexts.clone();
         let project = selection.project();
         let task = self.executor.spawn(async move {
             let _guard = guard;
-            load_project_home_sources(runtime, selection, project).await
+            let cached_issue = project_contexts.recovery_issue(project).await;
+            load_project_home_sources(runtime, selection, project, cached_issue).await
         });
-        let mut outcome = task.await.unwrap_or_else(|error| {
+        task.await.unwrap_or_else(|error| {
             ProjectHomeLoadOutcome::task_failed(selection, std::sync::Arc::new(error))
-        });
-        outcome.recovery_issue = self.project_recovery_issue(project).await;
-        outcome
+        })
     }
 
     pub async fn restore_default_project_lead(
@@ -100,10 +100,40 @@ impl RuntimeProjectData {
     }
 }
 
+async fn observed_project_root_issue(roster: &ProjectRoster) -> Option<ProjectRecoveryIssue> {
+    match roster.project.root.clone() {
+        None => Some(ProjectRecoveryIssue::MissingRoot),
+        Some(root) => tokio::task::spawn_blocking(move || match std::fs::canonicalize(root) {
+            Ok(root) if root.is_dir() => None,
+            _ => Some(ProjectRecoveryIssue::RootUnavailable),
+        })
+        .await
+        .ok()
+        .flatten(),
+    }
+}
+
+async fn project_is_archived(runtime: &Runtime, project: ProjectId) -> Option<bool> {
+    // ProjectRoster omits archive metadata. Consult the user-visible project list only when a
+    // recovery issue exists, so healthy Project Home loads do not pay for another query.
+    let mut offset = 0;
+    loop {
+        let page = runtime.list_projects(offset, 500).await.ok()?;
+        if let Some(item) = page.projects.iter().find(|item| item.id == project) {
+            return Some(item.archived_at.is_some());
+        }
+        match page.next_offset {
+            Some(next) if next > offset => offset = next,
+            _ => return None,
+        }
+    }
+}
+
 async fn load_project_home_sources(
     runtime: Runtime,
     selection: super::ProjectSelection,
     project: ProjectId,
+    cached_issue: Option<ProjectRecoveryIssue>,
 ) -> ProjectHomeLoadOutcome {
     // Read the cursor-bearing snapshot first. Every other section read is started only after this
     // barrier, so an event page cannot be acknowledged with metadata, decisions, or plans read
@@ -159,6 +189,15 @@ async fn load_project_home_sources(
     );
     let roster = roster.map_err(Arc::new);
     let needs_you = needs_you.map_err(Arc::new);
+    let observed_issue = match &roster {
+        Ok(roster) => observed_project_root_issue(roster).await,
+        Err(_) => None,
+    };
+    let recovery_issue = cached_issue.or(observed_issue);
+    let recovery_issue = match recovery_issue {
+        Some(_) if project_is_archived(&runtime, project).await == Some(true) => None,
+        issue => issue,
+    };
     ProjectHomeLoadOutcome {
         selection,
         roster: roster.map_err(ProjectLoadError::Runtime),
@@ -169,7 +208,7 @@ async fn load_project_home_sources(
         needs_you: needs_you.map_err(ProjectLoadError::Runtime),
         todo_plans,
         recently_done,
-        recovery_issue: None,
+        recovery_issue,
         observed_at: Timestamp::now(),
     }
 }
@@ -253,8 +292,81 @@ mod tests {
     use super::super::tests::block_on_without_tokio;
     use super::super::{ProjectSelection, RuntimeHost};
     use hull_core::CommandId;
+    use hull_runtime::RuntimeCommand;
     use std::fs;
     use uuid::Uuid;
+
+    #[tokio::test]
+    async fn project_home_observes_missing_secondary_root_without_opening_host_context() {
+        let temp = tempfile::tempdir().expect("fixture directory is created");
+        let data_dir = temp.path().join("data");
+        let secondary_root = temp.path().join("secondary-root");
+        fs::create_dir_all(&data_dir).expect("data directory is created");
+        fs::create_dir_all(&secondary_root).expect("secondary root is created");
+        let mut host = RuntimeHost::start_at(data_dir).expect("runtime host starts");
+        let data = host.data();
+        let secondary_project = hull_core::ProjectId::new();
+        data.runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project: secondary_project,
+                name: "Secondary".to_owned(),
+                root: Some(secondary_root.clone()),
+            })
+            .await
+            .expect("secondary project is created");
+        fs::remove_dir_all(&secondary_root).expect("secondary root is removed");
+
+        let secondary = data.for_project(secondary_project, "Secondary");
+        let selection = ProjectSelection::new(secondary_project, CommandId::new());
+        let outcome = secondary.load_project_home(selection).await;
+
+        assert_eq!(
+            outcome.recovery_issue,
+            Some(super::super::ProjectRecoveryIssue::RootUnavailable)
+        );
+        let opened = data.project_contexts.opened().await;
+        assert_eq!(opened.len(), 1);
+        assert_eq!(opened[0].project, data.project());
+        host.shutdown_and_join();
+    }
+
+    #[tokio::test]
+    async fn project_home_keeps_archived_project_root_failure_unclassified() {
+        let temp = tempfile::tempdir().expect("fixture directory is created");
+        let data_dir = temp.path().join("data");
+        let secondary_root = temp.path().join("secondary-root");
+        fs::create_dir_all(&data_dir).expect("data directory is created");
+        fs::create_dir_all(&secondary_root).expect("secondary root is created");
+        let mut host = RuntimeHost::start_at(data_dir).expect("runtime host starts");
+        let data = host.data();
+        let secondary_project = hull_core::ProjectId::new();
+        data.runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project: secondary_project,
+                name: "Secondary".to_owned(),
+                root: Some(secondary_root.clone()),
+            })
+            .await
+            .expect("secondary project is created");
+        fs::remove_dir_all(&secondary_root).expect("secondary root is removed");
+        data.runtime
+            .submit(RuntimeCommand::ArchiveProject {
+                command_id: CommandId::new(),
+                project: secondary_project,
+                archived: true,
+            })
+            .await
+            .expect("secondary project is archived");
+
+        let secondary = data.for_project(secondary_project, "Secondary");
+        let selection = ProjectSelection::new(secondary_project, CommandId::new());
+        let outcome = secondary.load_project_home(selection).await;
+
+        assert_eq!(outcome.recovery_issue, None);
+        host.shutdown_and_join();
+    }
 
     #[test]
     fn project_home_adapter_reads_active_work_with_other_home_sections() {
