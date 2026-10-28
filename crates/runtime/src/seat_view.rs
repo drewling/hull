@@ -364,20 +364,14 @@ impl Runtime {
         } else if status.outcome == SeatControlOutcome::Acquired {
             None
         } else {
-            let (execution, reason) = match status.reason {
-                Some(hull_core::SeatControlReason::ExecutionInFlight) => {
-                    (ExecutionState::Active, status.reason)
-                }
-                other => (ExecutionState::Unknown, other),
-            };
             self.observe_control(
                 project,
                 seat,
                 status.control_revision,
                 DeliveryGuardState::Protected,
-                execution,
+                ExecutionState::Unknown,
                 QuiescenceState::Blocked,
-                reason,
+                status.reason,
             )?;
             None
         };
@@ -629,13 +623,27 @@ impl Runtime {
                 .filter(|value| Some(value.0) == current_revision);
             seat.delivery.effective_guard =
                 observed.map_or(DeliveryGuardState::Unknown, |value| value.1);
-            let active_run = active.values().any(|run| run.fence.seat == seat.seat)
-                || matches!(&seat.current_run, ViewAvailability::Available(Some(_)));
-            if active_run {
+            let locally_active = active
+                .values()
+                .any(|run| run.operation.project() == project && run.fence.seat == seat.seat);
+            if locally_active {
                 seat.delivery.execution = ExecutionState::Active;
                 seat.delivery.quiescence = QuiescenceState::Pending;
+            } else if matches!(seat.current_run, ViewAvailability::Available(Some(_))) {
+                // A durable running row may outlive its worker or belong to another Runtime.
+                // Keep its existence in `current_run`, but do not present it as local execution.
+                seat.delivery.execution = ExecutionState::Unknown;
+                seat.delivery.quiescence =
+                    observed.map_or(QuiescenceState::Unknown, |value| value.3);
+                seat.delivery.reason = observed.and_then(|value| value.4);
             } else {
-                seat.delivery.execution = observed.map_or(ExecutionState::Unknown, |value| value.2);
+                seat.delivery.execution = observed.map_or(ExecutionState::Unknown, |value| {
+                    if value.2 == ExecutionState::Active {
+                        ExecutionState::Unknown
+                    } else {
+                        value.2
+                    }
+                });
                 seat.delivery.quiescence =
                     observed.map_or(QuiescenceState::Unknown, |value| value.3);
                 seat.delivery.reason = observed.and_then(|value| value.4);
