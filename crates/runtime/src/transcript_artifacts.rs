@@ -3,7 +3,7 @@
 use crate::{Runtime, RuntimeError};
 use hull_core::{
     ArtifactRef, AttemptId, CommandId, ContentHash, Message, OwnerFence, ProjectId,
-    ProjectRelativePath, RunId,
+    ProjectRelativePath, RunId, TranscriptRecord,
 };
 use hull_store::ProjectOperationRef;
 use std::{
@@ -85,6 +85,26 @@ impl Runtime {
         .await
         .map_err(RuntimeError::StoreWorkerFailedCause)??;
         Ok((history, snapshot))
+    }
+
+    pub(super) async fn load_transcript_records(
+        &self,
+        records: Vec<TranscriptRecord>,
+    ) -> Result<Vec<Message>, RuntimeError> {
+        let artifact_root = self.inner.artifact_root.clone();
+        tokio::task::spawn_blocking(move || {
+            records
+                .into_iter()
+                .map(|record| {
+                    read_transcript(
+                        &artifact_root.join(record.artifact.path.as_str()),
+                        &record.artifact.content_hash,
+                    )
+                })
+                .collect()
+        })
+        .await
+        .map_err(RuntimeError::StoreWorkerFailedCause)?
     }
 }
 

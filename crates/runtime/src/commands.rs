@@ -90,6 +90,13 @@ pub struct ExpandedCommand {
     pub instruction_layer: String,
 }
 
+/// A user-requested conversation compaction command.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CompactCommand {
+    /// Optional user guidance for the summary. This is never sent as a transcript message.
+    pub what_to_keep: Option<String>,
+}
+
 #[derive(Debug, Error, Eq, PartialEq)]
 pub enum CommandError {
     #[error("command is not available")]
@@ -328,6 +335,28 @@ impl CommandRegistry {
             ),
         })
     }
+}
+
+/// Recognize the built-in `/compact` command without interpreting its free-form guidance as a
+/// prompt or as shell syntax.
+///
+/// # Errors
+/// Returns [`CommandError::TooLarge`] when the optional guidance exceeds the command input bound.
+pub fn parse_compact_command(text: &str) -> Result<Option<CompactCommand>, CommandError> {
+    let text = text.trim_start();
+    let Some(rest) = text.strip_prefix("/compact") else {
+        return Ok(None);
+    };
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return Ok(None);
+    }
+    let guidance = rest.trim();
+    if guidance.len() > MAX_ARGUMENT_BYTES {
+        return Err(CommandError::TooLarge);
+    }
+    Ok(Some(CompactCommand {
+        what_to_keep: (!guidance.is_empty()).then(|| guidance.to_owned()),
+    }))
 }
 
 fn skill_entry(skill: &SkillMetadata) -> CommandEntry {
@@ -627,6 +656,29 @@ fn expand_context_files(body: &str, project_root: Option<&Path>) -> Result<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_command_preserves_free_form_guidance_without_matching_longer_names() {
+        assert_eq!(
+            parse_compact_command("  /compact Keep the migration choices and open blockers.\n")
+                .unwrap(),
+            Some(CompactCommand {
+                what_to_keep: Some("Keep the migration choices and open blockers.".to_owned()),
+            })
+        );
+        assert_eq!(
+            parse_compact_command("/compact").unwrap(),
+            Some(CompactCommand { what_to_keep: None })
+        );
+        assert_eq!(parse_compact_command("/compacted text").unwrap(), None);
+        assert_eq!(parse_compact_command("ordinary message").unwrap(), None);
+    }
+
+    #[test]
+    fn compact_command_rejects_oversized_guidance() {
+        let input = format!("/compact {}", "x".repeat(MAX_ARGUMENT_BYTES + 1));
+        assert_eq!(parse_compact_command(&input), Err(CommandError::TooLarge));
+    }
     use crate::skills::SkillRegistry;
 
     fn write(root: &Path, relative: &str, body: &str) -> PathBuf {
