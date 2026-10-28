@@ -204,16 +204,20 @@ impl Runtime {
         name: String,
         root: Option<PathBuf>,
     ) -> Result<CommitReceipt, RuntimeError> {
-        let root = root
-            .map(|path| {
-                let canonical =
-                    fs::canonicalize(path).map_err(|_| RuntimeError::InvalidProjectRoot)?;
-                if !canonical.is_dir() || canonical.to_str().is_none() {
-                    return Err(RuntimeError::InvalidProjectRoot);
-                }
-                Ok(canonical)
-            })
-            .transpose()?;
+        let root = match root {
+            Some(path) => Some(
+                self.blocking_call(move || {
+                    let canonical =
+                        fs::canonicalize(path).map_err(|_| RuntimeError::InvalidProjectRoot)?;
+                    if !canonical.is_dir() || canonical.to_str().is_none() {
+                        return Err(RuntimeError::InvalidProjectRoot);
+                    }
+                    Ok(canonical)
+                })
+                .await?,
+            ),
+            None => None,
+        };
         self.store_call(move |store| match root {
             Some(root) => store.create_project_with_root(command_id, project, &name, &root),
             None => store.create_project(command_id, project, &name),
