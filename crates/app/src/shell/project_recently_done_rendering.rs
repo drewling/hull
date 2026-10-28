@@ -12,6 +12,7 @@ pub(super) fn project_home_recently_done(
     model: &ProjectHomeModel,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    main_content_focus: &gpui::FocusHandle,
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> gpui::AnyElement {
@@ -59,7 +60,12 @@ pub(super) fn project_home_recently_done(
             .enumerate()
             .find(|(_, item)| item.task == task)
         else {
-            return recently_done_missing_item(theme, shell, &header_focus, &detail_focus)
+            let return_focus = if snapshot.items.is_empty() {
+                main_content_focus
+            } else {
+                &header_focus
+            };
+            return recently_done_missing_item(theme, shell, return_focus, &detail_focus)
                 .into_any_element();
         };
         let return_focus = if collapsed {
@@ -474,6 +480,7 @@ mod tests {
         row_focus: Option<gpui::FocusHandle>,
         detail_focus: Option<gpui::FocusHandle>,
         header_focus: Option<gpui::FocusHandle>,
+        main_content_focus: Option<gpui::FocusHandle>,
     }
 
     impl gpui::Render for RecentlyDoneFocusHarness {
@@ -506,9 +513,20 @@ mod tests {
                     .read(cx)
                     .clone(),
             );
+            self.main_content_focus = Some(
+                window
+                    .use_keyed_state("test-main-content-focus", cx, |_, cx| cx.focus_handle())
+                    .read(cx)
+                    .clone(),
+            );
             let shell = self.shell.clone();
             let weak = shell.downgrade();
             let theme = crate::theme::Theme::for_appearance(gpui::WindowAppearance::Light, false);
+            let main_content_focus = self
+                .main_content_focus
+                .as_ref()
+                .expect("main content focus handle")
+                .clone();
             let content = shell.update(cx, |shell, cx| {
                 super::project_home_recently_done(
                     shell
@@ -517,11 +535,15 @@ mod tests {
                         .expect("test Project Home model"),
                     &theme,
                     &weak,
+                    &main_content_focus,
                     window,
                     cx,
                 )
             });
-            gpui::div().size_full().child(content)
+            gpui::div()
+                .size_full()
+                .track_focus(&main_content_focus)
+                .child(content)
         }
     }
 
@@ -600,29 +622,41 @@ mod tests {
                 row_focus: None,
                 detail_focus: None,
                 header_focus: None,
+                main_content_focus: None,
             }
         });
 
-        let (shell, row_focus, detail_focus, header_focus) = window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            let harness = harness.read(cx);
-            let shell = harness.shell.clone();
-            let row_focus = harness
-                .row_focus
-                .clone()
-                .expect("rendered row focus handle");
-            let detail_focus = harness
-                .detail_focus
-                .clone()
-                .expect("rendered detail focus handle");
-            let header_focus = harness
-                .header_focus
-                .clone()
-                .expect("rendered Recently done header focus handle");
-            row_focus.focus(window, cx);
-            assert!(row_focus.contains_focused(window, cx));
-            (shell, row_focus, detail_focus, header_focus)
-        });
+        let (shell, row_focus, detail_focus, header_focus, main_content_focus) =
+            window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let harness = harness.read(cx);
+                let shell = harness.shell.clone();
+                let row_focus = harness
+                    .row_focus
+                    .clone()
+                    .expect("rendered row focus handle");
+                let detail_focus = harness
+                    .detail_focus
+                    .clone()
+                    .expect("rendered detail focus handle");
+                let header_focus = harness
+                    .header_focus
+                    .clone()
+                    .expect("rendered Recently done header focus handle");
+                let main_content_focus = harness
+                    .main_content_focus
+                    .clone()
+                    .expect("rendered main content focus handle");
+                row_focus.focus(window, cx);
+                assert!(row_focus.contains_focused(window, cx));
+                (
+                    shell,
+                    row_focus,
+                    detail_focus,
+                    header_focus,
+                    main_content_focus,
+                )
+            });
 
         window.simulate_keystrokes("enter");
         window.update(|window, cx| {
@@ -720,6 +754,60 @@ mod tests {
                 None
             );
             assert!(header_focus.contains_focused(window, cx));
+        });
+
+        window.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                let ProjectHomeSection::Ready(snapshot) =
+                    &mut shell.project_home.as_mut().unwrap().recently_done
+                else {
+                    panic!("test Recently done snapshot must be ready");
+                };
+                snapshot.items = vec![ProjectRecentlyDoneItem {
+                    task,
+                    title: "Accepted work".to_owned(),
+                    outcome_kind: ProjectRecentlyDoneOutcomeKind::Accepted,
+                    accepted_outcome: "Outcome confirmed".to_owned(),
+                    accepted_revision: 1,
+                    accepted_at: Timestamp::now(),
+                }];
+                shell.project_home.as_mut().unwrap().opened_recently_done = Some(task);
+                cx.notify();
+            });
+        });
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            detail_focus.focus(window, cx);
+        });
+        window.update(|_, cx| {
+            shell.update(cx, |shell, cx| {
+                let ProjectHomeSection::Ready(snapshot) =
+                    &mut shell.project_home.as_mut().unwrap().recently_done
+                else {
+                    panic!("test Recently done snapshot must be ready");
+                };
+                snapshot.items.clear();
+                cx.notify();
+            });
+        });
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(detail_focus.is_focused(window));
+        });
+        window.simulate_keystrokes("enter");
+        window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                shell
+                    .read(cx)
+                    .project_home
+                    .as_ref()
+                    .unwrap()
+                    .opened_recently_done,
+                None
+            );
+            assert!(main_content_focus.is_focused(window));
         });
     }
 }
