@@ -235,11 +235,6 @@ pub fn render_stream_event(event: &Value) -> Result<String, CliError> {
     serde_json::to_string(event).map_err(json_error)
 }
 
-/// Runs the Runtime headlessly, reconsiders due wakes and lifecycle state, and shuts down cleanly
-/// when interrupted. A zero idle timeout leaves shutdown disabled.
-///
-/// # Errors
-/// Returns an error when Runtime startup, lifecycle reconciliation, or shutdown fails.
 async fn load_foreground_host_routes(
     runtime: &Runtime,
     data_dir: &Path,
@@ -251,6 +246,11 @@ async fn load_foreground_host_routes(
         .map_err(|error| CliError(format!("load host provider routes: {error}")))
 }
 
+/// Runs the Runtime headlessly, reconsiders due wakes and lifecycle state, and shuts down cleanly
+/// when interrupted. A zero idle timeout leaves shutdown disabled.
+///
+/// # Errors
+/// Returns an error when Runtime startup, lifecycle reconciliation, or shutdown fails.
 pub async fn run_foreground(
     runtime: &Runtime,
     project: ProjectId,
