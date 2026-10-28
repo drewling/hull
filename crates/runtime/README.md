@@ -16,6 +16,7 @@ One async facade and harness for the desktop app and headless `hull` CLI. Start 
 | Authored context and extensions | [skills.rs](src/skills.rs), [skill_tool.rs](src/skill_tool.rs), [commands.rs](src/commands.rs), [hooks.rs](src/hooks.rs) |
 | Runtime construction and initialization | [runtime_builder.rs](src/runtime_builder.rs) |
 | Runtime project read projections and event cursor pages | [runtime_read.rs](src/runtime_read.rs), public methods remain on `Runtime` |
+| Runtime error API and redacted source-cause types | [runtime_error.rs](src/runtime_error.rs), public types remain re-exported at the crate root |
 | Direct Store command submission and project/input validation | [command_submission.rs](src/command_submission.rs), routed by `Runtime::submit` |
 | Provider usage aggregation and observed rate-limit snapshots | [provider_usage.rs](src/provider_usage.rs), snapshot types remain re-exported at the crate root |
 | Provider stream event assembly and tool-call reconstruction | [provider_stream.rs](src/provider_stream.rs), called by Runtime generation |
