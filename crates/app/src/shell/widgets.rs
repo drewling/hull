@@ -86,41 +86,55 @@ pub(super) fn sidebar_overlay(
         SIDEBAR_WIDTH
     };
     let height = (window.bounds().size.height - px(top)).max(px(0.));
-    let panel = div()
-        .w(px(width))
-        .when(anchored_to_rail, |panel| panel.h(height))
-        .when(!anchored_to_rail, gpui::Styled::max_h_full)
-        .pb(px(8.))
-        .bg(theme.surface)
-        .border_r_1()
-        .border_color(theme.border_strong)
-        .when(anchored_to_rail, gpui::Styled::shadow_md)
-        .when(anchored_to_rail, |panel| panel.overflow_hidden())
-        .when(!anchored_to_rail, |panel| panel.overflow_y_scrollbar())
-        .id("project-sidebar-flyout-scroll")
-        .child(sidebar(
-            window,
-            cx,
-            width,
-            false,
-            false,
-            snapshot,
-            projects,
-            selected_project,
-            project_home,
-            project_list_loading,
-            project_list_error,
-            project_list_next_offset,
-            project_command_busy,
-            project_menu,
-            project_notice,
-            inbox_count,
-            theme,
-            selection,
-            shell,
-            provider_usage,
-            switcher,
-        ));
+    let content = sidebar(
+        window,
+        cx,
+        width,
+        false,
+        false,
+        snapshot,
+        projects,
+        selected_project,
+        project_home,
+        project_list_loading,
+        project_list_error,
+        project_list_next_offset,
+        project_command_busy,
+        project_menu,
+        project_notice,
+        inbox_count,
+        theme,
+        selection,
+        shell,
+        provider_usage,
+        switcher,
+    );
+    let panel = if anchored_to_rail {
+        div()
+            .w(px(width))
+            .h(height)
+            .pb(px(8.))
+            .bg(theme.surface)
+            .border_r_1()
+            .border_color(theme.border_strong)
+            .shadow_md()
+            .overflow_hidden()
+            .id("project-sidebar-flyout-scroll")
+            .child(content)
+            .into_any_element()
+    } else {
+        div()
+            .w(px(width))
+            .max_h_full()
+            .pb(px(8.))
+            .bg(theme.surface)
+            .border_r_1()
+            .border_color(theme.border_strong)
+            .overflow_y_scrollbar()
+            .id("project-sidebar-flyout-scroll")
+            .child(content)
+            .into_any_element()
+    };
 
     if anchored_to_rail {
         gpui::deferred(
