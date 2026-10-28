@@ -192,6 +192,9 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let message = match self.state.status {
+            InboxStatus::Failed if !self.state.rows.is_empty() => {
+                Some("Could not refresh Inbox. Showing your last loaded items.")
+            }
             InboxStatus::Failed => Some("Could not load Inbox"),
             InboxStatus::Disconnected => Some("Inbox connection stopped"),
             InboxStatus::Loading | InboxStatus::Ready => None,
