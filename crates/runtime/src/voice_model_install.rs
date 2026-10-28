@@ -53,7 +53,8 @@ pub enum VoiceModelInstallError {
 /// It never accesses the microphone. An existing complete model is left untouched.
 ///
 /// # Errors
-/// Returns an error if downloading, checksum validation, safe extraction, or promotion fails.
+/// Returns an error if downloading, checksum validation, safe extraction, or promotion fails,
+/// or if the supplied cancellation token is canceled.
 pub async fn install_voice_model(
     artifact_root: &Path,
     cancellation: CancellationToken,
