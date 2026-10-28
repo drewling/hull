@@ -1187,6 +1187,7 @@ fn schema_ten_migrates_additively_without_changing_roster_or_event_cursor() {
              ALTER TABLE projects DROP COLUMN sort_order;
              ALTER TABLE projects DROP COLUMN root;
              ALTER TABLE queue_items DROP COLUMN blocked_reason;
+             ALTER TABLE queue_items DROP COLUMN handoff_context_json;
              PRAGMA user_version=10;",
             )
             .unwrap();

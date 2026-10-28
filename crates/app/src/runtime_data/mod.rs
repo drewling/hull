@@ -1,7 +1,6 @@
 mod bootstrap;
 mod project_events;
 pub(crate) use bootstrap::AnswerSubmissionError;
-pub(crate) use bootstrap::ProjectHomeLoadOutcome;
 pub(crate) use bootstrap::ProjectHomeTodo;
 pub(crate) use bootstrap::ProposalTransitionError;
 pub(crate) use bootstrap::TodoPlanLoadState;
@@ -16,6 +15,7 @@ pub(crate) use bootstrap::{
     ProjectListSnapshotLoadOutcome, SeatControlRequest, SeatMessageResult, StartedRun,
     WorkStartPlan, routines, user_model,
 };
+pub(crate) use bootstrap::{ProjectHomeLoadOutcome, ProjectRecoveryIssue};
 pub use bootstrap::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
     RuntimeProjectData,

@@ -1,6 +1,7 @@
 use super::helpers::{detail_focus_is_visible, wide_focus_target_is_visible};
 use super::palette_rows::palette_row_child_index;
 use super::project_home_rendering::project_home_activity_label;
+use super::sidebar_rendering::sidebar_seats_for_unconfirmed_status;
 use super::widgets::{
     disconnected_banner_visible, displayed_inbox_count, status_mark_path, titlebar_leading_inset,
     visible_inbox_count,
@@ -1279,6 +1280,33 @@ fn project_first_sidebar_rows_keep_their_fixture_seat_indices() {
 
     assert_eq!(indices.len(), snapshot.seats.len());
     assert_eq!(indices, (0..snapshot.seats.len()).collect::<Vec<_>>());
+}
+
+#[test]
+fn uncertain_project_sidebar_does_not_present_recorded_seat_activity_as_live() {
+    let seat = AppSeat {
+        id: "builder".to_owned(),
+        name: "Builder".to_owned(),
+        current_task: Some("Wire the terminal tab to the PTY".to_owned()),
+        pod: None,
+        status: AppSeatStatus::Running,
+        age: "7h".to_owned(),
+        activity_detail: "Active 7h".to_owned(),
+        held: None,
+    };
+
+    let unconfirmed = sidebar_seats_for_unconfirmed_status(std::slice::from_ref(&seat), true);
+    assert_eq!(unconfirmed[0].status, AppSeatStatus::Unknown);
+    assert_eq!(unconfirmed[0].age, "");
+    assert_eq!(
+        unconfirmed[0].current_task.as_deref(),
+        Some("Recorded task: Wire the terminal tab to the PTY")
+    );
+    assert_eq!(unconfirmed[0].activity_detail, "Live status unconfirmed");
+
+    let confirmed = sidebar_seats_for_unconfirmed_status(&[seat], false);
+    assert_eq!(confirmed[0].status, AppSeatStatus::Running);
+    assert_eq!(confirmed[0].age, "7h");
 }
 
 #[test]

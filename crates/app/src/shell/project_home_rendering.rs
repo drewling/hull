@@ -175,13 +175,19 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
                     metadata = metadata.child(
                         h_flex()
                             .id("project-home-path")
-                            .gap(px(spacing::XXXS))
+                            .gap(px(spacing::XXS))
                             .tooltip(move |window, cx| {
                                 Tooltip::new(tooltip_path.clone()).build(window, cx)
                             })
                             .child(Icon::new(IconName::Folder).size(px(ICON_SIZE)))
                             .child(folder_name),
                     );
+                    if let Some(label) = model.folder_issue.and_then(
+                        crate::shell::runtime_data::ProjectRecoveryIssue::observed_folder_label,
+                    ) {
+                        metadata =
+                            metadata.child(div().text_color(theme.status_waiting).child(label));
+                    }
                 }
                 None => metadata = metadata.child("Folder not set"),
             },
@@ -192,14 +198,19 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
         }
         match &model.seats {
             ProjectHomeSection::Ready(seats) => {
-                let (working, idle) = seats.iter().fold((0, 0), |(working, idle), seat| {
-                    match home_seat_status(seat) {
-                        AppSeatStatus::Running => (working + 1, idle),
-                        AppSeatStatus::Idle => (working, idle + 1),
-                        _ => (working, idle),
-                    }
-                });
-                metadata = metadata.child(seat_state_summary(working, idle, theme));
+                if model.folder_issue.is_some() || model.recovery_issue.is_some() {
+                    metadata =
+                        metadata.child("Seat activity is recorded. Live status is unconfirmed.");
+                } else {
+                    let (working, idle) = seats.iter().fold((0, 0), |(working, idle), seat| {
+                        match home_seat_status(seat) {
+                            AppSeatStatus::Running => (working + 1, idle),
+                            AppSeatStatus::Idle => (working, idle + 1),
+                            _ => (working, idle),
+                        }
+                    });
+                    metadata = metadata.child(seat_state_summary(working, idle, theme));
+                }
             }
             ProjectHomeSection::Loading => metadata = metadata.child("Loading seats"),
             ProjectHomeSection::Failed(_) => metadata = metadata.child("Seat count unavailable"),
@@ -211,6 +222,9 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
                     .child(Icon::new(IconName::ChartPie).size(px(ICON_SIZE)))
                     .child(project_cost_label(model)),
             );
+        }
+        if let Some(issue) = model.recovery_issue {
+            metadata = metadata.child(issue.wake_admission_message());
         }
     }
     metadata
@@ -361,7 +375,7 @@ fn project_home_sections(
                 div()
                     .text_size(px(BODY_SIZE))
                     .text_color(theme.text_muted)
-                    .child("Nothing needs you"),
+                    .child("No decisions need your attention"),
             );
         } else {
             let mut rows = div()
@@ -529,7 +543,7 @@ fn project_home_sections(
                     &seat.view.current_task,
                     hull_core::ViewAvailability::Available(Some(_))
                 );
-                let task = match &seat.view.current_task {
+                let mut task = match &seat.view.current_task {
                     hull_core::ViewAvailability::Available(Some(task)) => task.title.clone(),
                     _ => project_home_activity_label(seat.view.last_activity),
                 };
@@ -537,7 +551,18 @@ fn project_home_sections(
                 let status_chip_id = format!("project-home-seat-status-{seat_id}");
                 let seat_id_value = seat.view.seat;
                 let status = home_seat_status(seat);
-                let live_age = if status == AppSeatStatus::Running {
+                let status_unconfirmed =
+                    model.folder_issue.is_some() || model.recovery_issue.is_some();
+                let recorded_run = status == AppSeatStatus::Running && status_unconfirmed;
+                if has_task && status_unconfirmed {
+                    task = format!("Recorded task: {task}");
+                }
+                let displayed_status = if status_unconfirmed {
+                    AppSeatStatus::Unknown
+                } else {
+                    status
+                };
+                let live_age = if status == AppSeatStatus::Running && !status_unconfirmed {
                     match seat.view.last_activity {
                         hull_core::LastActivity::At(at) => {
                             let elapsed_seconds = chrono::Utc::now()
@@ -578,19 +603,31 @@ fn project_home_sections(
                                 .accessibility_label(format!(
                                     "{}: {}, {role}, {}",
                                     seat.view.display_name,
-                                    if has_task {
+                                    if status_unconfirmed {
+                                        if has_task {
+                                            &task
+                                        } else {
+                                            "Activity not confirmed"
+                                        }
+                                    } else if has_task {
                                         &task
                                     } else {
                                         "Idle or not started"
                                     },
-                                    status.label()
+                                    if recorded_run {
+                                        "Run state recorded as running; live execution unconfirmed"
+                                    } else if status_unconfirmed {
+                                        "Seat status recorded; live status unconfirmed"
+                                    } else {
+                                        status.label()
+                                    }
                                 ))
                                 .child(
                                     h_flex()
                                         .w_full()
                                         .min_w_0()
                                         .gap(px(spacing::SM))
-                                        .child(status_chip(status, status_chip_id, theme))
+                                        .child(status_chip(displayed_status, status_chip_id, theme))
                                         .child(
                                             div()
                                                 .max_w(px(160.))

@@ -110,7 +110,7 @@ fn load_obligations(
     let query_limit = i64::try_from(limit.saturating_add(1))
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let mut statement = transaction.prepare(
-        "SELECT id,owner,state,version,predecessor,successor,blocked_reason FROM queue_items WHERE task_id=?1 ORDER BY rowid LIMIT ?2",
+        "SELECT q.id,q.owner,q.state,q.version,q.predecessor,q.successor,q.blocked_reason,q.handoff_context_json,p.owner FROM queue_items q LEFT JOIN queue_items p ON p.id=q.predecessor AND p.successor=q.id AND p.state='handed_off' WHERE q.task_id=?1 ORDER BY q.rowid LIMIT ?2",
     )?;
     let obligations = statement
         .query_map(params![task.to_string(), query_limit], |row| {
@@ -124,13 +124,38 @@ fn load_obligations(
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
+                row.get::<_, Option<String>>(8)?,
             ))
         })?
         .map(|row| {
-            let (id, owner, state, version, predecessor, successor, blocked_reason) = row?;
+            let (
+                id,
+                owner,
+                state,
+                version,
+                predecessor,
+                successor,
+                blocked_reason,
+                handoff_json,
+                from_owner,
+            ) = row?;
+            let parsed_id = parse_id(&id).map_err(to_sql_conversion_error)?;
+            let parsed_owner = parse_id(&owner).map_err(to_sql_conversion_error)?;
+            let parsed_predecessor = predecessor
+                .map(|value| parse_id(&value).map_err(to_sql_conversion_error))
+                .transpose()?;
+            let handoff = decode_handoff_record(
+                handoff_json,
+                parsed_predecessor,
+                from_owner,
+                parsed_id,
+                parsed_owner,
+                task,
+            )?;
             Ok(WorkObligationRecord {
-                id: parse_id(&id).map_err(to_sql_conversion_error)?,
-                owner: parse_id(&owner).map_err(to_sql_conversion_error)?,
+                id: parsed_id,
+                owner: parsed_owner,
                 state: parse_queue_item_state(&state).map_err(to_sql_conversion_error)?,
                 queue_version: u64::try_from(version).map_err(|source| {
                     rusqlite::Error::FromSqlConversionFailure(
@@ -139,13 +164,12 @@ fn load_obligations(
                         Box::new(source),
                     )
                 })?,
-                predecessor: predecessor
-                    .map(|value| parse_id(&value).map_err(to_sql_conversion_error))
-                    .transpose()?,
+                predecessor: parsed_predecessor,
                 successor: successor
                     .map(|value| parse_id(&value).map_err(to_sql_conversion_error))
                     .transpose()?,
                 blocked_reason,
+                handoff,
             })
         })
         .collect::<Result<Vec<_>, rusqlite::Error>>()?;
@@ -153,6 +177,58 @@ fn load_obligations(
         return Err(StoreError::LimitExceeded);
     }
     Ok(obligations)
+}
+
+fn decode_handoff_record(
+    json: Option<String>,
+    predecessor: Option<super::QueueItemId>,
+    from_owner: Option<String>,
+    successor: super::QueueItemId,
+    to_owner: super::SeatId,
+    task: TaskId,
+) -> Result<Option<super::WorkHandoffRecord>, rusqlite::Error> {
+    json.map(|json| {
+        let source = predecessor.ok_or_else(|| {
+            rusqlite::Error::FromSqlConversionFailure(
+                7,
+                rusqlite::types::Type::Text,
+                Box::new(std::io::Error::other("handoff context has no predecessor")),
+            )
+        })?;
+        let from_owner = from_owner.ok_or_else(|| {
+            rusqlite::Error::FromSqlConversionFailure(
+                8,
+                rusqlite::types::Type::Text,
+                Box::new(std::io::Error::other(
+                    "handoff predecessor owner is missing",
+                )),
+            )
+        })?;
+        let context: hull_core::WorkHandoffContext =
+            serde_json::from_str(&json).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    7,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })?;
+        context.validate().map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                7,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })?;
+        Ok(super::WorkHandoffRecord {
+            task,
+            source,
+            successor,
+            from_owner: parse_id(&from_owner).map_err(to_sql_conversion_error)?,
+            to_owner,
+            context,
+        })
+    })
+    .transpose()
 }
 
 fn load_evidence(
