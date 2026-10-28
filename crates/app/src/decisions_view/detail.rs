@@ -432,6 +432,7 @@ impl DecisionsView {
                         .h(px(INBOX_ANSWER_INPUT_HEIGHT)),
                 ),
         );
+        content = content.child(self.render_answer_voice_controls(theme, cx));
         content = Self::render_action_artifacts(content, request, theme);
         content
     }
