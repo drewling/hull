@@ -24,6 +24,7 @@ mod hooks;
 pub mod host_config;
 pub mod lifecycle;
 mod loop_stop;
+mod manual_compaction;
 mod presence;
 mod project_active_work;
 mod project_active_work_from_snapshot;
@@ -150,6 +151,7 @@ pub use hull_store::{
     StoreError, UserModelSnapshot, WakeFailure, WakeIntent, WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
+pub use manual_compaction::CompactContextInput;
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
     ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration, ToolRegistrationError,
