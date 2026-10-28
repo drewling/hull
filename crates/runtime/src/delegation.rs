@@ -81,7 +81,7 @@ impl Runtime {
         })
         .await?;
 
-        self.store_call(move |store| store.create_project_lead_work(store_input))
+        self.store_call(move |store| store.create_project_lead_work(&store_input))
             .await
     }
 }
