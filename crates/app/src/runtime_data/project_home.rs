@@ -1,7 +1,7 @@
 //! Project-home Runtime adapters. Each section retains its own read result so partial data is
 //! represented honestly instead of turning a failed query into an empty section.
 
-use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
+use super::{ProjectLoadError, ProjectRecoveryIssue, ReadAdmission, RuntimeProjectData};
 use hull_core::{ProjectId, SeatViewSnapshot, Timestamp, TodoPlan, ViewAvailability};
 use hull_runtime::ProjectRoster;
 use hull_runtime::{DecisionInboxFilter, DecisionInboxPage, DecisionReadContext, Runtime};
@@ -22,6 +22,7 @@ pub(crate) struct ProjectHomeLoadOutcome {
     pub needs_you: Result<DecisionInboxPage, ProjectLoadError>,
     pub todo_plans: Result<Vec<ProjectHomeTodo>, ProjectLoadError>,
     pub recently_done: Result<ProjectRecentlyDoneSnapshot, ProjectLoadError>,
+    pub recovery_issue: Option<ProjectRecoveryIssue>,
     pub observed_at: Timestamp,
 }
 
@@ -51,9 +52,11 @@ impl RuntimeProjectData {
             let _guard = guard;
             load_project_home_sources(runtime, selection, project).await
         });
-        task.await.unwrap_or_else(|error| {
+        let mut outcome = task.await.unwrap_or_else(|error| {
             ProjectHomeLoadOutcome::task_failed(selection, std::sync::Arc::new(error))
-        })
+        });
+        outcome.recovery_issue = self.project_recovery_issue(project).await;
+        outcome
     }
 
     pub async fn restore_default_project_lead(
@@ -166,6 +169,7 @@ async fn load_project_home_sources(
         needs_you: needs_you.map_err(ProjectLoadError::Runtime),
         todo_plans,
         recently_done,
+        recovery_issue: None,
         observed_at: Timestamp::now(),
     }
 }
@@ -206,6 +210,7 @@ impl ProjectHomeLoadOutcome {
             needs_you: Err(ProjectLoadError::Busy),
             todo_plans: Err(ProjectLoadError::Busy),
             recently_done: Err(ProjectLoadError::Busy),
+            recovery_issue: None,
             observed_at: Timestamp::now(),
         }
     }
@@ -221,6 +226,7 @@ impl ProjectHomeLoadOutcome {
             needs_you: Err(ProjectLoadError::ExecutorStopped),
             todo_plans: Err(ProjectLoadError::ExecutorStopped),
             recently_done: Err(ProjectLoadError::ExecutorStopped),
+            recovery_issue: None,
             observed_at: Timestamp::now(),
         }
     }
@@ -236,6 +242,7 @@ impl ProjectHomeLoadOutcome {
             needs_you: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             todo_plans: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             recently_done: Err(ProjectLoadError::TaskFailed(error)),
+            recovery_issue: None,
             observed_at: Timestamp::now(),
         }
     }
