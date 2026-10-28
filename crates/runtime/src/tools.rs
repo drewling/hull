@@ -2,6 +2,7 @@ use hull_core::{
     AttemptId, ContentHash, EffectId, ProjectId, RunContext, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_mcp::{McpSession, SessionKey, StdioServer, TransportIdentity};
+use hull_store::ProjectOperationRef;
 use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
@@ -45,6 +46,20 @@ pub trait RuntimeTool: Send + Sync {
         call: ToolCall,
         cancellation: CancellationToken,
     ) -> ToolFuture<'_>;
+
+    /// Invokes a host tool with the project operation protecting its dispatch.
+    ///
+    /// Tools that start work which may outlive the invocation should enter this reference in the
+    /// Store worker before dispatching that work. Ordinary host tools can use the default.
+    fn invoke_with_project_operation(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+        _operation: ProjectOperationRef,
+    ) -> ToolFuture<'_> {
+        self.invoke(context, call, cancellation)
+    }
 }
 
 /// Host-configured tool implementation. The Runtime retains sole control of dispatch ordering.
