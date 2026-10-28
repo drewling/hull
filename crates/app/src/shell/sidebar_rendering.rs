@@ -1,6 +1,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use gpui_component::Selectable;
+use gpui::StatefulInteractiveElement;
+use gpui_component::{Selectable, scroll::ScrollableElement};
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn project_list_rows(
@@ -32,10 +33,13 @@ pub(super) fn project_list_rows(
         .w_full()
         .flex()
         .flex_col()
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scrollbar()
-        .track_scroll(&scroll_handle)
+        .when(selection.project_overlay_open, |rows| {
+            rows.flex_1()
+                .min_h_0()
+                .track_scroll(&scroll_handle)
+                .overflow_y_scroll()
+                .vertical_scrollbar(&scroll_handle)
+        })
         .child(
             h_flex()
                 .group("projects-header")
@@ -61,6 +65,8 @@ pub(super) fn project_list_rows(
                             .opacity(0.)
                             .group_hover("projects-header", |style| style.opacity(1.))
                             .focus(|style| style.opacity(1.))
+                            .accessibility_label("New project")
+                            .tooltip("New project. Press Tab to focus.")
                             .disabled(command_busy)
                             .on_key_down(move |event, window, cx| {
                                 if event.is_held || event.keystroke.key != "down" {
@@ -133,7 +139,7 @@ pub(super) fn project_list_rows(
     } else if projects.is_empty() && !loading && !error {
         rows = rows.child(projects_status("No projects yet", &theme));
     }
-    let mut scroll_index = 1;
+    let mut scroll_index: usize = 1;
     for (index, project) in projects.iter().enumerate() {
         let row_scroll_index = scroll_index;
         let is_current_project =
