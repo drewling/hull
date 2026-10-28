@@ -272,6 +272,9 @@ impl NewWorkComposer {
                             Ok((_, SeatMessageResult::Started(_))) => format!(
                                 "Routine request sent to the project lead in {project_name}."
                             ),
+                            Ok((_, SeatMessageResult::Compacted)) => format!(
+                                "Project lead context compacted in {project_name}. Future responses will use the saved summary."
+                            ),
                             Ok((_, SeatMessageResult::Held)) => format!(
                                 "Routine request queued for the project lead in {project_name}."
                             ),
@@ -294,6 +297,18 @@ impl NewWorkComposer {
                                 editor.set_value(String::new(), window, cx);
                             });
                             this.status.started_work = Some(StartedWork { project_name, run });
+                            this.close(window, cx);
+                        }
+                        Ok((_, SeatMessageResult::Compacted)) => {
+                            draft.ask.clear();
+                            draft.command_instruction = None;
+                            draft.routine_intent = false;
+                            this.editor.update(cx, |editor, cx| {
+                                editor.set_value(String::new(), window, cx);
+                            });
+                            this.status.routine_notice = Some(format!(
+                                "Project lead context compacted in {project_name}. Future responses will use the saved summary."
+                            ));
                             this.close(window, cx);
                         }
                         Ok((owner, SeatMessageResult::Held)) => {
