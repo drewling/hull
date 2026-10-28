@@ -135,7 +135,6 @@ impl SeatTodoView {
         let summary_color = error.map_or(self.theme.text_muted, |_| self.theme.status_error);
         h_flex()
             .w_full()
-            .tab_group()
             .min_w_0()
             .items_center()
             .gap(px(spacing::SM))
@@ -635,7 +634,7 @@ mod tests {
         });
 
         window.update(|window, cx| window.draw(cx).clear(cx));
-        window.update(|window, cx| window.focus_next(cx));
+        window.update(gpui::Window::focus_next);
         assert_focused_button(window, "Expand work plan");
         window.simulate_keystrokes("tab");
         assert_focused_button(window, "Refresh");

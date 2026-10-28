@@ -1038,6 +1038,39 @@ mod tests {
                 "SeatView chat editor starts focused"
             );
         });
+        let mut refresh_focused = false;
+        for _ in 0..24 {
+            let is_refresh_focused = test_cx.update(|window, _| {
+                gpui_kit::base::test_support::snapshots(window)
+                    .into_iter()
+                    .any(|snapshot| {
+                        snapshot.label() == Some("Refresh")
+                            && snapshot.role() == Some(gpui::Role::Button)
+                            && snapshot.focused() == Some(true)
+                    })
+            });
+            if is_refresh_focused {
+                refresh_focused = true;
+                break;
+            }
+            test_cx.update(gpui::Window::focus_prev);
+        }
+        assert!(
+            refresh_focused,
+            "Tab order reaches the semantic Refresh button"
+        );
+        let mut composer_reached = false;
+        for _ in 0..24 {
+            test_cx.update(gpui::Window::focus_next);
+            if test_cx.update(|window, _| editor_focus.is_focused(window)) {
+                composer_reached = true;
+                break;
+            }
+        }
+        assert!(
+            composer_reached,
+            "Tab traversal from Refresh continues into the seat composer"
+        );
         let after_focus = after_focus_slot
             .borrow()
             .clone()
