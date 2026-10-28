@@ -7,7 +7,7 @@ use gpui::{AppContext, Context, Window};
 use hull_core::{VoiceCancellation, VoiceSessionId, VoiceTarget, VoiceUpdate};
 
 use super::NewWorkComposer;
-use crate::{composer_pill::VoiceControlState, shell::runtime_data::bootstrap::VoiceTaskError};
+use crate::{shell::runtime_data::bootstrap::VoiceTaskError, voice_controls::VoiceControlState};
 
 const MAX_RECORDING: Duration = Duration::from_secs(30);
 const MONITOR_INTERVAL: Duration = Duration::from_millis(250);

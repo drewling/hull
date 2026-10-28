@@ -28,6 +28,7 @@ mod sidebar;
 mod theme;
 mod transcript;
 mod user_model_view;
+mod voice_controls;
 
 use about::AboutWindow;
 use gpui::{
