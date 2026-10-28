@@ -90,7 +90,7 @@ fn startup_snapshot_is_project_scoped_bounded_and_survives_reopen() {
             CommandId::new(),
             project,
             seat,
-            0,
+            1,
             SeatLifecycleState::IdlePending,
             Timestamp::now(),
             SourceRevision::new(
@@ -115,7 +115,7 @@ fn startup_snapshot_is_project_scoped_bounded_and_survives_reopen() {
     let reopened = Store::open(database).unwrap();
     let snapshot = reopened.startup_snapshot(project, 100).unwrap();
     assert_eq!(snapshot.seats.len(), 1);
-    assert_eq!(snapshot.seats[0].revision, 1);
+    assert_eq!(snapshot.seats[0].revision, 2);
     assert_eq!(snapshot.runs.len(), 1);
 }
 
@@ -217,7 +217,7 @@ fn lifecycle_human_lease_and_owner_validation_use_explicit_time() {
         CommandId::new(),
         project,
         seat,
-        0,
+        1,
         SeatLifecycleState::Awake,
         Timestamp::now(),
         SourceRevision::new(
@@ -276,14 +276,14 @@ fn lifecycle_human_lease_and_owner_validation_use_explicit_time() {
         Err(StoreError::StaleFence)
     ));
     let snapshot = store.startup_snapshot(project, 100).unwrap();
-    assert_eq!(snapshot.seats[0].revision, 1);
+    assert_eq!(snapshot.seats[0].revision, 2);
     assert!(matches!(
         super::test_set_seat_lifecycle(
             &store,
             CommandId::new(),
             project,
             seat,
-            0,
+            1,
             SeatLifecycleState::Dormant,
             Timestamp::now(),
             SourceRevision::new(
