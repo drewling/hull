@@ -10,15 +10,16 @@ mod recently_done;
 
 use futures_util::stream;
 use hull_core::{
-    Actor, AnswerOrigin, ArtifactRef, BlockedWorkContext, BlockedWorkItem, CommandId, ContentBlock,
-    ContentHash, DecisionAnswer, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
-    DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
-    DecisionResponsePayload, DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency,
-    DecisionValue, Generation, LearningControls, Message, MessageId, MissionId,
-    ModelProposalReplayKey, ModelScope, ModelSource, ModelSourceId, PinnedAction, PodId, ProjectId,
-    ProjectRelativePath, QueueItemId, Role, RunContext, RunId, RunState, Scope, SeatId, SliceId,
-    SourcePermissions, SourceRevision, SourceStatus, TaskId, Timestamp, TodoItem, TodoItemId,
-    TodoPlanContent, TodoStatus, UserModelProposalId, UserModelRevisionId,
+    Actor, AnswerOrigin, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
+    BlockedWorkContext, BlockedWorkItem, CommandId, ContentBlock, ContentHash, DecisionAnswer,
+    DecisionHopState, DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin,
+    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
+    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, Generation,
+    LearningControls, Message, MessageId, MissionId, ModelProposalReplayKey, ModelScope,
+    ModelSource, ModelSourceId, PinnedAction, PodId, ProjectId, ProjectRelativePath, QueueItemId,
+    Role, RunContext, RunId, RunState, Scope, SeatId, SliceId, SourcePermissions, SourceRevision,
+    SourceStatus, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
+    UserModelProposalId, UserModelRevisionId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
@@ -777,6 +778,10 @@ fn seed_transcript(
         )?
         .fence;
     let run = RunId::new();
+    let source_revision = SourceRevision::new(
+        ProjectRelativePath::new("instructions.md")?,
+        ContentHash::sha256(b"capture seed instructions"),
+    );
     store.begin_run(
         CommandId::new(),
         RunContext::new(
@@ -784,10 +789,7 @@ fn seed_transcript(
             task,
             Scope::new(project, None, None)?,
             fence,
-            vec![SourceRevision::new(
-                ProjectRelativePath::new("instructions.md")?,
-                ContentHash::sha256(b"capture seed instructions"),
-            )],
+            vec![source_revision.clone()],
         ),
         &operation.as_ref(),
     )?;
@@ -830,6 +832,30 @@ fn seed_transcript(
     })?;
     if let Some(mode) = undo_fixture {
         seed_undo_mutation_round(store, root, project, seat, run, fence, mode)?;
+        let attempt = AttemptId::new();
+        operation.bind_generation(run, attempt)?;
+        store.start_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            AttemptRouteSnapshot {
+                provider: "capture-only".to_owned(),
+                route: "local-undo-fixture".to_owned(),
+                model: "illustrative-sample".to_owned(),
+                source_revision,
+                credential_ref: None,
+            },
+            fence,
+            &operation.as_ref(),
+        )?;
+        store.transition_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            AttemptState::Completed,
+            fence,
+            &operation.as_ref(),
+        )?;
         store.transition_run(
             CommandId::new(),
             run,
