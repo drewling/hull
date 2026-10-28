@@ -803,6 +803,7 @@ impl Runtime {
             crate::ToolDispatchMode::Enabled,
             None,
             None,
+            None,
         )
         .await
     }
