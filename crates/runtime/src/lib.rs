@@ -24,6 +24,7 @@ mod hooks;
 pub mod host_config;
 pub mod lifecycle;
 mod loop_stop;
+mod manual_compaction;
 mod presence;
 mod project_active_work;
 mod project_active_work_from_snapshot;
@@ -33,6 +34,7 @@ mod project_events;
 mod project_file_read;
 mod project_lead;
 mod project_list_dir;
+mod project_list_events;
 mod project_mcp_config;
 mod project_mutation;
 mod project_operation;
@@ -83,8 +85,8 @@ pub use host_config::{
 };
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, CommandId,
-    LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode, SetPresenceInput,
-    UserModelId, WorkExecutionInputPin, WorkExecutionInputV1,
+    EventCursor, LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode,
+    SetPresenceInput, UserModelId, WorkExecutionInputPin, WorkExecutionInputV1,
 };
 pub use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, Provider,
@@ -95,6 +97,7 @@ pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
 };
 pub use project_events::ProjectEventSubscription;
+pub use project_list_events::ProjectListEventSubscription;
 pub use project_recently_done::ProjectRecentlyDoneSnapshot;
 pub use project_undo::{ProjectUndoConflict, ProjectUndoResult};
 pub use provider_connection::{
@@ -138,18 +141,20 @@ pub use hull_store::{
     DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
     DecisionOutboxPage, DeleteRoutineInput, DueWakePage, EditRoutineInput, EnsureNativeSeatReceipt,
     EventPage, EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput,
-    HeldDeliveryPage, ImportedEvidenceSource, MAX_DUE_WAKE_PAGE_SIZE, ModelSourcePage,
-    ModelSourcePageCursor, PendingWorkObligations, PodRecord, ProjectActiveWorkCandidate,
-    ProjectActiveWorkPage, ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState,
-    ProjectListItem, ProjectListPage, ProjectMissionSnapshot, ProjectRecentlyDoneItem,
-    ProjectRecentlyDoneOutcomeKind, ProjectRecentlyDonePage, ProjectRecord, ProjectRoster,
-    ProposalTerminalTransition, RecoveryStart, RemoveModelSourceInput, RenamePodInput,
-    ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState,
-    RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
-    RunRoutineNowOutcome, SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store,
-    StoreError, UserModelSnapshot, WakeFailure, WakeIntent, WorkSnapshot,
+    HeldDeliveryPage, ImportedEvidenceSource, MAX_DUE_WAKE_PAGE_SIZE,
+    MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ModelSourcePage, ModelSourcePageCursor,
+    PendingWorkObligations, PodRecord, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
+    ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, ProjectListChangePage,
+    ProjectListItem, ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot,
+    ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind, ProjectRecentlyDonePage,
+    ProjectRecord, ProjectRoster, ProposalTerminalTransition, RecoveryStart,
+    RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput,
+    RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
+    RunRoutineNowInput, RunRoutineNowOutcome, SeatRecord, SeatTurnLimit, SetRoutinePausedInput,
+    SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure, WakeIntent, WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
+pub use manual_compaction::CompactContextInput;
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
     ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration, ToolRegistrationError,
@@ -162,9 +167,9 @@ use hull_core::QueueItemId;
 use hull_core::Scope;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash,
-    DecisionId, EffectId, EventCursor, Message, MessageId, OwnerFence, ProjectId, Role, RunContext,
-    RunId, RunState, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage,
-    ToolCall, ToolCallId, ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus, WakeId,
+    DecisionId, EffectId, Message, MessageId, OwnerFence, ProjectId, Role, RunContext, RunId,
+    RunState, SeatId, SourceRevision, TaskId, TerminalReason, Timestamp, TokenUsage, ToolCall,
+    ToolCallId, ToolOutcome, ToolResult, UsageRecord, UsageRoute, UsageStatus, WakeId,
 };
 use hull_mcp::{McpError, McpSession};
 use hull_providers::{
