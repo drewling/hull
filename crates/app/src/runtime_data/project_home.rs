@@ -3,9 +3,9 @@
 
 use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
 use hull_core::{ProjectId, SeatViewSnapshot, Timestamp, TodoPlan, ViewAvailability};
-use hull_runtime::ProjectMissionSnapshot;
 use hull_runtime::ProjectRoster;
 use hull_runtime::{DecisionInboxFilter, DecisionInboxPage, DecisionReadContext, Runtime};
+use hull_runtime::{ProjectActiveWorkSnapshot, ProjectMissionSnapshot};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -14,6 +14,7 @@ pub(crate) struct ProjectHomeLoadOutcome {
     pub roster: Result<ProjectRoster, ProjectLoadError>,
     pub seat_view: Result<SeatViewSnapshot, ProjectLoadError>,
     pub mission_tree: Result<ProjectMissionSnapshot, ProjectLoadError>,
+    pub active_work: Result<ProjectActiveWorkSnapshot, ProjectLoadError>,
     pub needs_you: Result<DecisionInboxPage, ProjectLoadError>,
     pub todo_plans: Result<Vec<ProjectHomeTodo>, ProjectLoadError>,
     pub observed_at: Timestamp,
@@ -71,6 +72,7 @@ async fn load_project_home_sources(
             .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 100)
             .await
     };
+    let active_work = runtime.project_active_work_snapshot(project);
     let todo_plans = async {
         match &seat_view {
             Ok(snapshot) if snapshot.availability == ViewAvailability::Available(()) => {
@@ -82,8 +84,8 @@ async fn load_project_home_sources(
             Err(error) => Err(ProjectLoadError::Runtime(Arc::clone(error))),
         }
     };
-    let (roster, mission_tree, needs_you, todo_plans) =
-        tokio::join!(roster, mission_tree, needs_you, todo_plans);
+    let (roster, mission_tree, active_work, needs_you, todo_plans) =
+        tokio::join!(roster, mission_tree, active_work, needs_you, todo_plans);
     let roster = roster.map_err(Arc::new);
     let needs_you = needs_you.map_err(Arc::new);
     ProjectHomeLoadOutcome {
@@ -91,6 +93,7 @@ async fn load_project_home_sources(
         roster: roster.map_err(ProjectLoadError::Runtime),
         seat_view: seat_view.map_err(ProjectLoadError::Runtime),
         mission_tree: mission_tree.map_err(ProjectLoadError::from),
+        active_work: active_work.map_err(ProjectLoadError::from),
         needs_you: needs_you.map_err(ProjectLoadError::Runtime),
         todo_plans,
         observed_at: Timestamp::now(),
@@ -145,6 +148,7 @@ impl ProjectHomeLoadOutcome {
             roster: Err(ProjectLoadError::Busy),
             seat_view: Err(ProjectLoadError::Busy),
             mission_tree: Err(ProjectLoadError::Busy),
+            active_work: Err(ProjectLoadError::Busy),
             needs_you: Err(ProjectLoadError::Busy),
             todo_plans: Err(ProjectLoadError::Busy),
             observed_at: Timestamp::now(),
@@ -157,6 +161,7 @@ impl ProjectHomeLoadOutcome {
             roster: Err(ProjectLoadError::ExecutorStopped),
             seat_view: Err(ProjectLoadError::ExecutorStopped),
             mission_tree: Err(ProjectLoadError::ExecutorStopped),
+            active_work: Err(ProjectLoadError::ExecutorStopped),
             needs_you: Err(ProjectLoadError::ExecutorStopped),
             todo_plans: Err(ProjectLoadError::ExecutorStopped),
             observed_at: Timestamp::now(),
@@ -169,6 +174,7 @@ impl ProjectHomeLoadOutcome {
             roster: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             seat_view: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             mission_tree: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
+            active_work: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             needs_you: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             todo_plans: Err(ProjectLoadError::TaskFailed(error)),
             observed_at: Timestamp::now(),
@@ -185,7 +191,7 @@ mod tests {
     use uuid::Uuid;
 
     #[test]
-    fn project_home_adapter_reads_project_roster_seats_and_needs_you() {
+    fn project_home_adapter_reads_active_work_with_other_home_sections() {
         let root = std::env::temp_dir().join(format!("hull-project-home-{}", Uuid::now_v7()));
         fs::create_dir_all(&root).unwrap();
         let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
@@ -197,6 +203,10 @@ mod tests {
         assert_eq!(roster.project.id, data.project());
         assert_ne!(roster.project.name, "");
         assert!(matches!(roster.pods.as_slice(), []));
+        let active_work = outcome.active_work.expect("active-work projection loads");
+        assert_eq!(active_work.project, data.project());
+        assert_eq!(active_work.items, Vec::new());
+        assert!(!active_work.has_more);
         let missions = outcome.mission_tree.expect("project missions load");
         assert_eq!(missions.project, data.project());
         assert!(matches!(missions.missions.as_slice(), []));
