@@ -50,20 +50,23 @@ impl ProjectEventProgress {
     }
 }
 
-fn project_event_invalidates_inbox(
+fn project_event_decision_changes(
     project: ProjectId,
     events: &[hull_core::EventEnvelope],
-) -> bool {
-    events.iter().any(|envelope| {
-        envelope.scope.project() == Some(project)
-            && matches!(
-                &envelope.event,
-                hull_core::DomainEvent::DecisionCreated { .. }
-                    | hull_core::DomainEvent::DecisionAnswered { .. }
-                    | hull_core::DomainEvent::DecisionRouteAdvanced { .. }
-                    | hull_core::DomainEvent::DecisionCancelled { .. }
-            )
-    })
+) -> Vec<hull_core::DecisionId> {
+    events
+        .iter()
+        .filter(|envelope| envelope.scope.project() == Some(project))
+        .filter_map(|envelope| match &envelope.event {
+            hull_core::DomainEvent::DecisionCreated { snapshot }
+            | hull_core::DomainEvent::DecisionRouteAdvanced { snapshot, .. }
+            | hull_core::DomainEvent::DecisionCancelled { snapshot, .. } => {
+                Some(snapshot.request.id)
+            }
+            hull_core::DomainEvent::DecisionAnswered { snapshot, .. } => Some(snapshot.request.id),
+            _ => None,
+        })
+        .collect()
 }
 
 fn project_event_selection_is_current(
@@ -284,12 +287,16 @@ impl AppShell {
         &mut self,
         project: ProjectId,
         events: &[hull_core::EventEnvelope],
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if project_event_invalidates_inbox(project, events) {
+        let changed_decisions = project_event_decision_changes(project, events);
+        if !changed_decisions.is_empty() {
             self.refresh_inbox_count(cx);
             if let Some(inbox) = &self.inbox {
-                inbox.update(cx, crate::decisions_view::DecisionsView::refresh_external);
+                inbox.update(cx, |inbox, cx| {
+                    inbox.refresh_external(&changed_decisions, window, cx);
+                });
             }
         }
     }
@@ -329,7 +336,7 @@ impl AppShell {
             self.apply_project_event_seat_snapshot(snapshot);
         }
 
-        self.refresh_inbox_for_project_events(*project, &page.events, cx);
+        self.refresh_inbox_for_project_events(*project, &page.events, window, cx);
 
         let selected_seat = self.selected_index.and_then(|index| {
             let selected_id = self.snapshot.seats.get(index)?.id.as_str();
@@ -676,19 +683,21 @@ mod tests {
     }
 
     #[test]
-    fn decision_event_invalidates_inbox_only_for_its_project() {
+    fn decision_event_resolves_only_its_project_and_decision_ids() {
         let project = ProjectId::new();
         let foreign_project = ProjectId::new();
         let event = inbox_decision_event(project);
 
-        assert!(super::project_event_invalidates_inbox(
-            project,
-            std::slice::from_ref(&event)
-        ));
-        assert!(!super::project_event_invalidates_inbox(
-            foreign_project,
-            &[event]
-        ));
+        let expected = match &event.event {
+            DomainEvent::DecisionCreated { snapshot } => snapshot.request.id,
+            _ => unreachable!("fixture is a decision-created event"),
+        };
+        let changed = super::project_event_decision_changes(project, std::slice::from_ref(&event));
+        assert_eq!(changed, vec![expected]);
+        assert_eq!(
+            super::project_event_decision_changes(foreign_project, &[event]),
+            Vec::<DecisionId>::new()
+        );
     }
 
     #[test]

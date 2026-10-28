@@ -246,8 +246,27 @@ impl DecisionsView {
         cx.notify();
     }
 
-    pub(crate) fn refresh_external(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_external(
+        &mut self,
+        changed_decisions: &[hull_core::DecisionId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let confirmation = self.confirmation.take();
+        let changed_confirmation = confirmation
+            .as_ref()
+            .is_some_and(|input| changed_decisions.contains(&input.answer.decision));
         self.reload(false, cx);
+        if changed_confirmation {
+            self.confirmation_focus = ConfirmationFocusState::Idle;
+            self.state.answer_status = Some(
+                "This question changed while you were confirming. Review it before answering."
+                    .into(),
+            );
+            self.row_focus_handle.focus(window, cx);
+        } else {
+            self.confirmation = confirmation;
+        }
     }
 
     fn reload(&mut self, append: bool, cx: &mut Context<Self>) {
