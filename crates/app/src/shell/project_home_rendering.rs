@@ -663,6 +663,12 @@ fn project_home_sections(
         ProjectHomeSection::Ready(_) => {}
     }
 
+    sections = sections.child(
+        super::project_recently_done_rendering::project_home_recently_done(
+            model, theme, shell, window, cx,
+        ),
+    );
+
     sections = sections.child(project_home_todos(model, theme, shell));
 
     sections
