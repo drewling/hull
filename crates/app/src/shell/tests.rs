@@ -1558,7 +1558,7 @@ fn uncertain_project_sidebar_does_not_present_recorded_seat_activity_as_live() {
         held: None,
     };
 
-    let unconfirmed = sidebar_seats_for_unconfirmed_status(std::slice::from_ref(&seat), true);
+    let unconfirmed = sidebar_seats_for_unconfirmed_status(std::slice::from_ref(&seat), true, &[]);
     assert_eq!(unconfirmed[0].status, AppSeatStatus::Unknown);
     assert_eq!(unconfirmed[0].age, "");
     assert_eq!(
@@ -1567,9 +1567,22 @@ fn uncertain_project_sidebar_does_not_present_recorded_seat_activity_as_live() {
     );
     assert_eq!(unconfirmed[0].activity_detail, "Live status unconfirmed");
 
-    let confirmed = sidebar_seats_for_unconfirmed_status(&[seat], false);
-    assert_eq!(confirmed[0].status, AppSeatStatus::Running);
-    assert_eq!(confirmed[0].age, "7h");
+    let other = AppSeat {
+        id: "reviewer".to_owned(),
+        name: "Reviewer".to_owned(),
+        current_task: None,
+        pod: None,
+        status: AppSeatStatus::Running,
+        age: "2m".to_owned(),
+        activity_detail: "Active 2m".to_owned(),
+        held: None,
+    };
+    let per_seat =
+        sidebar_seats_for_unconfirmed_status(&[seat, other], false, &["builder".to_owned()]);
+    assert_eq!(per_seat[0].status, AppSeatStatus::Unknown);
+    assert_eq!(per_seat[0].age, "");
+    assert_eq!(per_seat[1].status, AppSeatStatus::Running);
+    assert_eq!(per_seat[1].age, "2m");
 }
 
 #[test]
