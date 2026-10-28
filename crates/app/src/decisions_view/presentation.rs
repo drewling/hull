@@ -160,6 +160,9 @@ impl DecisionsView {
 impl Render for DecisionsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.editor_decision != self.state.selected {
+            self.invalidate_answer_voice(cx);
+            self.inbox_voice.target_id = hull_core::VoiceTargetId::new();
+            self.inbox_voice.revision = hull_core::DraftRevision::new(0);
             self.editor_decision = self.state.selected;
             let draft = self.state.draft.clone();
             self.editor
