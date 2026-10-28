@@ -240,17 +240,24 @@ pub fn render_stream_event(event: &Value) -> Result<String, CliError> {
 ///
 /// # Errors
 /// Returns an error when Runtime startup, lifecycle reconciliation, or shutdown fails.
+async fn load_foreground_host_routes(
+    runtime: &Runtime,
+    data_dir: &Path,
+) -> Result<crate::HostProviderRoutes, CliError> {
+    let data_dir = data_dir.to_path_buf();
+    runtime
+        .blocking_call(move || Ok(crate::load_host_provider_routes(&data_dir)))
+        .await?
+        .map_err(|error| CliError(format!("load host provider routes: {error}")))
+}
+
 pub async fn run_foreground(
     runtime: &Runtime,
     project: ProjectId,
     data_dir: &Path,
     idle_after_seconds: Option<u64>,
 ) -> Result<(), CliError> {
-    let data_dir = data_dir.to_path_buf();
-    let host_routes = runtime
-        .blocking_call(move || Ok(crate::load_host_provider_routes(&data_dir)))
-        .await?
-        .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
+    let host_routes = load_foreground_host_routes(runtime, data_dir).await?;
     runtime.reconcile_startup(project, STARTUP_LIMIT).await?;
     runtime.start_routine_scheduler()?;
     let holder = format!("hull-cli-{}", std::process::id());
