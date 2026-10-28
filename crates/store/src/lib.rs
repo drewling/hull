@@ -36,6 +36,7 @@ mod project_lead;
 mod project_lead_work;
 mod project_mutation;
 mod project_reads;
+mod project_recently_done;
 mod project_tree;
 mod project_work;
 mod receipts;
@@ -69,7 +70,8 @@ pub use decision::{
     DecisionInboxFilter, DecisionInboxPage, DecisionModelProposalReceipt, DecisionNotification,
     DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
     DecisionOutboxPage, DecisionRecord, ProposalTerminalTransition,
-    RecordDecisionModelProposalInput, TransitionDecisionModelProposalInput,
+    RecordDecisionModelProposalInput, StopRunWithDecisionInput,
+    TransitionDecisionModelProposalInput,
 };
 pub(crate) use events::{
     append_event, append_event_with_scope, current_cursor, validate_fence, validate_fence_at,
@@ -95,6 +97,10 @@ pub use project_lead_work::CreateProjectLeadWorkInput;
 pub use project_mutation::{
     ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectMutationSnapshotState,
+};
+pub use project_recently_done::{
+    MAX_PROJECT_RECENTLY_DONE_ITEMS, ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind,
+    ProjectRecentlyDonePage,
 };
 pub(crate) use receipts::{
     attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash, payload_hash,
@@ -158,7 +164,7 @@ pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 31;
+pub const CURRENT_SCHEMA_VERSION: i64 = 32;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);

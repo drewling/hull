@@ -3,8 +3,8 @@ use super::{
     ContentHash, ControlHolderId, Deserialize, DomainEvent, EventCursor, Generation,
     OptionalExtension, ProjectId, RunId, Scope, SeatId, Serialize, Store, StoreError, TaskId,
     Timestamp, Transaction, TransactionBehavior, UsageRecord, UsageStatus, append_event,
-    is_unexpired, params, parse_id, parse_seat_lifecycle_state, parse_timestamp, payload_hash,
-    replay_receipt, save_receipt,
+    is_unexpired, lifecycle, params, parse_id, parse_seat_lifecycle_state, parse_timestamp,
+    payload_hash, replay_receipt, save_receipt,
 };
 use hull_core::{
     CacheWriteDetails, CostAmount, DeliveryGuardState, DeliveryPolicy, ExecutionState,
@@ -862,7 +862,7 @@ fn project_has_active_human_control(
         .map_err(StoreError::from)
 }
 
-fn ensure_project_active(
+pub(super) fn ensure_project_active(
     transaction: &Transaction<'_>,
     project: ProjectId,
 ) -> Result<(), StoreError> {
@@ -893,7 +893,7 @@ fn create_native_assistant(
     drop(statement);
     let name = next_native_assistant_name(&existing_names);
     let role = "assistant";
-    let created_at = timestamp_text(Timestamp::now());
+    let created_at = Timestamp::now();
     transaction.execute(
         "INSERT INTO seats(id,project_id,name,role,created_at) VALUES(?1,?2,?3,?4,?5)",
         params![
@@ -901,9 +901,10 @@ fn create_native_assistant(
             project.to_string(),
             name,
             role,
-            created_at
+            timestamp_text(created_at)
         ],
     )?;
+    lifecycle::initialize_seat_lifecycle(transaction, project, seat, created_at)?;
     transaction.execute(
         "INSERT INTO seat_delivery_controls(project_id,seat_id,desired_policy,control_revision) VALUES(?1,?2,'automatic',0)",
         params![project.to_string(), seat.to_string()],

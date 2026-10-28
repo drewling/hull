@@ -113,7 +113,16 @@ async fn load_project_home_sources(
             .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 100)
             .await
     };
-    let active_work = runtime.project_active_work_snapshot(project);
+    let active_work = async {
+        match &seat_view {
+            Ok(snapshot) => {
+                runtime
+                    .project_active_work_snapshot_with_seat_view(project, snapshot)
+                    .await
+            }
+            Err(_) => runtime.project_active_work_snapshot(project).await,
+        }
+    };
     let lead_designation = runtime.project_lead_designation(project);
     let todo_plans = async {
         match &seat_view {
