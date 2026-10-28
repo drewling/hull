@@ -3,8 +3,8 @@ use super::palette_rows::palette_row_child_index;
 use super::project_home_rendering::project_home_activity_label;
 use super::sidebar_rendering::sidebar_seats_for_unconfirmed_status;
 use super::widgets::{
-    disconnected_banner_visible, displayed_inbox_count, status_mark_path, titlebar_leading_inset,
-    visible_inbox_count,
+    disconnected_banner_visible, displayed_inbox_count, inbox_count_is_unknown, status_mark_path,
+    titlebar_leading_inset, visible_inbox_count,
 };
 use super::{
     PaletteFocusTarget, RosterUiState, WideFocusTarget, WideSidebarVisibility,
@@ -1253,6 +1253,8 @@ fn inbox_count_badge_is_hidden_until_a_nonzero_count_is_ready() {
     assert_eq!(visible_inbox_count(InboxCountState::Ready(0)), None);
     assert_eq!(visible_inbox_count(InboxCountState::Failed), None);
     assert_eq!(visible_inbox_count(InboxCountState::Ready(3)), Some(3));
+    assert!(inbox_count_is_unknown(InboxCountState::Failed));
+    assert!(!inbox_count_is_unknown(InboxCountState::Ready(0)));
     assert_eq!(
         displayed_inbox_count(InboxCountState::Ready(7), 1),
         InboxCountState::Ready(6)
