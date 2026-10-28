@@ -1,5 +1,5 @@
-use super::{HostProviderRouteSettings, ProjectId, Runtime, RuntimeError, StoreError};
-use hull_core::{CommandId, Timestamp, WakeId};
+use super::{ProjectRuntimeContexts, Runtime, RuntimeError, StoreError};
+use hull_core::{CommandId, ProjectId, Timestamp, WakeId};
 use hull_runtime::{
     CommitReceipt, MAX_DUE_WAKE_PAGE_SIZE, WakeBackoffPolicy, WakeDispatchInput,
     WakeDispatchOutcome, WakeFailure, WakeRetryDecision,
@@ -22,70 +22,67 @@ enum ScanOutcome {
 }
 
 pub(super) async fn run(
-    runtime: Runtime,
-    routes: HostProviderRouteSettings,
-    project: ProjectId,
+    contexts: std::sync::Arc<ProjectRuntimeContexts>,
     holder: String,
     mut stop: oneshot::Receiver<()>,
 ) {
-    let (Some(route), Some(route_source)) =
-        (routes.default_route.clone(), routes.route_source.clone())
-    else {
-        tracing::warn!(%project, "automatic wake delivery is paused because no host route is configured");
-        let _ = stop.await;
-        return;
-    };
-    let defaults = routes
-        .request_defaults
-        .iter()
-        .find(|(configured_route, _)| configured_route == &route)
-        .map(|(_, defaults)| *defaults);
-
     loop {
-        let scan_now = match runtime.scheduler_now() {
-            Ok(now) => now,
-            Err(error) => {
-                tracing::warn!(%project, %error, "could not read the wake scan clock");
-                if wait_for_poll_or_stop(&mut stop).await {
-                    return;
-                }
+        let changed = contexts.changed().notified();
+        tokio::pin!(changed);
+        for context in contexts.opened().await {
+            if shutdown_requested(&mut stop) {
+                return;
+            }
+            let project = context.project;
+            let routes = context.route_settings;
+            let (Some(route), Some(route_source)) = (routes.default_route, routes.route_source)
+            else {
+                tracing::warn!(%project, "automatic wake delivery is paused because no host route is configured");
                 continue;
-            }
-        };
-        match scan_due_wakes(
-            &runtime,
-            project,
-            &holder,
-            route.clone(),
-            route_source.clone(),
-            defaults,
-            scan_now,
-            MAX_DUE_WAKE_PAGE_SIZE,
-            &mut stop,
-        )
-        .await
-        {
-            Ok((ScanOutcome::Complete, report)) => {
-                tracing::debug!(%project, dispatched = report.receipts.len(), "completed due-wake scan");
-            }
-            Ok((ScanOutcome::Stopping, _)) => return,
-            Ok((ScanOutcome::CursorStalled, report)) => {
-                tracing::error!(%project, dispatched = report.receipts.len(), "wake scan cursor did not advance; remaining wakes are left pending");
-            }
-            Err(error) => {
-                tracing::warn!(%project, %error, "wake scan failed; it will retry on the next poll");
+            };
+            let defaults = routes
+                .request_defaults
+                .iter()
+                .find(|(configured_route, _)| configured_route == &route)
+                .map(|(_, defaults)| *defaults);
+            let scan_now = match context.runtime.scheduler_now() {
+                Ok(now) => now,
+                Err(error) => {
+                    tracing::warn!(%project, %error, "could not read the wake scan clock");
+                    continue;
+                }
+            };
+            match scan_due_wakes(
+                &context.runtime,
+                project,
+                &holder,
+                route,
+                route_source,
+                defaults,
+                scan_now,
+                MAX_DUE_WAKE_PAGE_SIZE,
+                &mut stop,
+            )
+            .await
+            {
+                Ok((ScanOutcome::Complete, report)) => {
+                    tracing::debug!(%project, dispatched = report.receipts.len(), "completed due-wake scan");
+                }
+                Ok((ScanOutcome::Stopping, _)) => return,
+                Ok((ScanOutcome::CursorStalled, report)) => {
+                    tracing::error!(%project, dispatched = report.receipts.len(), "wake scan cursor did not advance; remaining wakes are left pending");
+                }
+                Err(error) => {
+                    tracing::warn!(%project, %error, "wake scan failed; it will retry on the next poll");
+                }
             }
         }
-        if wait_for_poll_or_stop(&mut stop).await {
-            return;
-        }
-    }
-}
 
-async fn wait_for_poll_or_stop(stop: &mut oneshot::Receiver<()>) -> bool {
-    tokio::select! {
-        _ = stop => true,
-        () = tokio::time::sleep(WAKE_POLL_INTERVAL) => false,
+        tokio::select! {
+            _ = &mut stop => return,
+            () = tokio::time::sleep(WAKE_POLL_INTERVAL) => {},
+            () = &mut changed => {},
+        }
     }
 }
 

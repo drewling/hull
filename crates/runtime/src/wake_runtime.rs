@@ -215,11 +215,20 @@ impl Runtime {
             return false;
         };
         let route_supports_tools = route.available_capabilities.contains(Capability::ToolCalls);
-        let has_tools =
-            route_supports_tools
-                && self.inner.tools.keys().any(|(tool_project, _)| {
-                    tool_project.is_none() || *tool_project == Some(project)
+        let has_project_context_tools =
+            self.inner
+                .project_host_contexts
+                .read()
+                .is_ok_and(|contexts| {
+                    contexts
+                        .get(&project)
+                        .is_some_and(|context| !context.tools.is_empty())
                 });
+        let has_tools = route_supports_tools
+            && (has_project_context_tools
+                || self.inner.tools.keys().any(|(tool_project, _)| {
+                    tool_project.is_none() || *tool_project == Some(project)
+                }));
         let adapter_capabilities = provider.adapter.capabilities(route);
         let tools_required = route.required_capabilities.contains(Capability::ToolCalls);
         let adapter_supports_tools = adapter_capabilities.contains(Capability::ToolCalls);

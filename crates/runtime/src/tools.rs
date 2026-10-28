@@ -225,7 +225,10 @@ pub struct ProcessLimits {
 impl ToolRegistration {
     pub(crate) fn project_scope(&self) -> Option<ProjectId> {
         match &self.backend {
-            ToolBackend::Host(_) | ToolBackend::ProjectShell | ToolBackend::Skill { .. } => None,
+            ToolBackend::Host(_) | ToolBackend::ProjectShell => None,
+            ToolBackend::Skill { project_root, .. } => {
+                project_root.as_ref().map(|(project, _)| *project)
+            }
             ToolBackend::ProjectFileRead { project, .. }
             | ToolBackend::ProjectFileWrite { project, .. }
             | ToolBackend::ProjectEdit { project, .. }
