@@ -25,3 +25,7 @@ Review checks the actual user path and cleanup. Do not add process-only tests or
 Record selected design decisions in specs and plans. Fix problems in the chosen path; do not add fallback clauses or alternate implementations. Keep manifests and lockfile changes together.
 
 Follow [AGENTS.md](../AGENTS.md) for reference-app and dependency guidance. Preserve required licence and NOTICE text for distributed dependencies.
+
+### Voice model attribution
+
+The optional Parakeet TDT 0.6B v3 int8 model is by NVIDIA and licensed under CC BY 4.0. Installed copies include a `NOTICE.txt` attributing the model, linking its source model card, and linking the license. Verify current model terms before redistributing model files.

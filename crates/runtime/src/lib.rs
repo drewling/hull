@@ -60,6 +60,7 @@ mod turn_loop;
 mod user_model;
 #[cfg(target_os = "macos")]
 mod voice;
+pub mod voice_model_install;
 mod web_fetch;
 mod web_search;
 mod workflows;
