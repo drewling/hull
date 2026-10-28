@@ -65,18 +65,27 @@ impl AppShell {
         if self.handle_user_model_tab(&normalized_key, event, window, cx) {
             return;
         }
-        if self.destination == AppDestination::Inbox {
-            return;
-        }
-        let dismiss_import_notice = normalized_key == "escape"
+        let can_dismiss_import_notice = normalized_key == "escape"
             && self.portable_import_notice.is_some()
             && !self.ui.roster.sidebar_overlay
             && self
                 .new_work
                 .as_ref()
                 .is_none_or(|composer| !composer.read(cx).is_open());
+        if self.destination == AppDestination::Inbox {
+            let inbox_handles_escape = self
+                .inbox
+                .as_ref()
+                .is_some_and(|inbox| inbox.read(cx).shell_should_defer_escape());
+            if can_dismiss_import_notice && !inbox_handles_escape {
+                self.portable_import_notice = None;
+                window.prevent_default();
+                cx.notify();
+            }
+            return;
+        }
         self.handle_roster_key_down(event, window, cx);
-        if dismiss_import_notice {
+        if can_dismiss_import_notice {
             self.portable_import_notice = None;
             window.prevent_default();
             cx.notify();

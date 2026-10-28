@@ -7,7 +7,6 @@ use hull_core::{
     AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash, EventCursor, Message,
     MessageId, Role, RunState, SourceRevision,
 };
-use hull_store::WorkHandoffRecord;
 use hull_store::{CommitReceipt, GeneratePayloadHashV1, OwnerLease, ProjectOperationRef};
 
 fn stable_synthetic_message_id(kind: &str, identity: &str) -> MessageId {
@@ -16,41 +15,6 @@ fn stable_synthetic_message_id(kind: &str, identity: &str) -> MessageId {
         &uuid::Uuid::NAMESPACE_URL,
         name.as_bytes(),
     ))
-}
-
-/// Builds the distinct system message carrying the durable predecessor handoff to a successor.
-/// Evidence is described only as a pointer. Availability is checked before wake claim, and this
-/// message does not imply the receiver has opened or completed any referenced artifact.
-pub(crate) fn handoff_message(record: &WorkHandoffRecord) -> Message {
-    let mut text = format!(
-        "Predecessor handoff for task {}: source obligation {}, successor obligation {}. From seat {} to seat {}.\n\nSummary of predecessor outcome:\n{}\n\nNext action:\n{}\n\nSelected evidence references are pointers only; their contents are not included or guaranteed unchanged:\n",
-        record.task,
-        record.source,
-        record.successor,
-        record.from_owner,
-        record.to_owner,
-        record.context.summary,
-        record.context.next_action,
-    );
-    if record.context.evidence.is_empty() {
-        text.push_str("No evidence references were selected.\n");
-    } else {
-        for reference in &record.context.evidence {
-            let media_type = reference.media_type.as_deref().unwrap_or("unspecified");
-            text.push_str(&format!(
-                "- {} (content hash {}, media type {})\n",
-                reference.path, reference.content_hash, media_type
-            ));
-        }
-    }
-    Message::new(
-        stable_synthetic_message_id(
-            "handoff",
-            &format!("{}:{}:{}", record.task, record.source, record.successor),
-        ),
-        Role::System,
-        vec![ContentBlock::Text { text }],
-    )
 }
 
 pub(super) enum AdmissionResult {
@@ -99,10 +63,10 @@ enum FirstAdmission {
     Admitted(Box<AdmissionState>),
 }
 
-pub(super) async fn prepare(
+async fn add_portable_instructions(
     runtime: &Runtime,
-    mut input: GenerateInnerInput,
-) -> Result<AdmissionResult, RuntimeError> {
+    input: &mut GenerateInnerInput,
+) -> Result<(), RuntimeError> {
     match runtime
         .portable_seat_instructions(input.scope.project(), input.owner)
         .await
@@ -127,25 +91,36 @@ pub(super) async fn prepare(
                 ),
             );
             input.portable_instruction_source = Some(source);
+            Ok(())
         }
-        Ok(None) => {}
+        Ok(None) => Ok(()),
         Err(error) => {
-            complete_operation_without_generation(runtime, &mut input).await?;
-            return Err(error);
+            complete_operation_without_generation(runtime, input).await?;
+            Err(error)
         }
     }
-    let payload_bytes = match generation_payload::encode(&input) {
+}
+
+fn encode_generation_payload(input: &GenerateInnerInput) -> Result<Vec<u8>, RuntimeError> {
+    let bytes = generation_payload::encode(input)?;
+    match input.portable_instruction_source.as_ref() {
+        Some(source) => serde_json::to_vec(&("portable_seat_instruction_v1", bytes, source))
+            .map_err(RuntimeError::CommandPayloadEncodingCause),
+        None => Ok(bytes),
+    }
+}
+
+pub(super) async fn prepare(
+    runtime: &Runtime,
+    mut input: GenerateInnerInput,
+) -> Result<AdmissionResult, RuntimeError> {
+    add_portable_instructions(runtime, &mut input).await?;
+    let payload_bytes = match encode_generation_payload(&input) {
         Ok(bytes) => bytes,
         Err(error) => {
             complete_operation_without_generation(runtime, &mut input).await?;
             return Err(error);
         }
-    };
-    let payload_bytes = if let Some(source) = input.portable_instruction_source.as_ref() {
-        serde_json::to_vec(&("portable_seat_instruction_v1", payload_bytes, source))
-            .map_err(RuntimeError::CommandPayloadEncodingCause)?
-    } else {
-        payload_bytes
     };
     let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(&payload_bytes));
     let route_plan = input.route_plan.take();

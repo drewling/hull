@@ -209,6 +209,11 @@ impl Runtime {
     /// Returns `Ok(None)` only when `.hull/project.json` is absent, allowing callers to retain
     /// ordinary folder-as-project behavior. Every present definition is validated before Store
     /// receives a write; Store applies the whole graph atomically or reports an unchanged no-op.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when manifest or referenced files are invalid, exceed size limits, escape
+    /// the selected root, change while being read, or conflict with existing local project data.
     pub async fn import_project_folder(
         &self,
         selected_root: PathBuf,
