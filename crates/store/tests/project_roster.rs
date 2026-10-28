@@ -33,6 +33,15 @@ fn project_and_seat_roster_persists_events_and_replays_after_reopen() {
     assert_eq!(initial.seats[0].name, "Builder");
     assert_eq!(initial.seats[0].role, "implementer");
     assert!(initial.seats[0].created_at <= hull_core::Timestamp::now());
+    let startup = store.startup_snapshot(project, 10).unwrap();
+    assert_eq!(startup.seats.len(), 1);
+    assert_eq!(startup.seats[0].seat, seat);
+    assert_eq!(startup.seats[0].state, hull_core::SeatLifecycleState::Awake);
+    assert_eq!(
+        startup.seats[0].last_activity_utc,
+        initial.seats[0].created_at
+    );
+    assert_eq!(startup.seats[0].revision, 1);
     assert_eq!(initial.cursor, seat_receipt.last_cursor.unwrap());
     assert_eq!(project_receipt.command_id, create_project);
     assert_eq!(seat_receipt.command_id, create_seat);
@@ -252,6 +261,46 @@ fn version_nine_projects_migrate_with_unknown_creation_time() {
     assert_eq!(roster.project.name, "Legacy");
     assert_eq!(roster.project.created_at, None);
     assert_eq!(roster.seats, Vec::new());
+}
+
+#[test]
+fn version_thirty_one_backfills_missing_seat_lifecycle_from_creation_time() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let created_at;
+    {
+        let store = Store::open(&database).unwrap();
+        store
+            .create_project(CommandId::new(), project, "Legacy project")
+            .unwrap();
+        store
+            .create_seat(CommandId::new(), project, seat, "Legacy seat", "worker")
+            .unwrap();
+        created_at = store.project_roster(project, 10).unwrap().seats[0].created_at;
+    }
+    {
+        let connection = Connection::open(&database).unwrap();
+        connection
+            .execute(
+                "DELETE FROM seat_lifecycle WHERE project_id=?1 AND seat_id=?2",
+                rusqlite::params![project.to_string(), seat.to_string()],
+            )
+            .unwrap();
+        connection.pragma_update(None, "user_version", 31).unwrap();
+    }
+
+    let migrated = Store::open(&database).unwrap();
+    let snapshot = migrated.startup_snapshot(project, 10).unwrap();
+    assert_eq!(snapshot.seats.len(), 1);
+    assert_eq!(snapshot.seats[0].seat, seat);
+    assert_eq!(
+        snapshot.seats[0].state,
+        hull_core::SeatLifecycleState::Awake
+    );
+    assert_eq!(snapshot.seats[0].last_activity_utc, created_at);
+    assert_eq!(snapshot.seats[0].revision, 1);
 }
 
 #[test]

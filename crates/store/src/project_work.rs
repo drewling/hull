@@ -1,8 +1,9 @@
 use super::{
     Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, DomainEvent, EventCursor, MissionId,
     ProjectId, QueueItemId, Scope, SeatId, SliceId, SourceRevision, Store, StoreError, TaskId,
-    Timestamp, append_event, next_aggregate_version, parse_id, parse_timestamp, payload_hash,
-    project_receipt, replay_receipt, save_receipt, timestamp_text, validate_project_exists,
+    Timestamp, append_event, lifecycle, next_aggregate_version, parse_id, parse_timestamp,
+    payload_hash, project_receipt, replay_receipt, save_receipt, timestamp_text,
+    validate_project_exists,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -646,6 +647,7 @@ impl Store {
                         .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
                 ],
             )?;
+            lifecycle::initialize_seat_lifecycle(&transaction, project, seat, created_at)?;
             let scope = Scope::new(project, None, None)
                 .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
             let cursor = append_event(
