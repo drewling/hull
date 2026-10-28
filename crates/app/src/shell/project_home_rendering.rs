@@ -797,7 +797,7 @@ fn project_home_seat_plan_row(
                         )
                         .child(
                             div()
-                                .max_w(px(100.))
+                                .max_w(px(190.))
                                 .min_w_0()
                                 .truncate()
                                 .flex_none()

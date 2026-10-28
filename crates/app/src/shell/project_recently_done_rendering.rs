@@ -1,5 +1,6 @@
 use super::*;
 use crate::format::relative_age;
+use crate::hull_row::keyboard_focus_ring;
 use gpui_component::FocusableExt;
 use hull_runtime::{ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind};
 
@@ -135,8 +136,10 @@ fn recently_done_header(
         .text()
         .small()
         .ghost()
+        .w_full()
         .h(px(PROJECT_HOME_ROW_HEIGHT))
         .px(px(0.))
+        .justify_start()
         .track_focus(header_focus)
         .accessibility_label(if collapsed {
             format!("Expand Recently done, {count}")
@@ -156,6 +159,9 @@ fn recently_done_header(
             h_flex()
                 .items_center()
                 .gap(px(spacing::XS))
+                .text_size(px(META_SIZE))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text_muted)
                 .child(format!("Recently done · {count}"))
                 .child(
                     Icon::new(if collapsed {
@@ -214,7 +220,10 @@ fn recently_done_row(
         .when(index > 0, |this| {
             this.border_t_1().border_color(theme.border)
         })
-        .when(is_focused, |this| this.border_color(theme.focus))
+        .when(is_focused, |this| {
+            this.rounded(px(SURFACE_RADIUS))
+                .shadow(vec![keyboard_focus_ring(theme)])
+        })
         .on_key_down(move |event, window, cx| {
             if event.is_held {
                 return;
@@ -259,7 +268,7 @@ fn recently_done_row(
                     open_recently_done_item(&weak_click, task, &detail_focus_click, window, cx);
                 }),
         );
-    theme.list_row(row, is_focused)
+    theme.list_row(row, false)
 }
 
 fn accepted_age_label(elapsed_seconds: i64) -> String {
@@ -364,9 +373,13 @@ fn recently_done_detail(
         .gap(px(PROJECT_HOME_SECTION_GAP))
         .child(
             Button::new("recently-done-back")
+                .icon(IconName::ChevronLeft)
                 .label("Back to project")
                 .small()
                 .ghost()
+                .w_full()
+                .justify_start()
+                .px(px(0.))
                 .tab_stop(true)
                 .on_click(move |_, window, cx| {
                     close_recently_done_detail(&weak, &focus, window, cx);
@@ -451,9 +464,13 @@ fn recently_done_missing_item(
         .gap(px(spacing::MD))
         .child(
             Button::new("recently-done-back")
+                .icon(IconName::ChevronLeft)
                 .label("Back to project")
                 .small()
                 .ghost()
+                .w_full()
+                .justify_start()
+                .px(px(0.))
                 .track_focus(&detail_focus)
                 .tab_stop(true)
                 .on_click(move |_, window, cx| {
