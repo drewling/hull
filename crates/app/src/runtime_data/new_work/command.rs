@@ -27,6 +27,21 @@ fn clear_accepted_routine_draft(draft: Option<&mut WorkDraft>, submitted_ask: &s
     true
 }
 
+fn clear_routine_draft_after_result(
+    draft: Option<&mut WorkDraft>,
+    submitted_ask: &str,
+    result: &Result<(SeatId, SeatMessageResult), String>,
+) -> bool {
+    if matches!(
+        result,
+        Ok((_, SeatMessageResult::Started(_) | SeatMessageResult::Held))
+    ) {
+        clear_accepted_routine_draft(draft, submitted_ask)
+    } else {
+        false
+    }
+}
+
 pub(super) fn start_owner(
     requested: Option<SeatId>,
     eligible: &[SeatId],
@@ -265,12 +280,11 @@ impl NewWorkComposer {
                         .get(&project)
                         .is_some_and(|draft| draft.ask == ask && draft.routine_intent);
                     if !current_editor || !submitted_draft_is_current {
-                        if matches!(
+                        clear_routine_draft_after_result(
+                            this.drafts.get_mut(&project),
+                            &ask,
                             &result,
-                            Ok((_, SeatMessageResult::Started(_) | SeatMessageResult::Held))
-                        ) {
-                            clear_accepted_routine_draft(this.drafts.get_mut(&project), &ask);
-                        }
+                        );
                         this.status.routine_notice = Some(match &result {
                             Ok((_, SeatMessageResult::Started(_))) => format!(
                                 "Routine request sent to the project lead in {project_name}."
@@ -504,5 +518,26 @@ mod tests {
         ));
         assert_eq!(newer.ask, "Review support tickets weekly");
         assert!(newer.routine_intent);
+    }
+
+    #[test]
+    fn compacting_project_lead_preserves_unsent_routine_draft() {
+        let submitted_ask = "Review support tickets monthly";
+        let mut draft = WorkDraft {
+            ask: submitted_ask.to_owned(),
+            routine_intent: true,
+            command_instruction: Some("internal layer".to_owned()),
+            ..WorkDraft::default()
+        };
+        let result = Ok((SeatId::new(), SeatMessageResult::Compacted));
+
+        assert!(!clear_routine_draft_after_result(
+            Some(&mut draft),
+            submitted_ask,
+            &result
+        ));
+        assert_eq!(draft.ask, submitted_ask);
+        assert!(draft.routine_intent);
+        assert_eq!(draft.command_instruction.as_deref(), Some("internal layer"));
     }
 }

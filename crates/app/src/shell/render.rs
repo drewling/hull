@@ -398,6 +398,7 @@ impl AppShell {
             self.project_home.as_ref(),
             theme,
             &cx.entity().downgrade(),
+            &self.main_content_focus,
             window,
             cx,
         )

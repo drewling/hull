@@ -11,7 +11,7 @@ cargo build -p hull-app --features offscreen-capture
 HULL_CAPTURE_OFFSCREEN=1 scripts/ui-capture/capture.sh target/shots/light light 1280x800 scripts/ui-capture/workbench.scn -- --data-dir "$CAPTURE_DATA"
 ```
 
-Same scenario files and tokens. Frames are 2x PNGs named after the shot. `move:x,y`, `click:x,y`, `press:x,y` and `release:x,y` take window points here (`press:` holds the button down so a shot shows the pressed state), and the pointer starts outside the window, so hover appears only where a scenario puts it. A binary built without the feature ignores the scenario and keeps running. `capture.sh` stops it after `HULL_CAPTURE_TIMEOUT` seconds (default 120) and exits 6. The feature only takes effect on capture runs (`--capture-fixture` or a scratch `--data-dir`) and is never part of a shipped build.
+Same scenario files and tokens. Frames are 2x PNGs named after the shot. `move:x,y`, `click:x,y`, `press:x,y` and `release:x,y` take window points here (`press:` holds the button down so a shot shows the pressed state), `scroll:x,y,dx,dy` dispatches a pixel wheel delta at a window point (negative `dy` scrolls content down), and the pointer starts outside the window, so hover appears only where a scenario puts it. A binary built without the feature ignores the scenario and keeps running. `capture.sh` stops it after `HULL_CAPTURE_TIMEOUT` seconds (default 120) and exits 6. The feature only takes effect on capture runs (`--capture-fixture` or a scratch `--data-dir`) and is never part of a shipped build.
 
 ## Window mode
 
@@ -32,6 +32,21 @@ scripts/ui-capture/capture.sh target/shots/usage-95 dark 1280x800 scripts/ui-cap
 Use `--capture-fixture` only for an intentional visual fixture. The data directory is required, must already exist, and must be scratch space outside `~/Library/Application Support/Hull`. Fixture mode starts no Runtime and writes nothing. For real Runtime capture against scratch storage, omit `--capture-fixture` and pass `--data-dir "$CAPTURE_DATA"` after `--`.
 
 `--capture-usage-fixture 80|95` is capture-only and requires `--capture-fixture`. It renders a clearly named `Fixture` provider at the warning or error threshold to verify the ring treatment. These illustrative values are not Runtime data, are never enabled in ordinary launches, and are not stored in the app's data directory.
+
+For a Runtime-backed Recently done capture, seed a fresh scratch project with accepted work and capture the page in both themes plus a narrow scroll pass. The fixture creates six accepted items so the bounded section honestly displays `Latest 5`; its outcomes are authored descriptions, not generated result text:
+
+```sh
+SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
+mkdir -p "$SCRATCH_ROOT"
+RECENTLY_DONE_DATA=$(mktemp -d "$SCRATCH_ROOT/project-home-recently-done.XXXXXX")
+scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --recently-done-fixture "$RECENTLY_DONE_DATA"
+CARGO_BUILD_RUSTC_WRAPPER= scripts/cargo-gate cargo build --release -p hull-app --features offscreen-capture
+HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/recently-done-light" light 1280x900 scripts/ui-capture/recently-done.scn -- --data-dir "$RECENTLY_DONE_DATA"
+HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/recently-done-dark" dark 1280x900 scripts/ui-capture/recently-done.scn -- --data-dir "$RECENTLY_DONE_DATA"
+HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/recently-done-narrow" light 760x480 scripts/ui-capture/recently-done.scn -- --data-dir "$RECENTLY_DONE_DATA"
+```
+
+Use the top and scrolled frames to show both normal page context and the complete accepted-work list. Seed into an empty scratch directory only.
 
 For a real Runtime proposal-review capture, seed an isolated scratch database with the labelled deterministic fake provider, then launch the app against that directory. The proposal rows are real Store-admitted decisions, not UI mocks. `--single-option-proposal-fixture` makes the long rollout question contain one choice for narrow-layout proof:
 

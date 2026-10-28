@@ -5,7 +5,10 @@ use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
 use hull_core::{ProjectId, SeatViewSnapshot, Timestamp, TodoPlan, ViewAvailability};
 use hull_runtime::ProjectRoster;
 use hull_runtime::{DecisionInboxFilter, DecisionInboxPage, DecisionReadContext, Runtime};
-use hull_runtime::{ProjectActiveWorkSnapshot, ProjectLeadDesignation, ProjectMissionSnapshot};
+use hull_runtime::{
+    ProjectActiveWorkSnapshot, ProjectLeadDesignation, ProjectMissionSnapshot,
+    ProjectRecentlyDoneSnapshot,
+};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -18,6 +21,7 @@ pub(crate) struct ProjectHomeLoadOutcome {
     pub lead_designation: Result<ProjectLeadDesignation, ProjectLoadError>,
     pub needs_you: Result<DecisionInboxPage, ProjectLoadError>,
     pub todo_plans: Result<Vec<ProjectHomeTodo>, ProjectLoadError>,
+    pub recently_done: Result<ProjectRecentlyDoneSnapshot, ProjectLoadError>,
     pub observed_at: Timestamp,
 }
 
@@ -123,6 +127,12 @@ async fn load_project_home_sources(
             Err(_) => runtime.project_active_work_snapshot(project).await,
         }
     };
+    let recently_done = async {
+        runtime
+            .project_recently_done(project)
+            .await
+            .map_err(ProjectLoadError::from)
+    };
     let lead_designation = runtime.project_lead_designation(project);
     let todo_plans = async {
         match &seat_view {
@@ -135,13 +145,14 @@ async fn load_project_home_sources(
             Err(error) => Err(ProjectLoadError::Runtime(Arc::clone(error))),
         }
     };
-    let (roster, mission_tree, active_work, lead_designation, needs_you, todo_plans) = tokio::join!(
+    let (roster, mission_tree, active_work, lead_designation, needs_you, todo_plans, recently_done) = tokio::join!(
         roster,
         mission_tree,
         active_work,
         lead_designation,
         needs_you,
-        todo_plans
+        todo_plans,
+        recently_done
     );
     let roster = roster.map_err(Arc::new);
     let needs_you = needs_you.map_err(Arc::new);
@@ -154,6 +165,7 @@ async fn load_project_home_sources(
         lead_designation: lead_designation.map_err(ProjectLoadError::from),
         needs_you: needs_you.map_err(ProjectLoadError::Runtime),
         todo_plans,
+        recently_done,
         observed_at: Timestamp::now(),
     }
 }
@@ -193,6 +205,7 @@ impl ProjectHomeLoadOutcome {
             lead_designation: Err(ProjectLoadError::Busy),
             needs_you: Err(ProjectLoadError::Busy),
             todo_plans: Err(ProjectLoadError::Busy),
+            recently_done: Err(ProjectLoadError::Busy),
             observed_at: Timestamp::now(),
         }
     }
@@ -207,6 +220,7 @@ impl ProjectHomeLoadOutcome {
             lead_designation: Err(ProjectLoadError::ExecutorStopped),
             needs_you: Err(ProjectLoadError::ExecutorStopped),
             todo_plans: Err(ProjectLoadError::ExecutorStopped),
+            recently_done: Err(ProjectLoadError::ExecutorStopped),
             observed_at: Timestamp::now(),
         }
     }
@@ -220,7 +234,8 @@ impl ProjectHomeLoadOutcome {
             active_work: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             lead_designation: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             needs_you: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
-            todo_plans: Err(ProjectLoadError::TaskFailed(error)),
+            todo_plans: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
+            recently_done: Err(ProjectLoadError::TaskFailed(error)),
             observed_at: Timestamp::now(),
         }
     }
@@ -251,6 +266,12 @@ mod tests {
         assert_eq!(active_work.project, data.project());
         assert_eq!(active_work.items, Vec::new());
         assert!(!active_work.has_more);
+        let recently_done = outcome
+            .recently_done
+            .expect("Recently done projection loads");
+        assert_eq!(recently_done.project, data.project());
+        assert_eq!(recently_done.items.len(), 0);
+        assert!(!recently_done.has_more);
         let missions = outcome.mission_tree.expect("project missions load");
         assert_eq!(missions.project, data.project());
         assert!(matches!(missions.missions.as_slice(), []));
