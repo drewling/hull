@@ -7,7 +7,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicUsize},
     },
 };
@@ -217,10 +217,12 @@ impl Runtime {
                 store,
                 artifact_root: artifact_root.clone(),
                 hook_config_paths,
+                host_project: Mutex::new(None),
                 routes: route_map,
                 providers: provider_map,
                 provider_rate_limits: Mutex::new(HashMap::new()),
                 tools: tool_map,
+                project_host_contexts: RwLock::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
                 mcp_sessions,
                 store_permits: Arc::new(Semaphore::new(super::STORE_CONCURRENCY)),

@@ -118,9 +118,7 @@ impl Runtime {
         self.wait_for_store_calls().await;
         self.inner.shell_tasks.shutdown().await;
         self.shutdown_terminals().await?;
-        close_mcp_sessions(&self.inner.mcp_sessions)
-            .await
-            .map_err(|_| RuntimeError::McpShutdown)?;
+        self.close_host_mcp_sessions().await?;
         let store = self
             .inner
             .store
@@ -132,6 +130,20 @@ impl Runtime {
             cancelled,
             still_running,
         })
+    }
+
+    async fn close_host_mcp_sessions(&self) -> Result<(), RuntimeError> {
+        let mut sessions = self.inner.mcp_sessions.clone();
+        if let Ok(contexts) = self.inner.project_host_contexts.read() {
+            sessions.extend(
+                contexts
+                    .values()
+                    .flat_map(|context| context.mcp_sessions.iter().cloned()),
+            );
+        }
+        close_mcp_sessions(&sessions)
+            .await
+            .map_err(|_| RuntimeError::McpShutdown)
     }
 
     pub(super) async fn cancel(

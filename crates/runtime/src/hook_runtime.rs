@@ -253,7 +253,7 @@ impl Runtime {
         cancellation: CancellationToken,
         operation: ProjectOperationRef,
     ) -> Result<Vec<Message>, RuntimeError> {
-        let Some(paths) = self.inner.hook_config_paths.clone() else {
+        let Some(paths) = self.hook_paths_for_project(context.scope.project()) else {
             return Ok(Vec::new());
         };
         let config = self.load_hook_config(&paths, cancellation.clone()).await?;

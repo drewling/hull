@@ -168,7 +168,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
@@ -847,10 +847,12 @@ struct RuntimeInner {
     store: Arc<Mutex<Option<Store>>>,
     artifact_root: PathBuf,
     hook_config_paths: Option<hooks::HookConfigPaths>,
+    host_project: Mutex<Option<ProjectId>>,
     routes: HashMap<RouteId, Route>,
     providers: HashMap<ProviderId, ProviderRegistration>,
     provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
     tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
+    project_host_contexts: RwLock<HashMap<ProjectId, ProjectHostContext>>,
     project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,
     store_permits: Arc<Semaphore>,
@@ -885,6 +887,14 @@ struct RuntimeInner {
     checkpoint_after_verify_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
+#[derive(Clone)]
+struct ProjectHostContext {
+    root: PathBuf,
+    tools: HashMap<String, ToolRegistration>,
+    hooks: hooks::HookConfigPaths,
+    mcp_sessions: Vec<Arc<McpSession>>,
+}
+
 struct PreToolUseSpec<'a> {
     paths: &'a hooks::HookConfigPaths,
     context: &'a RunContext,
@@ -913,6 +923,32 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    pub(crate) fn hook_paths_for_project(
+        &self,
+        project: ProjectId,
+    ) -> Option<hooks::HookConfigPaths> {
+        let project_context = self
+            .inner
+            .project_host_contexts
+            .read()
+            .ok()
+            .and_then(|contexts| contexts.get(&project).map(|context| context.hooks.clone()));
+        if project_context.is_some() {
+            return project_context;
+        }
+        match self
+            .inner
+            .host_project
+            .lock()
+            .ok()
+            .and_then(|project| *project)
+        {
+            Some(host_project) if host_project == project => self.inner.hook_config_paths.clone(),
+            Some(_) => None,
+            None => self.inner.hook_config_paths.clone(),
+        }
+    }
+
     /// Receives bounded provisional generation output. Durable lifecycle and usage are read through
     /// `snapshot` and `events_after`; lagged provisional text may be omitted by design.
     #[must_use]
@@ -1473,7 +1509,7 @@ impl Runtime {
 
         let prior_hook_calls = hook_runtime::hook_audit_call_ids(&transcript_history);
         let hooks_already_ran = !prior_hook_calls.is_empty();
-        if let Some(paths) = self.inner.hook_config_paths.clone()
+        if let Some(paths) = self.hook_paths_for_project(scope.project())
             && !hooks_already_ran
         {
             let event_matcher = if retry_interrupted {
@@ -1517,7 +1553,7 @@ impl Runtime {
         }
 
         let mut prompt_veto = None;
-        if let Some(paths) = self.inner.hook_config_paths.clone() {
+        if let Some(paths) = self.hook_paths_for_project(scope.project()) {
             let prompt = latest_user_prompt(&messages);
             if let Some(prompt) = prompt {
                 let (hook_messages, decision, next_sequence) = self
@@ -1569,21 +1605,32 @@ impl Runtime {
 
             let project = scope.project();
             let has_project_team_tools = has_tools
-                && self
+                && (self
                     .inner
                     .tools
                     .iter()
                     .any(|((tool_project, _), registration)| {
                         (tool_project.is_none() || *tool_project == Some(project))
                             && registration.backend.requires_project_lead().is_some()
-                    });
+                    })
+                    || self
+                        .inner
+                        .project_host_contexts
+                        .read()
+                        .is_ok_and(|contexts| {
+                            contexts.get(&project).is_some_and(|context| {
+                                context.tools.values().any(|registration| {
+                                    registration.backend.requires_project_lead().is_some()
+                                })
+                            })
+                        }));
             let project_lead_matches = if has_project_team_tools {
                 self.active_project_lead_matches(project, lease.fence)
                     .await?
             } else {
                 false
             };
-            let tool_schemas = self
+            let mut tool_schemas = self
                 .inner
                 .tools
                 .iter()
@@ -1597,7 +1644,27 @@ impl Runtime {
                 .map(|(_, registration)| registration)
                 .map(|registration| registration.schema().clone())
                 .collect::<Vec<_>>();
-            let mut tool_schemas = tool_schemas;
+            if has_tools
+                && let Ok(contexts) = self.inner.project_host_contexts.read()
+                && let Some(context) = contexts.get(&project)
+            {
+                tool_schemas.extend(
+                    context
+                        .tools
+                        .values()
+                        .filter(|registration| {
+                            registration.backend.requires_project_lead().is_none()
+                                || project_lead_matches
+                        })
+                        .map(|registration| registration.schema().clone()),
+                );
+            }
+            if has_tools
+                && !tool_schemas.iter().any(|schema| schema.name == "skill")
+                && let Some(registration) = self.project_skill_registration(project).await
+            {
+                tool_schemas.push(registration.schema().clone());
+            }
             tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
             let mut conversation = messages.clone();
             if let Some(agents_message) = &agents_message {
@@ -2073,10 +2140,10 @@ impl Runtime {
                         final_text = turn.text;
                         if call_kind == turn_loop::CallKind::ToolEnabled
                             && tool_dispatch != ToolDispatchMode::Disabled
-                            && let Some(paths) = self.inner.hook_config_paths.as_ref()
+                            && let Some(paths) = self.hook_paths_for_project(scope.project())
                             && let Some(reason) = self
                                 .run_stop_hooks(
-                                    paths,
+                                    &paths,
                                     &context,
                                     attempt,
                                     serde_json::json!({
@@ -2635,8 +2702,58 @@ impl Runtime {
         Err(RuntimeError::Provider(ProviderError::Transient))
     }
 
+    async fn project_skill_registration(&self, project: ProjectId) -> Option<ToolRegistration> {
+        let registration = self
+            .inner
+            .project_host_contexts
+            .read()
+            .ok()
+            .and_then(|contexts| {
+                contexts
+                    .get(&project)
+                    .and_then(|context| context.tools.get("skill").cloned())
+            })
+            .or_else(|| {
+                self.inner
+                    .tools
+                    .get(&(Some(project), "skill".to_owned()))
+                    .cloned()
+            })
+            .or_else(|| self.inner.tools.get(&(None, "skill".to_owned())).cloned())
+            .or_else(|| {
+                self.inner
+                    .tools
+                    .values()
+                    .find(|registration| matches!(registration.backend, ToolBackend::Skill { .. }))
+                    .cloned()
+            })?;
+        if self
+            .inner
+            .project_host_contexts
+            .read()
+            .is_ok_and(|contexts| contexts.contains_key(&project))
+            || self
+                .inner
+                .tools
+                .contains_key(&(Some(project), "skill".to_owned()))
+            || self.inner.tools.contains_key(&(None, "skill".to_owned()))
+        {
+            return Some(registration);
+        }
+        let ToolBackend::Skill { user_root, .. } = &registration.backend else {
+            return None;
+        };
+        let root = self.project_roster(project, 1).await.ok()?.project.root?;
+        let root = std::fs::canonicalize(root).ok()?;
+        Some(ToolRegistration::skill_for_project(
+            project,
+            &root,
+            user_root.clone(),
+        ))
+    }
+
     async fn skill_model_index(&self, project: ProjectId) -> Option<String> {
-        let registration = self.inner.tools.get(&(None, "skill".to_owned()))?;
+        let registration = self.project_skill_registration(project).await?;
         let ToolBackend::Skill {
             project_root: registered_project_root,
             user_root,
