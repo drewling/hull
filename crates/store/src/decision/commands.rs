@@ -23,7 +23,8 @@ impl Store {
     /// or persistence failure. Reusing the same command and payload replays the original receipt.
     #[allow(
         clippy::needless_pass_by_value,
-        reason = "The immutable stop command is hashed and persisted as one transaction input."
+        clippy::too_many_lines,
+        reason = "The immutable input is hashed and persisted by one atomic transaction whose checks and receipt must stay together."
     )]
     pub fn stop_run_with_decision(
         &self,
