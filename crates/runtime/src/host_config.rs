@@ -224,7 +224,11 @@ fn host_tool_registrations_with_user_root(
         ToolRegistration::project_list_dir(project, project_root),
         ToolRegistration::project_apply_patch(project, project_root),
     ];
-    tools.push(ToolRegistration::skill_with_optional_user_root(user_root));
+    tools.push(ToolRegistration::skill_for_project(
+        project,
+        project_root,
+        user_root,
+    ));
     tools.push(crate::web_fetch::registration());
     tools.push(ToolRegistration::project_create_pod(project));
     tools.push(ToolRegistration::project_set_seat_pod(project));
