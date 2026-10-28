@@ -101,7 +101,7 @@ impl Runtime {
             });
         }
 
-        if !self.wake_route_ready(input.project, &input.route) {
+        if !self.wake_route_ready(input.project, &input.route, &input.route_source) {
             return Ok(WakeDispatchOutcome::Unavailable {
                 wake: wake_id,
                 reason: WakeUnavailableReason::RouteUnavailable,
@@ -207,8 +207,26 @@ impl Runtime {
         })
     }
 
-    fn wake_route_ready(&self, project: ProjectId, route_id: &RouteId) -> bool {
-        let Ok((route, provider)) = self.route_provider_snapshot(route_id) else {
+    fn wake_route_ready(
+        &self,
+        project: ProjectId,
+        route_id: &RouteId,
+        route_source: &hull_core::SourceRevision,
+    ) -> bool {
+        let Ok(registry) = self.route_registry_snapshot() else {
+            return false;
+        };
+        if registry
+            .host_settings
+            .as_ref()
+            .is_some_and(|settings| settings.route_source.as_ref() != Some(route_source))
+        {
+            return false;
+        }
+        let Some(route) = registry.routes.get(route_id).cloned() else {
+            return false;
+        };
+        let Some(provider) = registry.providers.get(&route.provider).cloned() else {
             return false;
         };
         let route_supports_tools = route.available_capabilities.contains(Capability::ToolCalls);

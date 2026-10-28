@@ -80,6 +80,7 @@ pub(super) async fn prepare(
             attempt: input.attempt,
             scope: &input.scope,
             route_id: &input.route_id,
+            route_source: &input.route_source,
             route_plan: route_plan.as_deref(),
             wake_admission: wake_admission.as_ref(),
             tool_dispatch: input.tool_dispatch,
