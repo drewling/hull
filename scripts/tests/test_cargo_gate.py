@@ -280,6 +280,36 @@ class CargoGateTests(unittest.TestCase):
                 "clippy", "-p", "hull-store"
             ])
 
+    def test_clippy_preserves_explicit_config_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fake_cargo = root / "cargo"
+            output = root / "arguments.txt"
+            config = root / "cargo.toml"
+            config.write_text(
+                '[build]\nrustc-workspace-wrapper = "custom-wrapper"\n',
+                encoding="utf-8",
+            )
+            fake_cargo.write_text(
+                "#!/bin/sh\n"
+                'printf "%s\\n" "$@" > "$HULL_GATE_TEST_OUTPUT"\n',
+                encoding="utf-8",
+            )
+            fake_cargo.chmod(0o755)
+
+            completed = run_fake_cargo(
+                fake_cargo,
+                output,
+                root,
+                args=("--config", str(config), "clippy", "-p", "hull-store"),
+            )
+
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertEqual(
+                output.read_text(encoding="utf-8").splitlines(),
+                ["--config", str(config), "clippy", "-p", "hull-store"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
