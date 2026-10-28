@@ -208,10 +208,7 @@ impl Runtime {
     }
 
     fn wake_route_ready(&self, project: ProjectId, route_id: &RouteId) -> bool {
-        let Some(route) = self.inner.routes.get(route_id) else {
-            return false;
-        };
-        let Some(provider) = self.inner.providers.get(&route.provider) else {
+        let Ok((route, provider)) = self.route_provider_snapshot(route_id) else {
             return false;
         };
         let route_supports_tools = route.available_capabilities.contains(Capability::ToolCalls);
@@ -229,7 +226,7 @@ impl Runtime {
                 || self.inner.tools.keys().any(|(tool_project, _)| {
                     tool_project.is_none() || *tool_project == Some(project)
                 }));
-        let adapter_capabilities = provider.adapter.capabilities(route);
+        let adapter_capabilities = provider.adapter.capabilities(&route);
         let tools_required = route.required_capabilities.contains(Capability::ToolCalls);
         let adapter_supports_tools = adapter_capabilities.contains(Capability::ToolCalls);
         route

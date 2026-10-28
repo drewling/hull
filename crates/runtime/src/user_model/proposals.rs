@@ -184,18 +184,7 @@ impl Runtime {
             return Err(RuntimeError::UserModelRewriteLimitExceeded);
         }
         let route_id = RouteId::from(key.route.as_str());
-        let route = self
-            .inner
-            .routes
-            .get(&route_id)
-            .cloned()
-            .ok_or(RuntimeError::UnknownRoute)?;
-        let provider = self
-            .inner
-            .providers
-            .get(&route.provider)
-            .cloned()
-            .ok_or(RuntimeError::UnknownRoute)?;
+        let (route, provider) = self.route_provider_snapshot(&route_id)?;
         let messages = proposal_messages(
             &request,
             &evidence_json,

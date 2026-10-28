@@ -6,6 +6,8 @@ pub(crate) mod new_work;
 mod project_contexts;
 #[path = "project_home.rs"]
 mod project_home;
+#[path = "bootstrap/provider_connection.rs"]
+mod provider_connection;
 #[path = "routines.rs"]
 pub(crate) mod routines;
 mod runtime_host;
@@ -793,9 +795,10 @@ impl RuntimeProjectData {
     }
 
     pub(crate) fn default_route_presentation(&self) -> DefaultRoutePresentation {
-        match self.resolve_default_route() {
+        let settings = self.current_route_settings();
+        match settings.and_then(|settings| Self::resolve_default_route_with_settings(&settings)) {
             Ok(route) => DefaultRoutePresentation {
-                model: Some(route.model.clone()),
+                model: Some(route.model),
                 disabled_reason: (!route.has_credential_metadata)
                     .then(|| sign_in_reason(route.provider_name)),
             },
@@ -1036,11 +1039,7 @@ impl RuntimeProjectData {
         }
         let project = self.project;
         let context = self.project_runtime_context(project).await?;
-        let route_settings = if self.project_contexts.is_startup_project(project) {
-            self.route_settings.clone()
-        } else {
-            context.route_settings.clone()
-        };
+        let route_settings = self.current_route_settings()?;
         let resolved = Self::resolve_start_route_with_settings(&route_settings)?;
         let runtime = context.runtime;
         let ensure_seat = hull_runtime::EnsureNativeSeatForStart {
@@ -1084,23 +1083,45 @@ impl RuntimeProjectData {
         .await
     }
 
-    fn resolve_default_route(&self) -> Result<&ConfiguredRouteSummary, String> {
-        let route = self
-            .route_settings
+    fn resolve_default_route_with_settings(
+        settings: &HostProviderRouteSettings,
+    ) -> Result<ConfiguredRouteSummary, String> {
+        let route = settings
             .default_route
             .as_ref()
             .ok_or_else(|| "No default provider route is configured.".to_owned())?;
-        self.route_settings
+        settings
             .route_summaries
             .iter()
             .find(|summary| &summary.id == route)
+            .cloned()
             .ok_or_else(|| {
                 "The default provider route is not available. Check provider settings.".to_owned()
             })
     }
 
+    fn current_route_settings(&self) -> Result<HostProviderRouteSettings, String> {
+        if self.project_contexts.data_dir().is_none() {
+            return Ok(self.route_settings.clone());
+        }
+        let active = self
+            .runtime
+            .active_host_provider_route_settings()
+            .map_err(|_| "Provider settings could not be refreshed. Try again.".to_owned())?;
+        #[cfg(test)]
+        if active
+            .as_ref()
+            .is_some_and(|settings| settings.default_route.is_none())
+            && self.route_settings.default_route.is_some()
+        {
+            return Ok(self.route_settings.clone());
+        }
+        Ok(active.unwrap_or_else(|| self.route_settings.clone()))
+    }
+
     fn resolve_start_route(&self) -> Result<ResolvedStartRoute, String> {
-        Self::resolve_start_route_with_settings(&self.route_settings)
+        let settings = self.current_route_settings()?;
+        Self::resolve_start_route_with_settings(&settings)
     }
 
     fn resolve_start_route_with_settings(
