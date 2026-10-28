@@ -57,6 +57,9 @@ pub(crate) struct ComposerPillFocusHandles {
     pub project: FocusHandle,
     pub seat: FocusHandle,
     pub voice: FocusHandle,
+    pub voice_cancel: FocusHandle,
+    pub voice_stop: FocusHandle,
+    pub voice_discard: FocusHandle,
     pub send: FocusHandle,
 }
 
@@ -135,7 +138,10 @@ pub(crate) struct ComposerPillHandlers {
     pub schedule_key: Option<KeyListener>,
     pub send: Option<Listener>,
     pub retry: Option<Listener>,
-    pub voice_action: Option<Listener>,
+    pub voice_record: Option<Listener>,
+    pub voice_stop: Option<Listener>,
+    pub voice_cancel: Option<Listener>,
+    pub voice_discard: Option<Listener>,
     pub capture_key_down: Option<KeyListener>,
     pub key_down: Option<KeyListener>,
 }
@@ -145,9 +151,22 @@ pub(crate) struct ComposerPillHandlers {
 pub(crate) struct ComposerPill {
     props: ComposerPillProps,
     handlers: ComposerPillHandlers,
-    voice_enabled: bool,
-    voice_draft: bool,
+    voice_state: VoiceControlState,
     voice_status: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum VoiceControlState {
+    #[default]
+    Hidden,
+    Ready,
+    Starting,
+    Cancelling,
+    Recording,
+    Transcribing,
+    Draft,
+    DraftEdited,
+    Failed,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -160,6 +179,7 @@ struct ComposerPillPresentation {
 fn presentation(
     ask: &str,
     sending: bool,
+    voice_busy: bool,
     has_send_handler: bool,
     disabled_reason: Option<&str>,
 ) -> ComposerPillPresentation {
@@ -170,9 +190,12 @@ fn presentation(
         .max(1)
         .clamp(MIN_LINES, MAX_LINES);
     let ask_is_empty = ask.trim().is_empty();
-    let send_disabled = sending || ask_is_empty || !has_send_handler || disabled_reason.is_some();
+    let send_disabled =
+        sending || voice_busy || ask_is_empty || !has_send_handler || disabled_reason.is_some();
     let send_accessibility_label = if sending {
         "Sending work".to_owned()
+    } else if voice_busy {
+        "Send work unavailable: voice capture or transcription is in progress".to_owned()
     } else if let Some(reason) = disabled_reason {
         format!("Send work unavailable: {reason}")
     } else if ask_is_empty {
@@ -194,8 +217,7 @@ impl ComposerPill {
         Self {
             props,
             handlers: ComposerPillHandlers::default(),
-            voice_enabled: false,
-            voice_draft: false,
+            voice_state: VoiceControlState::Hidden,
             voice_status: None,
         }
     }
@@ -205,14 +227,12 @@ impl ComposerPill {
         self
     }
 
-    pub(crate) fn voice_preview(
+    pub(crate) fn voice_controls(
         mut self,
-        enabled: bool,
-        draft: bool,
+        state: VoiceControlState,
         status: Option<String>,
     ) -> Self {
-        self.voice_enabled = enabled;
-        self.voice_draft = draft;
+        self.voice_state = state;
         self.voice_status = status;
         self
     }
@@ -376,10 +396,13 @@ impl ComposerPill {
         let seat_focus = seat_handler.as_ref().map(|_| &focus_handles.seat);
         let send_button = self.send_control(window, theme, presentation);
 
-        div()
+        let selectors = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(spacing::ICON_GAP))
+            .flex_1()
+            .min_w(px(0.0))
             .child(Self::chip(
                 id("project"),
                 self.props.project.clone(),
@@ -406,8 +429,13 @@ impl ComposerPill {
                 None,
                 window,
                 theme,
-            ))
-            .child(div().flex_1())
+            ));
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_end()
+            .gap(px(spacing::ICON_GAP))
             .when_some(self.props.progress.clone(), |this, progress| {
                 this.child(progress_indicator(progress, theme))
             })
@@ -422,10 +450,19 @@ impl ComposerPill {
                 ))
             })
             .when_some(
-                self.voice_preview_button(id("voice-preview"), window, theme),
+                self.voice_control_group(&id, window, theme),
                 gpui::ParentElement::child,
             )
-            .child(send_button)
+            .child(send_button);
+
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(spacing::ICON_GAP))
+            .child(selectors)
+            .child(actions)
             .into_any_element()
     }
 
@@ -507,49 +544,94 @@ impl ComposerPill {
         };
     }
 
-    fn voice_preview_button(
+    fn voice_control_group(
         &self,
-        id: String,
+        id: &impl Fn(&str) -> String,
         window: &Window,
         theme: &Theme,
     ) -> Option<gpui::AnyElement> {
-        if !self.voice_enabled {
-            return None;
-        }
-        let (icon, label) = if self.voice_draft {
-            (IconName::Close, "Discard sample voice draft")
-        } else {
-            (
-                IconName::Mic,
-                "Preview sample voice draft (sample, not speech)",
-            )
-        };
-        let handler = self.handlers.voice_action.clone();
-        let button = Button::new(id.clone())
-            .accessibility_id(id)
-            .accessibility_label(label)
-            .icon(icon)
-            .size(px(COMPOSER_ACTION_SIZE))
-            .ghost()
-            .rounded_full()
-            .tooltip(label)
-            .disabled(self.handlers.voice_action.is_none())
-            .tab_stop(false)
-            .when_some(self.handlers.voice_action.clone(), |button, handler| {
-                button.on_click(move |event, window, cx| handler(event, window, cx))
+        let make_button = |suffix: &str,
+                           label: &str,
+                           icon: IconName,
+                           handler: Option<Listener>,
+                           focus: &FocusHandle| {
+            handler.map(|handler| {
+                let button = Button::new(id(suffix))
+                    .label(label)
+                    .icon(icon)
+                    .small()
+                    .outline()
+                    .on_click(move |event, window, cx| handler(event, window, cx))
+                    .into_any_element();
+                Self::focusable_control(button, focus, window, theme, None)
             })
-            .into_any_element();
-        Some(if let Some(handler) = handler {
-            Self::focusable_control(
-                button,
+        };
+        let buttons: Vec<gpui::AnyElement> = match self.voice_state {
+            VoiceControlState::Hidden => return None,
+            VoiceControlState::Ready | VoiceControlState::Failed => make_button(
+                "voice-record",
+                "Record",
+                IconName::Mic,
+                self.handlers.voice_record.clone(),
                 &self.props.focus_handles.voice,
-                window,
-                theme,
-                Some(handler),
             )
-        } else {
-            button
-        })
+            .into_iter()
+            .collect::<Vec<_>>(),
+            VoiceControlState::Starting | VoiceControlState::Transcribing => make_button(
+                "voice-cancel",
+                "Cancel",
+                IconName::Close,
+                self.handlers.voice_cancel.clone(),
+                &self.props.focus_handles.voice_cancel,
+            )
+            .into_iter()
+            .collect::<Vec<_>>(),
+            VoiceControlState::Cancelling => Vec::new(),
+            VoiceControlState::Recording => {
+                let cancel = make_button(
+                    "voice-cancel",
+                    "Cancel",
+                    IconName::Close,
+                    self.handlers.voice_cancel.clone(),
+                    &self.props.focus_handles.voice_cancel,
+                );
+                let stop = make_button(
+                    "voice-stop",
+                    "Stop",
+                    IconName::Square,
+                    self.handlers.voice_stop.clone(),
+                    &self.props.focus_handles.voice_stop,
+                );
+                cancel.into_iter().chain(stop).collect::<Vec<_>>()
+            }
+            VoiceControlState::Draft => make_button(
+                "voice-discard",
+                "Discard draft",
+                IconName::Close,
+                self.handlers.voice_discard.clone(),
+                &self.props.focus_handles.voice_discard,
+            )
+            .into_iter()
+            .collect::<Vec<_>>(),
+            VoiceControlState::DraftEdited => make_button(
+                "voice-discard",
+                "Keep edits",
+                IconName::Check,
+                self.handlers.voice_discard.clone(),
+                &self.props.focus_handles.voice_discard,
+            )
+            .into_iter()
+            .collect::<Vec<_>>(),
+        };
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(spacing::XS))
+                .children(buttons)
+                .into_any_element(),
+        )
     }
 
     fn focus_order(
@@ -567,8 +649,31 @@ impl ComposerPill {
         if self.handlers.seat.is_some() {
             order.push(self.props.focus_handles.seat.clone());
         }
-        if self.voice_enabled && self.handlers.voice_action.is_some() {
-            order.push(self.props.focus_handles.voice.clone());
+        match self.voice_state {
+            VoiceControlState::Hidden | VoiceControlState::Cancelling => {}
+            VoiceControlState::Ready | VoiceControlState::Failed => {
+                if self.handlers.voice_record.is_some() {
+                    order.push(self.props.focus_handles.voice.clone());
+                }
+            }
+            VoiceControlState::Starting | VoiceControlState::Transcribing => {
+                if self.handlers.voice_cancel.is_some() {
+                    order.push(self.props.focus_handles.voice_cancel.clone());
+                }
+            }
+            VoiceControlState::Recording => {
+                if self.handlers.voice_cancel.is_some() {
+                    order.push(self.props.focus_handles.voice_cancel.clone());
+                }
+                if self.handlers.voice_stop.is_some() {
+                    order.push(self.props.focus_handles.voice_stop.clone());
+                }
+            }
+            VoiceControlState::Draft | VoiceControlState::DraftEdited => {
+                if self.handlers.voice_discard.is_some() {
+                    order.push(self.props.focus_handles.voice_discard.clone());
+                }
+            }
         }
         if !presentation.send_disabled && self.handlers.send.is_some() {
             order.push(self.props.focus_handles.send.clone());
@@ -612,6 +717,37 @@ impl ComposerPill {
             }
         })
     }
+
+    fn error_view(
+        error: Option<String>,
+        retry: Option<Listener>,
+        theme: &Theme,
+        id_prefix: &str,
+    ) -> Option<impl IntoElement> {
+        let error = error?;
+        let retry_id = format!("{id_prefix}.retry");
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(spacing::XS))
+                .text_size(px(META_SIZE))
+                .text_color(theme.status_error)
+                .child(error)
+                .when_some(retry, |this, handler| {
+                    this.child(
+                        Button::new(retry_id.clone())
+                            .accessibility_id(retry_id)
+                            .label("Retry")
+                            .small()
+                            .ghost()
+                            .rounded(px(CONTROL_RADIUS))
+                            .text_color(theme.text_muted)
+                            .on_click(move |event, window, cx| handler(event, window, cx)),
+                    )
+                }),
+        )
+    }
 }
 
 impl RenderOnce for ComposerPill {
@@ -621,6 +757,13 @@ impl RenderOnce for ComposerPill {
         let mut presentation = presentation(
             &ask,
             self.props.sending,
+            matches!(
+                self.voice_state,
+                VoiceControlState::Starting
+                    | VoiceControlState::Cancelling
+                    | VoiceControlState::Recording
+                    | VoiceControlState::Transcribing
+            ),
             self.handlers.send.is_some(),
             self.props.send_disabled_reason.as_deref(),
         );
@@ -652,7 +795,16 @@ impl RenderOnce for ComposerPill {
                 Textarea::new(&self.props.editor)
                     .appearance(true)
                     .bordered(true)
-                    .disabled(self.props.sending)
+                    .disabled(
+                        self.props.sending
+                            || matches!(
+                                self.voice_state,
+                                VoiceControlState::Starting
+                                    | VoiceControlState::Cancelling
+                                    | VoiceControlState::Recording
+                                    | VoiceControlState::Transcribing
+                            ),
+                    )
                     .bg(gpui::transparent_black())
                     .h(editor_height)
                     .w_full()
@@ -673,28 +825,13 @@ impl RenderOnce for ComposerPill {
 
         pill = pill.child(toolbar);
 
-        if let Some(error) = self.props.error {
-            pill = pill.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(spacing::XS))
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.status_error)
-                    .child(error)
-                    .when_some(self.handlers.retry, |this, handler| {
-                        this.child(
-                            Button::new(id("retry"))
-                                .accessibility_id(id("retry"))
-                                .label("Retry")
-                                .small()
-                                .ghost()
-                                .rounded(px(CONTROL_RADIUS))
-                                .text_color(theme.text_muted)
-                                .on_click(move |event, window, cx| handler(event, window, cx)),
-                        )
-                    }),
-            );
+        if let Some(error) = Self::error_view(
+            self.props.error,
+            self.handlers.retry,
+            &theme,
+            &self.props.id_prefix,
+        ) {
+            pill = pill.child(error);
         }
 
         pill = Self::attach_focus_handlers(
@@ -716,25 +853,31 @@ mod tests {
 
     #[test]
     fn line_growth_stays_between_three_and_ten_lines() {
-        assert_eq!(presentation("", false, true, None).lines, 3);
-        assert_eq!(presentation(&"x".repeat(216), false, true, None).lines, 3);
-        assert_eq!(presentation(&"x".repeat(217), false, true, None).lines, 4);
+        assert_eq!(presentation("", false, false, true, None).lines, 3);
         assert_eq!(
-            presentation(&"x".repeat(72 * 12), false, true, None).lines,
+            presentation(&"x".repeat(216), false, false, true, None).lines,
+            3
+        );
+        assert_eq!(
+            presentation(&"x".repeat(217), false, false, true, None).lines,
+            4
+        );
+        assert_eq!(
+            presentation(&"x".repeat(72 * 12), false, false, true, None).lines,
             10
         );
     }
 
     #[test]
     fn empty_ask_disables_send_until_work_is_described() {
-        let empty = presentation("  ", false, true, None);
+        let empty = presentation("  ", false, false, true, None);
         assert!(empty.send_disabled);
         assert_eq!(
             empty.send_accessibility_label,
             "Send work unavailable: Write a task to start"
         );
 
-        let filled = presentation("Ship the feature", false, true, None);
+        let filled = presentation("Ship the feature", false, false, true, None);
         assert!(!filled.send_disabled);
         assert_eq!(filled.send_accessibility_label, "Send work");
     }
@@ -743,6 +886,7 @@ mod tests {
     fn seats_loading_disables_send_without_an_inline_warning() {
         let state = presentation(
             "Ship the feature",
+            false,
             false,
             true,
             Some("Available seats are still loading."),
@@ -757,14 +901,14 @@ mod tests {
 
     #[test]
     fn sending_state_disables_send_and_announces_progress() {
-        let state = presentation("Ship the feature", true, true, None);
+        let state = presentation("Ship the feature", true, false, true, None);
         assert!(state.send_disabled);
         assert_eq!(state.send_accessibility_label, "Sending work");
     }
 
     #[test]
     fn missing_send_handler_disables_the_control() {
-        let state = presentation("Ship the feature", false, false, None);
+        let state = presentation("Ship the feature", false, false, false, None);
         assert!(state.send_disabled);
         assert_eq!(state.send_accessibility_label, "Send work unavailable");
     }
