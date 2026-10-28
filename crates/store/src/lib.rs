@@ -28,6 +28,7 @@ mod generate_replay;
 mod generation_admission;
 mod human_control;
 mod lifecycle;
+mod manual_context_compaction;
 mod migration;
 mod persistence;
 mod project_active_work;
@@ -79,6 +80,10 @@ pub use generation_admission::{
 pub(crate) use human_control::ensure_no_project_human_control;
 pub use lifecycle::OwnerLease;
 pub(crate) use lifecycle::parse_seat_lifecycle_state;
+pub use manual_context_compaction::{
+    AdmitManualContextCheckpointInput, ManualContextCheckpointAdmission,
+    ManualContextCheckpointReceipt, ManualContextCheckpointRequest,
+};
 /// Bounded project-scoped Active-work candidates and their durable read cursor.
 pub use project_active_work::{
     MAX_PROJECT_ACTIVE_WORK_ITEMS, PendingWorkObligations, ProjectActiveWorkCandidate,
@@ -152,7 +157,7 @@ pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 30;
+pub const CURRENT_SCHEMA_VERSION: i64 = 31;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
