@@ -39,7 +39,7 @@ impl Runtime {
     /// Store handles or other processes, and cannot prove quiescence of external descendants that
     /// outlive Runtime shutdown or a process crash.
     ///
-    /// When another Runtime owns recovery for the same Store coordinator, this waits up to 60
+    /// When another reconciliation owns recovery for the same Store coordinator, this waits up to 60
     /// seconds for that lease to finish. The wait is cancellation-aware and does not cancel the
     /// recovery owner. If contention remains, this returns [`StoreError::RecoveryInProgress`] so
     /// the caller can report the active recovery or retry.
@@ -56,23 +56,18 @@ impl Runtime {
         self.reconcile_project_startup(project, max_records).await
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "Startup recovery keeps snapshot, staged-write, and owner-fenced replay ordering explicit."
-    )]
-    pub(super) async fn reconcile_project_startup(
+    pub(super) async fn begin_project_recovery_with_wait_limit(
         &self,
         project: ProjectId,
-        max_records: usize,
-    ) -> Result<(), RuntimeError> {
-        let mut reconciled = self.inner.startup_reconciled.lock().await;
+        wait_limit: Duration,
+    ) -> Result<RecoveryStart, RuntimeError> {
         let first_attempt = self
             .store_call(move |store| store.begin_project_recovery(project))
             .await;
-        let recovery = match first_attempt {
-            Ok(recovery) => recovery,
+        match first_attempt {
+            Ok(recovery) => Ok(recovery),
             Err(RuntimeError::Store(StoreError::RecoveryInProgress)) => {
-                let deadline = tokio::time::Instant::now() + RECOVERY_ADMISSION_WAIT_LIMIT;
+                let deadline = tokio::time::Instant::now() + wait_limit;
                 let mut retry_delay = RECOVERY_ADMISSION_RETRY_INITIAL;
                 loop {
                     tokio::time::sleep_until(
@@ -83,7 +78,7 @@ impl Runtime {
                         self.store_call(move |store| store.begin_project_recovery(project));
                     match tokio::time::timeout_at(deadline, attempt).await {
                         Err(_) => return Err(StoreError::RecoveryInProgress.into()),
-                        Ok(Ok(recovery)) => break recovery,
+                        Ok(Ok(recovery)) => return Ok(recovery),
                         Ok(Err(RuntimeError::Store(StoreError::RecoveryInProgress))) => {
                             retry_delay = retry_delay
                                 .saturating_mul(2)
@@ -93,13 +88,24 @@ impl Runtime {
                     }
                 }
             }
-            Err(error) => return Err(error),
-        };
+            Err(error) => Err(error),
+        }
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Startup recovery keeps snapshot, staged-write, and owner-fenced replay ordering explicit."
+    )]
+    pub(super) async fn reconcile_project_startup(
+        &self,
+        project: ProjectId,
+        max_records: usize,
+    ) -> Result<(), RuntimeError> {
+        let recovery = self
+            .begin_project_recovery_with_wait_limit(project, RECOVERY_ADMISSION_WAIT_LIMIT)
+            .await?;
         let recovery = match recovery {
-            RecoveryStart::AlreadyReady => {
-                reconciled.insert(project);
-                return Ok(());
-            }
+            RecoveryStart::AlreadyReady => return Ok(()),
             RecoveryStart::Lease(recovery) => recovery,
         };
         let recovery_ref = recovery.as_ref();
@@ -239,7 +245,6 @@ impl Runtime {
 
         self.store_call(move |store| recovery.finish(&store))
             .await?;
-        reconciled.insert(project);
         Ok(())
     }
 
