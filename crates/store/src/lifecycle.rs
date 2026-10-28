@@ -1,8 +1,10 @@
 use super::{
-    OwnerFence, ProjectOperationRef, RecoveryRef, Store, StoreError, Timestamp, is_unexpired,
-    parse_id, validate_fence,
+    Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, Generation, LifecyclePreconditions,
+    OwnerFence, ProjectId, ProjectOperationRef, RecoveryRef, Scope, SeatId, SeatLifecycleState,
+    SourceRevision, Store, StoreError, Timestamp, append_event, current_cursor, is_unexpired,
+    next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt, validate_fence,
+    validate_fence_at,
 };
-use hull_core::{Generation, ProjectId, SeatId, SeatLifecycleState};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
@@ -290,6 +292,240 @@ impl Store {
             }
             transaction.commit()?;
             Ok(())
+        })
+    }
+}
+
+impl Store {
+    /// Persists operational seat lifecycle state using an expected revision and owner fence.
+    ///
+    /// User-configured thresholds remain in authored settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::RecoveryRequired`] or [`StoreError::InvalidOperationPermit`] for an
+    /// unavailable or incorrectly scoped operation permit, or a project, fence, revision-conflict,
+    /// serialization, or database error.
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
+    pub fn set_seat_lifecycle(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        seat: SeatId,
+        expected_revision: u64,
+        state: SeatLifecycleState,
+        last_activity_utc: Timestamp,
+        source_revision: SourceRevision,
+        fence: OwnerFence,
+        operation: &ProjectOperationRef,
+    ) -> Result<CommitReceipt, StoreError> {
+        self.set_seat_lifecycle_inner(
+            command_id,
+            project,
+            seat,
+            expected_revision,
+            state,
+            last_activity_utc,
+            source_revision,
+            fence,
+            None,
+            operation,
+        )
+    }
+
+    /// Applies lifecycle state with snapshot, control, and lifecycle revision checks in one write transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::RecoveryRequired`] or [`StoreError::InvalidOperationPermit`] for an
+    /// unavailable or incorrectly scoped operation permit. Returns
+    /// [`StoreError::RevisionConflict`] for stale lifecycle, event-cursor, or control
+    /// revisions; [`StoreError::LifecycleBlocked`] when dormancy has active blockers; or an owner,
+    /// serialization, or database error.
+    #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
+    pub fn set_seat_lifecycle_checked(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        seat: SeatId,
+        expected_revision: u64,
+        state: SeatLifecycleState,
+        last_activity_utc: Timestamp,
+        source_revision: SourceRevision,
+        fence: OwnerFence,
+        preconditions: LifecyclePreconditions,
+        operation: &ProjectOperationRef,
+    ) -> Result<CommitReceipt, StoreError> {
+        self.set_seat_lifecycle_inner(
+            command_id,
+            project,
+            seat,
+            expected_revision,
+            state,
+            last_activity_utc,
+            source_revision,
+            fence,
+            Some(preconditions),
+            operation,
+        )
+    }
+
+    #[allow(
+        clippy::needless_pass_by_value,
+        clippy::too_many_arguments,
+        clippy::too_many_lines
+    )]
+    fn set_seat_lifecycle_inner(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        seat: SeatId,
+        expected_revision: u64,
+        state: SeatLifecycleState,
+        last_activity_utc: Timestamp,
+        source_revision: SourceRevision,
+        fence: OwnerFence,
+        preconditions: Option<LifecyclePreconditions>,
+        operation: &ProjectOperationRef,
+    ) -> Result<CommitReceipt, StoreError> {
+        let _operation_use = operation.enter(self, project)?;
+        let payload_hash = if let Some(preconditions) = &preconditions {
+            payload_hash(
+                "set_seat_lifecycle_checked",
+                &(
+                    project,
+                    seat,
+                    expected_revision,
+                    state,
+                    last_activity_utc,
+                    &source_revision,
+                    fence,
+                    preconditions,
+                ),
+            )?
+        } else {
+            payload_hash(
+                "set_seat_lifecycle",
+                &(
+                    project,
+                    seat,
+                    expected_revision,
+                    state,
+                    last_activity_utc,
+                    &source_revision,
+                    fence,
+                ),
+            )?
+        };
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let project_exists: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+                [project.to_string()],
+                |row| row.get(0),
+            )?;
+            if !project_exists {
+                return Err(StoreError::ProjectNotFound);
+            }
+            let seat_project: Option<String> = transaction
+                .query_row(
+                    "SELECT project_id FROM seats WHERE id=?1",
+                    [seat.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if seat_project.as_deref() != Some(project.to_string().as_str()) {
+                return Err(StoreError::InvalidOperationPermit);
+            }
+            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            if fence.seat != seat {
+                return Err(StoreError::WrongOwner);
+            }
+            let now = preconditions
+                .as_ref()
+                .map_or_else(Timestamp::now, |value| value.now);
+            validate_fence_at(&transaction, fence, now.as_utc())?;
+            let stored_revision: Option<i64> = transaction
+                .query_row(
+                    "SELECT revision FROM seat_lifecycle WHERE project_id=?1 AND seat_id=?2",
+                    params![project.to_string(), seat.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let stored_revision = stored_revision
+                .map(|revision| u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source)))
+                .transpose()?
+                .unwrap_or(0);
+            if stored_revision != expected_revision {
+                return Err(StoreError::RevisionConflict);
+            }
+            if let Some(guard) = &preconditions {
+                if current_cursor(&transaction)? != guard.expected_snapshot_cursor {
+                    return Err(StoreError::RevisionConflict);
+                }
+                let control_revision: Option<i64> = transaction
+                    .query_row(
+                        "SELECT control_revision FROM human_control_state WHERE project_id=?1 AND seat_id=?2",
+                        params![project.to_string(), seat.to_string()],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let control_revision = control_revision
+                    .map(|revision| u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source)))
+                    .transpose()?
+                    .unwrap_or(0);
+                if control_revision != guard.expected_control_revision {
+                    return Err(StoreError::RevisionConflict);
+                }
+            }
+            if state == SeatLifecycleState::Dormant
+                && has_lifecycle_blockers(&transaction, project, seat, fence, now)?
+            {
+                return Err(StoreError::LifecycleBlocked);
+            }
+            let next_revision = expected_revision
+                .checked_add(1)
+                .ok_or(StoreError::MalformedRecord)?;
+            let source_revision = serde_json::to_string(&source_revision)?;
+            transaction.execute(
+                "INSERT INTO seat_lifecycle(project_id,seat_id,state,last_activity_utc,source_revision,revision)
+                 VALUES(?1,?2,?3,?4,?5,?6)
+                 ON CONFLICT(project_id,seat_id) DO UPDATE SET state=excluded.state,
+                    last_activity_utc=excluded.last_activity_utc,source_revision=excluded.source_revision,
+                    revision=excluded.revision",
+                params![
+                    project.to_string(),
+                    seat.to_string(),
+                    seat_lifecycle_state_text(state),
+                    last_activity_utc.as_utc().to_rfc3339(),
+                    source_revision,
+                    i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                ],
+            )?;
+            let scope = Scope::new(project, None, None).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            let cursor = append_event(
+                &transaction,
+                &scope,
+                AggregateId::Seat(seat),
+                next_aggregate_version(&transaction, "seat", &seat.to_string())?,
+                command_id,
+                Actor::Seat(seat),
+                DomainEvent::DormancyChanged {
+                    dormant: state == SeatLifecycleState::Dormant,
+                },
+            )?;
+            let receipt = CommitReceipt {
+                command_id,
+                first_cursor: Some(cursor),
+                last_cursor: Some(cursor),
+                task: None,
+                queue_item: None,
+            };
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
         })
     }
 }
