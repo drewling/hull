@@ -2,12 +2,13 @@ use self::fixtures::ComposerStartFixture;
 use super::{
     MAX_ACTIVE_READS, ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome,
     ProjectSelection, ProjectSelectionEpoch, ReadAdmission, ReadTracker, Reads, RuntimeHost,
+    routine_target_guidance,
 };
 use hull_core::{
     Actor, CommandId, ContentBlock, ContentHash, EventCursor, EvidenceEpisode, EvidenceEpisodeId,
     EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelScope, ModelSource, ModelSourceId,
-    ModelStateRevision, ProjectId, ProjectRelativePath, Scope, SourcePermissions, SourceRevision,
-    SourceStatus, TaskId, Timestamp, UserModelId, ViewAvailability,
+    ModelStateRevision, ProjectId, ProjectRelativePath, Scope, SeatId, SourcePermissions,
+    SourceRevision, SourceStatus, TaskId, Timestamp, UserModelId, ViewAvailability,
 };
 use hull_runtime::{AdoptImportedEvidenceInput, ImportedEvidenceSource};
 use hull_runtime::{RuntimeCommand, ShutdownMode};
@@ -46,6 +47,78 @@ fn project_home_selection_identity_includes_mission_and_slice_scope() {
 
     assert_ne!(project_selection, mission_selection);
     assert_ne!(mission_selection, slice_selection);
+}
+
+#[test]
+fn routine_intent_starts_with_the_project_lead_and_keeps_target_as_preference() {
+    let fixture = ComposerStartFixture::new();
+    fixture.executor.block_on(async {
+        let requested_seat = SeatId::new();
+        fixture
+            .runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project: fixture.project,
+                seat: requested_seat,
+                name: "Support triage".to_owned(),
+                role: "worker".to_owned(),
+            })
+            .await
+            .unwrap();
+        let lead = fixture
+            .runtime
+            .ensure_default_project_lead(fixture.project)
+            .await
+            .unwrap()
+            .designation
+            .seat
+            .expect("the project has a designated lead");
+        assert_ne!(lead, requested_seat);
+
+        let (sent_to, result) = fixture
+            .data
+            .send_routine_intent_to_lead(
+                "Review support tickets monthly".to_owned(),
+                Some(requested_seat),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sent_to, lead);
+        let super::super::SeatMessageResult::Started(started) = result else {
+            panic!("new project lead work should start immediately");
+        };
+        assert_eq!(started.owner, lead);
+
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            fixture.provider_started.notified(),
+        )
+        .await
+        .expect("the project lead receives the prompt");
+        let observed = fixture.requested.lock().unwrap().clone().unwrap();
+        assert!(observed.contains("Routine intent"), "{observed}");
+        assert!(
+            observed.contains("Review support tickets monthly"),
+            "{observed}"
+        );
+        assert!(
+            observed.contains(&format!(
+                "Support triage (stable seat ID: {requested_seat}) as a target preference"
+            )),
+            "{observed}"
+        );
+        assert!(
+            observed.contains("You remain responsible for choosing the routine target"),
+            "{observed}"
+        );
+        let auto_guidance = routine_target_guidance(None);
+        assert!(auto_guidance.contains("project.list_seats"));
+        assert!(auto_guidance.contains("If the result is truncated"));
+
+        fixture.provider_release.notify_one();
+        started.completion.await.unwrap().unwrap();
+        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    });
 }
 
 #[test]

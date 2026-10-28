@@ -80,9 +80,7 @@ use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
 use crate::user_model_view::UserModelView;
 pub(in crate::shell) use destination_navigation::AppDestination;
 use destination_navigation::initial_destination;
-use runtime_data::new_work::{
-    NewWorkComposer, ScheduleTargetError, available_seat_ids, resolve_schedule_target,
-};
+use runtime_data::new_work::NewWorkComposer;
 use runtime_data::{
     ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
     ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData, StartedRun, valid_project_event_page,
@@ -982,7 +980,22 @@ impl AppShell {
         let composer = cx.new(|cx| NewWorkComposer::new(data, shell, window, cx));
         self.new_work_subscription = Some(cx.observe(&composer, |shell, composer, cx| {
             let started = composer.update(cx, |composer, _| composer.take_started_work());
-            if let Some(started) = started {
+            let queued_routine = composer.update(cx, |composer, _| composer.take_queued_routine());
+            let routine_notice = composer.update(cx, |composer, _| composer.take_routine_notice());
+            if let Some(notice) = routine_notice {
+                shell.new_work_notice = Some(notice.clone());
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs(6)).await;
+                    let _ = this.update(cx, |shell, cx| {
+                        if shell.new_work_notice.as_deref() == Some(notice.as_str()) {
+                            shell.new_work_notice = None;
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+                cx.notify();
+            } else if let Some(started) = started {
                 let project = started.run.project;
                 let owner = started.run.owner;
                 let notice = format!("Run started in {}", started.project_name);
@@ -1020,6 +1033,32 @@ impl AppShell {
                 })
                 .detach();
                 cx.notify();
+            } else if let Some(queued) = queued_routine {
+                shell.new_work_notice = Some(format!(
+                    "Routine request queued for the lead in {}",
+                    queued.project_name
+                ));
+                if shell
+                    .runtime_data
+                    .as_ref()
+                    .is_none_or(|data| data.project() != queued.project)
+                {
+                    shell.reset_project_event_consumer();
+                    if let Some(host) = shell.runtime_host.as_ref() {
+                        shell.runtime_data =
+                            Some(host.data().for_project(queued.project, queued.project_name));
+                        shell.request_project_home_load(cx);
+                    }
+                }
+                shell.destination = AppDestination::Seats;
+                shell.pending_run_stream = None;
+                shell.started_seat_to_select = Some(queued.owner.to_string());
+                shell.selected_index = shell
+                    .snapshot
+                    .seats
+                    .iter()
+                    .position(|seat| seat.id == queued.owner.to_string());
+                cx.notify();
             }
         }));
         self.new_work = Some(composer);
@@ -1047,72 +1086,6 @@ impl AppShell {
             .is_some_and(|composer| composer.read(cx).is_open());
         if !composer_is_open {
             self.new_work_return_focus = window.focused(cx).map(|focus| focus.downgrade());
-        }
-    }
-
-    pub(crate) fn open_new_routine_for_project(
-        &mut self,
-        project: ProjectId,
-        target: Option<hull_core::SeatId>,
-        instruction: String,
-        schedule_focus: &gpui::FocusHandle,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(data) = self.runtime_data.as_ref() else {
-            self.new_work_notice = Some("Connect to Runtime before scheduling work".to_owned());
-            cx.notify();
-            return false;
-        };
-        if data.project() != project {
-            self.new_work_notice =
-                Some("Open this project's workspace before creating its routine".to_owned());
-            cx.notify();
-            return false;
-        }
-
-        let eligible = available_seat_ids(project, &self.runtime_seats);
-        let target = match resolve_schedule_target(target, &eligible) {
-            Ok(target) => target,
-            Err(ScheduleTargetError::Unavailable) => {
-                self.new_work_notice = Some(
-                    "That seat is no longer available. Choose an idle seat and try again"
-                        .to_owned(),
-                );
-                cx.notify();
-                return false;
-            }
-            Err(ScheduleTargetError::NoAvailableSeat) => {
-                self.new_work_notice =
-                    Some("No available seat. Add an idle seat before scheduling work".to_owned());
-                cx.notify();
-                return false;
-            }
-        };
-
-        self.open_routines(window, cx);
-        if let Some(view) = &self.routines_view {
-            view.update(cx, |view, cx| {
-                view.open_new_routine(target, instruction, Some(schedule_focus), window, cx);
-            });
-            true
-        } else {
-            self.new_work_notice =
-                Some("Couldn't open routines. Try again from the project".to_owned());
-            cx.notify();
-            false
-        }
-    }
-
-    pub(crate) fn restore_schedule_composer_focus(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(composer) = &self.new_work {
-            composer.update(cx, |composer, cx| {
-                composer.restore_schedule_focus(window, cx);
-            });
         }
     }
 

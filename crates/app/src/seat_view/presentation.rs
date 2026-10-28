@@ -9,7 +9,10 @@ use gpui_component::{
 use hull_core::ViewAvailability;
 
 use crate::{
-    composer_pill::{ComposerFocusMode, ComposerPill, ComposerPillHandlers, ComposerPillProps},
+    composer_pill::{
+        ComposerFocusMode, ComposerPill, ComposerPillHandlers, ComposerPillProps,
+        ComposerRecoveryAction, ComposerRecoveryNotice,
+    },
     theme::{META_SIZE, TITLE_SIZE, spacing},
 };
 
@@ -211,6 +214,18 @@ impl SeatView {
         )
         .into_any_element()
     }
+
+    fn held_delivery_notice(&self, count: u64) -> impl IntoElement {
+        div()
+            .px(px(spacing::MD))
+            .py(px(spacing::XS))
+            .text_size(px(META_SIZE))
+            .text_color(self.theme.text_muted)
+            .child(format!(
+                "Automatic messages wait while you have control · {count} {} waiting",
+                if count == 1 { "message" } else { "messages" }
+            ))
+    }
 }
 
 impl Render for SeatView {
@@ -220,6 +235,27 @@ impl Render for SeatView {
             ViewAvailability::Available(Some(_))
         );
         let feedback = control_send_feedback(self.control, is_active_task, &self.seat.display_name);
+        let recovery_notice = self.recovery_notice(cx);
+        self.composer_focus_handles.recovery_actions = recovery_notice
+            .as_ref()
+            .map(|notice| {
+                notice
+                    .actions
+                    .iter()
+                    .enumerate()
+                    .map(|(index, _)| {
+                        window
+                            .use_keyed_state(
+                                format!("seat-chat.recovery-action-{index}"),
+                                cx,
+                                |_, cx| cx.focus_handle(),
+                            )
+                            .read(cx)
+                            .clone()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let composer = ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
             editor: self.editor.clone(),
@@ -228,20 +264,30 @@ impl Render for SeatView {
             empty_send_label: "Send message unavailable: Write a message".to_owned(),
             max_width: 720.,
             show_schedule: false,
+            show_routine: false,
+            routine_selected: false,
             project: self.data.project_name().to_owned(),
             seat: self.seat.display_name.clone(),
             model: self.model_label().unwrap_or("Model unavailable").to_owned(),
+            recovery_notice,
             error: self
                 .control_error
                 .clone()
                 .or(feedback.inline_notice)
                 .or_else(|| self.composer_error.clone()),
-            send_disabled_reason: feedback.disabled_reason,
+            send_disabled_reason: feedback.disabled_reason.or_else(|| {
+                self.provider_recovery
+                    .as_ref()
+                    .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
+                    .map(|recovery| recovery.message.clone())
+            }),
+            notice: self.composer_notice.clone(),
             progress: None,
             sending: self.composer_sending,
             model_picker_enabled: false,
             theme: self.theme,
             schedule_focus: self.schedule_focus.clone(),
+            routine_focus: self.schedule_focus.clone(),
             focus_handles: self.composer_focus_handles.clone(),
             focus_mode: ComposerFocusMode::Inline,
         })
@@ -265,17 +311,7 @@ impl Render for SeatView {
             .child(self.todo_view.clone())
             .child(self.transcript.clone())
             .when_some(held_count, |this, count| {
-                this.child(
-                    div()
-                        .px(px(spacing::MD))
-                        .py(px(spacing::XS))
-                        .text_size(px(META_SIZE))
-                        .text_color(self.theme.text_muted)
-                        .child(format!(
-                            "Automatic messages wait while you have control · {count} {} waiting",
-                            if count == 1 { "message" } else { "messages" }
-                        )),
-                )
+                this.child(self.held_delivery_notice(count))
             })
             .child(
                 div()
@@ -286,5 +322,52 @@ impl Render for SeatView {
                     .py(px(spacing::SM))
                     .child(composer),
             )
+    }
+}
+
+impl SeatView {
+    fn recovery_notice(&self, cx: &mut Context<Self>) -> Option<ComposerRecoveryNotice> {
+        self.provider_recovery
+            .as_ref()
+            .map(|recovery| ComposerRecoveryNotice {
+                message: recovery.message.clone(),
+                action_label: if self.provider_recovery_busy {
+                    "Working…".to_owned()
+                } else {
+                    recovery.action_label.clone()
+                },
+                actions: recovery
+                    .actions
+                    .iter()
+                    .map(|action| {
+                        let action_for_listener = action.clone();
+                        let label = match action {
+                            super::provider_recovery::Action::Connect { provider_name, .. } => {
+                                format!("Sign in to {provider_name}")
+                            }
+                            super::provider_recovery::Action::UseRoute {
+                                provider_name, ..
+                            } => format!("Use {provider_name}"),
+                            super::provider_recovery::Action::Refresh { .. } => {
+                                "Refresh provider settings".to_owned()
+                            }
+                        };
+                        let listener = std::rc::Rc::new(cx.listener(move |this, _, window, cx| {
+                            let restore_focus = this
+                                .composer_focus_handles
+                                .recovery_actions
+                                .iter()
+                                .any(|focus| focus.is_focused(window));
+                            this.run_provider_recovery_action(
+                                action_for_listener.clone(),
+                                restore_focus,
+                                cx,
+                            );
+                        }));
+                        ComposerRecoveryAction { label, listener }
+                    })
+                    .collect(),
+                busy: self.provider_recovery_busy,
+            })
     }
 }
