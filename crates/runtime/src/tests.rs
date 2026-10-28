@@ -3304,6 +3304,32 @@ async fn scheduled_routine_admission_replays_the_same_work_after_advancing_its_d
 }
 
 #[tokio::test]
+async fn routine_tool_retry_reuses_the_same_authored_input_artifact() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    let message = hull_core::MessageId::new();
+
+    let first = runtime
+        .author_routine_input_for_tool(project, "Review the reports".into(), message)
+        .await
+        .unwrap();
+    let retry = runtime
+        .author_routine_input_for_tool(project, "Review the reports".into(), message)
+        .await
+        .unwrap();
+
+    assert_eq!(first, retry);
+    assert!(
+        runtime
+            .inner
+            .artifact_root
+            .join(first.payload.path.as_str())
+            .is_file()
+    );
+}
+
+#[tokio::test]
 #[allow(
     clippy::too_many_lines,
     reason = "Exercises durable routine wake dispatch and its route-refresh interleaving."
@@ -3354,6 +3380,9 @@ async fn scheduler_wake_keeps_its_preflight_route_snapshot_across_refresh() {
         .await
         .unwrap();
     let now = Timestamp::now();
+    let last_activity = Timestamp::now();
+    let idle_evaluation_time =
+        Timestamp::from_utc(last_activity.as_utc() + chrono::Duration::minutes(1));
     let holder = "routine-scheduler-test-target".to_owned();
     let owner = runtime
         .acquire_owner(
@@ -3374,10 +3403,8 @@ async fn scheduler_wake_keeps_its_preflight_route_snapshot_across_refresh() {
                 ProjectRelativePath::new("seat.toml").unwrap(),
                 ContentHash::sha256(b"routine target idle policy"),
             ),
-            now,
-            Some(Timestamp::from_utc(
-                now.as_utc() - chrono::Duration::minutes(1),
-            )),
+            idle_evaluation_time,
+            Some(last_activity),
             crate::lifecycle::IdlePolicy {
                 enabled: true,
                 idle_after: chrono::Duration::seconds(10),

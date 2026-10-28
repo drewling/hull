@@ -1,12 +1,77 @@
 use super::{
-    Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, Generation, LifecyclePreconditions,
-    OwnerFence, ProjectId, ProjectOperationRef, RecoveryRef, Scope, SeatId, SeatLifecycleState,
-    SourceRevision, Store, StoreError, Timestamp, append_event, current_cursor, is_unexpired,
-    next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt, validate_fence,
-    validate_fence_at,
+    Actor, AggregateId, CommandId, CommitReceipt, ContentHash, DomainEvent, Generation,
+    LifecyclePreconditions, OwnerFence, ProjectId, ProjectOperationRef, ProjectRelativePath,
+    RecoveryRef, Scope, SeatId, SeatLifecycleState, SourceRevision, Store, StoreError, Timestamp,
+    append_event, current_cursor, is_unexpired, next_aggregate_version, parse_id, payload_hash,
+    replay_receipt, save_receipt, timestamp_text, validate_fence, validate_fence_at,
 };
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
+
+pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version > super::CURRENT_SCHEMA_VERSION {
+        return Err(StoreError::MalformedRecord);
+    }
+    if version == 31 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE IF NOT EXISTS seat_lifecycle(
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 seat_id TEXT NOT NULL,
+                 state TEXT NOT NULL CHECK(state IN ('awake','idle_pending','dormant')),
+                 last_activity_utc TEXT NOT NULL,
+                 source_revision TEXT NOT NULL,
+                 revision INTEGER NOT NULL CHECK(revision > 0),
+                 PRIMARY KEY(project_id,seat_id)
+             );",
+        )?;
+        let source_revision = serde_json::to_string(&initial_seat_source_revision()?)?;
+        transaction.execute(
+            "INSERT INTO seat_lifecycle(project_id,seat_id,state,last_activity_utc,source_revision,revision)
+             SELECT seats.project_id,seats.id,'awake',seats.created_at,?1,1
+             FROM seats
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM seat_lifecycle
+                 WHERE seat_lifecycle.project_id=seats.project_id
+                   AND seat_lifecycle.seat_id=seats.id
+             )",
+            [source_revision],
+        )?;
+        transaction.execute_batch("PRAGMA user_version=32;")?;
+        transaction.commit()?;
+    }
+    Ok(())
+}
+
+pub(super) fn initialize_seat_lifecycle(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    seat: SeatId,
+    created_at: Timestamp,
+) -> Result<(), StoreError> {
+    let source_revision = serde_json::to_string(&initial_seat_source_revision()?)?;
+    transaction.execute(
+        "INSERT INTO seat_lifecycle(project_id,seat_id,state,last_activity_utc,source_revision,revision)
+         VALUES(?1,?2,'awake',?3,?4,1)",
+        params![
+            project.to_string(),
+            seat.to_string(),
+            timestamp_text(created_at),
+            source_revision,
+        ],
+    )?;
+    Ok(())
+}
+
+fn initial_seat_source_revision() -> Result<SourceRevision, StoreError> {
+    let path = ProjectRelativePath::new("hull/seat-created")
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    Ok(SourceRevision::new(
+        path,
+        ContentHash::sha256(b"hull-seat-created-lifecycle-v1"),
+    ))
+}
 
 pub(super) fn parse_seat_lifecycle_state(value: &str) -> Result<SeatLifecycleState, StoreError> {
     match value {
