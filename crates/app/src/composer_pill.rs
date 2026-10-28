@@ -137,6 +137,7 @@ pub(crate) struct ComposerPillProps {
     pub model: String,
     pub recovery_notice: Option<ComposerRecoveryNotice>,
     pub error: Option<String>,
+    pub notice: Option<String>,
     pub send_disabled_reason: Option<String>,
     pub progress: Option<String>,
     pub sending: bool,
@@ -845,6 +846,24 @@ impl ComposerPill {
         )
     }
 
+    fn status_messages(
+        voice_status: Option<String>,
+        notice: Option<String>,
+        theme: &Theme,
+    ) -> Vec<gpui::AnyElement> {
+        voice_status
+            .into_iter()
+            .chain(notice)
+            .map(|message| {
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(message)
+                    .into_any_element()
+            })
+            .collect()
+    }
+
     fn recovery_notice_view(
         notice: ComposerRecoveryNotice,
         focus_handles: &[FocusHandle],
@@ -1021,16 +1040,14 @@ impl RenderOnce for ComposerPill {
                     .aria_label(self.props.input_label),
             );
 
-        if let Some(status) = self.voice_status {
-            pill = pill.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(status),
-            );
-        }
-
-        pill = pill.child(toolbar).when_some(
+        pill = pill
+            .children(Self::status_messages(
+                self.voice_status,
+                self.props.notice,
+                &theme,
+            ))
+            .child(toolbar);
+        pill = pill.when_some(
             Self::error_view(
                 self.props.error,
                 self.handlers.retry,

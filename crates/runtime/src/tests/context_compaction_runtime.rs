@@ -27,6 +27,50 @@ struct LargeOutputTool {
     calls: Arc<AtomicUsize>,
 }
 
+struct ManualSummaryProvider {
+    calls: Arc<AtomicUsize>,
+}
+
+impl Provider for ManualSummaryProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming].into_iter().collect()
+    }
+
+    fn count_input_tokens(
+        &self,
+        _request: ProviderRequest,
+        cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
+        Box::pin(async move {
+            if cancellation.is_cancelled() {
+                Err(ProviderError::Cancelled)
+            } else {
+                Ok(1)
+            }
+        })
+    }
+
+    fn stream(
+        &self,
+        _request: ProviderRequest,
+        cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let calls = self.calls.clone();
+        Box::pin(async move {
+            if cancellation.is_cancelled() {
+                return Err(ProviderError::Cancelled);
+            }
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::pin(stream::iter(vec![
+                Ok(ProviderEvent::TextDelta(
+                    "Retain the user's goal, key decision, and next action.".to_owned(),
+                )),
+                Ok(ProviderEvent::Completed),
+            ])) as ProviderStream)
+        })
+    }
+}
+
 impl RuntimeTool for LargeOutputTool {
     fn schema(&self) -> &ToolSchema {
         &self.schema
@@ -374,6 +418,210 @@ async fn seed_interrupted_compaction_run_with_history(
     drop(operation);
     runtime.reconcile_startup(project, 100).await.unwrap();
     run
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn explicit_compaction_replays_receipt_and_loads_the_saved_summary() {
+    let root = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ManualSummaryProvider {
+            calls: calls.clone(),
+        }),
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "manual-compaction".into(),
+            root: Some(root.path().to_path_buf()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "Builder".into(),
+            role: "assistant".into(),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "finish the migration plan".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    let holder = format!("manual-compaction-source:{run}");
+    let now = Timestamp::from_utc(chrono::Utc::now());
+    let expires_at =
+        Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
+    let lease = runtime
+        .acquire_owner(project, seat, holder.clone(), expires_at)
+        .await
+        .unwrap();
+    let source_revision = SourceRevision::new(
+        ProjectRelativePath::new("instructions.md").unwrap(),
+        ContentHash::sha256(b"keep the migration reversible"),
+    );
+    let operation = runtime.begin_project_operation(project).await.unwrap();
+    let operation_ref = operation.reference();
+    let setup_operation = operation_ref.clone();
+    let run_context = RunContext::new(
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        lease.fence,
+        vec![source_revision.clone()],
+    );
+    let route_snapshot = AttemptRouteSnapshot {
+        provider: "scripted".into(),
+        route: "scripted-route".into(),
+        model: "test-model".into(),
+        source_revision,
+        credential_ref: None,
+    };
+    runtime
+        .store_call(move |store| {
+            store.begin_run(CommandId::new(), run_context, &setup_operation)?;
+            store.start_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                route_snapshot,
+                lease.fence,
+                &setup_operation,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let source_history = [
+        "The migration must remain reversible.",
+        "The team chose a staged cutover.",
+        "Next, verify rollback against the staging snapshot.",
+    ]
+    .into_iter()
+    .map(|text| {
+        Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text { text: text.into() }],
+        )
+    })
+    .collect::<Vec<_>>();
+    for (index, message) in source_history.iter().cloned().enumerate() {
+        runtime
+            .persist_transcript(
+                project,
+                run,
+                attempt,
+                u64::try_from(index + 1).unwrap(),
+                message,
+                lease.fence,
+                operation_ref.clone(),
+            )
+            .await
+            .unwrap();
+    }
+    runtime
+        .store_call(move |store| {
+            store.transition_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                AttemptState::Completed,
+                lease.fence,
+                &operation_ref,
+            )?;
+            store.transition_run(
+                CommandId::new(),
+                run,
+                RunState::Completed,
+                lease.fence,
+                &operation_ref,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    operation.bind_generation(run, attempt).unwrap();
+    operation.complete_generation(&runtime).await.unwrap();
+
+    let input = CompactContextInput {
+        command_id: CommandId::new(),
+        project,
+        seat,
+        owner: lease.fence,
+        route: RouteId::from("scripted-route"),
+        what_to_keep: Some("Preserve the decision and next action".into()),
+        effort: None,
+        max_output_tokens: None,
+        cancellation: CancellationToken::new(),
+    };
+    let receipt = runtime.compact_context(input.clone()).await.unwrap();
+    assert_eq!(receipt.revision, 1);
+    assert_eq!(receipt.source_run, run);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let manual_references = runtime
+        .context_checkpoint_references(project, seat)
+        .await
+        .unwrap();
+    assert_eq!(manual_references.len(), 1);
+    assert_eq!(
+        manual_references[0].checkpoint_hash,
+        receipt.checkpoint_hash
+    );
+
+    let replay = runtime.compact_context(input).await.unwrap();
+    assert_eq!(replay, receipt);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "receipt replay must not summarize again"
+    );
+
+    let history = runtime.load_transcript_history(run).await.unwrap();
+    let operation = runtime.begin_project_operation(project).await.unwrap();
+    let state = runtime
+        .load_summary_candidate_for_generation(context_compaction::LoadSummaryCandidateRequest {
+            project,
+            seat,
+            authority_run: run,
+            authority_attempt: attempt,
+            fence: lease.fence,
+            history,
+            finalization: Arc::new(tokio::sync::Mutex::new(())),
+            cancellation: CancellationToken::new(),
+            operation: operation.reference(),
+        })
+        .await
+        .unwrap();
+    let candidate = state
+        .candidate
+        .expect("manual summary is available to later generation");
+    assert_eq!(candidate.content_hash, receipt.checkpoint_hash);
+    assert!(candidate.checkpoint.covers_prefix(&source_history));
+    operation
+        .complete_without_generation(&runtime)
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 fn assert_retry_requests(observed_requests: &Mutex<Vec<Vec<Message>>>) {
@@ -746,6 +994,358 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     assert_eq!(reopened_history, durable_history);
     assert_checkpoint_reference_path(&reopened_references[0], project, seat);
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn automatic_checkpoint_can_extend_manual_checkpoint_lineage() {
+    let root = tempfile::tempdir().unwrap();
+    let manual_calls = Arc::new(AtomicUsize::new(0));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ManualSummaryProvider {
+            calls: manual_calls.clone(),
+        }),
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let source_task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "mixed-checkpoint-lineage".into(),
+            root: Some(root.path().to_path_buf()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "Builder".into(),
+            role: "assistant".into(),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task: source_task,
+            title: "seed manual checkpoint".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+
+    let source_run = RunId::new();
+    let source_attempt = AttemptId::new();
+    let holder = format!("manual-lineage-source:{source_run}");
+    let now = Timestamp::from_utc(chrono::Utc::now());
+    let lease = runtime
+        .acquire_owner(
+            project,
+            seat,
+            holder.clone(),
+            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
+        )
+        .await
+        .unwrap();
+    let source_revision = SourceRevision::new(
+        ProjectRelativePath::new("instructions.md").unwrap(),
+        ContentHash::sha256(b"keep the migration reversible"),
+    );
+    let operation = runtime.begin_project_operation(project).await.unwrap();
+    let operation_ref = operation.reference();
+    let run_context = RunContext::new(
+        source_run,
+        source_task,
+        Scope::new(project, None, None).unwrap(),
+        lease.fence,
+        vec![source_revision.clone()],
+    );
+    let route_snapshot = AttemptRouteSnapshot {
+        provider: "scripted".into(),
+        route: "scripted-route".into(),
+        model: "test-model".into(),
+        source_revision,
+        credential_ref: None,
+    };
+    let setup_operation = operation_ref.clone();
+    runtime
+        .store_call(move |store| {
+            store.begin_run(CommandId::new(), run_context, &setup_operation)?;
+            store.start_attempt(
+                CommandId::new(),
+                source_run,
+                source_attempt,
+                route_snapshot,
+                lease.fence,
+                &setup_operation,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let source_history = [
+        "The migration must remain reversible.",
+        "The team chose a staged cutover.",
+        "Next, verify rollback against the staging snapshot.",
+    ]
+    .into_iter()
+    .map(|text| {
+        Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text { text: text.into() }],
+        )
+    })
+    .collect::<Vec<_>>();
+    for (index, message) in source_history.iter().cloned().enumerate() {
+        runtime
+            .persist_transcript(
+                project,
+                source_run,
+                source_attempt,
+                u64::try_from(index + 1).unwrap(),
+                message,
+                lease.fence,
+                operation_ref.clone(),
+            )
+            .await
+            .unwrap();
+    }
+    let finish_operation = operation_ref.clone();
+    runtime
+        .store_call(move |store| {
+            store.transition_attempt(
+                CommandId::new(),
+                source_run,
+                source_attempt,
+                AttemptState::Completed,
+                lease.fence,
+                &finish_operation,
+            )?;
+            store.transition_run(
+                CommandId::new(),
+                source_run,
+                RunState::Completed,
+                lease.fence,
+                &finish_operation,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    operation
+        .bind_generation(source_run, source_attempt)
+        .unwrap();
+    operation.complete_generation(&runtime).await.unwrap();
+
+    let manual = runtime
+        .compact_context(CompactContextInput {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            owner: lease.fence,
+            route: RouteId::from("scripted-route"),
+            what_to_keep: Some("Preserve the decision and next action".into()),
+            effort: None,
+            max_output_tokens: None,
+            cancellation: CancellationToken::new(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(manual.revision, 1);
+    assert_eq!(manual_calls.load(Ordering::SeqCst), 1);
+    let release_operation = runtime.begin_project_operation(project).await.unwrap();
+    let release_operation_ref = release_operation.reference();
+    let release_ref = release_operation_ref.clone();
+    runtime
+        .store_call(move |store| store.release_owner(lease.fence, &holder, &release_ref))
+        .await
+        .unwrap();
+    release_operation
+        .complete_without_generation(&runtime)
+        .await
+        .unwrap();
+
+    let automatic_task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task: automatic_task,
+            title: "extend manual checkpoint".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+    let automatic_run = RunId::new();
+    let automatic_attempt = AttemptId::new();
+    let automatic_holder = format!("automatic-lineage:{automatic_run}");
+    let automatic_now = Timestamp::from_utc(chrono::Utc::now());
+    let automatic_lease = runtime
+        .acquire_owner(
+            project,
+            seat,
+            automatic_holder.clone(),
+            Timestamp::from_utc(
+                automatic_now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
+            ),
+        )
+        .await
+        .unwrap();
+    let automatic_source = SourceRevision::new(
+        ProjectRelativePath::new("instructions.md").unwrap(),
+        ContentHash::sha256(b"keep the migration reversible"),
+    );
+    let automatic_operation = runtime.begin_project_operation(project).await.unwrap();
+    let automatic_operation_ref = automatic_operation.reference();
+    let setup_ref = automatic_operation_ref.clone();
+    let automatic_context = RunContext::new(
+        automatic_run,
+        automatic_task,
+        Scope::new(project, None, None).unwrap(),
+        automatic_lease.fence,
+        vec![automatic_source.clone()],
+    );
+    let automatic_route = AttemptRouteSnapshot {
+        provider: "scripted".into(),
+        route: "scripted-route".into(),
+        model: "test-model".into(),
+        source_revision: automatic_source,
+        credential_ref: None,
+    };
+    runtime
+        .store_call(move |store| {
+            store.begin_run(CommandId::new(), automatic_context, &setup_ref)?;
+            store.start_attempt(
+                CommandId::new(),
+                automatic_run,
+                automatic_attempt,
+                automatic_route,
+                automatic_lease.fence,
+                &setup_ref,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    for (index, message) in source_history.iter().cloned().enumerate() {
+        runtime
+            .persist_transcript(
+                project,
+                automatic_run,
+                automatic_attempt,
+                u64::try_from(index + 1).unwrap(),
+                message,
+                automatic_lease.fence,
+                automatic_operation_ref.clone(),
+            )
+            .await
+            .unwrap();
+    }
+    automatic_operation
+        .bind_generation(automatic_run, automatic_attempt)
+        .unwrap();
+    let transcript_snapshot = runtime
+        .store_call(move |store| store.context_transcript_snapshot(automatic_run))
+        .await
+        .unwrap();
+    let automatic_checkpoint = context_compaction::SummaryCheckpoint::new(
+        context_compaction::NewCheckpointInput {
+            project,
+            seat,
+            source_run: automatic_run,
+            source_attempt: automatic_attempt,
+            source_high_water: transcript_snapshot.high_water,
+            source_transcript_fingerprint: transcript_snapshot.fingerprint,
+            owner_generation: automatic_lease.fence.generation,
+            source_prefix: &source_history,
+            parent_checkpoint_hash: Some(manual.checkpoint_hash.clone()),
+            model: "test-model".into(),
+            summary: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Objective: continue the migration. Decisions: staged cutover. Done: reversible plan. In progress: verification. Blockers: none. Next steps: verify rollback. Relevant files: instructions.md.".into(),
+                }],
+            ),
+            summary_usage: None,
+        },
+    )
+    .unwrap();
+    let finalization = Arc::new(tokio::sync::Mutex::new(()));
+    let automatic_candidate = runtime
+        .save_summary_candidate(context_compaction::SaveSummaryCandidateRequest {
+            checkpoint: automatic_checkpoint,
+            authority_run: automatic_run,
+            authority_attempt: automatic_attempt,
+            expected_revision: manual.revision,
+            fence: automatic_lease.fence,
+            finalization: &finalization,
+            cancellation: CancellationToken::new(),
+            operation: automatic_operation_ref.clone(),
+        })
+        .await
+        .unwrap();
+    let finish_ref = automatic_operation_ref.clone();
+    runtime
+        .store_call(move |store| {
+            store.transition_attempt(
+                CommandId::new(),
+                automatic_run,
+                automatic_attempt,
+                AttemptState::Completed,
+                automatic_lease.fence,
+                &finish_ref,
+            )?;
+            store.transition_run(
+                CommandId::new(),
+                automatic_run,
+                RunState::Completed,
+                automatic_lease.fence,
+                &finish_ref,
+            )?;
+            store.release_owner(automatic_lease.fence, &automatic_holder, &finish_ref)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    automatic_operation
+        .complete_generation(&runtime)
+        .await
+        .unwrap();
+
+    let references = runtime
+        .context_checkpoint_references(project, seat)
+        .await
+        .unwrap();
+    assert_eq!(
+        references.len(),
+        2,
+        "manual and automatic admissions are listed"
+    );
+    assert_eq!(references[0].revision, 1);
+    assert_eq!(references[0].checkpoint_hash, manual.checkpoint_hash);
+    assert_eq!(references[1].revision, 2);
+    assert_eq!(
+        references[1].checkpoint_hash,
+        automatic_candidate.content_hash
+    );
+    let automatic_child: context_compaction::SummaryCheckpoint =
+        serde_json::from_slice(&std::fs::read(&references[1].path).unwrap()).unwrap();
+    assert_eq!(
+        automatic_child.parent_checkpoint_hash,
+        Some(manual.checkpoint_hash),
+        "automatic compaction must retain its manual parent"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
