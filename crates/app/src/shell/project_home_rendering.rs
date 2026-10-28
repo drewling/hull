@@ -498,6 +498,9 @@ fn project_home_sections(
         }
     }
 
+    sections = sections
+        .child(super::project_active_work_rendering::project_home_active_work(model, theme, shell));
+
     match &model.seats {
         ProjectHomeSection::Ready(seats) if !seats.is_empty() => {
             let mut list = div()
@@ -846,7 +849,7 @@ fn project_home_plan_retry_row(
         )
 }
 
-fn project_home_section(
+pub(super) fn project_home_section(
     title: impl Into<gpui::SharedString> + 'static,
     content: impl IntoElement,
     theme: &Theme,
@@ -872,7 +875,7 @@ fn project_home_section_heading(
         .child(title.into())
 }
 
-fn project_home_loading_section(title: &'static str, theme: &Theme) -> impl IntoElement {
+pub(super) fn project_home_loading_section(title: &'static str, theme: &Theme) -> impl IntoElement {
     project_home_section(
         title,
         div()
@@ -884,7 +887,7 @@ fn project_home_loading_section(title: &'static str, theme: &Theme) -> impl Into
     )
 }
 
-fn project_home_error_section(
+pub(super) fn project_home_error_section(
     title: &'static str,
     error: &ProjectLoadError,
     theme: &Theme,
