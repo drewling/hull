@@ -198,9 +198,14 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
         }
         match &model.seats {
             ProjectHomeSection::Ready(seats) => {
-                if model.folder_issue.is_some() || model.recovery_issue.is_some() {
+                if project_seat_activity_recorded_but_unconfirmed(model, seats) {
                     metadata =
                         metadata.child("Seat activity is recorded. Live status is unconfirmed.");
+                } else if seats
+                    .iter()
+                    .any(|seat| home_seat_status(seat) == AppSeatStatus::Unknown)
+                {
+                    metadata = metadata.child("Seat status is unconfirmed.");
                 } else {
                     let (working, idle) = seats.iter().fold((0, 0), |(working, idle), seat| {
                         match home_seat_status(seat) {
@@ -305,6 +310,22 @@ fn project_home_header(
 
 fn home_seat_status(seat: &crate::project_home::ProjectHomeSeat) -> AppSeatStatus {
     crate::fixtures::app_seat_status_for_view(&seat.view)
+}
+
+fn seat_has_recorded_unconfirmed_run(seat: &crate::project_home::ProjectHomeSeat) -> bool {
+    matches!(
+        seat.view.current_run,
+        hull_core::ViewAvailability::Available(Some(_))
+    ) && seat.view.delivery.execution != hull_core::ExecutionState::Active
+}
+
+fn project_seat_activity_recorded_but_unconfirmed(
+    model: &ProjectHomeModel,
+    seats: &[crate::project_home::ProjectHomeSeat],
+) -> bool {
+    model.folder_issue.is_some()
+        || model.recovery_issue.is_some()
+        || seats.iter().any(seat_has_recorded_unconfirmed_run)
 }
 
 fn seat_state_summary(working: usize, idle: usize, theme: &Theme) -> impl IntoElement {
@@ -551,9 +572,9 @@ fn project_home_sections(
                 let status_chip_id = format!("project-home-seat-status-{seat_id}");
                 let seat_id_value = seat.view.seat;
                 let status = home_seat_status(seat);
+                let recorded_run = seat_has_recorded_unconfirmed_run(seat);
                 let status_unconfirmed =
-                    model.folder_issue.is_some() || model.recovery_issue.is_some();
-                let recorded_run = status == AppSeatStatus::Running && status_unconfirmed;
+                    model.folder_issue.is_some() || model.recovery_issue.is_some() || recorded_run;
                 if has_task && status_unconfirmed {
                     task = format!("Recorded task: {task}");
                 }

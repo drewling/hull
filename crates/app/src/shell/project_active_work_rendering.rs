@@ -83,10 +83,13 @@ fn project_home_active_work_row(
     let scope = active_work_scope_label(item, model);
     let pending = pending_obligations_label(&item.pending_obligations);
     let status_unconfirmed = model.folder_issue.is_some() || model.recovery_issue.is_some();
-    let running = running_seats_label(&item.current_running_seat_ids, status_unconfirmed);
+    let running = running_seats_label(
+        &item.observed_active_seat_ids,
+        &item.recorded_running_seat_ids,
+    );
     let recovery_issue = project_recovery_issue_for_item(item, model.recovery_issue);
     let status = active_work_status_label(item, recovery_issue, status_unconfirmed);
-    let status_color = if status == "Running" {
+    let status_color = if status == "Running locally" {
         theme.status_running
     } else {
         theme.text_muted
@@ -168,7 +171,7 @@ fn project_recovery_issue_for_item(
         hull_core::ViewAvailability::Available(pending) if pending.count > 0
     );
     let no_running_seats = matches!(
-        &item.current_running_seat_ids,
+        &item.observed_active_seat_ids,
         hull_core::ViewAvailability::Available(seats) if seats.is_empty()
     );
     (pending && no_running_seats)
@@ -226,19 +229,31 @@ fn active_work_status_label(
     recovery_issue: Option<crate::shell::runtime_data::ProjectRecoveryIssue>,
     status_unconfirmed: bool,
 ) -> &'static str {
-    let has_running_seats = matches!(
-        &item.current_running_seat_ids,
+    let observed_running = matches!(
+        &item.observed_active_seat_ids,
         hull_core::ViewAvailability::Available(seats) if !seats.is_empty()
     );
-    if has_running_seats {
-        return if status_unconfirmed {
-            "Recorded as running"
-        } else {
-            "Running"
-        };
+    if observed_running {
+        return "Running locally";
+    }
+    if matches!(
+        &item.recorded_running_seat_ids,
+        hull_core::ViewAvailability::Available(seats) if !seats.is_empty()
+    ) {
+        return "Recorded as running";
     }
     if recovery_issue.is_some() {
         return "Wake admission paused";
+    }
+    if status_unconfirmed
+        || matches!(
+            item.observed_active_seat_ids,
+            hull_core::ViewAvailability::Unknown
+                | hull_core::ViewAvailability::Unavailable
+                | hull_core::ViewAvailability::Unsupported
+        )
+    {
+        return "Status unknown";
     }
     if matches!(
         &item.pending_obligations,
@@ -281,29 +296,33 @@ fn pending_obligations_label(
 }
 
 fn running_seats_label(
-    availability: &hull_core::ViewAvailability<Vec<hull_core::SeatId>>,
-    status_unconfirmed: bool,
+    observed: &hull_core::ViewAvailability<Vec<hull_core::SeatId>>,
+    recorded: &hull_core::ViewAvailability<Vec<hull_core::SeatId>>,
 ) -> String {
-    match availability {
-        hull_core::ViewAvailability::Available(seats) if seats.is_empty() && status_unconfirmed => {
-            "No recorded running seats".to_owned()
-        }
-        hull_core::ViewAvailability::Available(seats) if seats.is_empty() => {
-            "No running seats".to_owned()
-        }
-        hull_core::ViewAvailability::Available(seats) if status_unconfirmed => format!(
+    if let hull_core::ViewAvailability::Available(seats) = observed
+        && !seats.is_empty()
+    {
+        return format!(
+            "{} locally active {}",
+            seats.len(),
+            if seats.len() == 1 { "seat" } else { "seats" }
+        );
+    }
+    if let hull_core::ViewAvailability::Available(records) = recorded
+        && !records.is_empty()
+    {
+        return format!(
             "{} {} recorded as running",
-            seats.len(),
-            if seats.len() == 1 { "seat" } else { "seats" }
-        ),
-        hull_core::ViewAvailability::Available(seats) => format!(
-            "{} running {}",
-            seats.len(),
-            if seats.len() == 1 { "seat" } else { "seats" }
-        ),
-        hull_core::ViewAvailability::Unknown => "Running seats unknown".to_owned(),
-        hull_core::ViewAvailability::Unavailable => "Running seats unavailable".to_owned(),
-        hull_core::ViewAvailability::Unsupported => "Running seat status not supported".to_owned(),
+            records.len(),
+            if records.len() == 1 { "seat" } else { "seats" }
+        );
+    }
+
+    match observed {
+        hull_core::ViewAvailability::Available(_) => "No recorded running seats".to_owned(),
+        hull_core::ViewAvailability::Unknown => "Seat activity unknown".to_owned(),
+        hull_core::ViewAvailability::Unavailable => "Seat activity unavailable".to_owned(),
+        hull_core::ViewAvailability::Unsupported => "Seat activity not supported".to_owned(),
     }
 }
 
@@ -320,7 +339,8 @@ mod tests {
             task: TaskId::new(),
             title: "Continue project work".to_owned(),
             scope: ViewAvailability::Unknown,
-            current_running_seat_ids: running_seats,
+            observed_active_seat_ids: running_seats,
+            recorded_running_seat_ids: ViewAvailability::Available(Vec::new()),
             pending_obligations: ViewAvailability::Available(
                 hull_runtime::PendingWorkObligations {
                     count: 1,
@@ -346,19 +366,31 @@ mod tests {
         );
         assert_eq!(
             active_work_status_label(&admitted, admitted_issue, false),
-            "Running"
+            "Running locally"
         );
         assert_eq!(
             active_work_status_label(&admitted, admitted_issue, true),
+            "Running locally"
+        );
+        let recorded_only = hull_runtime::ProjectActiveWorkItem {
+            recorded_running_seat_ids: ViewAvailability::Available(vec![SeatId::new()]),
+            observed_active_seat_ids: ViewAvailability::Unknown,
+            ..pending_item(ViewAvailability::Unknown)
+        };
+        assert_eq!(
+            active_work_status_label(&recorded_only, None, false),
             "Recorded as running"
         );
         assert_eq!(
             active_work_status_label(&seat_state_unknown, unknown_seat_issue, false),
-            "Pending"
+            "Status unknown"
         );
         assert_eq!(active_work_status_label(&pending, None, false), "Pending");
         assert_eq!(
-            running_seats_label(&ViewAvailability::Available(vec![SeatId::new()]), true),
+            running_seats_label(
+                &ViewAvailability::Unknown,
+                &ViewAvailability::Available(vec![SeatId::new()]),
+            ),
             "1 seat recorded as running"
         );
     }

@@ -1290,6 +1290,17 @@ async fn runtime_takeover_does_not_issue_lease_until_active_generate_drains() {
         blocked.lease.is_none(),
         "live provider execution cannot yield a lease"
     );
+    let during_block = runtime.seat_view_snapshot(project, 10).await.unwrap();
+    assert_eq!(
+        during_block.seats[0].delivery.execution,
+        hull_core::ExecutionState::Active,
+        "the local active registry is positive evidence of this process's execution"
+    );
+    assert_eq!(
+        during_block.seats[0].delivery.quiescence,
+        QuiescenceState::Pending,
+        "the active run remains non-quiescent while takeover is denied"
+    );
 
     release.notify_one();
     generation.await.unwrap().unwrap();
@@ -1387,6 +1398,19 @@ async fn runtime_takeover_records_and_replays_blocked_for_non_generation_store_p
         Some(hull_core::SeatControlReason::ExecutionInFlight)
     );
     assert!(blocked.lease.is_none());
+    let blocked_view = runtime.seat_view_snapshot(project, 10).await.unwrap();
+    assert_eq!(
+        blocked_view.seats[0].delivery.execution,
+        hull_core::ExecutionState::Unknown
+    );
+    assert_eq!(
+        blocked_view.seats[0].delivery.quiescence,
+        QuiescenceState::Blocked
+    );
+    assert_eq!(
+        blocked_view.seats[0].delivery.reason,
+        Some(hull_core::SeatControlReason::ExecutionInFlight)
+    );
 
     // The blocked receipt remains authoritative after the permit drains. Retrying the same
     // command cannot turn the earlier conservative result into a lease.
