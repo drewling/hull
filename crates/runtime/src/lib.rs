@@ -23,8 +23,10 @@ mod hook_runtime;
 mod hooks;
 pub mod host_config;
 pub mod lifecycle;
+mod loop_stop;
 mod presence;
 mod project_active_work;
+mod project_active_work_from_snapshot;
 mod project_apply_patch;
 mod project_edit;
 mod project_events;
@@ -1190,6 +1192,7 @@ impl Runtime {
         // This guard belongs to the user message, not an individual provider route. Keep it
         // outside the candidate loop so route fallback cannot reset repeated-failure counts.
         let mut tool_failure_loop = tool_failure_loop::ToolFailureLoop::default();
+        let mut loop_stop_requested = false;
         for (route_index, (attempt, route, provider)) in candidate_routes.iter().enumerate() {
             let attempt = *attempt;
             let route = route.clone();
@@ -1856,8 +1859,16 @@ impl Runtime {
                     let tool_round = turn_loop.current_tool_round();
                     for call in turn.tool_calls {
                         let blocked_before_dispatch = tool_failure_loop.is_blocked(&call);
+                        let blocked_after_feedback = blocked_before_dispatch
+                            && tool_failure_loop.was_blocked_after_provider_feedback(&call);
                         let (effective_call, tool_result) = if blocked_before_dispatch {
-                            let message = "Loop protection blocked this exact tool call for the rest of this user request after five failures with the same error. Change the arguments or use a different approach.";
+                            tool_failure_loop.record_blocked_feedback(&call);
+                            loop_stop_requested |= blocked_after_feedback;
+                            let message = if blocked_after_feedback {
+                                "Loop protection stopped this run because the same blocked tool call was requested again after the model received the loop_detected result. No further tool calls in this provider turn were dispatched."
+                            } else {
+                                "Loop protection blocked this exact tool call after five matching failures. Change the arguments or use another approach."
+                            };
                             (
                                 call.clone(),
                                 ToolResult::new(
@@ -1866,6 +1877,18 @@ impl Runtime {
                                     ToolOutcome::Error {
                                         code: "loop_detected".to_owned(),
                                         message: message.to_owned(),
+                                    },
+                                ),
+                            )
+                        } else if loop_stop_requested {
+                            (
+                                call.clone(),
+                                ToolResult::new(
+                                    call.id(),
+                                    hull_core::EffectId::new(),
+                                    ToolOutcome::Error {
+                                        code: "run_stopped".to_owned(),
+                                        message: "This tool call was not dispatched because loop protection stopped the run.".to_owned(),
                                     },
                                 ),
                             )
@@ -1916,6 +1939,9 @@ impl Runtime {
                         if blocked_before_dispatch {
                             continue;
                         }
+                        if loop_stop_requested {
+                            continue;
+                        }
                         if uncertain {
                             provider_error = Some(RuntimeError::EffectOutcomeUncertain);
                             break;
@@ -1959,7 +1985,8 @@ impl Runtime {
                             }
                         }
                     }
-                    if provider_error.is_some() {
+                    tool_failure_loop.finish_tool_round();
+                    if provider_error.is_some() || loop_stop_requested {
                         break;
                     }
                     turn_loop.record_tool_round();
@@ -1981,7 +2008,7 @@ impl Runtime {
                 matches!(provider_error, Some(RuntimeError::EffectOutcomeUncertain));
             let takeover_finished = stopped_for_takeover && !cancelled && !provider_cancelled;
             let was_cancelled = cancelled || provider_cancelled || stopped_for_takeover;
-            let mut completed = provider_error.is_none();
+            let mut completed = provider_error.is_none() && !loop_stop_requested;
             let mut finalization_error = None;
 
             let may_fallback = route_plan.is_some()
@@ -2160,7 +2187,7 @@ impl Runtime {
 
             let terminal_reason = if was_cancelled {
                 TerminalReason::Cancelled
-            } else if effect_uncertain {
+            } else if effect_uncertain || loop_stop_requested {
                 TerminalReason::Interrupted
             } else if completed {
                 TerminalReason::Completed
@@ -2204,7 +2231,21 @@ impl Runtime {
                 }
             }
 
-            if let Some(error) = generation_finalization::persist_terminal_state(
+            if loop_stop_requested && !was_cancelled && !cancellation_committed && !effect_uncertain
+            {
+                let stop =
+                    loop_stop::repeated_tool_failure(scope, run, attempt, owner, lease.fence);
+                let operation = operation_ref.clone();
+                match self
+                    .store_call(move |store| store.stop_run_with_decision(stop, &operation))
+                    .await
+                {
+                    Ok(_) => active_run.terminal_persisted.store(true, Ordering::Release),
+                    Err(error) => {
+                        finalization_error.get_or_insert(error);
+                    }
+                }
+            } else if let Some(error) = generation_finalization::persist_terminal_state(
                 self,
                 generation_finalization::TerminalStateInput {
                     run,
