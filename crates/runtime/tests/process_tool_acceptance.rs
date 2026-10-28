@@ -575,13 +575,21 @@ async fn public_runtime_process_drain_deadline_marks_detached_descendant_unknown
     };
     let script = concat!(
         "import os, sys, time\n",
+        "ready_read, ready_write = os.pipe()\n",
         "pid = os.fork()\n",
         "if pid == 0:\n",
+        "    os.close(ready_read)\n",
         "    os.setsid()\n",
         "    with open(sys.argv[1], 'w') as marker:\n",
         "        marker.write(str(os.getpid()))\n",
+        "    os.write(ready_write, b'1')\n",
+        "    os.close(ready_write)\n",
         "    time.sleep(30)\n",
         "    os._exit(0)\n",
+        "os.close(ready_write)\n",
+        "ready = os.read(ready_read, 1)\n",
+        "os.close(ready_read)\n",
+        "if ready != b'1': os._exit(3)\n",
         "os._exit(0)\n"
     );
     let registration = process_registration(
