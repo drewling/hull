@@ -2,7 +2,10 @@ use hull_core::{
     Actor, AggregateId, CommandId, DomainEvent, OwnerFence, ProjectId, RunId, Scope, SeatId,
     Timestamp, TodoItem, TodoPlan, TodoPlanContent,
 };
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    OptionalExtension, Transaction, TransactionBehavior, params,
+    types::{FromSql, Value, ValueRef},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -140,8 +143,8 @@ impl Store {
                     statement.query_map(rusqlite::params_from_iter(parameters.iter()), |row| {
                         Ok((
                             row.get::<_, String>(0)?,
-                            row.get::<_, Option<i64>>(1)?,
-                            row.get::<_, Option<String>>(2)?,
+                            row.get::<_, Value>(1)?,
+                            row.get::<_, Value>(2)?,
                         ))
                     })?;
                 for row in rows {
@@ -150,11 +153,11 @@ impl Store {
                         continue;
                     };
                     for index in indices {
-                        plans[*index] = Some(decode_plan(
+                        plans[*index] = Some(decode_joined_plan(
                             project,
                             seats[*index],
-                            revision,
-                            items_json.clone(),
+                            &revision,
+                            &items_json,
                         ));
                     }
                 }
@@ -325,4 +328,37 @@ fn decode_plan(
     .validate()
     .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
     Ok(plan)
+}
+
+fn decode_joined_plan(
+    project: ProjectId,
+    seat: SeatId,
+    revision: &Value,
+    items_json: &Value,
+) -> Result<TodoPlan, StoreError> {
+    let revision = Option::<i64>::column_result(value_ref(revision)).map_err(|source| {
+        StoreError::Sqlite(rusqlite::Error::FromSqlConversionFailure(
+            1,
+            revision.data_type(),
+            Box::new(source),
+        ))
+    })?;
+    let items_json = Option::<String>::column_result(value_ref(items_json)).map_err(|source| {
+        StoreError::Sqlite(rusqlite::Error::FromSqlConversionFailure(
+            2,
+            items_json.data_type(),
+            Box::new(source),
+        ))
+    })?;
+    decode_plan(project, seat, revision, items_json)
+}
+
+fn value_ref(value: &Value) -> ValueRef<'_> {
+    match value {
+        Value::Null => ValueRef::Null,
+        Value::Integer(value) => ValueRef::Integer(*value),
+        Value::Real(value) => ValueRef::Real(*value),
+        Value::Text(value) => ValueRef::Text(value.as_bytes()),
+        Value::Blob(value) => ValueRef::Blob(value),
+    }
 }
