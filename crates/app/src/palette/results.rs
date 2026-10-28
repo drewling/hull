@@ -34,7 +34,6 @@ pub enum PaletteCommandId {
     ScheduleWork,
     StartWork,
     UndoFileChanges,
-    PreviewSampleVoiceDraft,
 }
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -87,7 +86,6 @@ pub(crate) fn apply_keymap_shortcuts(results: &mut [PaletteResult], keymap: &Key
             PaletteCommandId::NewWork => Some(ActionId::NewWork),
             PaletteCommandId::ScheduleWork => Some(ActionId::ScheduleWork),
             PaletteCommandId::StartWork => Some(ActionId::StartWork),
-            PaletteCommandId::PreviewSampleVoiceDraft => Some(ActionId::PreviewSampleVoiceDraft),
             _ => None,
         };
         if let Some(action) = action {
@@ -162,20 +160,6 @@ pub(crate) fn app_palette_results_with_control(
         selected_seat,
     ));
     results.extend(work_actions(start_work_reason));
-    if crate::shell::runtime_data::new_work::sample_voice_preview_enabled() {
-        results.insert(
-            0,
-            PaletteResult::new(
-                PaletteResultId::Command(PaletteCommandId::PreviewSampleVoiceDraft),
-                "Actions",
-                "Preview sample voice draft".to_owned(),
-                "Insert a sample draft in New Work. Sample, not speech.".to_owned(),
-                &["voice", "dictation", "microphone", "new work"],
-                keymap::chord(ActionId::PreviewSampleVoiceDraft).map(str::to_owned),
-                Availability::Available,
-            ),
-        );
-    }
     results.extend(snapshot.seats.iter().map(palette_seat_result));
     results
 }
