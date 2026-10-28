@@ -13,6 +13,7 @@ pub(super) struct RoutePreparationInput<'a> {
     pub(super) attempt: AttemptId,
     pub(super) scope: &'a Scope,
     pub(super) route_id: &'a RouteId,
+    pub(super) route_source: &'a hull_core::SourceRevision,
     pub(super) route_plan: Option<&'a [(AttemptId, RouteId)]>,
     pub(super) wake_admission: Option<&'a WakeGenerateAdmission>,
     pub(super) tool_dispatch: ToolDispatchMode,
@@ -43,6 +44,13 @@ impl Runtime {
             .await?;
 
         let registry = self.route_registry_snapshot()?;
+        if registry
+            .host_settings
+            .as_ref()
+            .is_some_and(|settings| settings.route_source.as_ref() != Some(input.route_source))
+        {
+            return Err(RuntimeError::ProviderRouteSettingsChanged);
+        }
         let primary = resolve_primary_route(self, &registry, &input)?;
         let candidate_routes = resolve_candidate_routes(&registry, &input, &primary)?;
         let expiry = Timestamp::from_utc(

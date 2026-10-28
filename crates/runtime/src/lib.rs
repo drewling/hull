@@ -435,6 +435,8 @@ pub enum RuntimeError {
     UnknownRoute,
     #[error("configured route or adapter does not satisfy required capabilities")]
     UnsupportedCapability,
+    #[error("provider route settings changed before generation admission")]
+    ProviderRouteSettingsChanged,
     #[error("ordered provider route set is empty, duplicated, or exceeds the attempt bound")]
     InvalidRouteSet,
     #[error("provider proposed a tool call, but no matching tool is registered")]
