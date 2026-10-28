@@ -999,19 +999,21 @@ mod tests {
             .clone()
             .expect("seat view was created with the focus harness");
         test_cx.update(|window, cx| window.draw(cx).clear(cx));
-        view.update_in(test_cx, |view, _, cx| view.take_control(cx));
+        test_cx.simulate_input("hello");
         test_cx
             .condition(&view, |view, _| {
                 view.control_request
                     .is_some_and(|request| request.request_id.is_some())
             })
             .await;
-
-        view.update_in(test_cx, |view, window, cx| {
-            view.editor.update(cx, |editor, editor_cx| {
-                editor.set_value("Keep this draft", window, editor_cx);
-            });
+        test_cx.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).editor.read(cx).value(),
+                "hello",
+                "typing into the focused composer preserves the unsent draft"
+            );
         });
+
         view.update_in(test_cx, |view, window, cx| {
             view.editor.read(cx).focus_handle(cx).focus(window, cx);
         });
@@ -1020,8 +1022,8 @@ mod tests {
             let draft = view.read(cx).editor.read(cx).value();
             assert_eq!(
                 draft.trim(),
-                "Keep this draft",
-                "pending-control Enter keeps the draft content and newline semantics"
+                "hello",
+                "pending-control Enter keeps the typed draft and newline semantics"
             );
             assert_eq!(
                 provider_calls.load(Ordering::SeqCst),
@@ -1036,6 +1038,108 @@ mod tests {
                 "SeatView chat editor starts focused"
             );
         });
+        let mut refresh_focused = false;
+        for _ in 0..24 {
+            let is_refresh_focused = test_cx.update(|window, _| {
+                gpui_kit::base::test_support::snapshots(window)
+                    .into_iter()
+                    .any(|snapshot| {
+                        snapshot.label() == Some("Refresh")
+                            && snapshot.role() == Some(gpui::Role::Button)
+                            && snapshot.focused() == Some(true)
+                    })
+            });
+            if is_refresh_focused {
+                refresh_focused = true;
+                break;
+            }
+            test_cx.update(gpui::Window::focus_prev);
+        }
+        assert!(
+            refresh_focused,
+            "Tab order reaches the semantic Refresh button"
+        );
+        test_cx.update(gpui::Window::focus_prev);
+        let work_plan_focused = test_cx.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|snapshot| snapshot.focused() == Some(true))
+                .map(|snapshot| (snapshot.label().map(str::to_owned), snapshot.role()))
+        });
+        assert_eq!(
+            work_plan_focused,
+            Some((
+                Some("Expand work plan".to_owned()),
+                Some(gpui::Role::Button)
+            )),
+            "reverse traversal from Refresh reaches the semantic Work plan button"
+        );
+        let space = gpui::Keystroke::parse("space").expect("valid Space key");
+        test_cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: space.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        test_cx.simulate_event(gpui::KeyUpEvent { keystroke: space });
+        let work_plan_expanded = test_cx.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .any(|snapshot| {
+                    snapshot.label() == Some("Collapse work plan")
+                        && snapshot.role() == Some(gpui::Role::Button)
+                        && snapshot.focused() == Some(true)
+                })
+        });
+        assert!(
+            work_plan_expanded,
+            "Space activates the semantic Work plan button"
+        );
+        let space = gpui::Keystroke::parse("space").expect("valid Space key");
+        test_cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: space.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        test_cx.simulate_event(gpui::KeyUpEvent { keystroke: space });
+        let work_plan_collapsed = test_cx.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .any(|snapshot| {
+                    snapshot.label() == Some("Expand work plan")
+                        && snapshot.role() == Some(gpui::Role::Button)
+                        && snapshot.focused() == Some(true)
+                })
+        });
+        assert!(
+            work_plan_collapsed,
+            "Space collapses Work plan without losing focus"
+        );
+        test_cx.update(gpui::Window::focus_next);
+        let refresh_again = test_cx.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .any(|snapshot| {
+                    snapshot.label() == Some("Refresh")
+                        && snapshot.role() == Some(gpui::Role::Button)
+                        && snapshot.focused() == Some(true)
+                })
+        });
+        assert!(
+            refresh_again,
+            "forward traversal returns from Work plan to Refresh"
+        );
+        let mut composer_reached = false;
+        for _ in 0..24 {
+            test_cx.update(gpui::Window::focus_next);
+            if test_cx.update(|window, _| editor_focus.is_focused(window)) {
+                composer_reached = true;
+                break;
+            }
+        }
+        assert!(
+            composer_reached,
+            "Tab traversal from Refresh continues into the seat composer"
+        );
         let after_focus = after_focus_slot
             .borrow()
             .clone()
@@ -1053,7 +1157,7 @@ mod tests {
         test_cx.update(|_, cx| {
             assert_eq!(
                 view.read(cx).editor.read(cx).value().trim(),
-                "Keep this draft",
+                "hello",
                 "Tab navigation never inserts indentation into the inline draft"
             );
         });
