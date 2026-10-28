@@ -32,6 +32,7 @@ mod manual_context_compaction;
 mod migration;
 mod persistence;
 mod project_active_work;
+mod project_definition;
 mod project_lead;
 mod project_lead_work;
 mod project_list_events;
@@ -92,6 +93,11 @@ pub use manual_context_compaction::{
 pub use project_active_work::{
     MAX_PROJECT_ACTIVE_WORK_ITEMS, PendingWorkObligations, ProjectActiveWorkCandidate,
     ProjectActiveWorkPage,
+};
+pub use project_definition::{
+    ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
+    ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, PortableDefinitionEntity,
+    PortableProjectDefinitionSources, PortableSourceReference, ProjectDefinitionImportOutcome,
 };
 pub use project_lead::{ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState};
 pub use project_lead_work::CreateProjectLeadWorkInput;
@@ -166,7 +172,7 @@ pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 32;
+pub const CURRENT_SCHEMA_VERSION: i64 = 33;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -211,6 +217,10 @@ pub enum StoreError {
     InvalidProjectName,
     #[error("project root must be an absolute UTF-8 path")]
     InvalidProjectRoot,
+    #[error("portable project definition conflicts with the local project or existing IDs")]
+    ProjectDefinitionConflict,
+    #[error("portable project definition contains invalid or duplicate graph data")]
+    InvalidProjectDefinition,
     #[error("project is archived")]
     ProjectArchived,
     #[error("reorder target must be a different active project")]
