@@ -1,4 +1,6 @@
-use hull_core::{CommandId, DeliveryPolicy, ProjectId, SeatId, ViewAvailability};
+use hull_core::{
+    CommandId, DeliveryPolicy, ProjectId, SeatId, SeatLifecycleState, ViewAvailability,
+};
 use hull_store::{EnsureNativeSeatInput, Store};
 use tempfile::TempDir;
 
@@ -35,6 +37,10 @@ fn empty_project_start_provisions_one_native_seat_and_replays_its_receipt() {
         seat.delivery.desired_policy,
         ViewAvailability::Available(DeliveryPolicy::Automatic)
     );
+    let lifecycle = store.startup_snapshot(project, 500).unwrap();
+    assert_eq!(lifecycle.seats.len(), 1);
+    assert_eq!(lifecycle.seats[0].seat, candidate);
+    assert_eq!(lifecycle.seats[0].state, SeatLifecycleState::Awake);
 
     let replayed = store
         .ensure_native_seat_for_start(EnsureNativeSeatInput {
