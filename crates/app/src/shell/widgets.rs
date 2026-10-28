@@ -256,8 +256,13 @@ pub(super) fn sidebar(
                 project_home,
                 width,
                 selection,
-            ))
-            .child(loading_sidebar(theme));
+            ));
+        if !projects
+            .iter()
+            .any(|project| project.archived_at.is_none() && selected_project == Some(project.id))
+        {
+            sidebar = sidebar.child(loading_sidebar(theme, selection, &shell));
+        }
     } else if snapshot.screen == AppScreen::NoSeats {
         sidebar = sidebar
             .child(inbox_row(
@@ -797,27 +802,19 @@ pub(super) fn rail_inbox_button(theme: &Theme, active: bool) -> impl IntoElement
         )
 }
 
-pub(super) fn loading_sidebar(theme: &Theme) -> impl IntoElement {
-    div()
-        .px(px(12.))
-        .pt(px(16.))
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .child(skeleton(theme, 120.))
-        .child(skeleton(theme, 176.))
-        .child(skeleton(theme, 148.))
+pub(super) fn loading_sidebar(
+    theme: &Theme,
+    selection: &SidebarSelection,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    super::sidebar_rendering::project_navigation_rows(theme, shell, selection)
 }
 
-pub(super) fn skeleton(theme: &Theme, width: f32) -> impl IntoElement {
-    div()
-        .h(px(SEAT_ROW_HEIGHT))
-        .w(px(width))
-        .rounded(px(CONTROL_RADIUS))
-        .bg(theme.hover)
-}
-
-fn loading_main(snapshot: &AppSnapshot, theme: &Theme) -> impl IntoElement {
+fn loading_main(
+    snapshot: &AppSnapshot,
+    theme: &Theme,
+    scroll_handle: &gpui::ScrollHandle,
+) -> impl IntoElement {
     let project_name = snapshot
         .project_name
         .as_deref()
@@ -829,6 +826,7 @@ fn loading_main(snapshot: &AppSnapshot, theme: &Theme) -> impl IntoElement {
         .flex_1()
         .h_full()
         .overflow_y_scroll()
+        .track_scroll(scroll_handle)
         .bg(theme.bg)
         .child(
             div().w_full().flex().justify_center().child(
@@ -842,32 +840,61 @@ fn loading_main(snapshot: &AppSnapshot, theme: &Theme) -> impl IntoElement {
                     .gap(px(PROJECT_HOME_SECTION_GAP))
                     .child(
                         div()
-                            .text_size(px(PAGE_TITLE_SIZE))
-                            .line_height(px(PAGE_TITLE_LINE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(project_name.to_owned()),
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .gap(px(spacing::XS))
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(spacing::MD))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(PAGE_TITLE_SIZE))
+                                            .line_height(px(PAGE_TITLE_LINE))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(project_name.to_owned()),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .gap(px(spacing::XS))
+                                            .child(
+                                                Button::new("project-loading-routines")
+                                                    .label("Routines")
+                                                    .small()
+                                                    .ghost()
+                                                    .h(px(CONTROL_HEIGHT))
+                                                    .rounded(px(CONTROL_RADIUS))
+                                                    .disabled(true),
+                                            )
+                                            .child(
+                                                Button::new("project-loading-new-work")
+                                                    .label("New work")
+                                                    .small()
+                                                    .primary()
+                                                    .h(px(CONTROL_HEIGHT))
+                                                    .rounded(px(CONTROL_RADIUS))
+                                                    .disabled(true),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .gap(px(spacing::MD))
+                                    .children([96., 72., 64.].into_iter().map(|width| {
+                                        div().w(px(width)).h(px(META_SIZE)).bg(theme.hover)
+                                    })),
+                            ),
                     )
-                    .child(
-                        div()
-                            .text_size(px(BODY_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("Loading project…"),
-                    )
-                    .child(loading_section_placeholder(
-                        "Needs you",
-                        theme,
-                        &[210., 160.],
-                    ))
-                    .child(loading_section_placeholder(
-                        "Active work",
-                        theme,
-                        &[320., 250.],
-                    ))
-                    .child(loading_section_placeholder(
-                        "Seats",
-                        theme,
-                        &[180., 240., 200.],
-                    )),
+                    .child(loading_section_placeholder("Needs you", theme, 2))
+                    .child(loading_section_placeholder("Seats", theme, 5)),
             ),
         )
 }
@@ -875,40 +902,44 @@ fn loading_main(snapshot: &AppSnapshot, theme: &Theme) -> impl IntoElement {
 fn loading_section_placeholder(
     title: &'static str,
     theme: &Theme,
-    row_widths: &[f32],
+    row_count: usize,
 ) -> impl IntoElement {
-    div()
+    let mut list = div()
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(spacing::XS))
-        .child(
+        .border_1()
+        .border_color(theme.border)
+        .rounded(px(SURFACE_RADIUS))
+        .overflow_hidden();
+    for index in 0..row_count {
+        list = list.child(
             div()
-                .text_size(px(META_SIZE))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.text_muted)
-                .child(title),
-        )
-        .children(row_widths.iter().map(|width| {
-            div()
-                .h(px(SEAT_ROW_HEIGHT))
                 .w_full()
-                .max_w(px(*width))
-                .rounded(px(CONTROL_RADIUS))
-                .bg(theme.hover)
-        }))
+                .h(px(PROJECT_HOME_ROW_HEIGHT))
+                .when(index > 0, |row| row.border_t_1().border_color(theme.border))
+                .bg(theme.hover),
+        );
+    }
+    super::project_home_rendering::project_home_section(title, list, theme)
 }
 
 pub(super) fn main_region(
     snapshot: &AppSnapshot,
     theme: &Theme,
+    loading_scroll_handle: &gpui::ScrollHandle,
     cx: &mut Context<AppShell>,
 ) -> gpui::Div {
     let content = match snapshot.screen {
         AppScreen::NoProject => {
             empty_state("No project open", "Open a folder to see its seats.", theme)
         }
-        AppScreen::Loading => div().flex_1().h_full().child(loading_main(snapshot, theme)),
+        AppScreen::Loading => {
+            div()
+                .flex_1()
+                .h_full()
+                .child(loading_main(snapshot, theme, loading_scroll_handle))
+        }
         AppScreen::LoadError => div()
             .flex_1()
             .w_full()
