@@ -150,6 +150,10 @@ pub(crate) struct NewWorkComposer {
     voice_context: Option<voice::VoiceContext>,
     #[cfg(target_os = "macos")]
     voice_previous_text: Option<String>,
+    #[cfg(target_os = "macos")]
+    voice_draft_text: Option<String>,
+    #[cfg(target_os = "macos")]
+    voice_draft_edited: bool,
 }
 
 impl NewWorkComposer {
@@ -386,6 +390,12 @@ impl NewWorkComposer {
                     this.submit_attempted = false;
                     #[cfg(target_os = "macos")]
                     {
+                        let current_text = editor.read(cx).value().to_string();
+                        if matches!(this.voice_state, voice::VoiceState::Draft)
+                            && this.voice_draft_text.as_deref() != Some(current_text.as_str())
+                        {
+                            this.voice_draft_edited = true;
+                        }
                         if !matches!(this.voice_state, voice::VoiceState::Draft) {
                             this.draft_revision = this.draft_revision.next().unwrap_or_else(|| {
                                 this.voice_target_id = VoiceTargetId::new();
@@ -432,6 +442,10 @@ impl NewWorkComposer {
             voice_context: None,
             #[cfg(target_os = "macos")]
             voice_previous_text: None,
+            #[cfg(target_os = "macos")]
+            voice_draft_text: None,
+            #[cfg(target_os = "macos")]
+            voice_draft_edited: false,
         };
         if load_projects {
             composer.select_project(
