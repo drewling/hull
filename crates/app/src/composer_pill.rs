@@ -76,6 +76,7 @@ pub(crate) struct ComposerRecoveryNotice {
     pub message: String,
     pub action_label: String,
     pub actions: Vec<ComposerRecoveryAction>,
+    pub busy: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -473,6 +474,8 @@ impl ComposerPill {
 
         div()
             .w_full()
+            .max_w(px(720.))
+            .mx_auto()
             .flex()
             .flex_wrap()
             .items_center()
@@ -788,6 +791,8 @@ impl ComposerPill {
                 .small()
                 .ghost()
                 .rounded(px(CONTROL_RADIUS))
+                .flex_shrink_0()
+                .disabled(notice.busy)
                 .focus(|style| style.border_1().border_color(theme.focus))
                 .tab_stop(false)
         };

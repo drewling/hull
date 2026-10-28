@@ -9,7 +9,10 @@ use gpui_component::{
 use hull_core::ViewAvailability;
 
 use crate::{
-    composer_pill::{ComposerFocusMode, ComposerPill, ComposerPillHandlers, ComposerPillProps},
+    composer_pill::{
+        ComposerFocusMode, ComposerPill, ComposerPillHandlers, ComposerPillProps,
+        ComposerRecoveryAction, ComposerRecoveryNotice,
+    },
     theme::{META_SIZE, TITLE_SIZE, spacing},
 };
 
@@ -220,6 +223,7 @@ impl Render for SeatView {
             ViewAvailability::Available(Some(_))
         );
         let feedback = control_send_feedback(self.control, is_active_task, &self.seat.display_name);
+        let recovery_notice = self.recovery_notice(cx);
         let composer = ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
             editor: self.editor.clone(),
@@ -231,13 +235,18 @@ impl Render for SeatView {
             project: self.data.project_name().to_owned(),
             seat: self.seat.display_name.clone(),
             model: self.model_label().unwrap_or("Model unavailable").to_owned(),
-            recovery_notice: None,
+            recovery_notice,
             error: self
                 .control_error
                 .clone()
                 .or(feedback.inline_notice)
                 .or_else(|| self.composer_error.clone()),
-            send_disabled_reason: feedback.disabled_reason,
+            send_disabled_reason: feedback.disabled_reason.or_else(|| {
+                self.provider_recovery
+                    .as_ref()
+                    .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
+                    .map(|recovery| recovery.message.clone())
+            }),
             progress: None,
             sending: self.composer_sending,
             model_picker_enabled: false,
@@ -287,5 +296,51 @@ impl Render for SeatView {
                     .py(px(spacing::SM))
                     .child(composer),
             )
+    }
+}
+
+impl SeatView {
+    fn recovery_notice(&self, cx: &mut Context<Self>) -> Option<ComposerRecoveryNotice> {
+        self.provider_recovery
+            .as_ref()
+            .map(|recovery| ComposerRecoveryNotice {
+                message: recovery.message.clone(),
+                action_label: if self.provider_recovery_busy {
+                    "Working…".to_owned()
+                } else {
+                    recovery.action_label.clone()
+                },
+                actions: recovery
+                    .actions
+                    .iter()
+                    .map(|action| {
+                        let action_for_listener = action.clone();
+                        let label = match action {
+                            super::provider_recovery::Action::Connect { provider_name, .. } => {
+                                format!("Sign in to {provider_name}")
+                            }
+                            super::provider_recovery::Action::UseRoute {
+                                provider_name, ..
+                            } => format!("Use {provider_name}"),
+                            super::provider_recovery::Action::Refresh { .. } => {
+                                "Refresh provider settings".to_owned()
+                            }
+                        };
+                        let listener = std::rc::Rc::new(cx.listener(move |this, _, window, cx| {
+                            let restore_focus = this
+                                .composer_focus_handles
+                                .recovery_action
+                                .is_focused(window);
+                            this.run_provider_recovery_action(
+                                action_for_listener.clone(),
+                                restore_focus,
+                                cx,
+                            );
+                        }));
+                        ComposerRecoveryAction { label, listener }
+                    })
+                    .collect(),
+                busy: self.provider_recovery_busy,
+            })
     }
 }
