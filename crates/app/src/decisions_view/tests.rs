@@ -842,6 +842,15 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
     assert!(
         window.update(|window, cx| { view.read(cx).confirmation_cancel_focus.is_focused(window) })
     );
+    let (confirmation_to_test, unrelated_decision) = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.confirmation
+                .clone()
+                .expect("approval requires confirmation"),
+            view.state.rows[1].request.id,
+        )
+    });
 
     window.simulate_keystrokes("j");
     let isolated = window.update(|_, cx| {
@@ -915,6 +924,53 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
         (true, true, true, Some("Saving your answer…".into())),
         "explicit confirmation starts exactly the pending approval"
     );
+
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.state.answer_in_flight = false;
+            view.state.pending_answer = None;
+            view.confirmation = Some(confirmation_to_test.clone());
+            view.confirmation_focus = ConfirmationFocusState::Active;
+            view.confirmation_cancel_focus.focus(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.refresh_external(&[unrelated_decision], window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    assert!(window.update(|_, cx| view.read(cx).confirmation.is_some()));
+    assert!(
+        window.update(|window, cx| { view.read(cx).confirmation_cancel_focus.is_focused(window) })
+    );
+
+    let selected_decision = confirmation_to_test.answer.decision;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.refresh_external(&[selected_decision], window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    let invalidated = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.confirmation.is_none(),
+            view.state.answer_status.clone(),
+        )
+    });
+    assert_eq!(
+        invalidated,
+        (
+            true,
+            Some(
+                "This question changed while you were confirming. Review it before answering."
+                    .to_owned()
+            ),
+        )
+    );
+    assert!(window.update(|window, cx| view.read(cx).row_focus_handle.is_focused(window)));
 }
 
 #[gpui::test]

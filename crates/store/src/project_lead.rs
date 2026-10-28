@@ -364,7 +364,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     if version < 29 {
         return Err(StoreError::MalformedRecord);
     }
-    if version == 30 {
+    if version >= 30 {
         return Ok(());
     }
     if version != 29 {

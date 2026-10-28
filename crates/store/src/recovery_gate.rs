@@ -1367,6 +1367,38 @@ mod tests {
     }
 
     #[test]
+    fn bind_generation_preserves_poisoned_gate_source() {
+        use std::error::Error as _;
+
+        let (_directory, store, project) = store_with_project();
+        let permit = store
+            .begin_project_operation(project)
+            .expect("operation is admitted");
+        let inner = Arc::clone(&permit.inner);
+        let poison_result = std::thread::spawn(move || {
+            let _guard = inner
+                .recovery_gate
+                .lock()
+                .expect("gate is initially healthy");
+            panic!("poison recovery gate for regression test");
+        })
+        .join();
+        assert!(poison_result.is_err());
+
+        let error = permit
+            .bind_generation(hull_core::RunId::new(), hull_core::AttemptId::new())
+            .expect_err("poisoned gate must fail closed");
+        assert!(error.is_kind(&StoreError::Poisoned));
+        assert_eq!(error.to_string(), "database mutex was poisoned");
+        assert!(
+            error
+                .source()
+                .and_then(|source| source.downcast_ref::<PoisonedStoreMutex>())
+                .is_some()
+        );
+    }
+
+    #[test]
     fn rejected_run_admission_can_release_only_after_durable_quiescence_check() {
         let (_directory, store, project) = store_with_project();
         let permit = store
