@@ -500,7 +500,7 @@ impl Runtime {
         } else {
             match &registration.backend {
                 ToolBackend::Host(tool) => match tool
-                    .invoke(
+                    .invoke_with_project_operation(
                         ToolExecutionContext {
                             run: context.clone(),
                             attempt,
@@ -508,6 +508,7 @@ impl Runtime {
                         },
                         call.clone(),
                         cancellation,
+                        operation.clone(),
                     )
                     .await
                 {
