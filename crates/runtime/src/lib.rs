@@ -1583,6 +1583,29 @@ impl Runtime {
                         usage_counts_overflow(tokens.as_ref(), turn.tokens.as_ref());
                     tokens = merge_usage(tokens, turn.tokens);
                     if call_kind == turn_loop::CallKind::Landing {
+                        if !turn.tool_calls.is_empty() {
+                            let note = Message::new(
+                                MessageId::new(),
+                                Role::System,
+                                vec![ContentBlock::Text {
+                                    text: format!(
+                                        "Unattended turn limit reached. The final response requested {} tool call(s), but none were dispatched. Start a new turn if more work is needed.",
+                                        turn.tool_calls.len()
+                                    ),
+                                }],
+                            );
+                            transcript_sequence = transcript_sequence.saturating_add(1);
+                            self.persist_transcript(
+                                project,
+                                run,
+                                attempt,
+                                transcript_sequence,
+                                note,
+                                lease.fence,
+                                operation_ref.clone(),
+                            )
+                            .await?;
+                        }
                         final_text = turn.text;
                         provider_error = Some(RuntimeError::ToolRoundLimit);
                         break;
