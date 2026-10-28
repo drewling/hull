@@ -376,6 +376,7 @@ impl AppShell {
         main_panel = main_panel.child(content);
         body = body.child(main_panel);
         if layout.narrow && self.ui.roster.sidebar_overlay {
+            let shell = cx.entity().downgrade();
             body = body.child(sidebar_overlay(
                 window,
                 cx,
@@ -398,7 +399,7 @@ impl AppShell {
                     overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
                     destination: self.destination,
                 },
-                cx.entity().downgrade(),
+                &shell,
                 project_switcher_header(
                     self.snapshot.project_name.as_deref().unwrap_or("Hull"),
                     &self.project_items,
