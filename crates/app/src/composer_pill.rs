@@ -165,6 +165,7 @@ pub(crate) enum VoiceControlState {
     Recording,
     Transcribing,
     Draft,
+    DraftEdited,
     Failed,
 }
 
@@ -395,10 +396,13 @@ impl ComposerPill {
         let seat_focus = seat_handler.as_ref().map(|_| &focus_handles.seat);
         let send_button = self.send_control(window, theme, presentation);
 
-        div()
+        let selectors = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(spacing::ICON_GAP))
+            .flex_1()
+            .min_w(px(0.0))
             .child(Self::chip(
                 id("project"),
                 self.props.project.clone(),
@@ -425,8 +429,13 @@ impl ComposerPill {
                 None,
                 window,
                 theme,
-            ))
-            .child(div().flex_1())
+            ));
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_end()
+            .gap(px(spacing::ICON_GAP))
             .when_some(self.props.progress.clone(), |this, progress| {
                 this.child(progress_indicator(progress, theme))
             })
@@ -444,7 +453,16 @@ impl ComposerPill {
                 self.voice_control_group(&id, window, theme),
                 gpui::ParentElement::child,
             )
-            .child(send_button)
+            .child(send_button);
+
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(spacing::ICON_GAP))
+            .child(selectors)
+            .child(actions)
             .into_any_element()
     }
 
@@ -595,6 +613,15 @@ impl ComposerPill {
             )
             .into_iter()
             .collect::<Vec<_>>(),
+            VoiceControlState::DraftEdited => make_button(
+                "voice-discard",
+                "Keep edits",
+                IconName::Check,
+                self.handlers.voice_discard.clone(),
+                &self.props.focus_handles.voice_discard,
+            )
+            .into_iter()
+            .collect::<Vec<_>>(),
         };
         Some(
             div()
@@ -642,7 +669,7 @@ impl ComposerPill {
                     order.push(self.props.focus_handles.voice_stop.clone());
                 }
             }
-            VoiceControlState::Draft => {
+            VoiceControlState::Draft | VoiceControlState::DraftEdited => {
                 if self.handlers.voice_discard.is_some() {
                     order.push(self.props.focus_handles.voice_discard.clone());
                 }

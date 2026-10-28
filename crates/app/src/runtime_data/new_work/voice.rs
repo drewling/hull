@@ -63,8 +63,16 @@ impl NewWorkComposer {
                 Some("Transcribing locally…".to_owned()),
             ),
             VoiceState::Draft => (
-                VoiceControlState::Draft,
-                Some("Voice draft · editable. Run remains a separate action.".to_owned()),
+                if self.voice_draft_edited {
+                    VoiceControlState::DraftEdited
+                } else {
+                    VoiceControlState::Draft
+                },
+                Some(if self.voice_draft_edited {
+                    "Edited transcript text will be kept. Run remains a separate action.".to_owned()
+                } else {
+                    "Voice draft · editable. Run remains a separate action.".to_owned()
+                }),
             ),
             VoiceState::Failed => (VoiceControlState::Failed, self.status.error.clone()),
         }
@@ -272,6 +280,8 @@ impl NewWorkComposer {
                                     text.as_str(),
                                 );
                                 this.voice_previous_text = Some(context.previous_text);
+                                this.voice_draft_text = Some(replacement.clone());
+                                this.voice_draft_edited = false;
                                 this.voice_state = VoiceState::Draft;
                                 this.status.error = None;
                                 this.editor.update(app, |editor, app| {
@@ -331,6 +341,8 @@ impl NewWorkComposer {
         self.voice_state = VoiceState::Idle;
         self.voice_context = None;
         self.voice_previous_text = None;
+        self.voice_draft_text = None;
+        self.voice_draft_edited = false;
         self.status.error = None;
         if let Some(session) = session {
             let data = self.data.clone();
@@ -362,15 +374,24 @@ impl NewWorkComposer {
         if !matches!(self.voice_state, VoiceState::Draft) {
             return;
         }
-        let Some(previous_text) = self.voice_previous_text.take() else {
-            self.voice_state = VoiceState::Idle;
-            cx.notify();
-            return;
-        };
-        self.voice_state = VoiceState::Idle;
-        self.editor.update(cx, |editor, cx| {
-            editor.replace_all(previous_text, window, cx);
+        let current_text = self.editor.read(cx).value().to_string();
+        let previous_text = self.voice_previous_text.take();
+        let should_restore = previous_text.as_deref().and_then(|previous_text| {
+            voice_draft_restore_text(
+                previous_text,
+                self.voice_draft_text.as_deref()?,
+                &current_text,
+                self.voice_draft_edited,
+            )
         });
+        self.voice_state = VoiceState::Idle;
+        self.voice_draft_text = None;
+        self.voice_draft_edited = false;
+        if let Some(previous_text) = should_restore {
+            self.editor.update(cx, |editor, cx| {
+                editor.replace_all(previous_text, window, cx);
+            });
+        }
         cx.notify();
     }
 
@@ -402,6 +423,8 @@ impl NewWorkComposer {
         self.voice_state = VoiceState::Idle;
         self.voice_context = None;
         self.voice_previous_text = None;
+        self.voice_draft_text = None;
+        self.voice_draft_edited = false;
         if let Some(session) = session {
             let data = self.data.clone();
             cx.spawn(async move |_, _| {
@@ -428,6 +451,15 @@ impl NewWorkComposer {
     }
 }
 
+fn voice_draft_restore_text(
+    previous_text: &str,
+    inserted_text: &str,
+    current_text: &str,
+    edited: bool,
+) -> Option<String> {
+    (!edited && current_text == inserted_text).then(|| previous_text.to_owned())
+}
+
 fn voice_error_message(error: &VoiceTaskError) -> String {
     match error {
         VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelMissing) => {
@@ -450,5 +482,33 @@ fn voice_error_message(error: &VoiceTaskError) -> String {
             "Recording was cancelled. Your typed text is unchanged.".to_owned()
         }
         _ => "Voice capture or local transcription failed. Your typed text is unchanged. Try again.".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::voice_draft_restore_text;
+
+    #[test]
+    fn discarding_an_edited_transcript_keeps_all_composer_text() {
+        let previous = "Keep this opening";
+        let inserted = "Keep this opening, dictated words";
+        let current = "Keep this opening, dictated words and later typed text";
+
+        assert_eq!(
+            voice_draft_restore_text(previous, inserted, current, true),
+            None
+        );
+    }
+
+    #[test]
+    fn discarding_an_unchanged_transcript_restores_previous_text() {
+        let previous = "Keep this opening";
+        let inserted = "Keep this opening, dictated words";
+
+        assert_eq!(
+            voice_draft_restore_text(previous, inserted, inserted, false),
+            Some(previous.to_owned())
+        );
     }
 }
