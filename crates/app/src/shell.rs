@@ -695,12 +695,7 @@ impl AppShell {
             cx.notify();
             return;
         };
-        let projects = self
-            .project_items
-            .iter()
-            .filter(|project| project.archived_at.is_none())
-            .map(|project| project.id)
-            .collect::<Vec<_>>();
+        let projects = inbox_count_project_ids(&self.project_items);
         let epoch = self.inbox_count_epoch;
         let task = cx.spawn(async move |this, cx| {
             let outcome = data.load_inbox_count(projects).await;
@@ -935,6 +930,10 @@ impl AppShell {
             cx.notify();
         }
     }
+}
+
+fn inbox_count_project_ids(projects: &[hull_runtime::ProjectListItem]) -> Vec<ProjectId> {
+    projects.iter().map(|project| project.id).collect()
 }
 
 #[cfg(test)]
