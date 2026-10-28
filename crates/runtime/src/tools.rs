@@ -185,7 +185,7 @@ pub(crate) enum ToolBackend {
         catalog_revision: ContentHash,
     },
     Skill {
-        user_root: PathBuf,
+        user_root: Option<PathBuf>,
     },
 }
 
@@ -519,6 +519,10 @@ impl ToolRegistration {
     /// Registers an explicit, read-only skill loader for the current project and user roots.
     #[must_use]
     pub fn skill(user_root: impl Into<PathBuf>) -> Self {
+        Self::skill_with_optional_user_root(Some(user_root.into()))
+    }
+
+    pub(crate) fn skill_with_optional_user_root(user_root: Option<PathBuf>) -> Self {
         let schema = schema(
             "skill",
             serde_json::json!({
@@ -529,9 +533,7 @@ impl ToolRegistration {
             }),
         );
         Self {
-            backend: ToolBackend::Skill {
-                user_root: user_root.into(),
-            },
+            backend: ToolBackend::Skill { user_root },
             schema,
         }
     }

@@ -24,6 +24,7 @@ Slice 09 still depends on Slice 10 cap integration and headless acceptance proof
 - #562 CLI one-shot proof (2026-10-25): with a fresh scratch Store and real `HOME`, `hull -p hi --output-format stream-json` auto-created the native CLI seat and completed on both the configured Luna and Haiku routes. Luna replied `Hi! What can I help you with?`; Haiku replied `Hi! What can I help you with today?`. Logs: `~/.jcode/scratch/slice07-live/luna-work-start-real-home-retry-2314.log` and `~/.jcode/scratch/slice07-live/haiku-work-start-real-home.log`. The Luna run used signed binary SHA-256 `f99ff3ddcea411534031638c8bb10022ed7dc44342eacbd27cc2edabf236e787`, built from main `39fc5469`, with codesign verification passing. This proves CLI pipe one-shot start with native-seat creation, not `hull work create`.
 
 - `hull -p` and `hull run` disable macOS Keychain UI only for the command lifetime, using overlapping-safe leases that restore the prior process policy. A Keychain access denial now fails promptly with a safe instruction to unlock Keychain or approve Hull access, without exposing credential data.
+- Host Runtime always registers the `skill` tool when `HOME` is unset. Project skills remain discoverable and loadable; model context explains that user-level skills are unavailable, and a missing skill request returns the actionable `HOME` reason. Covered by the host-registration test, Runtime metadata/body flow, and missing-`HOME` behavior test.
 
 ## Acceptance gaps
 

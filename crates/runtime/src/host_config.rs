@@ -199,6 +199,20 @@ pub fn host_tool_registrations(
     project_root: &Path,
     data_dir: &Path,
 ) -> Vec<ToolRegistration> {
+    host_tool_registrations_with_user_root(
+        project,
+        project_root,
+        data_dir,
+        std::env::var_os("HOME").map(PathBuf::from),
+    )
+}
+
+fn host_tool_registrations_with_user_root(
+    project: ProjectId,
+    project_root: &Path,
+    data_dir: &Path,
+    user_root: Option<PathBuf>,
+) -> Vec<ToolRegistration> {
     let mut tools = vec![
         ToolRegistration::project_shell(),
         ToolRegistration::project_file_read(project, project_root),
@@ -210,9 +224,7 @@ pub fn host_tool_registrations(
         ToolRegistration::project_list_dir(project, project_root),
         ToolRegistration::project_apply_patch(project, project_root),
     ];
-    if let Some(user_root) = std::env::var_os("HOME") {
-        tools.push(ToolRegistration::skill(PathBuf::from(user_root)));
-    }
+    tools.push(ToolRegistration::skill_with_optional_user_root(user_root));
     tools.push(crate::web_fetch::registration());
     tools.push(ToolRegistration::project_create_pod(project));
     tools.push(ToolRegistration::project_set_seat_pod(project));
@@ -848,9 +860,7 @@ mod tests {
         assert_eq!(tools[6].schema().name, "project.glob");
         assert_eq!(tools[7].schema().name, "project.list_dir");
         assert_eq!(tools[8].schema().name, "project.apply_patch");
-        if std::env::var_os("HOME").is_some() {
-            assert_eq!(tools[9].schema().name, "skill");
-        }
+        assert_eq!(tools[9].schema().name, "skill");
         assert!(
             tools
                 .iter()
@@ -861,6 +871,19 @@ mod tests {
                 .iter()
                 .any(|tool| tool.schema().name == "project.set_seat_pod")
         );
+    }
+
+    #[test]
+    fn host_runtime_registers_skill_tool_without_a_user_home() {
+        let directory = tempfile::tempdir().unwrap();
+        let tools = super::host_tool_registrations_with_user_root(
+            ProjectId::new(),
+            directory.path(),
+            directory.path(),
+            None,
+        );
+
+        assert!(tools.iter().any(|tool| tool.schema().name == "skill"));
     }
 
     #[test]

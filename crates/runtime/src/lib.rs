@@ -2612,7 +2612,13 @@ impl Runtime {
         };
         let roster = self.project_roster(project, 1).await.ok()?;
         let project_root = roster.project.root.as_deref().map(Path::new);
-        Some(SkillRegistry::discover(project_root, Some(user_root)).model_index())
+        let mut index = SkillRegistry::discover(project_root, user_root.as_deref()).model_index();
+        if user_root.is_none() {
+            index.push_str(
+                "\nUser-level skills are unavailable because HOME is not set. Set HOME to enable them.\n",
+            );
+        }
+        Some(index)
     }
 
     async fn cleanup_failed_attempt_admission(
