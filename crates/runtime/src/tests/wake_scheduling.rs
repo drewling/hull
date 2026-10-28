@@ -309,6 +309,7 @@ struct WakeIdleFixture {
     fence: OwnerFence,
     wake: WakeIntent,
     now: Timestamp,
+    idle_evaluation_time: Timestamp,
     last_activity: Timestamp,
     source_revision: SourceRevision,
     policy: IdlePolicy,
@@ -398,7 +399,7 @@ async fn make_wake_idle_fixture(root: &Path) -> WakeIdleFixture {
         ProjectRelativePath::new("seat.toml").unwrap(),
         ContentHash::sha256(b"wake idle policy"),
     );
-    let last_activity = Timestamp::from_utc(now.as_utc() - chrono::Duration::minutes(1));
+    let idle_evaluation_time = Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(1));
     let policy = IdlePolicy {
         enabled: true,
         idle_after: chrono::Duration::seconds(10),
@@ -410,7 +411,8 @@ async fn make_wake_idle_fixture(root: &Path) -> WakeIdleFixture {
         fence: target_lease.fence,
         wake,
         now,
-        last_activity,
+        idle_evaluation_time,
+        last_activity: now,
         source_revision,
         policy,
     }
@@ -429,7 +431,7 @@ async fn due_wake_blocks_idle_but_future_backoff_does_not() {
                 fixture.target,
                 fixture.fence,
                 fixture.source_revision.clone(),
-                fixture.now,
+                fixture.idle_evaluation_time,
                 Some(fixture.last_activity),
                 fixture.policy,
                 100,
@@ -446,7 +448,7 @@ async fn due_wake_blocks_idle_but_future_backoff_does_not() {
             CommandId::new(),
             fixture.wake,
             WakeFailure::Transient,
-            fixture.now,
+            fixture.idle_evaluation_time,
             WakeBackoffPolicy {
                 base_delay: chrono::Duration::seconds(5),
                 max_delay: chrono::Duration::seconds(30),
@@ -462,7 +464,7 @@ async fn due_wake_blocks_idle_but_future_backoff_does_not() {
     assert_eq!(
         fixture
             .runtime
-            .pending_wakes_due(fixture.project, fixture.now, 16)
+            .pending_wakes_due(fixture.project, fixture.idle_evaluation_time, 16)
             .await
             .unwrap()
             .len(),
@@ -477,7 +479,7 @@ async fn due_wake_blocks_idle_but_future_backoff_does_not() {
                 fixture.target,
                 fixture.fence,
                 fixture.source_revision.clone(),
-                fixture.now,
+                fixture.idle_evaluation_time,
                 Some(fixture.last_activity),
                 fixture.policy,
                 100,

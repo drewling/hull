@@ -463,7 +463,8 @@ impl AppShell {
         let content = if self.selected_index.is_some() {
             self.render_selected_seat_content(theme, window, cx)
         } else {
-            main_region(&self.snapshot, theme, cx).into_any_element()
+            main_region(&self.snapshot, theme, &self.ui.loading_scroll_handle, cx)
+                .into_any_element()
         };
 
         if disconnected_banner_visible(&self.snapshot) {
@@ -571,7 +572,8 @@ impl AppShell {
                     .into_any_element()
             }
         } else {
-            main_region(&self.snapshot, theme, cx).into_any_element()
+            main_region(&self.snapshot, theme, &self.ui.loading_scroll_handle, cx)
+                .into_any_element()
         }
     }
 }
