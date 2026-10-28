@@ -317,7 +317,7 @@ async fn seed(
     let (seat_ids, transcript_seat) = create_capture_seats(&runtime, &store, project).await?;
 
     if sidebar_fixture {
-        seed_sidebar_fixture(&runtime, project, &seat_ids).await?;
+        seed_sidebar_fixture(&runtime, &store, project, &seat_ids).await?;
     }
 
     if !proposal_fixture && !resolve_block_fixture {
@@ -613,20 +613,19 @@ async fn create_capture_seats(
 
 async fn seed_sidebar_fixture(
     runtime: &Runtime,
+    store: &Store,
     project: ProjectId,
     seats: &[(&str, SeatId)],
 ) -> Result<(), Box<dyn std::error::Error>> {
     let pods = [(PodId::new(), "Build team"), (PodId::new(), "Review team")];
     for (pod, name) in pods {
-        runtime
-            .submit(RuntimeCommand::CreatePod(CreatePodInput {
-                command_id: CommandId::new(),
-                project,
-                pod,
-                name: name.into(),
-                actor: Actor::User,
-            }))
-            .await?;
+        store.create_pod(CreatePodInput {
+            command_id: CommandId::new(),
+            project,
+            pod,
+            name: name.into(),
+            actor: Actor::User,
+        })?;
     }
     for (name, pod) in [
         ("Builder", Some(pods[0].0)),
@@ -637,15 +636,13 @@ async fn seed_sidebar_fixture(
             .iter()
             .find_map(|(seat_name, seat)| (*seat_name == name).then_some(*seat))
             .ok_or_else(|| format!("sidebar fixture is missing {name}"))?;
-        runtime
-            .submit(RuntimeCommand::SetSeatPod(SetSeatPodInput {
-                command_id: CommandId::new(),
-                project,
-                seat,
-                pod,
-                actor: Actor::User,
-            }))
-            .await?;
+        store.set_seat_pod(SetSeatPodInput {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            pod,
+            actor: Actor::User,
+        })?;
     }
 
     let mission = MissionId::new();
