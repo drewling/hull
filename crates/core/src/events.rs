@@ -213,6 +213,16 @@ pub enum DomainEvent {
     ProjectRenamed {
         name: String,
     },
+    ProjectLeadDesignated {
+        seat: SeatId,
+    },
+    ProjectLeadTransferred {
+        from: SeatId,
+        to: SeatId,
+    },
+    ProjectLeadRevoked {
+        seat: SeatId,
+    },
     ProjectArchived {
         archived_at: Option<Timestamp>,
     },
@@ -226,6 +236,10 @@ pub enum DomainEvent {
         role: String,
     },
     PodCreated {
+        pod: crate::PodId,
+        name: String,
+    },
+    PodRenamed {
         pod: crate::PodId,
         name: String,
     },

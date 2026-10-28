@@ -890,6 +890,9 @@ impl RuntimeProjectData {
         let project = selection.project();
         let task = self.executor.spawn(async move {
             let _guard = guard;
+            if let Err(error) = runtime.ensure_default_project_lead(project).await {
+                tracing::warn!(%project, %error, "project lead is unavailable after opening project");
+            }
             runtime
                 .seat_view_snapshot(project, PROJECT_SEAT_LIMIT)
                 .await
