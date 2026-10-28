@@ -4,7 +4,7 @@ State 2026-10-28: in progress. Design: [docs/architecture/voice.md](../../../../
 
 ## Current state
 
-Slice 08 remains in progress. Runtime and New Work have a bounded macOS capture-to-local-transcript draft path. A checksum-pinned, explicit local model installer is implemented, and the pinned model files are present in isolated test data. A signed microphone run was attempted on 2026-10-28, but New Work aborted while starting its recording monitor because a Tokio timer was used from a GPUI task without a Tokio reactor. The monitor now uses GPUI's background timer and has a focused regression. A successful transcript draft is still unproven.
+Slice 08 remains in progress. Runtime and New Work have a bounded macOS capture-to-local-transcript draft path. A checksum-pinned, explicit local model installer is implemented, and the pinned model files are present in isolated test data. The signed microphone run on 2026-10-28 produced spoken words in the editable composer draft, confirmed by Tayo through advisor-lead. Tayo also observed recording stop after switching windows. The monitor no longer cancels an explicitly started recording on window/app focus loss; it remains bounded to 30 seconds with explicit Stop and Cancel. A deterministic GPUI regression that deactivates the test window passed on 2026-10-28. Full `cargo clippy -p hull-app --all-targets -- -D warnings` and `cargo test -p hull-app` also passed (305 tests). A signed release build and code-signature verification passed. A live cross-window acceptance run remains unverified.
 
 ## Built
 
@@ -21,7 +21,7 @@ Slice 08 remains in progress. Runtime and New Work have a bounded macOS capture-
 
 ## Acceptance gaps
 
-- The real microphone-to-model path has not completed. The pinned model files were present in isolated data, but the signed app aborted when Tayo pressed Record; no transcript was produced. Retest the new signed candidate with Tayo and verify an editable, unsent draft. Do not treat the timer regression or static offscreen composer captures as microphone or transcription evidence.
+- The signed timer-fix candidate completed a real microphone-to-model run: advisor-lead confirmed that Tayo's spoken words appeared in the editable composer draft and were not submitted. The focus-loss change passed its focused GPUI regression, full App Clippy, all 305 App tests, and signed release build/code-signature verification. A separate live cross-window check remains unverified: an attempted no-speech run did not establish that capture had started. Do not treat the earlier speech-to-draft result as proof of the changed focus behavior.
 - Fixed-corpus latency and accuracy measurements and a recorded demo have not been produced.
 - Push-to-talk and dictation across every input including Inbox remain unproven.
 - The separate `sherpa-onnx-sys` native build archives are not hash-pinned.
