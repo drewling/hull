@@ -553,6 +553,12 @@ impl RuntimeError {
     pub fn is_project_archived(&self) -> bool {
         matches!(self, Self::Store(StoreError::ProjectArchived))
     }
+
+    /// Returns whether Store rejected an optimistic revision update as stale.
+    #[must_use]
+    pub fn is_revision_conflict(&self) -> bool {
+        matches!(self, Self::Store(StoreError::RevisionConflict))
+    }
 }
 
 enum GenerateOutcome {
