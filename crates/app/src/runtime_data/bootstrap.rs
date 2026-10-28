@@ -20,6 +20,8 @@ pub(crate) mod user_model;
 #[cfg(target_os = "macos")]
 mod voice;
 mod wake_consumer;
+#[path = "bootstrap/work_start_error.rs"]
+mod work_start_error;
 pub(crate) use decisions::{AnswerSubmissionError, InboxCountOutcome, ProposalTransitionError};
 pub(crate) use project_home::{ProjectHomeLoadOutcome, ProjectHomeTodo};
 pub use runtime_host::RuntimeHost;
@@ -50,6 +52,7 @@ use tokio::{
     sync::{Notify, broadcast, oneshot},
     task::{JoinError, JoinSet},
 };
+use work_start_error::WorkStartError;
 
 pub const PROJECT_SEAT_LIMIT: usize = 500;
 pub const MAX_ACTIVE_READS: usize = 4;
@@ -1050,20 +1053,23 @@ impl RuntimeProjectData {
             explicitly_selected_seat: plan.explicit_seat,
         };
         let runtime_for_seat = runtime.clone();
-        let seat = self
-            .executor
-            .spawn(async move {
+        let seat = WorkStartError::execute(
+            &self.executor,
+            "prepare_seat",
+            "A seat could not be prepared for this work. Retry the same request.",
+            "The Runtime stopped before checking project seats. Retry the same request.",
+            async move {
                 runtime_for_seat
                     .ensure_native_seat_for_start(ensure_seat)
                     .await
-            })
-            .await
-            .map_err(|_| {
-                "The Runtime stopped before checking project seats. Retry the same request."
-                    .to_owned()
-            })?
-            .map_err(|error| format!("A seat could not be prepared for this work: {error}"))?
-            .seat;
+            },
+        )
+        .await
+        .map_err(|error| {
+            error.report(project);
+            error.to_string()
+        })?
+        .seat;
         if let Some(seat_ready) = seat_ready {
             let _ = seat_ready.send(());
         }
@@ -1072,7 +1078,12 @@ impl RuntimeProjectData {
         let guard = self.tracker.begin_operation().ok_or_else(|| {
             "The Runtime is shutting down. Reopen the project to retry.".to_owned()
         })?;
-        self.persist_start_work(&runtime, &dispatch_plan).await?;
+        self.persist_start_work(&runtime, &dispatch_plan)
+            .await
+            .map_err(|error| {
+                error.report(project);
+                error.to_string()
+            })?;
         self.dispatch_start_run(
             runtime,
             dispatch_plan,
@@ -1082,6 +1093,10 @@ impl RuntimeProjectData {
             guard,
         )
         .await
+        .map_err(|error| {
+            error.report(project);
+            error.to_string()
+        })
     }
 
     fn resolve_default_route(&self) -> Result<&ConfiguredRouteSummary, String> {
@@ -1142,65 +1157,81 @@ impl RuntimeProjectData {
         &self,
         runtime: &Runtime,
         plan: &WorkStartPlan,
-    ) -> Result<(), String> {
+    ) -> Result<(), WorkStartError> {
         let project = self.project;
         let create = plan.create.clone();
         let task = plan.create.task;
         let runtime_for_snapshot = runtime.clone();
-        let snapshot = self
-            .executor
-            .spawn(async move {
+        let snapshot = WorkStartError::execute(
+            &self.executor,
+            "check_seats",
+            "Project seats could not be checked. Try again.",
+            "Project seats could not be checked. Try again.",
+            async move {
                 runtime_for_snapshot
                     .seat_view_snapshot(project, PROJECT_SEAT_LIMIT)
                     .await
-            })
-            .await
-            .map_err(|_| "Project seats could not be checked. Try again.".to_owned())?
-            .map_err(|_| "Project seats could not be checked. Try again.".to_owned())?;
+            },
+        )
+        .await?;
         if !hull_runtime::eligible_seat_ids(&snapshot).contains(&create.owner) {
-            return Err("That seat is no longer available. Choose another seat and retry.".into());
+            return Err(WorkStartError::safe(
+                "check_seats",
+                "That seat is no longer available. Choose another seat and retry.",
+            ));
         }
         let runtime_for_create = runtime.clone();
-        let receipt = self
-            .executor
-            .spawn(async move {
+        let receipt = WorkStartError::execute(
+            &self.executor,
+            "save_work",
+            "The work could not be saved. Retry to check the same request.",
+            "The Runtime stopped before saving this work.",
+            async move {
                 runtime_for_create
                     .submit(RuntimeCommand::CreateWork { input: create })
                     .await
-            })
-            .await
-            .map_err(|_| "The Runtime stopped before saving this work.".to_owned())?
-            .map_err(|_| {
-                "The work could not be saved. Retry to check the same request.".to_owned()
-            })?;
+            },
+        )
+        .await?;
         if receipt.task != Some(plan.create.task) {
-            return Err("The saved work could not be confirmed. Retry the same request.".into());
+            return Err(WorkStartError::safe(
+                "confirm_work",
+                "The saved work could not be confirmed. Retry the same request.",
+            ));
         }
 
         let runtime_for_work = runtime.clone();
-        let work = self
-            .executor
-            .spawn(async move { runtime_for_work.work_snapshot(project, task, 100).await })
-            .await
-            .map_err(|_| "The saved work could not be prepared for a run.".to_owned())?
-            .map_err(|_| "The saved work could not be prepared for a run.".to_owned())?;
+        let work = WorkStartError::execute(
+            &self.executor,
+            "load_saved_work",
+            "The saved work could not be prepared for a run.",
+            "The saved work could not be prepared for a run.",
+            async move { runtime_for_work.work_snapshot(project, task, 100).await },
+        )
+        .await?;
         if work.execution_input.is_none() {
             let runtime_for_artifact = runtime.clone();
             let authored_message = plan.authored_message.clone();
-            let artifact = self
-                .executor
-                .spawn(async move {
+            let artifact = WorkStartError::execute(
+                &self.executor,
+                "save_authored_input",
+                "The authored request could not be saved for the run.",
+                "The authored request could not be saved for the run.",
+                async move {
                     runtime_for_artifact
                         .write_work_execution_input_artifact(project, task, vec![authored_message])
                         .await
-                })
-                .await
-                .map_err(|_| "The authored request could not be saved for the run.".to_owned())?
-                .map_err(|_| "The authored request could not be saved for the run.".to_owned())?;
+                },
+            )
+            .await?;
             let runtime_for_pin = runtime.clone();
             let pin_command = plan.pin_command;
-            self.executor
-                .spawn(async move {
+            WorkStartError::execute(
+                &self.executor,
+                "attach_authored_input",
+                "The authored request could not be attached to this work.",
+                "The authored request could not be attached to this work.",
+                async move {
                     runtime_for_pin
                         .submit(RuntimeCommand::SetWorkExecutionInput {
                             command_id: pin_command,
@@ -1211,12 +1242,9 @@ impl RuntimeProjectData {
                             input: artifact,
                         })
                         .await
-                })
-                .await
-                .map_err(|_| "The authored request could not be attached to this work.".to_owned())?
-                .map_err(|_| {
-                    "The authored request could not be attached to this work.".to_owned()
-                })?;
+                },
+            )
+            .await?;
         }
         Ok(())
     }
@@ -1229,7 +1257,7 @@ impl RuntimeProjectData {
         route_source: hull_core::SourceRevision,
         defaults: hull_runtime::ProviderRequestDefaults,
         guard: ReadGuard,
-    ) -> Result<StartedRun, String> {
+    ) -> Result<StartedRun, WorkStartError> {
         let mut admitted = runtime.subscribe_run_admitted();
         let provisional = runtime.subscribe_provisional();
         let project = self.project;
@@ -1264,11 +1292,17 @@ impl RuntimeProjectData {
                         return Ok(StartedRun { project, task, owner, run, attempt, provisional, completion });
                     }
                     Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
-                    Err(broadcast::error::RecvError::Closed) => return Err("The run could not be observed after dispatch.".into()),
+                    Err(broadcast::error::RecvError::Closed) => return Err(WorkStartError::safe(
+                        "observe_run",
+                        "The run could not be observed after dispatch.",
+                    )),
                 },
                 result = &mut completion => {
                     let Ok(result) = result else {
-                        return Err("The Runtime stopped before the run could be confirmed.".into());
+                        return Err(WorkStartError::safe(
+                            "confirm_run",
+                            "The Runtime stopped before the run could be confirmed.",
+                        ));
                     };
                     let receipt_confirms_run = result
                         .as_ref()
@@ -1278,10 +1312,17 @@ impl RuntimeProjectData {
                         let _ = completion_tx.send(result);
                         return Ok(StartedRun { project, task, owner, run, attempt, provisional, completion });
                     }
-                    if result.is_ok() {
-                        return Err("The run could not be confirmed for this work. Reload the seat and check its transcript.".into());
+                    match result {
+                        Err(error) => return Err(WorkStartError::runtime(
+                            "start_run",
+                            "The work was saved, but the provider run did not start. Retry the same work.",
+                            error,
+                        )),
+                        Ok(_) => return Err(WorkStartError::safe(
+                            "confirm_run",
+                            "The run could not be confirmed for this work. Reload the seat and check its transcript.",
+                        )),
                     }
-                    return Err("The work was saved, but the provider run did not start. Retry the same work.".into());
                 }
             }
         }
