@@ -37,6 +37,31 @@ impl AppShell {
             self.handle_palette_key_down(event, window, cx);
             return;
         }
+        if self.snapshot.screen == crate::fixtures::AppScreen::Loading {
+            let offset = self.ui.loading_scroll_handle.offset();
+            let max_offset = self.ui.loading_scroll_handle.max_offset();
+            let page_height = self.ui.loading_scroll_handle.bounds().size.height;
+            match normalized_key.as_str() {
+                "pagedown" => {
+                    self.ui.loading_scroll_handle.set_offset(gpui::point(
+                        offset.x,
+                        (offset.y - page_height).max(-max_offset.y),
+                    ));
+                    window.prevent_default();
+                    cx.notify();
+                    return;
+                }
+                "pageup" => {
+                    self.ui
+                        .loading_scroll_handle
+                        .set_offset(gpui::point(offset.x, (offset.y + page_height).min(px(0.))));
+                    window.prevent_default();
+                    cx.notify();
+                    return;
+                }
+                _ => {}
+            }
+        }
         if self.handle_user_model_tab(&normalized_key, event, window, cx) {
             return;
         }
