@@ -84,6 +84,7 @@ impl Runtime {
             tool_dispatch,
             None,
             None,
+            None,
         )
         .await
     }
@@ -158,6 +159,7 @@ impl Runtime {
             ToolDispatchMode::Enabled,
             None,
             None,
+            None,
         )
         .await
     }
@@ -204,6 +206,7 @@ impl Runtime {
                     ToolDispatchMode::Enabled,
                     None,
                     None,
+                    None,
                 )
                 .await;
         }
@@ -234,6 +237,7 @@ impl Runtime {
             ToolDispatchMode::Enabled,
             None,
             None,
+            None,
         )
         .await
     }
@@ -259,6 +263,7 @@ impl Runtime {
         tool_dispatch: ToolDispatchMode,
         rewrite_pin: Option<super::UserModelRewriteDispatchPin>,
         operation: Option<ProjectOperationOwner>,
+        route_registry: Option<super::RouteRegistry>,
     ) -> Result<CommitReceipt, RuntimeError> {
         let result = Box::pin(self.generate_inner(generation_payload::GenerateInnerInput {
             command_id,
@@ -280,6 +285,7 @@ impl Runtime {
             rewrite_pin,
             seat_message: None,
             operation,
+            route_registry,
         }))
         .await;
         self.inner.shell_tasks.finish_run(run).await;
@@ -316,6 +322,7 @@ impl Runtime {
             rewrite_pin: None,
             seat_message: Some(seat_message),
             operation: None,
+            route_registry: None,
         }))
         .await;
         self.inner.shell_tasks.finish_run(run).await;

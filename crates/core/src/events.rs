@@ -375,6 +375,13 @@ pub enum DomainEvent {
         revision: u64,
         reason: CheckpointInvalidationReason,
     },
+    ContextCheckpointManuallyAdmitted {
+        revision: u64,
+        checkpoint_hash: crate::ContentHash,
+        parent_hash: Option<crate::ContentHash>,
+        source_run: RunId,
+        source_attempt: AttemptId,
+    },
     UsageRecorded {
         usage: crate::UsageRecord,
         #[serde(default = "initial_usage_revision")]

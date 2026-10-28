@@ -151,18 +151,7 @@ impl Runtime {
         if source_set_revision != initial.source_set_revision {
             return Err(RuntimeError::UserModelRewriteStale);
         }
-        let route = self
-            .inner
-            .routes
-            .get(&input.route)
-            .cloned()
-            .ok_or(RuntimeError::UnknownRoute)?;
-        let provider = self
-            .inner
-            .providers
-            .get(&route.provider)
-            .cloned()
-            .ok_or(RuntimeError::UnknownRoute)?;
+        let (route, provider) = self.route_provider_snapshot(&input.route)?;
         if sources.iter().any(|source| {
             source.status() != hull_core::SourceStatus::Active
                 || !source.permissions().learn()
@@ -242,6 +231,7 @@ impl Runtime {
             None,
             crate::ToolDispatchMode::Disabled,
             Some(pin.clone()),
+            None,
             None,
         )
         .await?;

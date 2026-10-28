@@ -1,6 +1,72 @@
 use super::*;
 
 #[tokio::test]
+async fn stale_route_source_is_rejected_before_wake_store_access() {
+    let root = tempfile::tempdir().unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ScriptedProvider {
+            calls: Some(provider_calls.clone()),
+        }),
+    );
+    let project = ProjectId::new();
+    let route_source = SourceRevision::new(
+        ProjectRelativePath::new("routes.toml").unwrap(),
+        ContentHash::sha256(b"captured route settings"),
+    );
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
+            route_source: Some(SourceRevision::new(
+                ProjectRelativePath::new("routes.toml").unwrap(),
+                ContentHash::sha256(b"refreshed route settings"),
+            )),
+            configured_routes: vec![RouteId::from("scripted-route")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    let wake = WakeIntent {
+        id: WakeId::new(),
+        project,
+        task: TaskId::new(),
+        target: SeatId::new(),
+        state: WakeState::Pending,
+        attempts: 0,
+        revision: 0,
+        next_attempt_at: None,
+        last_failure: None,
+        stop_reason: None,
+    };
+
+    let outcome = runtime
+        .dispatch_wake(WakeDispatchInput {
+            project,
+            wake: wake.clone(),
+            claim_command_id: CommandId::new(),
+            generate_command_id: CommandId::new(),
+            holder: "stale-route-test".to_owned(),
+            now: Timestamp::from_utc(chrono::Utc::now()),
+            expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+            route: RouteId::from("scripted-route"),
+            route_source,
+            effort: None,
+            max_output_tokens: Some(16),
+        })
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        outcome,
+        WakeDispatchOutcome::Unavailable {
+            wake: unavailable,
+            reason: WakeUnavailableReason::RouteUnavailable,
+        } if unavailable == wake.id
+    ));
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 #[allow(
     clippy::too_many_lines,
     reason = "This public Runtime journey checks durable wake backoff, human-control gating, concurrent claim exclusion, and delivery as one acceptance flow."
