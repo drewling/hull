@@ -60,6 +60,7 @@ mod shell;
 mod skill_tool;
 pub mod skills;
 mod startup_reconciliation;
+mod store_workers;
 mod team_composition;
 pub mod terminal;
 mod todo;
@@ -198,8 +199,10 @@ use std::{
 #[cfg(test)]
 use std::{ffi::OsString, fs};
 use thiserror::Error;
+#[cfg(test)]
+use tokio::sync::Notify;
 use tokio::{
-    sync::{Mutex as AsyncMutex, Notify, Semaphore, broadcast},
+    sync::{Mutex as AsyncMutex, Semaphore, broadcast},
     task::JoinHandle,
 };
 use tokio_util::sync::CancellationToken;
@@ -669,19 +672,6 @@ struct ActiveRunGuard {
     run: RunId,
 }
 
-struct StoreCallGuard {
-    inner: Arc<RuntimeInner>,
-}
-
-impl Drop for StoreCallGuard {
-    fn drop(&mut self) {
-        self.inner
-            .in_flight_store_calls
-            .fetch_sub(1, Ordering::AcqRel);
-        self.inner.store_calls_changed.notify_waiters();
-    }
-}
-
 struct LeaseHeartbeat {
     stop: CancellationToken,
     task: Option<JoinHandle<()>>,
@@ -741,7 +731,7 @@ struct RuntimeInner {
     project_host_contexts: RwLock<HashMap<ProjectId, ProjectHostContext>>,
     project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,
-    store_permits: Arc<Semaphore>,
+    store_workers: Arc<store_workers::StoreWorkerPool>,
     active: Mutex<HashMap<RunId, ActiveRun>>,
     runtime_epoch: CommandId,
     active_control: Mutex<HashMap<SeatControlKey, ActiveControlState>>,
@@ -756,8 +746,6 @@ struct RuntimeInner {
     routine_scheduler_changed: Arc<tokio::sync::Notify>,
     routine_scheduler_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     routine_scheduler_clock: Mutex<Option<Arc<dyn SchedulerClock>>>,
-    in_flight_store_calls: AtomicUsize,
-    store_calls_changed: Notify,
     active_public_operations: AtomicUsize,
     admission_gate: Mutex<()>,
     terminals: Arc<terminal::TerminalRuntime>,
@@ -2511,33 +2499,9 @@ impl Runtime {
         F: FnOnce(Store) -> Result<T, RuntimeError> + Send + 'static,
     {
         self.inner
-            .in_flight_store_calls
-            .fetch_add(1, Ordering::AcqRel);
-        let store_call_guard = StoreCallGuard {
-            inner: self.inner.clone(),
-        };
-        let permit = self
-            .inner
-            .store_permits
-            .clone()
-            .acquire_owned()
+            .store_workers
+            .call(self.inner.store.clone(), operation)
             .await
-            .map_err(|_| RuntimeError::ShuttingDown)?;
-        let store = self
-            .inner
-            .store
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .as_ref()
-            .cloned()
-            .ok_or(RuntimeError::ShuttingDown)?;
-        tokio::task::spawn_blocking(move || {
-            let _store_call_guard = store_call_guard;
-            let _permit = permit;
-            operation(store)
-        })
-        .await
-        .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 
     /// Runs blocking non-Store work under the same shutdown accounting as Store workers.
@@ -2548,18 +2512,7 @@ impl Runtime {
         T: Send + 'static,
         F: FnOnce() -> Result<T, RuntimeError> + Send + 'static,
     {
-        self.inner
-            .in_flight_store_calls
-            .fetch_add(1, Ordering::AcqRel);
-        let worker_guard = StoreCallGuard {
-            inner: self.inner.clone(),
-        };
-        tokio::task::spawn_blocking(move || {
-            let _worker_guard = worker_guard;
-            operation()
-        })
-        .await
-        .map_err(|_| RuntimeError::StoreWorkerFailed)?
+        self.inner.store_workers.track(operation).await
     }
 
     async fn run_terminal_state(

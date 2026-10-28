@@ -133,11 +133,13 @@ struct TodoArguments {
 
 struct TodoTool {
     store: Arc<Mutex<Option<Store>>>,
+    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
     schema: ToolSchema,
 }
 
 pub(super) fn tool_registration(
     store: Arc<Mutex<Option<Store>>>,
+    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
 ) -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
         "type": "object",
@@ -170,6 +172,7 @@ pub(super) fn tool_registration(
     );
     Ok(ToolRegistration::new(Arc::new(TodoTool {
         store,
+        store_workers,
         schema: ToolSchema {
             name: TOOL_NAME.to_owned(),
             version: 1,
@@ -191,12 +194,14 @@ impl RuntimeTool for TodoTool {
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
         let store = match self.store.lock() {
-            Ok(store) => store.clone(),
+            Ok(store) if store.is_some() => Some(self.store.clone()),
+            Ok(_) => None,
             Err(error) => {
                 tracing::warn!(error = %error, "todo tool store mutex is poisoned");
                 None
             }
         };
+        let store_workers = self.store_workers.clone();
         Box::pin(async move {
             let Some(store) = store else {
                 return Ok(tool_error(
@@ -218,11 +223,20 @@ impl RuntimeTool for TodoTool {
             let seat = context.run.owner.seat;
             let actor = Actor::Seat(seat);
             let result = match arguments.action.as_str() {
-                "read" => tokio::task::spawn_blocking(move || {
-                    store.get_seat_todo_plan(actor, &[], project, seat)
-                })
-                .await
-                .map_err(|_| ToolFailure)?,
+                "read" => {
+                    let operation = move |store: Store| {
+                        store
+                            .get_seat_todo_plan(actor, &[], project, seat)
+                            .map_err(RuntimeError::Store)
+                    };
+                    let Some(result) =
+                        run_todo_store_call(store_workers, store, cancellation.clone(), operation)
+                            .await
+                    else {
+                        return Ok(ToolOutcome::Cancelled);
+                    };
+                    result
+                }
                 "replace" => {
                     let (Some(expected_revision), Some(items)) =
                         (arguments.expected_revision, arguments.items)
@@ -242,13 +256,19 @@ impl RuntimeTool for TodoTool {
                         expected_revision,
                         content: TodoPlanContent { items },
                     };
-                    tokio::task::spawn_blocking(move || {
+                    let operation = move |store: Store| {
                         store
                             .replace_seat_todo_plan(input)
                             .map(|commit| commit.plan)
-                    })
-                    .await
-                    .map_err(|_| ToolFailure)?
+                            .map_err(RuntimeError::Store)
+                    };
+                    let Some(result) =
+                        run_todo_store_call(store_workers, store, cancellation.clone(), operation)
+                            .await
+                    else {
+                        return Ok(ToolOutcome::Cancelled);
+                    };
+                    result
                 }
                 _ => {
                     return Ok(tool_error(
@@ -258,15 +278,36 @@ impl RuntimeTool for TodoTool {
                 }
             };
             match result {
+                Err(RuntimeError::ShuttingDown) => Ok(tool_error(
+                    "runtime_unavailable",
+                    "The todo store is no longer available.",
+                )),
+                Err(RuntimeError::Store(error)) => Ok(store_error(&error)),
+                Err(_) => Err(ToolFailure),
                 Ok(plan) => match serde_json::to_string(&plan) {
                     Ok(text) => Ok(ToolOutcome::Success {
                         content: vec![ContentBlock::Text { text }],
                     }),
                     Err(_) => Err(ToolFailure),
                 },
-                Err(error) => Ok(store_error(&error)),
             }
         })
+    }
+}
+
+async fn run_todo_store_call<T, F>(
+    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    store: Arc<Mutex<Option<Store>>>,
+    cancellation: CancellationToken,
+    operation: F,
+) -> Option<Result<T, RuntimeError>>
+where
+    T: Send + 'static,
+    F: FnOnce(Store) -> Result<T, RuntimeError> + Send + 'static,
+{
+    tokio::select! {
+        () = cancellation.cancelled() => None,
+        result = store_workers.call(store, operation) => Some(result),
     }
 }
 
@@ -352,7 +393,13 @@ mod tests {
             .is_err()
         );
 
-        let registration = tool_registration(store).unwrap();
+        let registration = tool_registration(
+            store,
+            Arc::new(crate::store_workers::StoreWorkerPool::new(
+                crate::STORE_CONCURRENCY,
+            )),
+        )
+        .unwrap();
         let crate::tools::ToolBackend::Host(tool) = registration.backend else {
             panic!("todo registration must use the Runtime tool backend");
         };
@@ -396,6 +443,76 @@ mod tests {
         assert!(diagnostics.contains("todo tool store mutex is poisoned"));
         assert!(diagnostics.contains("error=poisoned lock"));
         assert!(!diagnostics.contains("test poison"));
+    }
+
+    #[tokio::test]
+    async fn todo_store_calls_share_bounded_workers_and_drain_after_cancellation() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Arc::new(Mutex::new(Some(
+            Store::open(root.path().join("store.sqlite")).unwrap(),
+        )));
+        let workers = Arc::new(crate::store_workers::StoreWorkerPool::new(1));
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let first_workers = workers.clone();
+        let first_store = store.clone();
+        let first = tokio::spawn(async move {
+            run_todo_store_call(
+                first_workers,
+                first_store,
+                CancellationToken::new(),
+                move |_store| {
+                    started_tx
+                        .send(())
+                        .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+                    release_rx
+                        .recv()
+                        .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+                    Ok(())
+                },
+            )
+            .await
+        });
+        tokio::task::spawn_blocking(move || started_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        let second_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let second_started_in_worker = second_started.clone();
+        let cancellation = CancellationToken::new();
+        let second = tokio::spawn(run_todo_store_call(
+            workers.clone(),
+            store,
+            cancellation.clone(),
+            move |_store| {
+                second_started_in_worker.store(true, Ordering::Release);
+                Ok(())
+            },
+        ));
+        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            while workers.in_flight() != 2 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        cancellation.cancel();
+        assert!(second.await.unwrap().is_none());
+        assert!(!second_started.load(Ordering::Acquire));
+        assert_eq!(workers.in_flight(), 1);
+
+        let drain_workers = workers.clone();
+        let drain = tokio::spawn(async move { drain_workers.wait_for_idle().await });
+        tokio::task::yield_now().await;
+        assert!(
+            !drain.is_finished(),
+            "drain must wait for the active Store worker"
+        );
+        release_tx.send(()).unwrap();
+        assert!(matches!(first.await.unwrap(), Some(Ok(()))));
+        drain.await.unwrap();
+        assert_eq!(workers.in_flight(), 0);
     }
 
     type ObservedRequests = Arc<Mutex<Vec<Vec<(Role, Vec<String>)>>>>;

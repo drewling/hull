@@ -153,10 +153,7 @@ mod tests {
             ToolOutcome::Cancelled
         );
         assert_eq!(
-            runtime
-                .inner
-                .in_flight_store_calls
-                .load(std::sync::atomic::Ordering::Acquire),
+            runtime.inner.store_workers.in_flight(),
             1,
             "the blocking worker must stay tracked after its async waiter is cancelled"
         );
