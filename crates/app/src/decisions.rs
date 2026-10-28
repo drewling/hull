@@ -60,6 +60,7 @@ pub(crate) struct InboxState {
     pub answer_status: Option<String>,
     pub answer_confirmation: Option<String>,
     pub answer_in_flight: bool,
+    pub answer_retry_in_flight: bool,
     pub inbox_count: InboxCountState,
     pub project_names: HashMap<ProjectId, String>,
     pub seat_names: HashMap<(ProjectId, SeatId), String>,
@@ -86,6 +87,7 @@ impl Default for InboxState {
             answer_status: None,
             answer_confirmation: None,
             answer_in_flight: false,
+            answer_retry_in_flight: false,
             inbox_count: InboxCountState::Loading,
             project_names: HashMap::new(),
             seat_names: HashMap::new(),
@@ -356,6 +358,7 @@ impl InboxState {
         );
         self.pending_answer = Some(input);
         self.answer_in_flight = true;
+        self.answer_retry_in_flight = false;
         self.answer_confirmation = None;
         self.answer_status = Some("Saving your answer…".into());
         true
@@ -374,7 +377,8 @@ impl InboxState {
         }
         let input = self.pending_answer.clone()?;
         self.answer_in_flight = true;
-        self.answer_status = Some("Saving your answer…".into());
+        self.answer_retry_in_flight = true;
+        self.answer_status = Some("Retrying your answer…".into());
         Some(input)
     }
     /// Complete only a definitive Runtime rejection that guarantees no answer was committed.
@@ -390,6 +394,7 @@ impl InboxState {
         self.pending_answer = None;
         self.pending_answer_receipt = None;
         self.answer_in_flight = false;
+        self.answer_retry_in_flight = false;
         self.status = InboxStatus::Loading;
         self.loading_since = Instant::now();
         self.answer_status = Some(format!(
@@ -408,6 +413,7 @@ impl InboxState {
             return false;
         }
         self.answer_in_flight = false;
+        self.answer_retry_in_flight = false;
         match result {
             Ok(()) => {
                 let Some(input) = self.pending_answer.take() else {
@@ -600,6 +606,41 @@ pub(crate) mod tests {
             state.retry_answer().unwrap().answer.command,
             input.answer.command
         );
+    }
+
+    #[test]
+    fn retry_stays_marked_in_flight_and_blocks_new_answers_until_result() {
+        let (snapshot, input) = fixture();
+        let mut state = InboxState::default();
+        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        state.finish_load(load, Ok(page(vec![snapshot])), false);
+
+        assert!(state.begin_answer(input.clone()));
+        assert!(state.finish_answer(input.answer.command, Err("unknown outcome".into())));
+        assert!(state.can_retry_answer());
+        assert!(!state.answer_retry_in_flight);
+
+        let retry = state.retry_answer().expect("failed answer can be retried");
+        assert_eq!(retry.answer.command, input.answer.command);
+        assert!(state.answer_retry_in_flight);
+        assert_eq!(
+            state.answer_status.as_deref(),
+            Some("Retrying your answer…")
+        );
+        assert!(!state.can_answer());
+        assert!(!state.begin_answer(input.clone()));
+        assert_eq!(
+            state
+                .pending_answer
+                .as_ref()
+                .map(|pending| pending.answer.command),
+            Some(input.answer.command),
+            "an in-flight retry keeps the original answer command"
+        );
+
+        assert!(state.finish_answer(retry.answer.command, Err("still unavailable".into())));
+        assert!(!state.answer_retry_in_flight);
+        assert!(state.can_retry_answer());
     }
 
     pub(crate) fn fixture() -> (DecisionSnapshot, AnswerDecisionInput) {
