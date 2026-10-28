@@ -1,5 +1,5 @@
 use crate::project_operation::ProjectOperationOwner;
-use crate::{RuntimeError, ToolDispatchMode, UserModelRewriteDispatchPin};
+use crate::{RouteRegistry, RuntimeError, ToolDispatchMode, UserModelRewriteDispatchPin};
 use hull_core::{AttemptId, Message, RunId, Scope, SeatId, SourceRevision, TaskId};
 use hull_providers::{ProviderEffort, RouteId};
 use hull_store::{HeldGenerateAdmission, SeatMessageAdmissionInput, WakeGenerateAdmission};
@@ -24,6 +24,7 @@ pub(super) struct GenerateInnerInput {
     pub(super) rewrite_pin: Option<UserModelRewriteDispatchPin>,
     pub(super) seat_message: Option<SeatMessageAdmissionInput>,
     pub(super) operation: Option<ProjectOperationOwner>,
+    pub(super) route_registry: Option<RouteRegistry>,
 }
 
 pub(super) fn encode(input: &GenerateInnerInput) -> Result<Vec<u8>, RuntimeError> {
@@ -265,6 +266,7 @@ mod tests {
             rewrite_pin: None,
             seat_message: None,
             operation: None,
+            route_registry: None,
         };
         let expected = serde_json::to_vec(&(
             &input.run,
