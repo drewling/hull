@@ -67,8 +67,9 @@ pub use decision::{
     DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
     DecisionInboxFilter, DecisionInboxPage, DecisionModelProposalReceipt, DecisionNotification,
     DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
-    DecisionOutboxPage, DecisionRecord, ProposalTerminalTransition, StopRunWithDecisionInput,
-    RecordDecisionModelProposalInput, TransitionDecisionModelProposalInput,
+    DecisionOutboxPage, DecisionRecord, ProposalTerminalTransition,
+    RecordDecisionModelProposalInput, StopRunWithDecisionInput,
+    TransitionDecisionModelProposalInput,
 };
 pub(crate) use events::{
     append_event, append_event_with_scope, current_cursor, validate_fence, validate_fence_at,
