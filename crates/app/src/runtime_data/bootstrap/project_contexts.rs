@@ -8,6 +8,33 @@ use std::{
 };
 use tokio::sync::{Notify, RwLock};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ProjectRecoveryIssue {
+    MissingRoot,
+    RootUnavailable,
+    ContextUnavailable,
+    StartupRecoveryPaused,
+}
+
+impl ProjectRecoveryIssue {
+    fn safe_message(self) -> &'static str {
+        match self {
+            Self::MissingRoot => {
+                "This project has no trusted folder. Add the original folder to resume work."
+            }
+            Self::RootUnavailable => {
+                "This project's folder is unavailable. Restore the original folder to resume work."
+            }
+            Self::ContextUnavailable => {
+                "Project recovery is paused while Hull retries opening this project."
+            }
+            Self::StartupRecoveryPaused => {
+                "Project recovery is paused while Hull retries startup recovery."
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct ProjectRuntimeContext {
     pub project: ProjectId,
@@ -22,7 +49,7 @@ pub(super) struct ProjectRuntimeContexts {
     root_runtime: Runtime,
     contexts: RwLock<HashMap<ProjectId, ProjectRuntimeContext>>,
     archived_projects: RwLock<HashSet<ProjectId>>,
-    recovery_paused_projects: RwLock<HashSet<ProjectId>>,
+    recovery_issues: RwLock<HashMap<ProjectId, ProjectRecoveryIssue>>,
     changed: Notify,
     closed: AtomicBool,
     discovery_offset: AtomicUsize,
@@ -52,7 +79,7 @@ impl ProjectRuntimeContexts {
             root_runtime: runtime,
             contexts: RwLock::new(contexts),
             archived_projects: RwLock::new(HashSet::new()),
-            recovery_paused_projects: RwLock::new(HashSet::new()),
+            recovery_issues: RwLock::new(HashMap::new()),
             changed: Notify::new(),
             closed: AtomicBool::new(false),
             discovery_offset: AtomicUsize::new(0),
@@ -80,7 +107,7 @@ impl ProjectRuntimeContexts {
             root_runtime: runtime,
             contexts: RwLock::new(contexts),
             archived_projects: RwLock::new(HashSet::new()),
-            recovery_paused_projects: RwLock::new(HashSet::new()),
+            recovery_issues: RwLock::new(HashMap::new()),
             changed: Notify::new(),
             closed: AtomicBool::new(false),
             discovery_offset: AtomicUsize::new(0),
@@ -96,8 +123,21 @@ impl ProjectRuntimeContexts {
     }
 
     pub async fn ensure(&self, project: ProjectId) -> Result<ProjectRuntimeContext, String> {
+        match self.open_context(project).await {
+            Ok(context) => Ok(context),
+            Err(issue) => {
+                self.recovery_issues.write().await.insert(project, issue);
+                Err(issue.safe_message().to_owned())
+            }
+        }
+    }
+
+    async fn open_context(
+        &self,
+        project: ProjectId,
+    ) -> Result<ProjectRuntimeContext, ProjectRecoveryIssue> {
         if self.closed.load(Ordering::SeqCst) {
-            return Err("The Runtime host is shutting down.".to_owned());
+            return Err(ProjectRecoveryIssue::ContextUnavailable);
         }
         if let Some(context) = self.contexts.read().await.get(&project).cloned() {
             return Ok(context);
@@ -105,22 +145,29 @@ impl ProjectRuntimeContexts {
         let data_dir = self
             .data_dir
             .as_deref()
-            .ok_or_else(|| "A project-scoped Runtime is unavailable.".to_owned())?;
+            .ok_or(ProjectRecoveryIssue::ContextUnavailable)?;
         let roster = self
             .root_runtime
             .project_roster(project, 1)
             .await
-            .map_err(|_| "The project could not be opened for agent work.".to_owned())?;
+            .map_err(|_| ProjectRecoveryIssue::ContextUnavailable)?;
         let project_root = roster
             .project
             .root
-            .ok_or_else(|| "This project has no trusted root for agent tools.".to_owned())?;
+            .ok_or(ProjectRecoveryIssue::MissingRoot)?;
         let project_root = std::fs::canonicalize(project_root)
-            .map_err(|_| "This project root is unavailable for agent tools.".to_owned())?;
-        self.root_runtime
+            .map_err(|_| ProjectRecoveryIssue::RootUnavailable)?;
+        match self
+            .root_runtime
             .register_host_project_context(data_dir, project)
             .await
-            .map_err(|_| "A project-scoped host context could not be registered.".to_owned())?;
+        {
+            Ok(()) => {}
+            Err(hull_runtime::OpenHostRuntimeError::ProjectRoot(_)) => {
+                return Err(ProjectRecoveryIssue::RootUnavailable);
+            }
+            Err(_) => return Err(ProjectRecoveryIssue::ContextUnavailable),
+        }
         let verified_root = self
             .root_runtime
             .project_roster(project, 1)
@@ -129,7 +176,7 @@ impl ProjectRuntimeContexts {
             .and_then(|roster| roster.project.root)
             .and_then(|root| std::fs::canonicalize(root).ok());
         if verified_root.as_ref() != Some(&project_root) {
-            return Err("The project root changed while its agent tools were opening.".to_owned());
+            return Err(ProjectRecoveryIssue::RootUnavailable);
         }
         let route_settings = self
             .contexts
@@ -147,7 +194,7 @@ impl ProjectRuntimeContexts {
         let mut contexts = self.contexts.write().await;
         if self.closed.load(Ordering::SeqCst) {
             drop(contexts);
-            return Err("The Runtime host is shutting down.".to_owned());
+            return Err(ProjectRecoveryIssue::ContextUnavailable);
         }
         if let Some(existing) = contexts.get(&project).cloned() {
             drop(contexts);
@@ -159,16 +206,20 @@ impl ProjectRuntimeContexts {
         Ok(context)
     }
 
+    pub async fn recovery_issue(&self, project: ProjectId) -> Option<ProjectRecoveryIssue> {
+        self.recovery_issues.read().await.get(&project).copied()
+    }
+
     pub async fn opened(&self) -> Vec<ProjectRuntimeContext> {
         self.contexts.read().await.values().cloned().collect()
     }
 
-    async fn record_reconciliation(&self, project: ProjectId, succeeded: bool) {
-        let mut paused = self.recovery_paused_projects.write().await;
-        if succeeded {
-            paused.remove(&project);
+    async fn record_reconciliation(&self, project: ProjectId, issue: Option<ProjectRecoveryIssue>) {
+        let mut issues = self.recovery_issues.write().await;
+        if let Some(issue) = issue {
+            issues.insert(project, issue);
         } else {
-            paused.insert(project);
+            issues.remove(&project);
         }
     }
 
@@ -179,7 +230,7 @@ impl ProjectRuntimeContexts {
     /// incomplete traversal as permanent coverage.
     pub async fn discover_due_projects(&self) -> HashSet<ProjectId> {
         let mut paused = self.archived_projects.read().await.clone();
-        paused.extend(self.recovery_paused_projects.read().await.iter().copied());
+        paused.extend(self.recovery_issues.read().await.keys().copied());
         let Ok(now) = self.root_runtime.scheduler_now() else {
             tracing::warn!("could not read the project wake discovery clock");
             return paused;
@@ -216,7 +267,7 @@ impl ProjectRuntimeContexts {
             }
             paused.clone_from(&archived);
         }
-        paused.extend(self.recovery_paused_projects.read().await.iter().copied());
+        paused.extend(self.recovery_issues.read().await.keys().copied());
         for project in page.projects {
             if project.archived_at.is_some() {
                 paused.insert(project.id);
@@ -233,15 +284,10 @@ impl ProjectRuntimeContexts {
                     false
                 }
             };
-            let recovery_pending = self
-                .recovery_paused_projects
-                .read()
-                .await
-                .contains(&project.id);
+            let recovery_pending = self.recovery_issues.read().await.contains_key(&project.id);
             if due || recovery_pending {
                 match self.ensure(project.id).await {
                     Err(error) => {
-                        self.record_reconciliation(project.id, false).await;
                         paused.insert(project.id);
                         tracing::error!(project = %project.id, %error, "due project wakes are blocked because their project context could not open");
                     }
@@ -249,11 +295,15 @@ impl ProjectRuntimeContexts {
                         if let Err(error) =
                             context.runtime.reconcile_startup(project.id, 10_000).await
                         {
-                            self.record_reconciliation(project.id, false).await;
+                            self.record_reconciliation(
+                                project.id,
+                                Some(ProjectRecoveryIssue::StartupRecoveryPaused),
+                            )
+                            .await;
                             paused.insert(project.id);
                             tracing::error!(project = %project.id, %error, "due project wakes are paused until startup recovery completes");
                         } else {
-                            self.record_reconciliation(project.id, true).await;
+                            self.record_reconciliation(project.id, None).await;
                             paused.remove(&project.id);
                         }
                     }
@@ -322,7 +372,11 @@ mod tests {
             panic!("rootless project unexpectedly opened for agent tools");
         };
 
-        assert!(error.contains("no trusted root"));
+        assert!(error.contains("no trusted folder"));
+        assert_eq!(
+            contexts.recovery_issue(secondary_project).await,
+            Some(ProjectRecoveryIssue::MissingRoot)
+        );
         assert_eq!(contexts.opened().await.len(), 1);
         contexts.shutdown().await;
     }
@@ -380,7 +434,12 @@ mod tests {
                 route_settings: HostProviderRouteSettings::default(),
             },
         );
-        contexts.record_reconciliation(paused_project, false).await;
+        contexts
+            .record_reconciliation(
+                paused_project,
+                Some(ProjectRecoveryIssue::StartupRecoveryPaused),
+            )
+            .await;
         let first_page = runtime
             .list_projects(0, ProjectRuntimeContexts::PROJECT_DISCOVERY_PAGE_SIZE)
             .await
@@ -395,14 +454,8 @@ mod tests {
         let paused = contexts.discover_due_projects().await;
 
         assert!(paused.contains(&paused_project));
-        contexts.record_reconciliation(paused_project, true).await;
-        assert!(
-            !contexts
-                .recovery_paused_projects
-                .read()
-                .await
-                .contains(&paused_project)
-        );
+        contexts.record_reconciliation(paused_project, None).await;
+        assert_eq!(contexts.recovery_issue(paused_project).await, None);
         contexts.shutdown().await;
     }
 }
