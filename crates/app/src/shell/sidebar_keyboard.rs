@@ -59,8 +59,19 @@ impl SidebarKeyboardTraversal {
             return false;
         };
         if std::env::var_os("HULL_SIDEBAR_FOCUS_TRACE").is_some() {
+            let focused = window.focused(cx);
+            let focused_target = focused.as_ref().and_then(|focused| {
+                targets
+                    .iter()
+                    .position(|(candidate, _, _)| candidate == focused)
+            });
+            let focused_element = focused_target
+                .and_then(|position| targets.get(position))
+                .map_or("outside-sidebar-traversal", |(_, _, element_id)| {
+                    element_id.as_str()
+                });
             eprintln!(
-                "sidebar-focus position={position} target={} element={element_id} scroll_index={scroll_index}",
+                "sidebar-focus current={focused_target:?}:{focused_element} target={} element={element_id} scroll_index={scroll_index}",
                 target_position.unwrap_or_default()
             );
         }

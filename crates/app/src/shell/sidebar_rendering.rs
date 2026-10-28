@@ -638,6 +638,29 @@ pub(super) fn project_navigation_rows(
         .child(user_model)
 }
 
+pub(super) fn sidebar_unconfirmed_seat_state(
+    home: Option<&crate::project_home::ProjectHomeModel>,
+) -> (bool, Vec<String>) {
+    let Some(home) = home else {
+        return (false, Vec::new());
+    };
+    let status_unconfirmed = home.folder_issue.is_some() || home.recovery_issue.is_some();
+    let unconfirmed_seat_ids = match &home.seats {
+        crate::project_home::ProjectHomeSection::Ready(seats) => seats
+            .iter()
+            .filter(|seat| {
+                matches!(
+                    seat.view.current_run,
+                    hull_core::ViewAvailability::Available(Some(_))
+                ) && seat.view.delivery.execution != hull_core::ExecutionState::Active
+            })
+            .map(|seat| seat.view.seat.to_string())
+            .collect(),
+        _ => Vec::new(),
+    };
+    (status_unconfirmed, unconfirmed_seat_ids)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn project_sidebar_tree(
     window: &mut Window,
@@ -657,8 +680,9 @@ fn project_sidebar_tree(
         return vec![sidebar_tree_status("Loading project sections…", theme).into_any_element()];
     };
 
-    let status_unconfirmed = home.folder_issue.is_some() || home.recovery_issue.is_some();
-    let sidebar_seats = sidebar_seats_for_unconfirmed_status(seats, status_unconfirmed);
+    let (status_unconfirmed, unconfirmed_seat_ids) = sidebar_unconfirmed_seat_state(Some(home));
+    let sidebar_seats =
+        sidebar_seats_for_unconfirmed_status(seats, status_unconfirmed, &unconfirmed_seat_ids);
 
     let mut rows = needs_you_sidebar_section(
         window,
@@ -720,12 +744,13 @@ fn project_sidebar_tree(
 pub(super) fn sidebar_seats_for_unconfirmed_status(
     seats: &[AppSeat],
     status_unconfirmed: bool,
+    unconfirmed_seat_ids: &[String],
 ) -> Vec<AppSeat> {
     seats
         .iter()
         .cloned()
         .map(|mut seat| {
-            if status_unconfirmed {
+            if status_unconfirmed || unconfirmed_seat_ids.iter().any(|id| id == &seat.id) {
                 seat.status = AppSeatStatus::Unknown;
                 seat.age.clear();
                 "Live status unconfirmed".clone_into(&mut seat.activity_detail);
@@ -851,6 +876,7 @@ fn needs_you_sidebar_row(
     let decision = row.decision.request.id;
     let title = row.decision.request.question.clone();
     let weak = shell.clone();
+    let weak_keyboard = shell.clone();
     let focus = window
         .use_keyed_state(
             format!("sidebar-needs-you-focus-{decision}"),
@@ -972,6 +998,10 @@ fn needs_you_show_all_button(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Keeps each mission and its slices together in keyboard traversal order."
+)]
 fn mission_sidebar_section(
     window: &mut Window,
     cx: &mut Context<AppShell>,
