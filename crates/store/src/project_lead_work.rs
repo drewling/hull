@@ -42,11 +42,11 @@ impl Store {
     /// seat is invalid, a replay conflicts, or persistence fails.
     pub fn create_project_lead_work(
         &self,
-        input: CreateProjectLeadWorkInput,
+        input: &CreateProjectLeadWorkInput,
     ) -> Result<CommitReceipt, StoreError> {
         let work = &input.work;
         let artifact = &input.execution_input;
-        let hash = project_lead_work_payload_hash(&input)?;
+        let hash = project_lead_work_payload_hash(input)?;
         if work.scope.project().to_string()
             != artifact.path.as_str().split('/').next().unwrap_or("")
             || artifact
@@ -244,6 +244,7 @@ fn validate_project_lead_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ProjectOperationPermit, ProjectOperationRef};
     use hull_core::{
         CommandId, ContentHash, ProjectRelativePath, RunContext, Scope, SeatId, SourceRevision,
         TaskId, Timestamp,
@@ -278,35 +279,8 @@ mod tests {
             )
             .unwrap();
 
-        let operation = store.begin_project_operation(project).unwrap();
-        let operation_ref = operation.as_ref();
-        let fence = store
-            .acquire_owner(
-                lead,
-                "lead-delegation-test",
-                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-                &operation_ref,
-            )
-            .unwrap()
-            .fence;
-        let run = RunId::new();
-        let source_revision = SourceRevision::new(
-            ProjectRelativePath::new("lead-task.md").unwrap(),
-            ContentHash::sha256(b"lead task"),
-        );
-        store
-            .begin_run(
-                CommandId::new(),
-                RunContext::new(
-                    run,
-                    lead_task,
-                    Scope::new(project, None, None).unwrap(),
-                    fence,
-                    vec![source_revision],
-                ),
-                &operation_ref,
-            )
-            .unwrap();
+        let (run, fence, operation, operation_ref) =
+            start_lead_run(&store, project, lead, lead_task);
 
         let task = TaskId::new();
         let first_obligation = hull_core::QueueItemId::new();
@@ -336,7 +310,7 @@ mod tests {
             fence,
             wake: hull_core::WakeId::new(),
         };
-        let receipt = store.create_project_lead_work(input.clone()).unwrap();
+        let receipt = store.create_project_lead_work(&input).unwrap();
         assert_eq!(receipt.task, Some(task));
         assert_eq!(receipt.queue_item, Some(first_obligation));
         let wakes = store.pending_wakes(project).unwrap();
@@ -350,23 +324,20 @@ mod tests {
         let mut conflicting_replay = input.clone();
         conflicting_replay.work.title = "Different assignment".into();
         assert!(matches!(
-            store.create_project_lead_work(conflicting_replay),
+            store.create_project_lead_work(&conflicting_replay),
             Err(StoreError::CommandPayloadConflict)
         ));
 
         store
             .revoke_project_lead(CommandId::new(), project, lead)
             .unwrap();
-        assert_eq!(
-            store.create_project_lead_work(input.clone()).unwrap(),
-            receipt
-        );
+        assert_eq!(store.create_project_lead_work(&input).unwrap(), receipt);
         let mut stale_input = input.clone();
         stale_input.work.task = TaskId::new();
         stale_input.work.first_obligation = hull_core::QueueItemId::new();
         stale_input.work.command_id = CommandId::new();
         assert!(matches!(
-            store.create_project_lead_work(stale_input),
+            store.create_project_lead_work(&stale_input),
             Err(StoreError::ProjectLeadUnavailable)
         ));
 
@@ -380,6 +351,49 @@ mod tests {
         assert_eq!(reopened_snapshot.obligations, snapshot.obligations);
         assert!(reopened_snapshot.cursor > snapshot.cursor);
         assert_eq!(reopened.pending_wakes(project).unwrap(), wakes);
-        assert_eq!(reopened.create_project_lead_work(input).unwrap(), receipt);
+        assert_eq!(reopened.create_project_lead_work(&input).unwrap(), receipt);
+    }
+
+    fn start_lead_run(
+        store: &Store,
+        project: ProjectId,
+        lead: SeatId,
+        task: TaskId,
+    ) -> (
+        RunId,
+        OwnerFence,
+        ProjectOperationPermit,
+        ProjectOperationRef,
+    ) {
+        let operation = store.begin_project_operation(project).unwrap();
+        let operation_ref = operation.as_ref();
+        let fence = store
+            .acquire_owner(
+                lead,
+                "lead-delegation-test",
+                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+                &operation_ref,
+            )
+            .unwrap()
+            .fence;
+        let run = RunId::new();
+        let source_revision = SourceRevision::new(
+            ProjectRelativePath::new("lead-task.md").unwrap(),
+            ContentHash::sha256(b"lead task"),
+        );
+        store
+            .begin_run(
+                CommandId::new(),
+                RunContext::new(
+                    run,
+                    task,
+                    Scope::new(project, None, None).unwrap(),
+                    fence,
+                    vec![source_revision],
+                ),
+                &operation_ref,
+            )
+            .unwrap();
+        (run, fence, operation, operation_ref)
     }
 }
