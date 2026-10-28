@@ -4,9 +4,54 @@ use crate::{
     generation_setup::{PreparedGenerationRoutes, RoutePreparationInput},
 };
 use hull_core::{
-    AttemptId, AttemptRouteSnapshot, AttemptState, ContentHash, EventCursor, RunState,
+    AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash, EventCursor, Message,
+    MessageId, Role, RunState, SourceRevision,
 };
+use hull_store::WorkHandoffRecord;
 use hull_store::{CommitReceipt, GeneratePayloadHashV1, OwnerLease, ProjectOperationRef};
+
+fn stable_synthetic_message_id(kind: &str, identity: &str) -> MessageId {
+    let name = format!("hull-runtime-system-message-v1:{kind}:{identity}");
+    MessageId::from_uuid(uuid::Uuid::new_v5(
+        &uuid::Uuid::NAMESPACE_URL,
+        name.as_bytes(),
+    ))
+}
+
+/// Builds the distinct system message carrying the durable predecessor handoff to a successor.
+/// Evidence is described only as a pointer. Availability is checked before wake claim, and this
+/// message does not imply the receiver has opened or completed any referenced artifact.
+pub(crate) fn handoff_message(record: &WorkHandoffRecord) -> Message {
+    let mut text = format!(
+        "Predecessor handoff for task {}: source obligation {}, successor obligation {}. From seat {} to seat {}.\n\nSummary of predecessor outcome:\n{}\n\nNext action:\n{}\n\nSelected evidence references are pointers only; their contents are not included or guaranteed unchanged:\n",
+        record.task,
+        record.source,
+        record.successor,
+        record.from_owner,
+        record.to_owner,
+        record.context.summary,
+        record.context.next_action,
+    );
+    if record.context.evidence.is_empty() {
+        text.push_str("No evidence references were selected.\n");
+    } else {
+        for reference in &record.context.evidence {
+            let media_type = reference.media_type.as_deref().unwrap_or("unspecified");
+            text.push_str(&format!(
+                "- {} (content hash {}, media type {})\n",
+                reference.path, reference.content_hash, media_type
+            ));
+        }
+    }
+    Message::new(
+        stable_synthetic_message_id(
+            "handoff",
+            &format!("{}:{}:{}", record.task, record.source, record.successor),
+        ),
+        Role::System,
+        vec![ContentBlock::Text { text }],
+    )
+}
 
 pub(super) enum AdmissionResult {
     Replayed(GenerateOutcome),
@@ -40,6 +85,7 @@ struct FirstAdmissionInput {
     task: hull_core::TaskId,
     scope: hull_core::Scope,
     route_source: crate::SourceRevision,
+    portable_instruction_source: Option<SourceRevision>,
     owner: hull_core::SeatId,
     holder: String,
     expiry: hull_core::Timestamp,
@@ -57,12 +103,49 @@ pub(super) async fn prepare(
     runtime: &Runtime,
     mut input: GenerateInnerInput,
 ) -> Result<AdmissionResult, RuntimeError> {
+    match runtime
+        .portable_seat_instructions(input.scope.project(), input.owner)
+        .await
+    {
+        Ok(Some((source, text))) => {
+            let identity = format!(
+                "{}:{}:{}:{}:{}",
+                input.scope.project(),
+                input.owner,
+                input.run,
+                source.path,
+                source.content_hash,
+            );
+            input.messages.insert(
+                0,
+                Message::new(
+                    stable_synthetic_message_id("portable-seat-instructions", &identity),
+                    Role::System,
+                    vec![ContentBlock::Text {
+                        text: format!("Portable seat instructions ({}):\n{}", source.path, text),
+                    }],
+                ),
+            );
+            input.portable_instruction_source = Some(source);
+        }
+        Ok(None) => {}
+        Err(error) => {
+            complete_operation_without_generation(runtime, &mut input).await?;
+            return Err(error);
+        }
+    }
     let payload_bytes = match generation_payload::encode(&input) {
         Ok(bytes) => bytes,
         Err(error) => {
             complete_operation_without_generation(runtime, &mut input).await?;
             return Err(error);
         }
+    };
+    let payload_bytes = if let Some(source) = input.portable_instruction_source.as_ref() {
+        serde_json::to_vec(&("portable_seat_instruction_v1", payload_bytes, source))
+            .map_err(RuntimeError::CommandPayloadEncodingCause)?
+    } else {
+        payload_bytes
     };
     let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(&payload_bytes));
     let route_plan = input.route_plan.take();
@@ -375,6 +458,7 @@ async fn prepare_first_admission(
         task: input.task,
         scope: input.scope,
         route_source: input.route_source.clone(),
+        portable_instruction_source: input.portable_instruction_source.clone(),
         owner: input.owner,
         holder: routes.admission_holder.clone(),
         expiry: routes.expiry,
@@ -421,6 +505,7 @@ fn admit_first_generate(
         task,
         scope,
         route_source,
+        portable_instruction_source,
         owner,
         holder,
         expiry,
@@ -429,6 +514,9 @@ fn admit_first_generate(
         wake_admission,
     } = input;
     let mut sources = vec![route_source];
+    if let Some(source) = portable_instruction_source {
+        sources.push(source);
+    }
     if let Some(wake) = &wake_admission {
         sources.push(crate::SourceRevision::new(
             wake.input.path.clone(),

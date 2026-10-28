@@ -68,7 +68,19 @@ impl AppShell {
         if self.destination == AppDestination::Inbox {
             return;
         }
+        let dismiss_import_notice = normalized_key == "escape"
+            && self.portable_import_notice.is_some()
+            && !self.ui.roster.sidebar_overlay
+            && self
+                .new_work
+                .as_ref()
+                .is_none_or(|composer| !composer.read(cx).is_open());
         self.handle_roster_key_down(event, window, cx);
+        if dismiss_import_notice {
+            self.portable_import_notice = None;
+            window.prevent_default();
+            cx.notify();
+        }
     }
 
     pub(super) fn handle_named_shortcut(

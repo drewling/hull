@@ -2,6 +2,8 @@
 mod decisions;
 #[path = "new_work.rs"]
 pub(crate) mod new_work;
+#[path = "bootstrap/portable_project.rs"]
+mod portable_project;
 #[path = "bootstrap/project_contexts.rs"]
 mod project_contexts;
 #[path = "project_home.rs"]
@@ -25,6 +27,7 @@ mod wake_consumer;
 #[path = "bootstrap/work_start_error.rs"]
 mod work_start_error;
 pub(crate) use decisions::{AnswerSubmissionError, InboxCountOutcome, ProposalTransitionError};
+pub(crate) use portable_project::PortableProjectFolderOutcome;
 pub(crate) use project_home::{ProjectHomeLoadOutcome, ProjectHomeTodo};
 pub use runtime_host::RuntimeHost;
 pub(crate) use seat_control::SeatControlRequest;
