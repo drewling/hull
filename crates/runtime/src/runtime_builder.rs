@@ -218,8 +218,11 @@ impl Runtime {
                 artifact_root: artifact_root.clone(),
                 hook_config_paths,
                 host_project: Mutex::new(None),
-                routes: route_map,
-                providers: provider_map,
+                route_registry: RwLock::new(super::RouteRegistry {
+                    routes: route_map,
+                    providers: provider_map,
+                    host_settings: None,
+                }),
                 provider_rate_limits: Mutex::new(HashMap::new()),
                 tools: tool_map,
                 project_host_contexts: RwLock::new(HashMap::new()),

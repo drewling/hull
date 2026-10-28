@@ -1,6 +1,6 @@
 use crate::{
     Capability, DEFAULT_STARTUP_RECOVERY_LIMIT, OWNER_LEASE_SECONDS, ProviderRegistration, Route,
-    RouteId, Runtime, RuntimeError, ToolDispatchMode,
+    RouteId, RouteRegistry, Runtime, RuntimeError, ToolDispatchMode,
 };
 use hull_core::{AttemptId, RunId, Scope, Timestamp};
 use hull_store::WakeGenerateAdmission;
@@ -42,8 +42,9 @@ impl Runtime {
         self.reconcile_project_startup(input.scope.project(), DEFAULT_STARTUP_RECOVERY_LIMIT)
             .await?;
 
-        let primary = resolve_primary_route(self, &input)?;
-        let candidate_routes = resolve_candidate_routes(self, &input, &primary)?;
+        let registry = self.route_registry_snapshot()?;
+        let primary = resolve_primary_route(self, &registry, &input)?;
+        let candidate_routes = resolve_candidate_routes(&registry, &input, &primary)?;
         let expiry = Timestamp::from_utc(
             chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
         );
@@ -83,10 +84,10 @@ fn validate_route_plan(input: &RoutePreparationInput<'_>) -> Result<(), RuntimeE
 
 fn resolve_primary_route(
     runtime: &Runtime,
+    registry: &RouteRegistry,
     input: &RoutePreparationInput<'_>,
 ) -> Result<PrimaryRoute, RuntimeError> {
-    let route = runtime
-        .inner
+    let route = registry
         .routes
         .get(input.route_id)
         .cloned()
@@ -118,8 +119,7 @@ fn resolve_primary_route(
     {
         return Err(RuntimeError::UnsupportedCapability);
     }
-    let provider = runtime
-        .inner
+    let provider = registry
         .providers
         .get(&route.provider)
         .cloned()
@@ -140,7 +140,7 @@ fn resolve_primary_route(
 }
 
 fn resolve_candidate_routes(
-    runtime: &Runtime,
+    registry: &RouteRegistry,
     input: &RoutePreparationInput<'_>,
     primary: &PrimaryRoute,
 ) -> Result<Vec<CandidateRoute>, RuntimeError> {
@@ -154,8 +154,7 @@ fn resolve_candidate_routes(
     };
 
     for (candidate_attempt, candidate_id) in routes.iter().skip(1) {
-        let candidate_route = runtime
-            .inner
+        let candidate_route = registry
             .routes
             .get(candidate_id)
             .cloned()
@@ -177,8 +176,7 @@ fn resolve_candidate_routes(
         {
             return Err(RuntimeError::UnsupportedCapability);
         }
-        let candidate_provider = runtime
-            .inner
+        let candidate_provider = registry
             .providers
             .get(&candidate_route.provider)
             .cloned()
