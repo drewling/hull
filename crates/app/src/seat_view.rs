@@ -1,6 +1,7 @@
 //! Composed seat detail surface, independent of shell navigation.
 
 mod presentation;
+mod provider_recovery;
 
 use std::time::Duration;
 
@@ -110,6 +111,9 @@ pub(crate) struct SeatView {
     window_handle: gpui::AnyWindowHandle,
     composer_sending: bool,
     composer_error: Option<String>,
+    provider_recovery: Option<provider_recovery::Feedback>,
+    provider_recovery_busy: bool,
+    provider_recovery_task: Option<Task<()>>,
     theme: Theme,
 }
 
@@ -124,6 +128,7 @@ impl SeatView {
             &handles.seat,
             &handles.voice,
             &handles.send,
+            &handles.recovery_action,
         ]
         .into_iter()
         .any(|focus| focus.is_focused(window))
@@ -239,6 +244,7 @@ impl SeatView {
         });
         let composer_focus = editor.read(cx).focus_handle(cx);
         composer_focus.focus(window, cx);
+        let provider_recovery = provider_recovery::load(&data);
         Self {
             data,
             target,
@@ -270,6 +276,9 @@ impl SeatView {
             window_handle,
             composer_sending: false,
             composer_error: None,
+            provider_recovery,
+            provider_recovery_busy: false,
+            provider_recovery_task: None,
             theme: *theme,
         }
     }
@@ -290,7 +299,8 @@ impl SeatView {
         self.todo_view.update(cx, |todo_view, cx| {
             todo_view.set_target(data.clone(), target, cx);
         });
-        if self.target != target {
+        let target_changed = self.target != target;
+        if target_changed {
             self.target = target;
             self.control = ControlPresentation::Observing;
             self.control_error = None;
@@ -303,9 +313,14 @@ impl SeatView {
                 editor.set_value(String::new(), window, editor_cx);
             });
             self.composer_error = None;
+            self.provider_recovery_busy = false;
+            self.provider_recovery_task = None;
         }
         self.data = data;
         self.seat = seat;
+        if target_changed {
+            self.provider_recovery = provider_recovery::load(&self.data);
+        }
         self.refresh_control_presentation();
         cx.notify();
     }
@@ -384,6 +399,99 @@ impl SeatView {
         self.todo_view.update(cx, |todo_view, cx| {
             todo_view.set_theme(theme, cx);
         });
+        cx.notify();
+    }
+
+    pub(super) fn run_provider_recovery_action(
+        &mut self,
+        action: provider_recovery::Action,
+        restore_focus: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.provider_recovery_busy {
+            return;
+        }
+        let target = self.target;
+        let data = self.data.clone();
+        let window_handle = self.window_handle;
+        let editor = self.editor.clone();
+        let provider_name = action.provider_name();
+        let previously_blocked = self
+            .provider_recovery
+            .as_ref()
+            .is_some_and(|recovery| recovery.blocks_send);
+        self.provider_recovery_busy = true;
+        self.provider_recovery = Some(provider_recovery::Feedback {
+            message: match &action {
+                provider_recovery::Action::Connect { .. } => {
+                    format!("Connecting to {provider_name}…")
+                }
+                provider_recovery::Action::UseRoute { .. } => {
+                    format!("Selecting {provider_name} for new work…")
+                }
+                provider_recovery::Action::Refresh { .. } => {
+                    "Refreshing provider settings…".to_owned()
+                }
+            },
+            action_label: String::new(),
+            actions: vec![action.clone()],
+            blocks_send: true,
+        });
+        self.provider_recovery_task = Some(cx.spawn(async move |this, cx| {
+            let result = provider_recovery::perform_action(data.clone(), action.clone()).await;
+            let keep_send_blocked = previously_blocked
+                && matches!(
+                    &result,
+                    provider_recovery::OperationResult::Connected(Ok(
+                        hull_runtime::ProviderConnectOutcome::ConnectedButNotSelected { .. }
+                    ))
+                );
+            let updated = this.update(cx, |this, cx| {
+                if this.target != target {
+                    return false;
+                }
+                this.provider_recovery_busy = false;
+                let options = data.provider_connection_options().unwrap_or_default();
+                let mut recovery = match result {
+                    provider_recovery::OperationResult::Connected(Ok(outcome)) => {
+                        provider_recovery::connect_outcome(outcome, &options, provider_name)
+                    }
+                    provider_recovery::OperationResult::Selected(Ok(outcome)) => {
+                        provider_recovery::selection_outcome(
+                            outcome,
+                            &options,
+                            provider_name,
+                            &data.provider_recovery_status(),
+                        )
+                    }
+                    provider_recovery::OperationResult::Refreshed(Ok(())) => {
+                        provider_recovery::load(&data)
+                    }
+                    provider_recovery::OperationResult::Connected(Err(error))
+                    | provider_recovery::OperationResult::Selected(Err(error))
+                    | provider_recovery::OperationResult::Refreshed(Err(error)) => {
+                        Some(provider_recovery::operation_error(error, action.clone()))
+                    }
+                };
+                if keep_send_blocked {
+                    if let Some(recovery) = recovery.as_mut() {
+                        recovery.blocks_send = true;
+                    }
+                }
+                this.provider_recovery = recovery;
+                if this.provider_recovery.is_none() {
+                    this.provider_recovery =
+                        provider_recovery::success_feedback(action.clone(), provider_name);
+                }
+                cx.notify();
+                true
+            });
+            if restore_focus && updated.unwrap_or(false) {
+                let _ = window_handle.update(cx, |_, window, cx| {
+                    editor.read(cx).focus_handle(cx).focus(window, cx);
+                });
+            }
+        }));
         cx.notify();
     }
 
