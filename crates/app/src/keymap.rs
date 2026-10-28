@@ -168,7 +168,7 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         label: "Switch project",
         section: "Navigation",
         chord: "secondary-shift-o",
-        context: "Anywhere",
+        context: "Anywhere except while New Work is open",
     },
 ];
 
@@ -384,12 +384,16 @@ fn inbox_local_key_conflict(id: ActionId, chord: &Keystroke) -> bool {
 fn contexts_overlap(left: &str, right: &str) -> bool {
     let left_in_inbox = left == "In the Inbox" || context_contains("In the Inbox", left);
     let right_in_inbox = right == "In the Inbox" || context_contains("In the Inbox", right);
-    left == "Anywhere"
-        || right == "Anywhere"
+    context_is_global(left)
+        || context_is_global(right)
         || (left_in_inbox && right_in_inbox)
         || left == right
         || context_contains(left, right)
         || context_contains(right, left)
+}
+
+fn context_is_global(context: &str) -> bool {
+    context == "Anywhere" || context.starts_with("Anywhere except ")
 }
 
 fn context_contains(parent: &str, child: &str) -> bool {
@@ -495,6 +499,22 @@ mod tests {
             assert!(Keystroke::parse(binding.chord).is_ok(), "{}", binding.label);
         }
         assert_eq!(KeymapState::default().conflicts(), Vec::new());
+    }
+
+    #[test]
+    fn switch_project_scope_discloses_new_work_exclusion_and_stays_global_for_conflicts() {
+        assert_eq!(
+            binding(ActionId::SwitchProject).map(|binding| binding.context),
+            Some("Anywhere except while New Work is open")
+        );
+        assert!(contexts_overlap(
+            binding(ActionId::SwitchProject).unwrap().context,
+            binding(ActionId::NewWork).unwrap().context
+        ));
+        assert!(contexts_overlap(
+            binding(ActionId::SwitchProject).unwrap().context,
+            binding(ActionId::OpenSettings).unwrap().context
+        ));
     }
 
     #[test]
