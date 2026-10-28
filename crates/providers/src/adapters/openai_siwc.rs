@@ -80,7 +80,7 @@ impl OpenAiSiwcError {
     }
 
     fn from_keyring_error(error: keyring_core::error::Error) -> Self {
-        let denied = matches!(&error, keyring_core::error::Error::NoStorageAccess(_));
+        let denied = super::keychain::is_keyring_keychain_access_denied(&error);
         let source: Arc<dyn StdError + Send + Sync> = Arc::new(error);
         if denied {
             Self::KeychainDeniedCause(source)

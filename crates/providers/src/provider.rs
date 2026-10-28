@@ -190,6 +190,10 @@ pub enum ProviderError {
     Authentication,
     #[error("provider credential state is unavailable")]
     CredentialStateUnavailable,
+    #[error(
+        "provider credential is unavailable; unlock Keychain or approve Hull access, then retry"
+    )]
+    KeychainAccessDenied,
     #[error("provider rate limited the request")]
     RateLimited { retry_after: Option<Duration> },
     #[error("provider request failed temporarily")]
@@ -281,6 +285,7 @@ impl fmt::Debug for ProviderProtocolDiagnostic {
 pub enum ProviderErrorClass {
     Authentication,
     CredentialStateUnavailable,
+    KeychainAccessDenied,
     InvalidRequest,
     Protocol,
     Transient,
@@ -291,6 +296,9 @@ impl fmt::Display for ProviderErrorClass {
         formatter.write_str(match self {
             Self::Authentication => "provider authentication failed",
             Self::CredentialStateUnavailable => "provider credential state is unavailable",
+            Self::KeychainAccessDenied => {
+                "provider credential is unavailable; unlock Keychain or approve Hull access, then retry"
+            }
             Self::InvalidRequest => "provider rejected the request",
             Self::Protocol => "provider returned an invalid response",
             Self::Transient => "provider request failed temporarily",
@@ -367,7 +375,9 @@ impl ProviderErrorClass {
     const fn failure_kind(self) -> FailureKind {
         match self {
             Self::Authentication => FailureKind::Authentication,
-            Self::CredentialStateUnavailable | Self::Protocol => FailureKind::Other,
+            Self::CredentialStateUnavailable | Self::KeychainAccessDenied | Self::Protocol => {
+                FailureKind::Other
+            }
             Self::InvalidRequest => FailureKind::InvalidRequest,
             Self::Transient => FailureKind::Transient,
         }
@@ -380,6 +390,10 @@ impl ProviderErrorClass {
                 | (
                     Self::CredentialStateUnavailable,
                     ProviderError::CredentialStateUnavailable
+                )
+                | (
+                    Self::KeychainAccessDenied,
+                    ProviderError::KeychainAccessDenied
                 )
                 | (Self::InvalidRequest, ProviderError::InvalidRequest)
                 | (Self::Protocol, ProviderError::Protocol)
@@ -437,6 +451,7 @@ impl fmt::Debug for ProviderError {
         match self {
             Self::Authentication => formatter.write_str("Authentication"),
             Self::CredentialStateUnavailable => formatter.write_str("CredentialStateUnavailable"),
+            Self::KeychainAccessDenied => formatter.write_str("KeychainAccessDenied"),
             Self::RateLimited { retry_after } => formatter
                 .debug_struct("RateLimited")
                 .field("retry_after", retry_after)
@@ -532,7 +547,7 @@ impl ProviderError {
     pub fn failure_kind(&self) -> FailureKind {
         match self {
             Self::Authentication => FailureKind::Authentication,
-            Self::CredentialStateUnavailable => FailureKind::Other,
+            Self::CredentialStateUnavailable | Self::KeychainAccessDenied => FailureKind::Other,
             Self::RateLimited { .. } => FailureKind::RateLimited,
             Self::Transient => FailureKind::Transient,
             Self::InvalidRequest => FailureKind::InvalidRequest,

@@ -48,6 +48,7 @@ use crate::project_home::{ProjectCostCoverage, ProjectHomeModel, ProjectHomeSect
 
 mod helpers;
 mod key_handling;
+mod launch_readiness;
 mod render;
 mod widgets;
 use helpers::{
@@ -66,6 +67,7 @@ mod destination_navigation;
 mod palette_interactions;
 mod palette_rendering;
 mod palette_rows;
+mod project_active_work_rendering;
 mod project_events;
 mod project_home_age;
 mod project_home_rendering;
@@ -172,6 +174,7 @@ pub struct AppShell {
     project_load_task: Option<Task<()>>,
     project_home: Option<ProjectHomeModel>,
     project_home_task: Option<Task<()>>,
+    usable_shell_ready_signpost: launch_readiness::UsableShellReadySignpost,
     project_event_task: Option<Task<()>>,
     project_event_generation: u64,
     project_event_progress: project_events::ProjectEventProgress,
@@ -326,6 +329,7 @@ impl AppShell {
             project_load_task: None,
             project_home: None,
             project_home_task: None,
+            usable_shell_ready_signpost: launch_readiness::UsableShellReadySignpost::default(),
             project_event_task: None,
             project_event_generation: 0,
             project_event_progress: project_events::ProjectEventProgress::default(),
