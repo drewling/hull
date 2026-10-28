@@ -15,6 +15,7 @@ mod delegation;
 pub mod diagnostics;
 mod generation_activation;
 mod generation_admission;
+mod generation_finalization;
 mod generation_payload;
 mod generation_setup;
 mod hook_runtime;
@@ -2614,95 +2615,53 @@ impl Runtime {
                 }
             }
 
-            if cancellation_committed {
-                // Cancellation already persisted the terminal state.
-            } else if attempt_settled_for_fallback {
-                let terminal_state = if was_cancelled {
-                    RunState::Cancelled
-                } else if effect_uncertain {
-                    RunState::Uncertain
-                } else {
-                    RunState::Failed
-                };
-                let operation = operation_ref.clone();
-                match self
-                    .store_call(move |store| {
-                        store.transition_run(
-                            CommandId::new(),
-                            run,
-                            terminal_state,
-                            lease.fence,
-                            &operation,
+            if let Some(error) = generation_finalization::persist_terminal_state(
+                self,
+                generation_finalization::TerminalStateInput {
+                    run,
+                    attempt,
+                    fence: lease.fence,
+                    operation: operation_ref.clone(),
+                    transition: if cancellation_committed {
+                        generation_finalization::TerminalTransition::CancellationAlreadyCommitted
+                    } else if attempt_settled_for_fallback {
+                        generation_finalization::TerminalTransition::FallbackSettled(
+                            if was_cancelled {
+                                RunState::Cancelled
+                            } else if effect_uncertain {
+                                RunState::Uncertain
+                            } else {
+                                RunState::Failed
+                            },
                         )
-                    })
-                    .await
-                {
-                    Ok(_) => {
-                        active_run.terminal_persisted.store(true, Ordering::Release);
-                    }
-                    Err(error) => {
-                        finalization_error.get_or_insert(error);
-                    }
-                }
-            } else {
-                let attempt_state = if was_cancelled {
-                    AttemptState::Cancelled
-                } else if effect_uncertain {
-                    AttemptState::Interrupted
-                } else if completed {
-                    AttemptState::Completed
-                } else {
-                    AttemptState::Failed
-                };
-                let operation = operation_ref.clone();
-                let attempt_transition = self
-                    .store_call(move |store| {
-                        store.transition_attempt(
-                            CommandId::new(),
-                            run,
-                            attempt,
-                            attempt_state,
-                            lease.fence,
-                            &operation,
-                        )
-                    })
-                    .await;
-                match attempt_transition {
-                    Err(error) => {
-                        finalization_error.get_or_insert(error);
-                    }
-                    Ok(_attempt_receipt) => {
-                        let terminal_state = if was_cancelled {
-                            RunState::Cancelled
-                        } else if effect_uncertain {
-                            RunState::Uncertain
-                        } else if completed && finalization_error.is_none() {
-                            RunState::Completed
-                        } else {
-                            RunState::Failed
-                        };
-                        let operation = operation_ref.clone();
-                        match self
-                            .store_call(move |store| {
-                                store.transition_run(
-                                    CommandId::new(),
-                                    run,
-                                    terminal_state,
-                                    lease.fence,
-                                    &operation,
-                                )
-                            })
-                            .await
-                        {
-                            Ok(_) => {
-                                active_run.terminal_persisted.store(true, Ordering::Release);
-                            }
-                            Err(error) => {
-                                finalization_error.get_or_insert(error);
-                            }
+                    } else {
+                        generation_finalization::TerminalTransition::AttemptAndRun {
+                            attempt: if was_cancelled {
+                                AttemptState::Cancelled
+                            } else if effect_uncertain {
+                                AttemptState::Interrupted
+                            } else if completed {
+                                AttemptState::Completed
+                            } else {
+                                AttemptState::Failed
+                            },
+                            run: if was_cancelled {
+                                RunState::Cancelled
+                            } else if effect_uncertain {
+                                RunState::Uncertain
+                            } else if completed && finalization_error.is_none() {
+                                RunState::Completed
+                            } else {
+                                RunState::Failed
+                            },
                         }
-                    }
-                }
+                    },
+                },
+                &active_run,
+            )
+            .await
+            {
+                finalization_error.get_or_insert(error);
             }
             heartbeat.stop().await;
             let release_holder = holder_for_lease;
