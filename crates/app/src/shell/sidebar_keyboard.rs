@@ -67,7 +67,7 @@ pub(super) fn handle_key(
     scroll_handle: &ScrollHandle,
     parent_focus: &FocusHandle,
     parent_scroll_index: usize,
-    shell: &WeakEntity<AppShell>,
+    _shell: &WeakEntity<AppShell>,
 ) {
     if event.is_held {
         return;
@@ -96,7 +96,6 @@ pub(super) fn handle_key(
     if !handled {
         return;
     }
-    let _ = shell.update(cx, AppShell::clear_keyboard_navigation);
     window.prevent_default();
     cx.stop_propagation();
 }
