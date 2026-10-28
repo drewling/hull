@@ -30,6 +30,9 @@ use gpui::{
 #[path = "tests/focus_navigation.rs"]
 mod focus_navigation;
 
+#[path = "tests/keymap_dispatch.rs"]
+mod keymap_dispatch;
+
 struct PaletteActivationHarness {
     shell: gpui::Entity<super::AppShell>,
 }

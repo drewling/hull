@@ -1,8 +1,15 @@
 //! Native inbox. Presentation is disposable, every answer goes through Runtime.
 mod detail;
+mod keyboard;
 pub(crate) mod presentation;
 mod proposal;
 mod proposal_actions;
+use keyboard::{
+    InboxActionAvailability, InboxChoiceKey, InboxFocusStop, InboxKeyAction, InboxKeyContext,
+    InboxKeyInputState, InboxKeyRoute, InboxKeyRoutingContext, InboxTabTarget, inbox_choice_key,
+    inbox_key_action, inbox_key_route, inbox_tab_target, named_inbox_key_action,
+    proposal_action_is_available,
+};
 #[cfg(test)]
 use presentation::option_button_label;
 #[cfg(test)]
@@ -49,258 +56,6 @@ use crate::{
 
 actions!(hull_inbox, [ShowInbox]);
 const INBOX_TAB_ORDER: [&str; 4] = ["Waiting on you", "Elsewhere", "Answered", "Refresh"];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum InboxKeyAction {
-    CloseDetail,
-    MoveSelection(isize),
-    Snooze,
-    AcceptSelected,
-    AnswerSelected,
-    RejectSelected,
-    Retry,
-    Unhandled,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum InboxTabTarget {
-    Row,
-    Choices,
-    Editor,
-    Unhandled,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum InboxFocusStop {
-    Row,
-    Choices,
-    Editor,
-    Other,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum InboxKeyRoute {
-    AnswerManual,
-    AnswerChoice,
-    Action(InboxKeyAction),
-    LocalChoice,
-    Fallback,
-    PassThrough,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum InboxKeyInputState {
-    Plain,
-    Modified,
-    Held,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum InboxChoiceKey {
-    #[default]
-    None,
-    Digit,
-    Local,
-    RowNext,
-    RowPrevious,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct InboxKeyRoutingContext {
-    named_action: Option<InboxKeyAction>,
-    focus: InboxFocusStop,
-    input_state: InboxKeyInputState,
-    detail_open: bool,
-    answer_action: InboxActionAvailability,
-    proposal_action: InboxActionAvailability,
-    retry_action: InboxActionAvailability,
-    choice_key: InboxChoiceKey,
-}
-
-fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute {
-    let InboxKeyRoutingContext {
-        named_action,
-        focus,
-        input_state,
-        detail_open,
-        answer_action,
-        proposal_action,
-        retry_action,
-        choice_key,
-    } = context;
-    if focus == InboxFocusStop::Editor {
-        if named_action == Some(InboxKeyAction::AnswerSelected) {
-            return InboxKeyRoute::AnswerManual;
-        }
-        return InboxKeyRoute::PassThrough;
-    }
-    if input_state == InboxKeyInputState::Held
-        && matches!(
-            named_action,
-            Some(InboxKeyAction::RejectSelected | InboxKeyAction::Retry)
-        )
-    {
-        return InboxKeyRoute::PassThrough;
-    }
-    if input_state == InboxKeyInputState::Plain
-        && detail_open
-        && focus == InboxFocusStop::Row
-        && matches!(
-            choice_key,
-            InboxChoiceKey::RowNext | InboxChoiceKey::RowPrevious
-        )
-    {
-        return InboxKeyRoute::Action(InboxKeyAction::MoveSelection(
-            if choice_key == InboxChoiceKey::RowNext {
-                1
-            } else {
-                -1
-            },
-        ));
-    }
-    if input_state == InboxKeyInputState::Plain
-        && detail_open
-        && ((focus == InboxFocusStop::Choices && choice_key != InboxChoiceKey::None)
-            || (focus == InboxFocusStop::Row && choice_key == InboxChoiceKey::Digit))
-    {
-        return InboxKeyRoute::LocalChoice;
-    }
-    if named_action == Some(InboxKeyAction::AnswerSelected) {
-        return InboxKeyRoute::AnswerChoice;
-    }
-    if named_action == Some(InboxKeyAction::Snooze) {
-        return InboxKeyRoute::Action(InboxKeyAction::Snooze);
-    }
-    if let Some(action @ InboxKeyAction::MoveSelection(_)) = named_action
-        && focus != InboxFocusStop::Choices
-    {
-        return InboxKeyRoute::Action(action);
-    }
-    match named_action {
-        Some(InboxKeyAction::AcceptSelected) => {
-            return if answer_action == InboxActionAvailability::Available {
-                InboxKeyRoute::Action(InboxKeyAction::AcceptSelected)
-            } else {
-                InboxKeyRoute::PassThrough
-            };
-        }
-        Some(InboxKeyAction::RejectSelected) => {
-            return if proposal_action == InboxActionAvailability::Available {
-                InboxKeyRoute::Action(InboxKeyAction::RejectSelected)
-            } else {
-                InboxKeyRoute::PassThrough
-            };
-        }
-        Some(InboxKeyAction::Retry) => {
-            return if retry_action == InboxActionAvailability::Available {
-                InboxKeyRoute::Action(InboxKeyAction::Retry)
-            } else {
-                InboxKeyRoute::PassThrough
-            };
-        }
-        _ => {}
-    }
-    if input_state != InboxKeyInputState::Plain {
-        return InboxKeyRoute::PassThrough;
-    }
-    named_action.map_or(InboxKeyRoute::Fallback, InboxKeyRoute::Action)
-}
-
-fn inbox_tab_target(reverse: bool, current: InboxFocusStop, has_choices: bool) -> InboxTabTarget {
-    match (reverse, current, has_choices) {
-        (true, InboxFocusStop::Editor, true) | (false, InboxFocusStop::Row, true) => {
-            InboxTabTarget::Choices
-        }
-        (true, InboxFocusStop::Editor, false) | (true, InboxFocusStop::Choices, _) => {
-            InboxTabTarget::Row
-        }
-        (false, InboxFocusStop::Row, false) | (false, InboxFocusStop::Choices, _) => {
-            InboxTabTarget::Editor
-        }
-        (false, InboxFocusStop::Editor, _) => InboxTabTarget::Row,
-        _ => InboxTabTarget::Unhandled,
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum InboxActionAvailability {
-    #[default]
-    Unavailable,
-    Available,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct InboxKeyContext {
-    detail_open: bool,
-    can_snooze: bool,
-    proposal_action: InboxActionAvailability,
-}
-
-fn inbox_key_action(key: &str, context: InboxKeyContext) -> InboxKeyAction {
-    match key.to_ascii_lowercase().as_str() {
-        "escape" if context.detail_open => InboxKeyAction::CloseDetail,
-        "j" | "down" => InboxKeyAction::MoveSelection(1),
-        "k" | "up" => InboxKeyAction::MoveSelection(-1),
-        "h" if context.can_snooze => InboxKeyAction::Snooze,
-        "enter" if context.proposal_action == InboxActionAvailability::Available => {
-            InboxKeyAction::AcceptSelected
-        }
-        _ => InboxKeyAction::Unhandled,
-    }
-}
-
-fn inbox_choice_key(focus: InboxFocusStop, key: &str, has_answer_choices: bool) -> InboxChoiceKey {
-    match (focus, key) {
-        (_, "1" | "2") if has_answer_choices => InboxChoiceKey::Digit,
-        (InboxFocusStop::Choices, "j" | "k" | "up" | "down" | "enter") if has_answer_choices => {
-            InboxChoiceKey::Local
-        }
-        (InboxFocusStop::Row, "j" | "down") => InboxChoiceKey::RowNext,
-        (InboxFocusStop::Row, "k" | "up") => InboxChoiceKey::RowPrevious,
-        _ => InboxChoiceKey::None,
-    }
-}
-
-fn named_inbox_key_action(
-    event: &gpui::KeyDownEvent,
-    keymap: Option<&crate::keymap::KeymapState>,
-) -> Option<InboxKeyAction> {
-    let keymap = keymap?;
-    [
-        (
-            crate::keymap::ActionId::AcceptInbox,
-            InboxKeyAction::AcceptSelected,
-        ),
-        (
-            crate::keymap::ActionId::AnswerInbox,
-            InboxKeyAction::AnswerSelected,
-        ),
-        (
-            crate::keymap::ActionId::NextInbox,
-            InboxKeyAction::MoveSelection(1),
-        ),
-        (
-            crate::keymap::ActionId::PreviousInbox,
-            InboxKeyAction::MoveSelection(-1),
-        ),
-        (crate::keymap::ActionId::SnoozeInbox, InboxKeyAction::Snooze),
-        (
-            crate::keymap::ActionId::RejectInbox,
-            InboxKeyAction::RejectSelected,
-        ),
-        (crate::keymap::ActionId::RetryInbox, InboxKeyAction::Retry),
-    ]
-    .into_iter()
-    .find_map(|(id, action)| crate::keymap::matches_state(event, id, keymap).then_some(action))
-}
-
-fn proposal_action_is_available(
-    can_answer: bool,
-    transition_pending: bool,
-    transition_in_flight: bool,
-) -> bool {
-    can_answer && !transition_pending && !transition_in_flight
-}
 
 pub(crate) struct InboxCountInvalidated {
     pub snoozed_count: usize,
@@ -489,6 +244,83 @@ impl DecisionsView {
             }
         }
         cx.notify();
+    }
+
+    pub(crate) fn refresh_external(
+        &mut self,
+        changed_decisions: &[hull_core::DecisionId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let confirmation = self.confirmation.take();
+        let changed_confirmation = confirmation
+            .as_ref()
+            .is_some_and(|input| changed_decisions.contains(&input.answer.decision));
+        self.reload(false, cx);
+        if changed_confirmation {
+            self.confirmation_focus = ConfirmationFocusState::Idle;
+            self.state.answer_status = Some(
+                "This question changed while you were confirming. Review it before answering."
+                    .into(),
+            );
+            self.row_focus_handle.focus(window, cx);
+        } else {
+            self.confirmation = confirmation;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn contains_decision_for_test(&self, decision: hull_core::DecisionId) -> bool {
+        self.state.rows.iter().any(|row| row.request.id == decision)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn prepare_confirmation_for_test(
+        &mut self,
+        decision: hull_core::DecisionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(request) = self
+            .state
+            .rows
+            .iter()
+            .find(|row| row.request.id == decision)
+            .map(|row| row.request.clone())
+        else {
+            return false;
+        };
+        let Some(option) = request.response_options.first() else {
+            return false;
+        };
+        self.confirmation = Some(hull_runtime::AnswerDecisionInput {
+            answer: hull_core::DecisionAnswer {
+                decision,
+                expected_revision: request.revision,
+                command: hull_core::CommandId::new(),
+                actor: hull_core::Actor::User,
+                origin: hull_core::AnswerOrigin::Manual,
+                selected_option: option.id,
+                payload: hull_core::DecisionResponsePayload::Choose {
+                    value: hull_core::DecisionValue::Text(option.label.clone()),
+                },
+                proposal: None,
+                model_proposal: None,
+                note: None,
+            },
+            fence: None,
+            continuation_wake: None,
+        });
+        self.confirmation_focus = ConfirmationFocusState::Active;
+        self.confirmation_cancel_focus.focus(window, cx);
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn confirmation_decision_for_test(&self) -> Option<hull_core::DecisionId> {
+        self.confirmation
+            .as_ref()
+            .map(|answer| answer.answer.decision)
     }
 
     fn reload(&mut self, append: bool, cx: &mut Context<Self>) {

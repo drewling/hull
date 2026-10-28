@@ -28,6 +28,7 @@ mod generate_replay;
 mod generation_admission;
 mod human_control;
 mod lifecycle;
+mod manual_context_compaction;
 mod migration;
 mod persistence;
 mod project_active_work;
@@ -79,6 +80,11 @@ pub use generation_admission::{
 pub(crate) use human_control::ensure_no_project_human_control;
 pub use lifecycle::OwnerLease;
 pub(crate) use lifecycle::parse_seat_lifecycle_state;
+pub use manual_context_compaction::{
+    AdmitManualContextCheckpointInput, ManualContextCheckpointAdmission,
+    ManualContextCheckpointIntent, ManualContextCheckpointReceipt, ManualContextCheckpointRequest,
+    ManualContextCheckpointRequestInput, ManualContextCheckpointSourceSnapshot,
+};
 /// Bounded project-scoped Active-work candidates and their durable read cursor.
 pub use project_active_work::{
     MAX_PROJECT_ACTIVE_WORK_ITEMS, PendingWorkObligations, ProjectActiveWorkCandidate,
@@ -152,7 +158,7 @@ pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 30;
+pub const CURRENT_SCHEMA_VERSION: i64 = 31;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -377,7 +383,7 @@ pub enum StoreError {
 
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
-struct PoisonedConnectionLock(String);
+struct PoisonedStoreMutex(String);
 
 impl StoreError {
     /// Attaches the original typed failure while preserving the existing context text.
@@ -802,10 +808,7 @@ impl Store {
         operation: impl FnOnce(&mut MutexGuard<'_, Connection>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
         let mut connection = self.inner.connection.lock().map_err(|source| {
-            StoreError::caused(
-                StoreError::Poisoned,
-                PoisonedConnectionLock(source.to_string()),
-            )
+            StoreError::caused(StoreError::Poisoned, PoisonedStoreMutex(source.to_string()))
         })?;
         operation(&mut connection)
     }
@@ -913,12 +916,12 @@ fn parse_id<T: for<'de> Deserialize<'de>>(value: &str) -> Result<T, StoreError> 
 
 #[cfg(test)]
 mod store_error_tests {
-    use super::{PoisonedConnectionLock, Store, StoreError};
+    use super::{PoisonedStoreMutex, Store, StoreError};
     use hull_core::{TodoItem, TodoItemId, TodoPlanContent, TodoPlanError, TodoStatus};
     use std::error::Error as _;
 
     #[test]
-    fn poisoned_connection_keeps_diagnostic_source_and_public_context() {
+    fn poisoned_store_mutexes_keep_diagnostic_source_and_public_context() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path().join("poisoned.sqlite3")).unwrap();
         let poisoned = store.clone();
@@ -934,7 +937,27 @@ mod store_error_tests {
         assert!(
             error
                 .source()
-                .and_then(|source| source.downcast_ref::<PoisonedConnectionLock>())
+                .and_then(|source| source.downcast_ref::<PoisonedStoreMutex>())
+                .is_some_and(|source| source.0.contains("poisoned lock"))
+        );
+
+        let poisoned = store.clone();
+        let join = std::thread::spawn(move || {
+            let _gate = poisoned.inner.recovery_gate.lock().unwrap();
+            panic!("poison recovery gate");
+        });
+        assert!(join.join().is_err());
+
+        let error = store
+            .lock_recovery_gate()
+            .err()
+            .expect("a poisoned recovery gate should retain a typed store error");
+        assert_eq!(error.to_string(), "database mutex was poisoned");
+        assert!(error.is_kind(&StoreError::Poisoned));
+        assert!(
+            error
+                .source()
+                .and_then(|source| source.downcast_ref::<PoisonedStoreMutex>())
                 .is_some_and(|source| source.0.contains("poisoned lock"))
         );
     }
