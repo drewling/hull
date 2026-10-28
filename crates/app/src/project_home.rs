@@ -475,7 +475,8 @@ impl ProjectHomeModel {
                 carry_active_work_seat_facts(&mut incoming, current);
             } else {
                 for item in &mut incoming.items {
-                    item.current_running_seat_ids = ViewAvailability::Unknown;
+                    item.observed_active_seat_ids = ViewAvailability::Unknown;
+                    item.recorded_running_seat_ids = ViewAvailability::Unknown;
                 }
                 if let Some(freshness) = self.active_work_seat_freshness {
                     incoming.seat_snapshot = ViewAvailability::Available(freshness);
@@ -721,12 +722,19 @@ fn carry_active_work_seat_facts(
     current: &ProjectActiveWorkSnapshot,
 ) {
     for item in &mut incoming.items {
-        item.current_running_seat_ids = current
+        item.observed_active_seat_ids = current
             .items
             .iter()
             .find(|current_item| current_item.task == item.task)
             .map_or(ViewAvailability::Unknown, |current_item| {
-                current_item.current_running_seat_ids.clone()
+                current_item.observed_active_seat_ids.clone()
+            });
+        item.recorded_running_seat_ids = current
+            .items
+            .iter()
+            .find(|current_item| current_item.task == item.task)
+            .map_or(ViewAvailability::Unknown, |current_item| {
+                current_item.recorded_running_seat_ids.clone()
             });
     }
     incoming.seat_snapshot = current.seat_snapshot.clone();
@@ -737,12 +745,19 @@ fn update_active_work_seat_facts(
     incoming: &ProjectActiveWorkSnapshot,
 ) {
     for item in &mut current.items {
-        item.current_running_seat_ids = incoming
+        item.observed_active_seat_ids = incoming
             .items
             .iter()
             .find(|incoming_item| incoming_item.task == item.task)
             .map_or(ViewAvailability::Unknown, |incoming_item| {
-                incoming_item.current_running_seat_ids.clone()
+                incoming_item.observed_active_seat_ids.clone()
+            });
+        item.recorded_running_seat_ids = incoming
+            .items
+            .iter()
+            .find(|incoming_item| incoming_item.task == item.task)
+            .map_or(ViewAvailability::Unknown, |incoming_item| {
+                incoming_item.recorded_running_seat_ids.clone()
             });
     }
     current.seat_snapshot = incoming.seat_snapshot.clone();
@@ -1235,7 +1250,7 @@ mod tests {
         );
         assert_eq!(active_work.items[0].title, "Newest work title");
         assert_eq!(
-            active_work.items[0].current_running_seat_ids,
+            active_work.items[0].observed_active_seat_ids,
             ViewAvailability::Available(vec![known_running_seat])
         );
         assert!(matches!(
@@ -1302,7 +1317,7 @@ mod tests {
         );
         assert_eq!(active_work.items[0].title, "Current work title");
         assert_eq!(
-            active_work.items[0].current_running_seat_ids,
+            active_work.items[0].observed_active_seat_ids,
             ViewAvailability::Available(vec![running_seat])
         );
         assert!(matches!(
@@ -1474,8 +1489,14 @@ mod tests {
                 task,
                 title: title.to_owned(),
                 scope: ViewAvailability::Unknown,
-                current_running_seat_ids: match &seat_snapshot {
+                observed_active_seat_ids: match &seat_snapshot {
                     ViewAvailability::Available(_) => ViewAvailability::Available(running_seats),
+                    ViewAvailability::Unknown => ViewAvailability::Unknown,
+                    ViewAvailability::Unavailable => ViewAvailability::Unavailable,
+                    ViewAvailability::Unsupported => ViewAvailability::Unsupported,
+                },
+                recorded_running_seat_ids: match &seat_snapshot {
+                    ViewAvailability::Available(_) => ViewAvailability::Available(Vec::new()),
                     ViewAvailability::Unknown => ViewAvailability::Unknown,
                     ViewAvailability::Unavailable => ViewAvailability::Unavailable,
                     ViewAvailability::Unsupported => ViewAvailability::Unsupported,

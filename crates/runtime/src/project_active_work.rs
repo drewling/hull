@@ -19,9 +19,11 @@ pub struct ProjectActiveWorkItem {
     pub task: TaskId,
     pub title: String,
     pub scope: ViewAvailability<hull_core::Scope>,
-    /// Running is known absent only when this is Available with an empty list.
-    /// A seat snapshot that cannot establish task associations remains unavailable here.
-    pub current_running_seat_ids: ViewAvailability<Vec<SeatId>>,
+    /// Seats whose active execution is observed in this Runtime process.
+    /// Unknown means the snapshot could not establish local execution state.
+    pub observed_active_seat_ids: ViewAvailability<Vec<SeatId>>,
+    /// Durable run rows associated with this task. These do not prove live execution.
+    pub recorded_running_seat_ids: ViewAvailability<Vec<SeatId>>,
     /// Independent persisted Pending fact, unaffected by seat snapshot availability.
     pub pending_obligations: ViewAvailability<PendingWorkObligations>,
 }
@@ -124,13 +126,16 @@ fn project_active_work_snapshot_from_seat_source(
         .items
         .into_iter()
         .map(|candidate| {
-            let current_running_seat_ids =
+            let observed_active_seat_ids =
                 active_seats_for_task(work.project, seat_snapshot, candidate.task);
+            let recorded_running_seat_ids =
+                recorded_seats_for_task(work.project, seat_snapshot, candidate.task);
             ProjectActiveWorkItem {
                 task: candidate.task,
                 title: candidate.title,
                 scope: candidate.scope,
-                current_running_seat_ids,
+                observed_active_seat_ids,
+                recorded_running_seat_ids,
                 pending_obligations: candidate.pending_obligations,
             }
         })
@@ -148,6 +153,23 @@ fn active_seats_for_task(
     project: ProjectId,
     snapshot: SeatSnapshotSource<'_>,
     task: TaskId,
+) -> ViewAvailability<Vec<SeatId>> {
+    project_seats_for_task(project, snapshot, task, false)
+}
+
+fn recorded_seats_for_task(
+    project: ProjectId,
+    snapshot: SeatSnapshotSource<'_>,
+    task: TaskId,
+) -> ViewAvailability<Vec<SeatId>> {
+    project_seats_for_task(project, snapshot, task, true)
+}
+
+fn project_seats_for_task(
+    project: ProjectId,
+    snapshot: SeatSnapshotSource<'_>,
+    task: TaskId,
+    recorded: bool,
 ) -> ViewAvailability<Vec<SeatId>> {
     let snapshot = match snapshot {
         SeatSnapshotSource::Available(snapshot) => snapshot,
@@ -173,16 +195,27 @@ fn active_seats_for_task(
     for seat in &snapshot.seats {
         match &seat.current_task {
             ViewAvailability::Available(Some(current)) if current.id == task => {
-                if matches!(&seat.current_run, ViewAvailability::Available(Some(_)))
-                    || seat.delivery.execution == ExecutionState::Active
-                {
+                if recorded && matches!(&seat.current_run, ViewAvailability::Available(Some(_))) {
+                    active_seats.push(seat.seat);
+                } else if !recorded && seat.delivery.execution == ExecutionState::Active {
                     active_seats.push(seat.seat);
                 } else {
-                    match &seat.current_run {
-                        ViewAvailability::Unknown => unknown = true,
-                        ViewAvailability::Unavailable => unavailable = true,
-                        ViewAvailability::Unsupported => unsupported = true,
-                        ViewAvailability::Available(_) => {}
+                    if recorded {
+                        match &seat.current_run {
+                            ViewAvailability::Unknown => unknown = true,
+                            ViewAvailability::Unavailable => unavailable = true,
+                            ViewAvailability::Unsupported => unsupported = true,
+                            ViewAvailability::Available(None | Some(_)) => {}
+                        }
+                    } else if matches!(&seat.current_run, ViewAvailability::Available(Some(_)))
+                        || matches!(
+                            seat.delivery.execution,
+                            ExecutionState::Unknown | ExecutionState::Stopping
+                        )
+                    {
+                        // Without a positive local active observation, absence is not proof
+                        // that execution stopped, even if no durable run row is available.
+                        unknown = true;
                     }
                 }
             }
@@ -190,7 +223,7 @@ fn active_seats_for_task(
             ViewAvailability::Unavailable => unavailable = true,
             ViewAvailability::Unsupported => unsupported = true,
             ViewAvailability::Available(None)
-                if seat.delivery.execution == ExecutionState::Active =>
+                if !recorded && seat.delivery.execution == ExecutionState::Active =>
             {
                 unknown = true;
             }
@@ -238,7 +271,7 @@ mod tests {
             delivery: SeatDeliveryControl {
                 desired_policy: ViewAvailability::Available(DeliveryPolicy::Automatic),
                 effective_guard: DeliveryGuardState::Open,
-                execution: ExecutionState::Idle,
+                execution: ExecutionState::Active,
                 quiescence: hull_core::QuiescenceState::Quiescent,
                 control_revision: ViewAvailability::Available(0),
                 held_delivery_count: ViewAvailability::Available(0),
@@ -298,7 +331,11 @@ mod tests {
         );
         let item = &snapshot.items[0];
         assert_eq!(
-            item.current_running_seat_ids,
+            item.observed_active_seat_ids,
+            ViewAvailability::Available(vec![seat])
+        );
+        assert_eq!(
+            item.recorded_running_seat_ids,
             ViewAvailability::Available(vec![seat])
         );
         assert_eq!(
@@ -307,6 +344,52 @@ mod tests {
                 count: 1,
                 owner_seat_ids: vec![seat],
             })
+        );
+    }
+
+    #[test]
+    fn persisted_running_row_is_recorded_without_claiming_local_execution() {
+        let project = ProjectId::new();
+        let task = TaskId::new();
+        let seat = SeatId::new();
+        let page = ProjectActiveWorkPage {
+            project,
+            items: vec![ProjectActiveWorkCandidate {
+                task,
+                title: "Ship feature".to_owned(),
+                scope: ViewAvailability::Unknown,
+                pending_obligations: ViewAvailability::Available(PendingWorkObligations {
+                    count: 1,
+                    owner_seat_ids: vec![seat],
+                }),
+            }],
+            has_more: false,
+            work_cursor: EventCursor::new(3),
+        };
+        let mut seat = seat_view(
+            project,
+            seat,
+            ViewAvailability::Available(Some(SeatTaskSummary {
+                id: task,
+                title: "Ship feature".to_owned(),
+            })),
+        );
+        let seat_id = seat.seat;
+        seat.delivery.execution = ExecutionState::Unknown;
+        let snapshot = SeatViewSnapshot {
+            project,
+            cursor: EventCursor::new(4),
+            observed_at: Timestamp::now(),
+            availability: ViewAvailability::Available(()),
+            seats: vec![seat],
+        };
+
+        let item = &project_active_work_snapshot_with_seat_view(page, &snapshot).items[0];
+
+        assert_eq!(item.observed_active_seat_ids, ViewAvailability::Unknown);
+        assert_eq!(
+            item.recorded_running_seat_ids,
+            ViewAvailability::Available(vec![seat_id])
         );
     }
 
@@ -366,7 +449,7 @@ mod tests {
         );
 
         assert_eq!(
-            active_work.items[0].current_running_seat_ids,
+            active_work.items[0].observed_active_seat_ids,
             ViewAvailability::Unknown
         );
         assert_eq!(
@@ -426,7 +509,7 @@ mod tests {
         assert_eq!(snapshot.items.len(), 1);
         assert_eq!(snapshot.seat_snapshot, ViewAvailability::Unavailable);
         assert_eq!(
-            snapshot.items[0].current_running_seat_ids,
+            snapshot.items[0].observed_active_seat_ids,
             ViewAvailability::Unavailable
         );
         assert_eq!(
@@ -503,7 +586,7 @@ mod tests {
             })
         );
         assert_eq!(
-            snapshot.items[0].current_running_seat_ids,
+            snapshot.items[0].observed_active_seat_ids,
             ViewAvailability::Available(Vec::new())
         );
         assert_eq!(
@@ -567,7 +650,7 @@ mod tests {
         );
         assert_eq!(snapshot.seat_snapshot, ViewAvailability::Unavailable);
         assert_eq!(
-            snapshot.items[0].current_running_seat_ids,
+            snapshot.items[0].observed_active_seat_ids,
             ViewAvailability::Unavailable
         );
         runtime
