@@ -36,6 +36,7 @@ mod project_lead;
 mod project_lead_work;
 mod project_mutation;
 mod project_reads;
+mod project_recently_done;
 mod project_tree;
 mod project_work;
 mod receipts;
@@ -96,6 +97,10 @@ pub use project_lead_work::CreateProjectLeadWorkInput;
 pub use project_mutation::{
     ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectMutationSnapshotState,
+};
+pub use project_recently_done::{
+    MAX_PROJECT_RECENTLY_DONE_ITEMS, ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind,
+    ProjectRecentlyDonePage,
 };
 pub(crate) use receipts::{
     attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash, payload_hash,
