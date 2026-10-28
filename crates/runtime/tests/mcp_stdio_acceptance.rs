@@ -559,6 +559,10 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
 }
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "The project-isolation acceptance journey verifies cross-call routing, per-registration process counts, and teardown together."
+)]
 // Runtime keeps one session per registration; this proves repeated calls reuse
 // those owned sessions without asserting MCP-pool behavior or key coalescing.
 async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
@@ -639,9 +643,13 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
         1,
         "repeated project A work must not reach B's server"
     );
-    let (task_b_again, owner_b_again) = create_task_for_project(&runtime, project_b).await;
+    let (retry_task_for_b, retry_owner_for_b) = create_task_for_project(&runtime, project_b).await;
     runtime
-        .submit(generate_command(project_b, task_b_again, owner_b_again))
+        .submit(generate_command(
+            project_b,
+            retry_task_for_b,
+            retry_owner_for_b,
+        ))
         .await
         .unwrap();
     assert_eq!(
