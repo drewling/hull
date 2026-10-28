@@ -3,6 +3,7 @@ use super::*;
 struct RepeatingFailureProvider {
     calls: Arc<AtomicUsize>,
     observed_messages: Arc<std::sync::Mutex<Vec<Vec<Message>>>>,
+    stop_after_repeated_block: bool,
 }
 
 impl Provider for RepeatingFailureProvider {
@@ -34,13 +35,17 @@ impl Provider for RepeatingFailureProvider {
             return Box::pin(async { Err(ProviderError::Transient) });
         };
         let name = tool.name.clone();
-        let target = if invocation == 5 {
+        let target = if invocation == 5 && !self.stop_after_repeated_block {
             "different-item"
         } else {
             "same-item"
         };
         let arguments = serde_json::json!({"target": target});
-        let call_count = if invocation == 0 { 2 } else { 1 };
+        let call_count = if invocation == 0 || (invocation == 3 && self.stop_after_repeated_block) {
+            2
+        } else {
+            1
+        };
         let events = (0..call_count)
             .flat_map(|index| {
                 let provider_call_id =
@@ -115,6 +120,7 @@ async fn repeated_failures_warn_then_block_only_the_same_call_for_the_user_messa
         Arc::new(RepeatingFailureProvider {
             calls: provider_calls.clone(),
             observed_messages: observed_messages.clone(),
+            stop_after_repeated_block: false,
         }),
         vec![ToolRegistration::new(Arc::new(FailingTool {
             schema: ToolSchema {
@@ -181,6 +187,110 @@ async fn repeated_failures_warn_then_block_only_the_same_call_for_the_user_messa
             block,
             ContentBlock::ToolResult(result)
                 if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "temporarily_unavailable")
+        ))
+    }));
+}
+
+#[tokio::test]
+async fn repeating_a_blocked_call_after_feedback_stops_and_surfaces_one_inbox_item() {
+    let root = tempfile::tempdir().unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let tool_calls = Arc::new(AtomicUsize::new(0));
+    let observed_messages = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": {"target": {"type": "string"}},
+        "required": ["target"],
+        "additionalProperties": false
+    });
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(RepeatingFailureProvider {
+            calls: provider_calls.clone(),
+            observed_messages: observed_messages.clone(),
+            stop_after_repeated_block: true,
+        }),
+        vec![ToolRegistration::new(Arc::new(FailingTool {
+            schema: ToolSchema {
+                name: "flaky".to_owned(),
+                version: 1,
+                schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema).unwrap()),
+                schema,
+            },
+            calls: tool_calls.clone(),
+        }))],
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            attempt,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "retry the same operation",
+            Some(20),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 5);
+    assert_eq!(tool_calls.load(Ordering::SeqCst), 5);
+    let store = runtime
+        .inner
+        .store
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .clone();
+    let stopped = store
+        .generation_retry_snapshot(project, run, attempt)
+        .unwrap();
+    assert_eq!(stopped.run.unwrap().state, RunState::Interrupted);
+    assert_eq!(
+        stopped.requested_attempt.unwrap().state,
+        AttemptState::Interrupted
+    );
+    let inbox = store
+        .decision_inbox_page(
+            Actor::User,
+            &[project],
+            hull_store::DecisionInboxFilter::WaitingOnYou,
+            None,
+            20,
+        )
+        .unwrap();
+    assert_eq!(inbox.decisions.len(), 1);
+    let decision = &inbox.decisions[0].request;
+    assert_eq!(
+        decision.question_kind,
+        hull_core::DecisionQuestionKind::Choose
+    );
+    assert!(decision.question.contains("does not resume the run"));
+    assert_eq!(decision.response_options[0].label, "I reviewed this stop");
+
+    let messages = observed_messages.lock().unwrap();
+    assert!(messages[4].iter().any(|message| {
+        message.content().iter().any(|block| matches!(
+            block,
+            ContentBlock::ToolResult(result)
+                if matches!(result.outcome(), ToolOutcome::Error { code, message } if code == "loop_detected" && message.contains("blocked this exact tool call"))
+        ))
+    }));
+    assert!(!messages[4].iter().any(|message| {
+        message.content().iter().any(|block| matches!(
+            block,
+            ContentBlock::ToolResult(result)
+                if matches!(result.outcome(), ToolOutcome::Error { message, .. } if message.contains("stopped this run"))
         ))
     }));
 }

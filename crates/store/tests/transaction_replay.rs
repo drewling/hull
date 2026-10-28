@@ -1,10 +1,15 @@
 use hull_core::{
-    ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash,
-    EventCursor, FileWriteConflictReason, FileWriteStatus, OwnerFence, ProjectId,
-    ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SourceRevision,
-    TaskId, TerminalReason, Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus,
+    Actor, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState, BlockedWorkContext,
+    CommandId, ContentHash, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
+    DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
+    DecisionRouteHop, DecisionState, DecisionUrgency, EventCursor, FileWriteConflictReason,
+    FileWriteStatus, MissionId, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId,
+    RunContext, RunId, RunState, RunStopReason, Scope, SeatId, SourceRevision, TaskId,
+    TerminalReason, Timestamp, TokenUsage, UsageRecord, UsageRoute, UsageStatus,
 };
-use hull_store::{GeneratePayloadHashV1, Store, StoreError};
+use hull_store::{
+    DecisionInboxFilter, GeneratePayloadHashV1, StopRunWithDecisionInput, Store, StoreError,
+};
 use std::sync::{Arc, Barrier};
 use tempfile::TempDir;
 
@@ -107,6 +112,113 @@ fn start_attempt(
         )
         .unwrap();
     (fence, run, attempt, operation)
+}
+
+#[test]
+fn loop_stop_atomically_interrupts_run_and_replays_one_user_inbox_item() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (fence, run, attempt, operation) = start_attempt(&store, project, owner);
+    let command_id = CommandId::new();
+    let now = Timestamp::now();
+    let input = StopRunWithDecisionInput {
+        command_id,
+        run,
+        attempt,
+        reason: RunStopReason::LoopDetected,
+        fence,
+        decision: DecisionRequest {
+            id: DecisionId::new(),
+            revision: DecisionRevision::FIRST,
+            scope: Scope::new(project, None, None).unwrap(),
+            created_at: now,
+            origin: DecisionOrigin {
+                task: None,
+                obligation: None,
+                requester: owner,
+                requester_generation: fence.generation,
+            },
+            route: vec![DecisionRouteHop {
+                holder: Actor::User,
+                entered_at: now,
+                state: DecisionHopState::Current,
+            }],
+            current_hop: Some(0),
+            state: DecisionState::Open,
+            urgency: DecisionUrgency::Urgent,
+            blocked: BlockedWorkContext {
+                count: 0,
+                items: Vec::new(),
+                summary: String::new(),
+            },
+            question_kind: DecisionQuestionKind::Choose,
+            question: "The run stopped after repeating a blocked tool call. Acknowledging does not resume it.".to_owned(),
+            response_options: vec![DecisionOption {
+                id: DecisionOptionId::new(),
+                response: DecisionResponseKind::Choose,
+                label: "I reviewed this stop".to_owned(),
+                constraints: Vec::new(),
+                action: None,
+            }],
+            evidence: Vec::new(),
+            proposal: None,
+        },
+    };
+
+    let mut mismatched_scope = input.clone();
+    mismatched_scope.decision.scope = Scope::new(project, Some(MissionId::new()), None).unwrap();
+    assert!(matches!(
+        store.stop_run_with_decision(mismatched_scope, &operation.as_ref()),
+        Err(StoreError::InvalidDecisionState)
+    ));
+
+    let first = store
+        .stop_run_with_decision(input.clone(), &operation.as_ref())
+        .unwrap();
+    let replay = store
+        .stop_run_with_decision(input.clone(), &operation.as_ref())
+        .unwrap();
+    assert_eq!(replay, first);
+
+    let snapshot = store
+        .generation_retry_snapshot(project, run, attempt)
+        .unwrap();
+    assert_eq!(snapshot.run.unwrap().state, RunState::Interrupted);
+    assert_eq!(
+        snapshot.requested_attempt.unwrap().state,
+        AttemptState::Interrupted
+    );
+    let inbox = store
+        .decision_inbox_page(
+            Actor::User,
+            &[project],
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+            10,
+        )
+        .unwrap();
+    assert_eq!(inbox.decisions.len(), 1);
+    assert_eq!(inbox.decisions[0].request.id, input.decision.id);
+    let events = store
+        .events_after(project, EventCursor::ZERO, 100)
+        .unwrap()
+        .events;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(
+                &event.event,
+                hull_core::DomainEvent::RunStopRecorded {
+                    run: event_run,
+                    reason: RunStopReason::LoopDetected,
+                    ..
+                } if *event_run == run
+            ))
+            .count(),
+        1
+    );
 }
 
 fn usage(project: ProjectId, owner: SeatId, run: RunId, attempt: AttemptId) -> UsageRecord {

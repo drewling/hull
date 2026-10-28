@@ -23,7 +23,7 @@ pub use context::{AttemptRouteSnapshot, OwnerFence, RunContext};
 pub use events::{
     Actor, AggregateId, AttemptState, CheckpointInvalidationReason, DecisionBlockerPin,
     DecisionSnapshot, DomainEvent, EventEnvelope, FileWriteConflictReason, FileWriteStatus,
-    JournalScope, QueueItemCloseReason, RunState,
+    JournalScope, QueueItemCloseReason, RunState, RunStopReason,
 };
 pub use formatting::{LocalTimestampDisplay, format_local_timestamp};
 pub use ids::{
