@@ -157,7 +157,9 @@ fn recently_done_header(
         })
         .child(
             h_flex()
+                .w_full()
                 .items_center()
+                .justify_start()
                 .gap(px(spacing::XS))
                 .text_size(px(META_SIZE))
                 .font_weight(FontWeight::MEDIUM)
@@ -373,14 +375,21 @@ fn recently_done_detail(
         .gap(px(PROJECT_HOME_SECTION_GAP))
         .child(
             Button::new("recently-done-back")
-                .icon(IconName::ChevronLeft)
-                .label("Back to project")
+                .text()
                 .small()
                 .ghost()
                 .w_full()
-                .justify_start()
                 .px(px(0.))
                 .tab_stop(true)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_start()
+                        .gap(px(spacing::XS))
+                        .child(Icon::new(IconName::ChevronLeft).xsmall())
+                        .child("Back to project"),
+                )
                 .on_click(move |_, window, cx| {
                     close_recently_done_detail(&weak, &focus, window, cx);
                 }),
@@ -464,15 +473,22 @@ fn recently_done_missing_item(
         .gap(px(spacing::MD))
         .child(
             Button::new("recently-done-back")
-                .icon(IconName::ChevronLeft)
-                .label("Back to project")
+                .text()
                 .small()
                 .ghost()
                 .w_full()
-                .justify_start()
                 .px(px(0.))
                 .track_focus(&detail_focus)
                 .tab_stop(true)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_start()
+                        .gap(px(spacing::XS))
+                        .child(Icon::new(IconName::ChevronLeft).xsmall())
+                        .child("Back to project"),
+                )
                 .on_click(move |_, window, cx| {
                     close_recently_done_detail(&weak, &focus, window, cx);
                 }),
