@@ -1257,6 +1257,31 @@ mod tests {
             recovery_action_focus, editor_focus,
             "Shift+Tab moves from the draft to the recovery action"
         );
+        view.update_in(test_cx, |view, _, cx| {
+            view.provider_recovery_busy = true;
+            cx.notify();
+        });
+        test_cx.update(|window, cx| window.draw(cx).clear(cx));
+        let busy_recovery_states = test_cx.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .filter(|snapshot| {
+                    snapshot.role() == Some(gpui::Role::Button)
+                        && snapshot.label() == Some("Refresh provider settings")
+                })
+                .map(|snapshot| (snapshot.label().map(str::to_owned), snapshot.disabled()))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(
+            busy_recovery_states,
+            vec![(Some("Refresh provider settings".to_owned()), Some(true))],
+            "busy recovery keeps the action label distinct while disabling it"
+        );
+        view.update_in(test_cx, |view, _, cx| {
+            view.provider_recovery_busy = false;
+            cx.notify();
+        });
+        test_cx.update(|window, cx| window.draw(cx).clear(cx));
         test_cx.simulate_keystrokes("tab");
         let reverse_editor_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
         assert_eq!(reverse_editor_focus, editor_focus);
