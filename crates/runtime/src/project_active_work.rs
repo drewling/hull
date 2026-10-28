@@ -222,28 +222,26 @@ fn project_seats_for_task(
     for seat in &snapshot.seats {
         match &seat.current_task {
             ViewAvailability::Available(Some(current)) if current.id == task => {
-                if recorded && matches!(&seat.current_run, ViewAvailability::Available(Some(_))) {
+                if (recorded && matches!(&seat.current_run, ViewAvailability::Available(Some(_))))
+                    || (!recorded && seat.delivery.execution == ExecutionState::Active)
+                {
                     active_seats.push(seat.seat);
-                } else if !recorded && seat.delivery.execution == ExecutionState::Active {
-                    active_seats.push(seat.seat);
-                } else {
-                    if recorded {
-                        match &seat.current_run {
-                            ViewAvailability::Unknown => unknown = true,
-                            ViewAvailability::Unavailable => unavailable = true,
-                            ViewAvailability::Unsupported => unsupported = true,
-                            ViewAvailability::Available(None | Some(_)) => {}
-                        }
-                    } else if matches!(&seat.current_run, ViewAvailability::Available(Some(_)))
-                        || matches!(
-                            seat.delivery.execution,
-                            ExecutionState::Unknown | ExecutionState::Stopping
-                        )
-                    {
-                        // Without a positive local active observation, absence is not proof
-                        // that execution stopped, even if no durable run row is available.
-                        unknown = true;
+                } else if recorded {
+                    match &seat.current_run {
+                        ViewAvailability::Unknown => unknown = true,
+                        ViewAvailability::Unavailable => unavailable = true,
+                        ViewAvailability::Unsupported => unsupported = true,
+                        ViewAvailability::Available(None | Some(_)) => {}
                     }
+                } else if matches!(&seat.current_run, ViewAvailability::Available(Some(_)))
+                    || matches!(
+                        seat.delivery.execution,
+                        ExecutionState::Unknown | ExecutionState::Stopping
+                    )
+                {
+                    // Without a positive local active observation, absence is not proof
+                    // that execution stopped, even if no durable run row is available.
+                    unknown = true;
                 }
             }
             ViewAvailability::Unknown => unknown = true,
