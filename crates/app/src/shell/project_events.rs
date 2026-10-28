@@ -50,6 +50,22 @@ impl ProjectEventProgress {
     }
 }
 
+fn project_event_invalidates_inbox(
+    project: ProjectId,
+    events: &[hull_core::EventEnvelope],
+) -> bool {
+    events.iter().any(|envelope| {
+        envelope.scope.project() == Some(project)
+            && matches!(
+                &envelope.event,
+                hull_core::DomainEvent::DecisionCreated { .. }
+                    | hull_core::DomainEvent::DecisionAnswered { .. }
+                    | hull_core::DomainEvent::DecisionRouteAdvanced { .. }
+                    | hull_core::DomainEvent::DecisionCancelled { .. }
+            )
+    })
+}
+
 fn project_event_selection_is_current(
     current_project: Option<ProjectId>,
     current_generation: u64,
@@ -264,6 +280,20 @@ impl AppShell {
         }));
     }
 
+    fn refresh_inbox_for_project_events(
+        &mut self,
+        project: ProjectId,
+        events: &[hull_core::EventEnvelope],
+        cx: &mut Context<Self>,
+    ) {
+        if project_event_invalidates_inbox(project, events) {
+            self.refresh_inbox_count(cx);
+            if let Some(inbox) = &self.inbox {
+                inbox.update(cx, crate::decisions_view::DecisionsView::refresh_external);
+            }
+        }
+    }
+
     fn apply_project_event_snapshot(
         &mut self,
         projection: &ProjectEventProjection<'_>,
@@ -298,6 +328,8 @@ impl AppShell {
         if projection_is_current {
             self.apply_project_event_seat_snapshot(snapshot);
         }
+
+        self.refresh_inbox_for_project_events(*project, &page.events, cx);
 
         let selected_seat = self.selected_index.and_then(|index| {
             let selected_id = self.snapshot.seats.get(index)?.id.as_str();
@@ -403,7 +435,13 @@ mod tests {
     };
     use crate::shell::ProjectSelection;
     use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
-    use hull_core::{CommandId, EventCursor, MissionId, ProjectId, SeatId};
+    use hull_core::{
+        Actor, AggregateId, BlockedWorkContext, CommandId, DecisionId, DecisionOption,
+        DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
+        DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionSnapshot, DecisionState,
+        DecisionUrgency, DomainEvent, EventCursor, EventEnvelope, EventId, Generation,
+        JournalScope, MissionId, ProjectId, Scope, SeatId, Timestamp,
+    };
     use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
     use std::{
         sync::mpsc,
@@ -576,6 +614,81 @@ mod tests {
             project,
             name,
         )
+    }
+
+    fn inbox_decision_event(project: ProjectId) -> EventEnvelope {
+        let scope = Scope::new(project, None, None).expect("project scope is valid");
+        let now = Timestamp::now();
+        EventEnvelope {
+            id: EventId::new(),
+            cursor: EventCursor::new(1),
+            schema_version: 1,
+            scope: JournalScope::Project(scope),
+            aggregate: AggregateId::Project(project),
+            aggregate_version: 1,
+            correlation: CommandId::new(),
+            causation: None,
+            actor: Actor::User,
+            occurred_at: now,
+            event: DomainEvent::DecisionCreated {
+                snapshot: DecisionSnapshot {
+                    request: DecisionRequest {
+                        id: DecisionId::new(),
+                        revision: DecisionRevision::FIRST,
+                        scope,
+                        created_at: now,
+                        origin: DecisionOrigin {
+                            task: None,
+                            obligation: None,
+                            requester: SeatId::new(),
+                            requester_generation: Generation::FIRST,
+                        },
+                        route: vec![DecisionRouteHop {
+                            holder: Actor::User,
+                            entered_at: now,
+                            state: hull_core::DecisionHopState::Current,
+                        }],
+                        current_hop: Some(0),
+                        state: DecisionState::Open,
+                        urgency: DecisionUrgency::Normal,
+                        blocked: BlockedWorkContext {
+                            count: 0,
+                            items: Vec::new(),
+                            summary: String::new(),
+                        },
+                        question_kind: DecisionQuestionKind::Choose,
+                        question: "Choose a route".into(),
+                        response_options: vec![DecisionOption {
+                            id: DecisionOptionId::new(),
+                            response: DecisionResponseKind::Choose,
+                            label: "Continue".into(),
+                            constraints: Vec::new(),
+                            action: None,
+                        }],
+                        evidence: Vec::new(),
+                        proposal: None,
+                    },
+                    blocker_pin: None,
+                    model_proposal: None,
+                },
+            },
+        }
+    }
+
+    #[test]
+    fn decision_event_invalidates_inbox_only_for_its_project() {
+        let project = ProjectId::new();
+        let foreign_project = ProjectId::new();
+        let event = inbox_decision_event(project);
+
+        assert!(super::project_event_invalidates_inbox(
+            project,
+            std::slice::from_ref(&event)
+        ));
+        assert!(!super::project_event_invalidates_inbox(
+            foreign_project,
+            &[event]
+        ));
     }
 
     #[test]

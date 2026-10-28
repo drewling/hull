@@ -246,6 +246,10 @@ impl DecisionsView {
         cx.notify();
     }
 
+    pub(crate) fn refresh_external(&mut self, cx: &mut Context<Self>) {
+        self.reload(false, cx);
+    }
+
     fn reload(&mut self, append: bool, cx: &mut Context<Self>) {
         self.confirmation = None;
         let cursor = if append {
