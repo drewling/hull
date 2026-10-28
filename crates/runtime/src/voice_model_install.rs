@@ -1,7 +1,7 @@
 //! Explicit, checksum-verified installation of the local Parakeet voice model.
 
 use bzip2::read::BzDecoder;
-use futures_util::StreamExt;
+use futures_util::{Stream, StreamExt};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
@@ -12,6 +12,7 @@ use tar::Archive;
 use tempfile::{NamedTempFile, TempDir};
 use thiserror::Error;
 use tokio::io::AsyncWriteExt;
+use tokio_util::sync::CancellationToken;
 
 const MODEL_ARCHIVE_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2";
 const MODEL_ARCHIVE_DIRECTORY: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
@@ -40,6 +41,8 @@ pub enum VoiceModelInstallError {
     InvalidArchive,
     #[error("the existing voice model installation is incomplete; remove it before reinstalling")]
     IncompleteInstallation,
+    #[error("voice model installation was canceled")]
+    Cancelled,
     #[error("voice model installer worker failed: {0}")]
     Worker(#[from] tokio::task::JoinError),
 }
@@ -51,7 +54,13 @@ pub enum VoiceModelInstallError {
 ///
 /// # Errors
 /// Returns an error if downloading, checksum validation, safe extraction, or promotion fails.
-pub async fn install_voice_model(artifact_root: &Path) -> Result<bool, VoiceModelInstallError> {
+pub async fn install_voice_model(
+    artifact_root: &Path,
+    cancellation: CancellationToken,
+) -> Result<bool, VoiceModelInstallError> {
+    if cancellation.is_cancelled() {
+        return Err(VoiceModelInstallError::Cancelled);
+    }
     let voice_root = artifact_root.join(VOICE_DIRECTORY);
     let destination = voice_root.join(MODEL_DIRECTORY);
     if destination.exists() {
@@ -63,11 +72,11 @@ pub async fn install_voice_model(artifact_root: &Path) -> Result<bool, VoiceMode
 
     let archive = NamedTempFile::new_in(&voice_root)?;
     let archive_path = archive.path().to_path_buf();
-    let response = reqwest::Client::new()
-        .get(MODEL_ARCHIVE_URL)
-        .send()
-        .await?
-        .error_for_status()?;
+    let response = tokio::select! {
+        () = cancellation.cancelled() => return Err(VoiceModelInstallError::Cancelled),
+        response = reqwest::Client::new().get(MODEL_ARCHIVE_URL).send() => response?,
+    }
+    .error_for_status()?;
     if response
         .content_length()
         .is_some_and(|length| length != MODEL_ARCHIVE_BYTES)
@@ -76,44 +85,32 @@ pub async fn install_voice_model(artifact_root: &Path) -> Result<bool, VoiceMode
     }
 
     let mut output = tokio::fs::File::create(&archive_path).await?;
-    let mut stream = response.bytes_stream();
-    let mut hasher = Sha256::new();
-    let mut size = 0_u64;
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk?;
-        size = size
-            .checked_add(
-                u64::try_from(chunk.len()).map_err(|_| VoiceModelInstallError::ChecksumMismatch)?,
-            )
-            .ok_or(VoiceModelInstallError::ChecksumMismatch)?;
-        if size > MODEL_ARCHIVE_BYTES {
-            return Err(VoiceModelInstallError::ChecksumMismatch);
-        }
-        hasher.update(&chunk);
-        output.write_all(&chunk).await?;
-    }
+    let stream = response
+        .bytes_stream()
+        .map(|chunk| chunk.map_err(VoiceModelInstallError::from));
+    write_archive_stream(
+        stream,
+        &mut output,
+        &cancellation,
+        MODEL_ARCHIVE_BYTES,
+        MODEL_ARCHIVE_SHA256,
+    )
+    .await?;
     output.flush().await?;
     output.sync_all().await?;
     drop(output);
 
-    if size != MODEL_ARCHIVE_BYTES || digest_hex(hasher.finalize()) != MODEL_ARCHIVE_SHA256 {
-        return Err(VoiceModelInstallError::ChecksumMismatch);
-    }
-
     let staging = TempDir::new_in(&voice_root)?;
-    let archive_for_worker = archive_path.clone();
-    let staging_path = staging.path().to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        extract_archive(
-            &archive_for_worker,
-            &staging_path,
-            MODEL_ARCHIVE_SHA256,
-            MODEL_ARCHIVE_BYTES,
-        )
-    })
-    .await??;
-    if !model_files_are_complete(staging.path()) {
-        return Err(VoiceModelInstallError::InvalidArchive);
+    let staging = extract_to_staging(
+        archive_path,
+        staging,
+        cancellation.clone(),
+        MODEL_ARCHIVE_SHA256,
+        MODEL_ARCHIVE_BYTES,
+    )
+    .await?;
+    if cancellation.is_cancelled() {
+        return Err(VoiceModelInstallError::Cancelled);
     }
     fs::write(staging.path().join("NOTICE.txt"), ATTRIBUTION)?;
     fs::rename(staging.path(), &destination)?;
@@ -127,13 +124,84 @@ fn model_files_are_complete(directory: &Path) -> bool {
     })
 }
 
+async fn write_archive_stream<S, B, E>(
+    mut stream: S,
+    output: &mut tokio::fs::File,
+    cancellation: &CancellationToken,
+    expected_size: u64,
+    expected_digest: &str,
+) -> Result<(), VoiceModelInstallError>
+where
+    S: Stream<Item = Result<B, E>> + Unpin,
+    B: AsRef<[u8]>,
+    E: Into<VoiceModelInstallError>,
+{
+    let mut hasher = Sha256::new();
+    let mut size = 0_u64;
+    loop {
+        let next = tokio::select! {
+            () = cancellation.cancelled() => return Err(VoiceModelInstallError::Cancelled),
+            next = stream.next() => next,
+        };
+        let Some(chunk) = next else {
+            break;
+        };
+        let chunk = chunk.map_err(Into::into)?;
+        let bytes = chunk.as_ref();
+        size = size
+            .checked_add(
+                u64::try_from(bytes.len()).map_err(|_| VoiceModelInstallError::ChecksumMismatch)?,
+            )
+            .ok_or(VoiceModelInstallError::ChecksumMismatch)?;
+        if size > expected_size {
+            return Err(VoiceModelInstallError::ChecksumMismatch);
+        }
+        hasher.update(bytes);
+        tokio::select! {
+            () = cancellation.cancelled() => return Err(VoiceModelInstallError::Cancelled),
+            result = output.write_all(bytes) => result?,
+        }
+    }
+    if size == expected_size && digest_hex(hasher.finalize()) == expected_digest {
+        Ok(())
+    } else {
+        Err(VoiceModelInstallError::ChecksumMismatch)
+    }
+}
+
+async fn extract_to_staging(
+    archive_path: PathBuf,
+    staging: TempDir,
+    cancellation: CancellationToken,
+    expected_digest: &str,
+    expected_size: u64,
+) -> Result<TempDir, VoiceModelInstallError> {
+    let expected_digest = expected_digest.to_owned();
+    tokio::task::spawn_blocking(move || {
+        extract_archive(
+            &archive_path,
+            staging.path(),
+            &expected_digest,
+            expected_size,
+            &cancellation,
+        )?;
+        if !model_files_are_complete(staging.path()) {
+            return Err(VoiceModelInstallError::InvalidArchive);
+        }
+        fs::write(staging.path().join("NOTICE.txt"), ATTRIBUTION)?;
+        Ok(staging)
+    })
+    .await?
+}
+
 fn extract_archive(
     archive_path: &Path,
     destination: &Path,
     expected_digest: &str,
     expected_size: u64,
+    cancellation: &CancellationToken,
 ) -> Result<(), VoiceModelInstallError> {
-    verify_archive_digest(archive_path, expected_digest, expected_size)?;
+    verify_archive_digest(archive_path, expected_digest, expected_size, cancellation)?;
     let archive_file = File::open(archive_path)?;
     let mut archive = Archive::new(BzDecoder::new(archive_file));
     let entries = archive
@@ -142,6 +210,9 @@ fn extract_archive(
     let mut found = [false; MODEL_FILES.len()];
 
     for entry in entries {
+        if cancellation.is_cancelled() {
+            return Err(VoiceModelInstallError::Cancelled);
+        }
         let mut entry = entry.map_err(|_| VoiceModelInstallError::InvalidArchive)?;
         let path = entry
             .path()
@@ -170,7 +241,7 @@ fn extract_archive(
             .write(true)
             .create_new(true)
             .open(output_path)?;
-        let copied = io::copy(&mut entry, &mut output)?;
+        let copied = copy_cancellable(&mut entry, &mut output, cancellation)?;
         if copied == 0 {
             return Err(VoiceModelInstallError::InvalidArchive);
         }
@@ -189,12 +260,16 @@ fn verify_archive_digest(
     archive_path: &Path,
     expected_digest: &str,
     expected_size: u64,
+    cancellation: &CancellationToken,
 ) -> Result<(), VoiceModelInstallError> {
     let mut file = File::open(archive_path)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0_u8; 64 * 1024].into_boxed_slice();
     let mut size = 0_u64;
     loop {
+        if cancellation.is_cancelled() {
+            return Err(VoiceModelInstallError::Cancelled);
+        }
         let count = file.read(&mut buffer)?;
         if count == 0 {
             break;
@@ -216,6 +291,28 @@ fn verify_archive_digest(
     }
 }
 
+fn copy_cancellable(
+    reader: &mut impl Read,
+    writer: &mut impl Write,
+    cancellation: &CancellationToken,
+) -> Result<u64, VoiceModelInstallError> {
+    let mut buffer = vec![0_u8; 64 * 1024].into_boxed_slice();
+    let mut copied = 0_u64;
+    loop {
+        if cancellation.is_cancelled() {
+            return Err(VoiceModelInstallError::Cancelled);
+        }
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            return Ok(copied);
+        }
+        writer.write_all(&buffer[..count])?;
+        copied = copied
+            .checked_add(u64::try_from(count).map_err(|_| VoiceModelInstallError::InvalidArchive)?)
+            .ok_or(VoiceModelInstallError::InvalidArchive)?;
+    }
+}
+
 fn digest_hex(digest: impl AsRef<[u8]>) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut output = String::with_capacity(digest.as_ref().len() * 2);
@@ -230,7 +327,13 @@ fn digest_hex(digest: impl AsRef<[u8]>) -> String {
 mod tests {
     use super::*;
     use bzip2::{Compression, write::BzEncoder};
+    use futures_util::stream::poll_fn;
+    use std::{
+        sync::Arc,
+        task::{Context, Poll},
+    };
     use tar::{Builder, Header};
+    use tokio::sync::Notify;
 
     fn fixture_archive(files: &[(&str, &[u8])]) -> Vec<u8> {
         let encoder = BzEncoder::new(Vec::new(), Compression::fast());
@@ -266,6 +369,7 @@ mod tests {
                 &staging,
                 MODEL_ARCHIVE_SHA256,
                 MODEL_ARCHIVE_BYTES,
+                &CancellationToken::new(),
             ),
             Err(VoiceModelInstallError::ChecksumMismatch)
         ));
@@ -291,7 +395,14 @@ mod tests {
         let staging = directory.path().join("staging");
         fs::create_dir(&staging).expect("create staging");
 
-        extract_archive(&archive_path, &staging, &digest, size).expect("extract model fixture");
+        extract_archive(
+            &archive_path,
+            &staging,
+            &digest,
+            size,
+            &CancellationToken::new(),
+        )
+        .expect("extract model fixture");
         assert!(model_files_are_complete(&staging));
         assert!(!staging.join("extra.txt").exists());
     }
@@ -308,7 +419,7 @@ mod tests {
             fs::write(model.join(name), b"existing model data").expect("write model file");
         }
 
-        let installed = install_voice_model(artifact_root.path())
+        let installed = install_voice_model(artifact_root.path(), CancellationToken::new())
             .await
             .expect("reuse installed model");
 
@@ -317,5 +428,122 @@ mod tests {
             fs::read(model.join(MODEL_FILES[0])).expect("read existing file"),
             b"existing model data"
         );
+    }
+
+    #[tokio::test]
+    async fn canceled_download_removes_partial_archive() {
+        let directory = tempfile::tempdir().expect("artifact root");
+        let archive = NamedTempFile::new_in(directory.path()).expect("partial archive");
+        let archive_path = archive.path().to_path_buf();
+        let cancellation = CancellationToken::new();
+        let waiting_for_stream = Arc::new(Notify::new());
+        let task_cancellation = cancellation.clone();
+        let task_waiting = waiting_for_stream.clone();
+
+        let install = tokio::spawn(async move {
+            let mut output = tokio::fs::OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(archive.path())
+                .await
+                .expect("open partial archive");
+            let mut sent_chunk = false;
+            let stream = poll_fn(move |_context: &mut Context<'_>| {
+                if sent_chunk {
+                    task_waiting.notify_one();
+                    Poll::Pending
+                } else {
+                    sent_chunk = true;
+                    Poll::Ready(Some(Ok::<_, VoiceModelInstallError>(b"partial".to_vec())))
+                }
+            });
+            let result = write_archive_stream(
+                stream,
+                &mut output,
+                &task_cancellation,
+                100,
+                "not-the-partial-hash",
+            )
+            .await;
+            drop(output);
+            drop(archive);
+            result
+        });
+
+        waiting_for_stream.notified().await;
+        cancellation.cancel();
+        assert!(matches!(
+            install.await.expect("installer task"),
+            Err(VoiceModelInstallError::Cancelled)
+        ));
+        assert!(!archive_path.exists());
+    }
+
+    #[tokio::test]
+    async fn canceled_blocking_extraction_removes_staging_directory() {
+        struct CancelAfterFirstRead(CancellationToken, bool);
+
+        impl Read for CancelAfterFirstRead {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                if self.1 {
+                    return Ok(0);
+                }
+                self.1 = true;
+                let count = buffer.len().min(8);
+                buffer[..count].fill(b'x');
+                self.0.cancel();
+                Ok(count)
+            }
+        }
+
+        let directory = tempfile::tempdir().expect("artifact root");
+        let staging = TempDir::new_in(directory.path()).expect("staging directory");
+        let staging_path = staging.path().to_path_buf();
+        let cancellation = CancellationToken::new();
+        let worker_cancellation = cancellation.clone();
+
+        let (result, worker_staging_path) = tokio::task::spawn_blocking(move || {
+            let staging_path = staging.path().to_path_buf();
+            let result = (|| {
+                let mut output = File::create(staging.path().join("encoder.int8.onnx"))?;
+                copy_cancellable(
+                    &mut CancelAfterFirstRead(worker_cancellation, false),
+                    &mut output,
+                    &cancellation,
+                )?;
+                Ok::<(), VoiceModelInstallError>(())
+            })();
+            drop(staging);
+            (result, staging_path)
+        })
+        .await
+        .expect("extraction worker");
+
+        assert!(matches!(result, Err(VoiceModelInstallError::Cancelled)));
+        assert_eq!(worker_staging_path, staging_path);
+        assert!(!staging_path.exists());
+    }
+
+    #[tokio::test]
+    async fn canceled_staging_worker_drops_its_tempdir() {
+        let directory = tempfile::tempdir().expect("artifact root");
+        let archive_path = directory.path().join("partial.tar.bz2");
+        fs::write(&archive_path, b"partial archive").expect("write archive");
+        let staging = TempDir::new_in(directory.path()).expect("staging directory");
+        let staging_path = staging.path().to_path_buf();
+        let cancellation = CancellationToken::new();
+        cancellation.cancel();
+
+        let result = extract_to_staging(
+            archive_path,
+            staging,
+            cancellation,
+            MODEL_ARCHIVE_SHA256,
+            MODEL_ARCHIVE_BYTES,
+        )
+        .await;
+
+        assert!(matches!(result, Err(VoiceModelInstallError::Cancelled)));
+        assert!(!staging_path.exists());
     }
 }
