@@ -1528,7 +1528,7 @@ async fn cancellation_after_dropped_finalizer_leaves_checkpoint_artifact_unadmit
         .unwrap();
     release_tx.send(()).unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(3), async {
-        while runtime.inner.in_flight_store_calls.load(Ordering::Acquire) != 0 {
+        while runtime.inner.store_workers.in_flight() != 0 {
             tokio::task::yield_now().await;
         }
     })
