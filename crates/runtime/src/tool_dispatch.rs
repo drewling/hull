@@ -30,6 +30,19 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 impl Runtime {
+    fn denied_team_tool(call: &ToolCall, reason: &str) -> (ToolCall, hull_core::ToolResult) {
+        (
+            call.clone(),
+            hull_core::ToolResult::new(
+                call.id(),
+                EffectId::new(),
+                ToolOutcome::Denied {
+                    reason: reason.to_owned(),
+                },
+            ),
+        )
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "The intent, dispatch marker, execution and settlement sequence must remain auditable in one broker path."
@@ -82,6 +95,18 @@ impl Runtime {
             }
             return Err(RuntimeError::UnknownTool);
         };
+        let required_lead_project = registration.backend.requires_project_lead();
+        if let Some(lead_project) = required_lead_project
+            && (lead_project != project
+                || !self
+                    .active_project_lead_matches(lead_project, context.owner)
+                    .await?)
+        {
+            return Ok(Self::denied_team_tool(
+                &call,
+                "project team management is unavailable to this seat",
+            ));
+        }
         let is_mcp = matches!(&registration.backend, ToolBackend::Mcp { .. });
         if call.provider_call_id().is_none()
             || (!is_mcp
@@ -169,22 +194,59 @@ impl Runtime {
         let call_id = call.id();
         let tool_name = call.name().to_owned();
         if !is_mcp {
-            let arguments_hash = arguments_hash.clone();
+            let arguments_hash_for_intent = arguments_hash.clone();
             let operation_for_intent = operation.clone();
-            self.store_call(move |store| {
-                store.record_effect_intent(
-                    CommandId::new(),
-                    run,
-                    attempt,
-                    effect,
-                    call_id,
-                    &tool_name,
-                    arguments_hash.clone(),
-                    fence,
-                    &operation_for_intent,
-                )
-            })
-            .await?;
+            let intent_result = if let Some(lead_project) = required_lead_project {
+                self.store_call(move |store| {
+                    store.record_project_lead_effect_intent(
+                        CommandId::new(),
+                        run,
+                        attempt,
+                        effect,
+                        call_id,
+                        &tool_name,
+                        arguments_hash_for_intent,
+                        fence,
+                        &operation_for_intent,
+                        lead_project,
+                    )
+                })
+                .await
+            } else {
+                self.store_call(move |store| {
+                    store.record_effect_intent(
+                        CommandId::new(),
+                        run,
+                        attempt,
+                        effect,
+                        call_id,
+                        &tool_name,
+                        arguments_hash_for_intent,
+                        fence,
+                        &operation_for_intent,
+                    )
+                })
+                .await
+            };
+            if let Err(error) = intent_result {
+                if required_lead_project.is_some()
+                    && matches!(
+                        &error,
+                        RuntimeError::Store(
+                            StoreError::ProjectLeadUnavailable
+                                | StoreError::InvalidProjectLeadDesignation
+                                | StoreError::ProjectNotFound
+                                | StoreError::StaleFence
+                        )
+                    )
+                {
+                    return Ok(Self::denied_team_tool(
+                        &call,
+                        "project team management is unavailable to this seat",
+                    ));
+                }
+                return Err(error);
+            }
 
             if cancellation.is_cancelled() {
                 return Err(RuntimeError::Provider(ProviderError::Cancelled));
@@ -285,6 +347,8 @@ impl Runtime {
                 self,
                 *project,
                 context.owner.seat,
+                context.run,
+                context.owner,
                 &call,
                 cancellation.clone(),
             )
@@ -294,6 +358,19 @@ impl Runtime {
                 self,
                 *project,
                 context.owner.seat,
+                context.run,
+                context.owner,
+                &call,
+                cancellation.clone(),
+            )
+            .await
+        } else if let ToolBackend::ProjectRenamePod { project } = &registration.backend {
+            team_composition::rename_pod(
+                self,
+                *project,
+                context.owner.seat,
+                context.run,
+                context.owner,
                 &call,
                 cancellation.clone(),
             )
@@ -689,8 +766,9 @@ fn validate_tool_backend(
             Err(RuntimeError::InvalidToolArguments)
         };
     }
-    if let ToolBackend::ProjectCreatePod { project } | ToolBackend::ProjectSetSeatPod { project } =
-        backend
+    if let ToolBackend::ProjectCreatePod { project }
+    | ToolBackend::ProjectRenamePod { project }
+    | ToolBackend::ProjectSetSeatPod { project } = backend
     {
         return if context.scope.project() == *project {
             Ok(())
@@ -733,6 +811,7 @@ fn validate_tool_backend(
         | ToolBackend::ProjectListDir { .. } => unreachable!("handled above"),
         ToolBackend::ProjectApplyPatch { .. }
         | ToolBackend::ProjectCreatePod { .. }
+        | ToolBackend::ProjectRenamePod { .. }
         | ToolBackend::ProjectSetSeatPod { .. }
         | ToolBackend::BoundedProcess { .. } => {
             unreachable!("handled above")
