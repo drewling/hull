@@ -36,64 +36,19 @@ pub(super) fn project_home_recently_done(
     } else {
         snapshot.items.len().to_string()
     };
-    let header: gpui::AnyElement = if needs_you_nonempty {
-        let weak = shell.clone();
-        Button::new("project-home-recently-done-toggle")
-            .text()
-            .small()
-            .ghost()
-            .h(px(PROJECT_HOME_ROW_HEIGHT))
-            .px(px(0.))
-            .accessibility_label(if collapsed {
-                format!("Expand Recently done, {count} items")
-            } else {
-                format!("Collapse Recently done, {count} items")
-            })
-            .on_click(move |_, _, cx| {
-                let _ = weak.update(cx, |shell, cx| {
-                    if let Some(home) = shell.project_home.as_mut() {
-                        let expanded = home
-                            .recently_done_expanded
-                            .unwrap_or_else(|| !needs_you_nonempty);
-                        home.recently_done_expanded = Some(!expanded);
-                    }
-                    cx.notify();
-                });
-            })
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap(px(spacing::XS))
-                    .child(format!("Recently done · {count}"))
-                    .child(
-                        Icon::new(if collapsed {
-                            IconName::ChevronRight
-                        } else {
-                            IconName::ChevronDown
-                        })
-                        .xsmall()
-                        .text_color(theme.text_muted),
-                    ),
-            )
-            .into_any_element()
-    } else {
+    let mut section =
         div()
-            .h(px(PROJECT_HOME_ROW_HEIGHT))
             .flex()
-            .items_center()
-            .text_size(px(META_SIZE))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme.text_muted)
-            .child(format!("Recently done · {count}"))
-            .into_any_element()
-    };
-
-    let mut section = div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .gap(px(spacing::XS))
-        .child(header);
+            .flex_col()
+            .w_full()
+            .gap(px(spacing::XS))
+            .child(recently_done_header(
+                &count,
+                needs_you_nonempty,
+                collapsed,
+                theme,
+                shell,
+            ));
     if !collapsed {
         let focus_handles = snapshot
             .items
@@ -130,6 +85,64 @@ pub(super) fn project_home_recently_done(
         section = section.child(list);
     }
     section.into_any_element()
+}
+
+fn recently_done_header(
+    count: &str,
+    needs_you_nonempty: bool,
+    collapsed: bool,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> gpui::AnyElement {
+    if needs_you_nonempty {
+        let weak = shell.clone();
+        Button::new("project-home-recently-done-toggle")
+            .text()
+            .small()
+            .ghost()
+            .h(px(PROJECT_HOME_ROW_HEIGHT))
+            .px(px(0.))
+            .accessibility_label(if collapsed {
+                format!("Expand Recently done, {count} items")
+            } else {
+                format!("Collapse Recently done, {count} items")
+            })
+            .on_click(move |_, _, cx| {
+                let _ = weak.update(cx, |shell, cx| {
+                    if let Some(home) = shell.project_home.as_mut() {
+                        let expanded = home.recently_done_expanded.unwrap_or(!needs_you_nonempty);
+                        home.recently_done_expanded = Some(!expanded);
+                    }
+                    cx.notify();
+                });
+            })
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(px(spacing::XS))
+                    .child(format!("Recently done · {count}"))
+                    .child(
+                        Icon::new(if collapsed {
+                            IconName::ChevronRight
+                        } else {
+                            IconName::ChevronDown
+                        })
+                        .xsmall()
+                        .text_color(theme.text_muted),
+                    ),
+            )
+            .into_any_element()
+    } else {
+        div()
+            .h(px(PROJECT_HOME_ROW_HEIGHT))
+            .flex()
+            .items_center()
+            .text_size(px(META_SIZE))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.text_muted)
+            .child(format!("Recently done · {count}"))
+            .into_any_element()
+    }
 }
 
 fn recently_done_row(
@@ -211,41 +224,53 @@ fn recently_done_row(
                 .px(px(0.))
                 .justify_start()
                 .accessibility_label(format!("Open {title}. {outcome}. {accepted_age}."))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .min_w_0()
-                        .items_center()
-                        .gap(px(spacing::MD))
-                        .child(div().size(px(8.)).rounded_full().bg(theme.status_running))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(BODY_SIZE))
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text_muted)
-                                .child(outcome),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text_faint)
-                                .child(accepted_age),
-                        ),
-                )
+                .child(recently_done_row_content(
+                    &title,
+                    &outcome,
+                    &accepted_age,
+                    theme,
+                ))
                 .on_click(move |_, _, cx| open_recently_done_item(&weak_click, task, cx)),
         );
     theme.list_row(row, is_focused)
+}
+
+fn recently_done_row_content(
+    title: &str,
+    outcome: &str,
+    accepted_age: &str,
+    theme: &Theme,
+) -> impl IntoElement {
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap(px(spacing::MD))
+        .child(div().size(px(8.)).rounded_full().bg(theme.status_running))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(BODY_SIZE))
+                .child(title.to_owned()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(outcome.to_owned()),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_faint)
+                .child(accepted_age.to_owned()),
+        )
 }
 
 fn open_recently_done_item(
