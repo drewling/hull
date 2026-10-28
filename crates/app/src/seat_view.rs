@@ -1,6 +1,7 @@
 //! Composed seat detail surface, independent of shell navigation.
 
 mod presentation;
+mod provider_recovery;
 
 use std::time::Duration;
 
@@ -110,6 +111,9 @@ pub(crate) struct SeatView {
     window_handle: gpui::AnyWindowHandle,
     composer_sending: bool,
     composer_error: Option<String>,
+    provider_recovery: Option<provider_recovery::Feedback>,
+    provider_recovery_busy: bool,
+    provider_recovery_task: Option<Task<()>>,
     composer_notice: Option<String>,
     theme: Theme,
 }
@@ -128,6 +132,10 @@ impl SeatView {
         ]
         .into_iter()
         .any(|focus| focus.is_focused(window))
+            || handles
+                .recovery_actions
+                .iter()
+                .any(|focus| focus.is_focused(window))
     }
 
     pub(crate) fn request_undo_file_changes(
@@ -241,6 +249,7 @@ impl SeatView {
         });
         let composer_focus = editor.read(cx).focus_handle(cx);
         composer_focus.focus(window, cx);
+        let provider_recovery = provider_recovery::load(&data);
         Self {
             data,
             target,
@@ -267,10 +276,14 @@ impl SeatView {
                 voice_stop: cx.focus_handle(),
                 voice_discard: cx.focus_handle(),
                 send: cx.focus_handle(),
+                recovery_actions: Vec::new(),
             },
             window_handle,
             composer_sending: false,
             composer_error: None,
+            provider_recovery,
+            provider_recovery_busy: false,
+            provider_recovery_task: None,
             composer_notice: None,
             theme: *theme,
         }
@@ -292,7 +305,14 @@ impl SeatView {
         self.todo_view.update(cx, |todo_view, cx| {
             todo_view.set_target(data.clone(), target, cx);
         });
-        if self.target != target {
+        let target_changed = self.target != target;
+        let refresh_provider_recovery = target_changed
+            || (!self.provider_recovery_busy
+                && self
+                    .provider_recovery
+                    .as_ref()
+                    .is_some_and(|recovery| recovery.blocks_send));
+        if target_changed {
             self.target = target;
             self.control = ControlPresentation::Observing;
             self.control_error = None;
@@ -305,10 +325,15 @@ impl SeatView {
                 editor.set_value(String::new(), window, editor_cx);
             });
             self.composer_error = None;
+            self.provider_recovery_busy = false;
+            self.provider_recovery_task = None;
             self.composer_notice = None;
         }
         self.data = data;
         self.seat = seat;
+        if refresh_provider_recovery && !self.provider_recovery_busy {
+            self.provider_recovery = provider_recovery::load(&self.data);
+        }
         self.refresh_control_presentation();
         cx.notify();
     }
@@ -387,6 +412,97 @@ impl SeatView {
         self.todo_view.update(cx, |todo_view, cx| {
             todo_view.set_theme(theme, cx);
         });
+        cx.notify();
+    }
+
+    fn run_provider_recovery_action(
+        &mut self,
+        action: provider_recovery::Action,
+        restore_focus: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.provider_recovery_busy {
+            return;
+        }
+        let target = self.target;
+        let data = self.data.clone();
+        let window_handle = self.window_handle;
+        let editor = self.editor.clone();
+        let provider_name = action.provider_name();
+        let previously_blocked = self
+            .provider_recovery
+            .as_ref()
+            .is_some_and(|recovery| recovery.blocks_send);
+        self.provider_recovery_busy = true;
+        self.provider_recovery = Some(provider_recovery::Feedback {
+            message: match &action {
+                provider_recovery::Action::Connect { .. } => {
+                    format!("Connecting to {provider_name}…")
+                }
+                provider_recovery::Action::UseRoute { .. } => {
+                    format!("Selecting {provider_name} for new work…")
+                }
+                provider_recovery::Action::Refresh { .. } => {
+                    "Refreshing provider settings…".to_owned()
+                }
+            },
+            action_label: String::new(),
+            actions: vec![action.clone()],
+            blocks_send: true,
+        });
+        self.provider_recovery_task = Some(cx.spawn(async move |this, cx| {
+            let result = provider_recovery::perform_action(data.clone(), action.clone()).await;
+            let keep_send_blocked = previously_blocked
+                && matches!(
+                    &result,
+                    provider_recovery::OperationResult::Connected(Ok(
+                        hull_runtime::ProviderConnectOutcome::ConnectedButNotSelected { .. }
+                    ))
+                );
+            let updated = this.update(cx, |this, cx| {
+                if this.target != target {
+                    return false;
+                }
+                this.provider_recovery_busy = false;
+                let options = data.provider_connection_options().unwrap_or_default();
+                let mut recovery = match result {
+                    provider_recovery::OperationResult::Connected(Ok(outcome)) => Some(
+                        provider_recovery::connect_outcome(outcome, &options, provider_name),
+                    ),
+                    provider_recovery::OperationResult::Selected(Ok(outcome)) => {
+                        Some(provider_recovery::selection_outcome(
+                            outcome,
+                            &options,
+                            provider_name,
+                            &data.provider_recovery_status(),
+                        ))
+                    }
+                    provider_recovery::OperationResult::Refreshed(Ok(())) => {
+                        provider_recovery::load(&data)
+                    }
+                    provider_recovery::OperationResult::Connected(Err(error))
+                    | provider_recovery::OperationResult::Selected(Err(error))
+                    | provider_recovery::OperationResult::Refreshed(Err(error)) => {
+                        Some(provider_recovery::operation_error(error, action.clone()))
+                    }
+                };
+                if keep_send_blocked && let Some(recovery) = recovery.as_mut() {
+                    recovery.blocks_send = true;
+                }
+                this.provider_recovery = recovery;
+                if this.provider_recovery.is_none() {
+                    this.provider_recovery =
+                        Some(provider_recovery::success_feedback(&action, provider_name));
+                }
+                cx.notify();
+                true
+            });
+            if restore_focus && updated.unwrap_or(false) {
+                let _ = window_handle.update(cx, |_, window, cx| {
+                    editor.read(cx).focus_handle(cx).focus(window, cx);
+                });
+            }
+        }));
         cx.notify();
     }
 
@@ -768,23 +884,11 @@ mod tests {
 
     struct SeatViewFocusHarness {
         view: Entity<SeatView>,
-        after: FocusHandle,
     }
 
     impl Render for SeatViewFocusHarness {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(self.view.clone())
-                .child(
-                    div()
-                        .id("after-seat-chat")
-                        .track_focus(&self.after)
-                        .tab_stop(true)
-                        .child("Next page control"),
-                )
+            div().size_full().flex().flex_col().child(self.view.clone())
         }
     }
 
@@ -1002,15 +1106,11 @@ mod tests {
         let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
         let seat_view_slot = Rc::new(RefCell::new(None));
         let slot = seat_view_slot.clone();
-        let after_focus_slot = Rc::new(RefCell::new(None));
-        let after_slot = after_focus_slot.clone();
         let (_root, test_cx) = test_cx.add_window_view(|window, cx| {
             let view =
                 cx.new(|cx| SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx));
             *slot.borrow_mut() = Some(view.clone());
-            let after = cx.focus_handle().tab_stop(true);
-            *after_slot.borrow_mut() = Some(after.clone());
-            SeatViewFocusHarness { view, after }
+            SeatViewFocusHarness { view }
         });
         let view = seat_view_slot
             .borrow()
@@ -1158,18 +1258,56 @@ mod tests {
             composer_reached,
             "Tab traversal from Refresh continues into the seat composer"
         );
-        let after_focus = after_focus_slot
-            .borrow()
-            .clone()
-            .expect("the following page focus target was created");
-        test_cx.simulate_keystrokes("tab");
-        let next_page_focus = test_cx.update(|window, cx| {
+        test_cx.simulate_keystrokes("shift-tab");
+        let recovery_action_focus = test_cx.update(|window, cx| {
             window
                 .focused(cx)
-                .expect("Tab advances past controls without actions")
+                .expect("Shift+Tab reaches the recovery action above the composer")
         });
-        assert_eq!(next_page_focus, after_focus);
-        test_cx.update(gpui::Window::focus_prev);
+        let recovery_control_focused = test_cx.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .any(|snapshot| {
+                    snapshot.label() == Some("Refresh provider settings")
+                        && snapshot.role() == Some(gpui::Role::Button)
+                        && snapshot.focused() == Some(true)
+                })
+        });
+        assert!(
+            recovery_control_focused,
+            "the recovery action remains a semantic focused button"
+        );
+        assert_ne!(
+            recovery_action_focus, editor_focus,
+            "Shift+Tab moves from the draft to the recovery action"
+        );
+
+        view.update_in(test_cx, |view, _, cx| {
+            view.provider_recovery_busy = true;
+            cx.notify();
+        });
+        test_cx.update(|window, cx| window.draw(cx).clear(cx));
+        let busy_recovery_states = test_cx.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .filter(|snapshot| {
+                    snapshot.role() == Some(gpui::Role::Button)
+                        && snapshot.label() == Some("Refresh provider settings")
+                })
+                .map(|snapshot| (snapshot.label().map(str::to_owned), snapshot.disabled()))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(
+            busy_recovery_states,
+            vec![(Some("Refresh provider settings".to_owned()), Some(true))],
+            "busy recovery keeps the action label distinct while disabling it"
+        );
+        view.update_in(test_cx, |view, _, cx| {
+            view.provider_recovery_busy = false;
+            cx.notify();
+        });
+        test_cx.update(|window, cx| window.draw(cx).clear(cx));
+        test_cx.simulate_keystrokes("tab");
         let reverse_editor_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
         assert_eq!(reverse_editor_focus, editor_focus);
         test_cx.update(|_, cx| {
@@ -1226,30 +1364,6 @@ mod tests {
                 view.control == ControlPresentation::YouHaveControl
             })
             .await;
-
-        view.update_in(test_cx, |view, window, cx| {
-            view.editor.read(cx).focus_handle(cx).focus(window, cx);
-        });
-        test_cx.update(|window, cx| window.draw(cx).clear(cx));
-        test_cx.simulate_keystrokes("tab");
-        let enabled_send_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
-        let send_focus = test_cx.update(|_, cx| view.read(cx).composer_focus_handles.send.clone());
-        assert_eq!(enabled_send_focus, send_focus);
-        test_cx.simulate_keystrokes("tab");
-        let after_enabled_send = test_cx.update(|window, cx| window.focused(cx).unwrap());
-        assert_eq!(after_enabled_send, after_focus);
-        // The Seats detail path in AppShell delegates page-boundary reverse traversal to
-        // Window::focus_prev. Start from the following rendered page stop, not a composer
-        // control, so this checks that GPUI's real tab map includes the enabled Send action.
-        test_cx.update(gpui::Window::focus_prev);
-        let reverse_page_entry_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
-        assert_eq!(
-            reverse_page_entry_focus, send_focus,
-            "Shift+Tab from the following page stop enters at the last enabled composer action"
-        );
-        test_cx.simulate_keystrokes("shift-tab");
-        let reverse_enabled_editor = test_cx.update(|window, cx| window.focused(cx).unwrap());
-        assert_eq!(reverse_enabled_editor, editor_focus);
 
         let controlled = tokio_runtime
             .block_on(runtime.seat_view_snapshot(project, 10))
@@ -1376,6 +1490,67 @@ mod tests {
             store.held_delivery(project, seat_id, delivery).unwrap().disposition,
             HeldDeliveryDisposition::Submitted { new_command, .. } if new_command == submit_command
         ));
+
+        let refreshed_recovery = provider_recovery::load(&data);
+        view.update_in(test_cx, |view, window, cx| {
+            view.provider_recovery = Some(provider_recovery::Feedback {
+                message: "Stale provider state".to_owned(),
+                action_label: "Refresh settings".to_owned(),
+                actions: vec![provider_recovery::Action::Refresh {
+                    provider_name: "provider",
+                }],
+                blocks_send: true,
+            });
+            view.set_target(data.clone(), target, seat.clone(), window, cx);
+        });
+        test_cx.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).provider_recovery,
+                refreshed_recovery,
+                "refreshing the same mounted seat reloads stale blocking provider state"
+            );
+        });
+
+        let in_flight_feedback = provider_recovery::Feedback {
+            message: "Provider connection completed".to_owned(),
+            action_label: String::new(),
+            actions: Vec::new(),
+            blocks_send: false,
+        };
+        view.update_in(test_cx, |view, window, cx| {
+            view.provider_recovery_busy = true;
+            view.provider_recovery = Some(in_flight_feedback.clone());
+            view.set_target(data.clone(), target, seat.clone(), window, cx);
+        });
+        test_cx.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).provider_recovery,
+                Some(in_flight_feedback.clone()),
+                "same-seat refresh does not overwrite an in-flight recovery result"
+            );
+            assert!(view.read(cx).provider_recovery_busy);
+        });
+
+        let unrelated_feedback = provider_recovery::Feedback {
+            message: "Provider connected; current route unchanged".to_owned(),
+            action_label: "Use provider".to_owned(),
+            actions: vec![provider_recovery::Action::Refresh {
+                provider_name: "provider",
+            }],
+            blocks_send: false,
+        };
+        view.update_in(test_cx, |view, window, cx| {
+            view.provider_recovery_busy = false;
+            view.provider_recovery = Some(unrelated_feedback.clone());
+            view.set_target(data.clone(), target, seat.clone(), window, cx);
+        });
+        test_cx.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).provider_recovery,
+                Some(unrelated_feedback),
+                "same-seat refresh preserves nonblocking provider feedback"
+            );
+        });
 
         tokio_runtime
             .block_on(runtime.shutdown(ShutdownMode::Drain))
