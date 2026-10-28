@@ -294,6 +294,10 @@ impl AppShell {
                     overlay_focus: focus
                         .roster
                         .then(|| (self.rail_index, self.overlay_focus_handle.clone())),
+                    project_rail_focus: self.project_rail_focus.clone(),
+                    project_tree_focus: self.project_tree_focus.clone(),
+                    project_overlay_open: self.project_overlay_open,
+                    project_tree_expanded: self.project_tree_expanded,
                     destination: self.destination,
                 },
                 cx.entity().downgrade(),
@@ -349,6 +353,10 @@ impl AppShell {
                     keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
                     selected_index: self.selected_index,
                     overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
+                    project_rail_focus: self.project_rail_focus.clone(),
+                    project_tree_focus: self.project_tree_focus.clone(),
+                    project_overlay_open: self.project_overlay_open,
+                    project_tree_expanded: self.project_tree_expanded,
                     destination: self.destination,
                 },
                 cx.entity().downgrade(),
@@ -367,6 +375,69 @@ impl AppShell {
                     self.switcher_menu.clone(),
                 ),
                 &self.provider_usage,
+                false,
+            ));
+        }
+        if layout.narrow && self.project_overlay_open {
+            let overlay_shell = cx.entity().downgrade();
+            body = body.child(
+                div()
+                    .absolute()
+                    .left(px(SIDEBAR_RAIL_WIDTH))
+                    .top(px(0.))
+                    .right(px(0.))
+                    .bottom(px(0.))
+                    .on_click(move |_, _, cx| {
+                        let _ = overlay_shell.update(cx, |shell, cx| {
+                            shell.project_overlay_open = false;
+                            shell.project_overlay_return_focus = None;
+                            cx.notify();
+                        });
+                    }),
+            );
+            body = body.child(sidebar_overlay(
+                window,
+                cx,
+                &self.snapshot,
+                &self.project_items,
+                self.runtime_data.as_ref().map(RuntimeProjectData::project),
+                self.project_home.as_ref(),
+                self.project_list_loading,
+                self.project_list_error,
+                self.project_list_next_offset,
+                self.project_command_task.is_some(),
+                self.project_menu,
+                self.project_notice.as_deref(),
+                displayed_inbox_count(self.inbox_count, self.inbox_snoozed_count),
+                theme,
+                &SidebarSelection {
+                    rail_index: self.rail_index,
+                    keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
+                    selected_index: self.selected_index,
+                    overlay_focus: None,
+                    project_rail_focus: self.project_rail_focus.clone(),
+                    project_tree_focus: self.project_tree_focus.clone(),
+                    project_overlay_open: true,
+                    project_tree_expanded: self.project_tree_expanded,
+                    destination: self.destination,
+                },
+                cx.entity().downgrade(),
+                project_switcher_header(
+                    self.snapshot.project_name.as_deref().unwrap_or("Hull"),
+                    &self.project_items,
+                    self.runtime_data.as_ref().map(RuntimeProjectData::project),
+                    crate::sidebar::PROJECT_OVERLAY_WIDTH,
+                    self.project_command_task.is_some(),
+                    self.ui.switcher_open,
+                    focus.project_switcher,
+                    self.ui.appearance_override,
+                    self.ui.increase_contrast,
+                    theme,
+                    &cx.entity().downgrade(),
+                    self.switcher_menu.clone(),
+                ),
+                &self.provider_usage,
+                true,
             ));
         }
         body

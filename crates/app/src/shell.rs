@@ -108,6 +108,10 @@ struct SidebarSelection {
     keyboard_navigation_active: bool,
     selected_index: Option<usize>,
     overlay_focus: Option<(usize, FocusHandle)>,
+    project_rail_focus: FocusHandle,
+    project_tree_focus: FocusHandle,
+    project_overlay_open: bool,
+    project_tree_expanded: bool,
     destination: AppDestination,
 }
 
@@ -185,6 +189,11 @@ pub struct AppShell {
     window_handle: gpui::AnyWindowHandle,
     main_content_focus: FocusHandle,
     overlay_focus_handle: FocusHandle,
+    project_rail_focus: FocusHandle,
+    project_tree_focus: FocusHandle,
+    project_overlay_open: bool,
+    project_tree_expanded: bool,
+    project_overlay_return_focus: Option<FocusHandle>,
     palette_return_focus: Option<FocusHandle>,
     new_work_return_focus: Option<WeakFocusHandle>,
     palette_scroll_handle: ScrollHandle,
@@ -258,6 +267,8 @@ impl AppShell {
         let window_handle = window.window_handle();
         let main_content_focus = cx.focus_handle();
         let overlay_focus_handle = cx.focus_handle();
+        let project_rail_focus = cx.focus_handle();
+        let project_tree_focus = cx.focus_handle();
         focus_handle.focus(window, cx);
         let palette = PaletteState::new(app_palette_results(
             &snapshot,
@@ -344,6 +355,11 @@ impl AppShell {
             window_handle,
             main_content_focus,
             overlay_focus_handle,
+            project_rail_focus,
+            project_tree_focus,
+            project_overlay_open: false,
+            project_tree_expanded: true,
+            project_overlay_return_focus: None,
             palette_return_focus: None,
             new_work_return_focus: None,
             palette_scroll_handle: ScrollHandle::new(),
@@ -885,6 +901,8 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let narrow = window.bounds().size.width < px(960.);
+        self.project_overlay_open = false;
+        self.project_overlay_return_focus = None;
         let focus_target = toggle_sidebar_state(&mut self.ui.roster, keyboard_navigation, narrow);
         self.palette.close();
         self.palette_return_focus = None;
