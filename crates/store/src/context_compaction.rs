@@ -329,6 +329,7 @@ impl Store {
                         source_prefix_hash,owner_generation,format_version,summary_version
                    FROM context_compaction_checkpoints
                   WHERE project_id=?1 AND seat_id=?2
+                    AND authority_run IS NOT NULL
                     AND NOT EXISTS (
                         SELECT 1 FROM context_compaction_checkpoint_invalidations i
                          WHERE i.project_id=context_compaction_checkpoints.project_id
@@ -1095,7 +1096,7 @@ fn positive_u64(value: i64) -> Result<u64, StoreError> {
     Ok(value)
 }
 
-fn load_transcript_source(
+pub(super) fn load_transcript_source(
     connection: &Connection,
     run: RunId,
 ) -> Result<(Vec<TranscriptRecord>, ContextTranscriptSnapshot), StoreError> {
