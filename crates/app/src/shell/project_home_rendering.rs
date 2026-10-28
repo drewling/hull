@@ -361,7 +361,7 @@ fn project_home_sections(
                 div()
                     .text_size(px(BODY_SIZE))
                     .text_color(theme.text_muted)
-                    .child("Nothing needs you"),
+                    .child("No decisions need your attention"),
             );
         } else {
             let mut rows = div()
