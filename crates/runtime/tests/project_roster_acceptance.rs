@@ -125,18 +125,6 @@ async fn public_runtime_project_list_mutations_persist_and_validate_roots() {
         })
         .await
         .unwrap();
-    assert!(matches!(
-        runtime
-            .submit(RuntimeCommand::CreateProject {
-                command_id: CommandId::new(),
-                project: ProjectId::new(),
-                name: "Invalid root".into(),
-                root: Some(directory.path().join("missing")),
-            })
-            .await,
-        Err(hull_runtime::RuntimeError::InvalidProjectRoot)
-    ));
-
     runtime
         .submit(RuntimeCommand::RenameProject {
             command_id: CommandId::new(),
@@ -194,4 +182,39 @@ async fn public_runtime_project_list_mutations_persist_and_validate_roots() {
     assert_eq!(persisted.projects[1].name, "Renamed");
     assert!(persisted.projects[1].archived_at.is_some());
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn public_runtime_rejects_invalid_project_roots_without_committing() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let file_root = directory.path().join("not-a-directory");
+    std::fs::write(&file_root, "file").unwrap();
+    let runtime = Runtime::new(
+        Store::open(&database).unwrap(),
+        directory.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+
+    for root in [directory.path().join("missing"), file_root] {
+        assert!(matches!(
+            runtime
+                .submit(RuntimeCommand::CreateProject {
+                    command_id: CommandId::new(),
+                    project: ProjectId::new(),
+                    name: "Invalid root".into(),
+                    root: Some(root),
+                })
+                .await,
+            Err(hull_runtime::RuntimeError::InvalidProjectRoot)
+        ));
+        assert_eq!(
+            runtime.list_projects(0, 10).await.unwrap().projects,
+            Vec::new()
+        );
+    }
+
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
