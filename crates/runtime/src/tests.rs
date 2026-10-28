@@ -2645,6 +2645,128 @@ async fn runtime_command_registry_expands_context_safely_and_reports_name_collis
     ));
 }
 
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn imported_seat_instructions_reach_generation_with_pinned_source() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("portable-project");
+    std::fs::create_dir_all(project_root.join(".hull")).unwrap();
+    std::fs::create_dir_all(project_root.join("roles")).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let instruction_path = ProjectRelativePath::new("roles/builder.md").unwrap();
+    let instruction_text = "PORTABLE_BUILDER_INSTRUCTION_MARKER";
+    std::fs::write(
+        project_root.join(instruction_path.as_str()),
+        instruction_text,
+    )
+    .unwrap();
+    std::fs::write(
+        project_root.join(".hull/project.json"),
+        format!(
+            r#"{{"version":1,"project":{{"id":"{project}","name":"Portable"}},"project_lead_seat_id":"{seat}","seats":[{{"id":"{seat}","name":"Builder","role":"builder","instructions":"roles/builder.md"}}]}}"#
+        ),
+    )
+    .unwrap();
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(PromptCaptureProvider {
+            requests: requests.clone(),
+        }),
+    );
+    let imported = runtime
+        .import_project_folder(project_root)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(imported.created);
+    assert_eq!(imported.project, project);
+    let repeated_import = runtime
+        .import_project_folder(root.path().join("portable-project"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!repeated_import.created);
+    let task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "Use portable role instructions".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+
+    let run_id = RunId::new();
+    let command_id = CommandId::new();
+    let attempt = AttemptId::new();
+    let scope = Scope::new(project, None, None).unwrap();
+    let messages = vec![Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Start the task".into(),
+        }],
+    )];
+    let make_generate = || RuntimeCommand::Generate {
+        command_id,
+        run: run_id,
+        attempt,
+        task,
+        scope: scope.clone(),
+        owner: seat,
+        route: RouteId::from("scripted-route"),
+        route_source: SourceRevision::new(
+            ProjectRelativePath::new("route.toml").unwrap(),
+            ContentHash::sha256(b"route"),
+        ),
+        messages: messages.clone(),
+        max_output_tokens: Some(64),
+        effort: None,
+    };
+    runtime.submit(make_generate()).await.unwrap();
+    runtime.submit(make_generate()).await.unwrap();
+    assert_eq!(requests.lock().unwrap().len(), 1);
+
+    assert!(requests.lock().unwrap()[0].iter().any(|message| {
+        message.role() == Role::System
+            && message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text } if text.contains(instruction_text))
+            })
+    }));
+    let snapshot = runtime.startup_snapshot(project, 100).await.unwrap();
+    let run_record = snapshot
+        .runs
+        .iter()
+        .find(|record| record.context.run == run_id)
+        .unwrap();
+    assert!(run_record.context.sources.iter().any(|source| {
+        source.path == instruction_path
+            && source.content_hash == ContentHash::sha256(instruction_text.as_bytes())
+    }));
+
+    std::fs::write(
+        root.path()
+            .join("portable-project")
+            .join(instruction_path.as_str()),
+        "CHANGED_PORTABLE_BUILDER_INSTRUCTION",
+    )
+    .unwrap();
+    assert!(matches!(
+        runtime
+            .import_project_folder(root.path().join("portable-project"))
+            .await,
+        Err(ProjectFolderImportError::Runtime(RuntimeError::Store(
+            StoreError::ProjectDefinitionConflict
+        )))
+    ));
+}
+
 #[test]
 fn host_tool_schema_keywords_are_rejected_at_registration() {
     let root = tempfile::tempdir().unwrap();

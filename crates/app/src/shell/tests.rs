@@ -119,6 +119,75 @@ fn new_work_focus_restoration_returns_to_its_opener(test_cx: &mut gpui::TestAppC
 }
 
 #[gpui::test]
+fn escape_dismisses_import_notice_after_palette_and_sidebar_overlay(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        });
+        PaletteActivationHarness { shell }
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.portable_import_notice = Some(super::PortableImportNotice {
+                message: "Could not import this folder".to_owned(),
+                choose_folder: true,
+            });
+            shell.palette.open();
+            shell.focus_handle.focus(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(!shell.palette.is_open());
+        assert!(shell.portable_import_notice.is_some());
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.ui.roster.sidebar_overlay = true;
+            shell.overlay_focus_handle.focus(window, cx);
+        });
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(!shell.ui.roster.sidebar_overlay);
+        assert!(shell.portable_import_notice.is_some());
+    });
+
+    window.simulate_keystrokes("escape");
+    window.update(|_, cx| {
+        assert!(
+            harness
+                .read(cx)
+                .shell
+                .read(cx)
+                .portable_import_notice
+                .is_none()
+        );
+    });
+}
+
+#[gpui::test]
 fn add_project_picker_cancellation_leaves_project_state_unchanged(
     test_cx: &mut gpui::TestAppContext,
 ) {
