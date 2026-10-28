@@ -9,6 +9,9 @@ type TeamSnapshot = (
 struct TeamCompositionProvider {
     calls: Arc<AtomicUsize>,
     saw_tool_result: Arc<AtomicBool>,
+    saw_denied_result: Arc<AtomicBool>,
+    saw_team_schema: Arc<AtomicBool>,
+    finish_after: usize,
     runtime: Arc<Mutex<Option<Runtime>>>,
     observations: Arc<Mutex<Vec<TeamSnapshot>>>,
     project: ProjectId,
@@ -33,6 +36,9 @@ impl Provider for TeamCompositionProvider {
         let runtime = self.runtime.clone();
         let observations = self.observations.clone();
         let saw_tool_result = self.saw_tool_result.clone();
+        let saw_denied_result = self.saw_denied_result.clone();
+        let saw_team_schema = self.saw_team_schema.clone();
+        let finish_after = self.finish_after;
         Box::pin(async move {
             let runtime = runtime
                 .lock()
@@ -54,7 +60,23 @@ impl Provider for TeamCompositionProvider {
                 .map_err(|_| ProviderError::Transient)?
                 .push((run_owners, owner_leases, snapshot.seats));
 
-            if invocation >= 5 {
+            if request
+                .tools()
+                .iter()
+                .any(|tool| tool.name.starts_with("project."))
+            {
+                saw_team_schema.store(true, Ordering::SeqCst);
+            }
+            if request.messages().iter().any(|message| {
+                message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::ToolResult(result)
+                        if matches!(result.outcome(), ToolOutcome::Denied { .. }))
+                })
+            }) {
+                saw_denied_result.store(true, Ordering::SeqCst);
+            }
+
+            if invocation >= finish_after {
                 saw_tool_result.store(has_tool_result(&request), Ordering::SeqCst);
                 return Ok(text_response());
             }
@@ -111,14 +133,18 @@ fn tool_response(
             serde_json::json!({"name": "Builders"}),
         ),
         1 => (
+            "project.rename_pod",
+            serde_json::json!({"pod": pod_ids[0], "name": "Platform"}),
+        ),
+        2 => (
             "project.create_pod",
             serde_json::json!({"name": "Reviewers"}),
         ),
-        2 => (
+        3 => (
             "project.set_seat_pod",
             serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[0]}),
         ),
-        3 => (
+        4 => (
             "project.set_seat_pod",
             serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[1]}),
         ),
@@ -157,49 +183,44 @@ fn text_response() -> ProviderStream {
 fn team_tools(project: ProjectId) -> Vec<ToolRegistration> {
     vec![
         ToolRegistration::project_create_pod(project),
+        ToolRegistration::project_rename_pod(project),
         ToolRegistration::project_set_seat_pod(project),
     ]
 }
 
 #[tokio::test]
-async fn agent_can_create_pods_move_a_seat_and_leave_it_ungrouped() {
+async fn designated_lead_can_create_rename_and_assign_project_pods() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
     let provider_calls = Arc::new(AtomicUsize::new(0));
     let saw_tool_result = Arc::new(AtomicBool::new(false));
+    let saw_denied_result = Arc::new(AtomicBool::new(false));
+    let saw_team_schema = Arc::new(AtomicBool::new(false));
     let observed_runtime = Arc::new(Mutex::new(None));
     let observations = Arc::new(Mutex::new(Vec::new()));
     let run = RunId::new();
     let provider = Arc::new(TeamCompositionProvider {
         calls: provider_calls.clone(),
         saw_tool_result: saw_tool_result.clone(),
+        saw_denied_result,
+        saw_team_schema: saw_team_schema.clone(),
+        finish_after: 6,
         runtime: observed_runtime.clone(),
         observations: observations.clone(),
         project,
         seat,
     });
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Team composition")
+        .unwrap();
+    store
+        .ensure_project_lead(CommandId::new(), project, seat)
+        .unwrap();
+    drop(store);
     let runtime = test_runtime_with_tools(root.path(), provider.clone(), team_tools(project));
-    runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: "Team composition".into(),
-            root: Some(std::env::temp_dir()),
-        })
-        .await
-        .unwrap();
-    runtime
-        .submit(RuntimeCommand::CreateSeat {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            name: "Builder".into(),
-            role: "builder".into(),
-        })
-        .await
-        .unwrap();
     runtime
         .submit(RuntimeCommand::CreateTask {
             command_id: CommandId::new(),
@@ -223,7 +244,7 @@ async fn agent_can_create_pods_move_a_seat_and_leave_it_ungrouped() {
             Scope::new(project, None, None).unwrap(),
             seat,
             MessageId::new(),
-            "Create two pods, move me from the first to the second, then unassign me",
+            "Create two pods, rename the first, move me between them, then unassign me",
             Some(64),
         ))
         .await
@@ -237,11 +258,12 @@ async fn agent_can_create_pods_move_a_seat_and_leave_it_ungrouped() {
             .iter()
             .map(|pod| pod.name.as_str())
             .collect::<Vec<_>>(),
-        ["Builders", "Reviewers"]
+        ["Platform", "Reviewers"]
     );
     assert_eq!(roster.seats[0].pod, None);
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 6);
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 7);
     assert!(saw_tool_result.load(Ordering::SeqCst));
+    assert!(saw_team_schema.load(Ordering::SeqCst));
 
     assert_team_snapshots_preserve_runtime_ownership(&observations, seat);
     verify_team_composition_replay_and_reopen(
@@ -256,12 +278,99 @@ async fn agent_can_create_pods_move_a_seat_and_leave_it_ungrouped() {
     .await;
 }
 
+#[tokio::test]
+async fn worker_cannot_dispatch_structural_team_tools() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let worker = SeatId::new();
+    let lead = SeatId::new();
+    let task = TaskId::new();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Worker authorization")
+        .unwrap();
+    store
+        .ensure_project_lead(CommandId::new(), project, lead)
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, worker, "Worker", "worker")
+        .unwrap();
+    drop(store);
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let saw_tool_result = Arc::new(AtomicBool::new(false));
+    let saw_denied_result = Arc::new(AtomicBool::new(false));
+    let saw_team_schema = Arc::new(AtomicBool::new(false));
+    let observed_runtime = Arc::new(Mutex::new(None));
+    let observations = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(TeamCompositionProvider {
+        calls: calls.clone(),
+        saw_tool_result: saw_tool_result.clone(),
+        saw_denied_result: saw_denied_result.clone(),
+        saw_team_schema: saw_team_schema.clone(),
+        finish_after: 1,
+        runtime: observed_runtime.clone(),
+        observations,
+        project,
+        seat: worker,
+    });
+    let runtime = test_runtime_with_tools(root.path(), provider, team_tools(project));
+    assert!(
+        runtime
+            .submit(RuntimeCommand::CreatePod(CreatePodInput {
+                command_id: CommandId::new(),
+                project,
+                pod: hull_core::PodId::new(),
+                name: "Caller-claimed lead pod".into(),
+                actor: Actor::Seat(lead),
+            }))
+            .await
+            .is_err()
+    );
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "Try team management as a worker".into(),
+            queue_item: QueueItemId::new(),
+            owner: worker,
+        })
+        .await
+        .unwrap();
+    *observed_runtime.lock().unwrap() = Some(runtime.clone());
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            worker,
+            MessageId::new(),
+            "Create a pod",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert!(!saw_team_schema.load(Ordering::SeqCst));
+    assert!(saw_tool_result.load(Ordering::SeqCst));
+    assert!(saw_denied_result.load(Ordering::SeqCst));
+    assert_eq!(
+        runtime.project_roster(project, 20).await.unwrap().pods,
+        Vec::new()
+    );
+}
+
 fn assert_team_snapshots_preserve_runtime_ownership(
     observations: &Mutex<Vec<TeamSnapshot>>,
     seat: SeatId,
 ) {
     let observations = observations.lock().unwrap();
-    assert_eq!(observations.len(), 6);
+    assert_eq!(observations.len(), 7);
     let (expected_owners, expected_leases, expected_lifecycle) = &observations[0];
     assert_eq!(expected_owners.len(), 1);
     assert_eq!(expected_owners[0].seat, seat);
@@ -281,19 +390,14 @@ async fn verify_team_composition_replay_and_reopen(
     roster: hull_store::ProjectRoster,
 ) {
     let builders = &roster.pods[0];
-    // The agent tool derives both identities from the same call UUID, so this resubmits its command.
-    let replay_create = || {
-        RuntimeCommand::CreatePod(CreatePodInput {
-            command_id: CommandId::from_uuid(builders.id.as_uuid()),
-            project,
-            pod: builders.id,
-            name: builders.name.clone(),
-            actor: Actor::Seat(seat),
-        })
+    // Replaying the tool's command identity directly at Store verifies its durable receipt.
+    let replay_create = || CreatePodInput {
+        command_id: CommandId::from_uuid(builders.id.as_uuid()),
+        project,
+        pod: builders.id,
+        name: "Builders".to_owned(),
+        actor: Actor::Seat(seat),
     };
-    let original_receipt = runtime.submit(replay_create()).await.unwrap();
-    let replayed_receipt = runtime.submit(replay_create()).await.unwrap();
-    assert_eq!(original_receipt, replayed_receipt);
     assert_eq!(
         runtime
             .project_roster(project, 20)
@@ -307,12 +411,16 @@ async fn verify_team_composition_replay_and_reopen(
     *observed_runtime.lock().unwrap() = None;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
+    let store = Store::open(root.join("store.sqlite")).unwrap();
+    let original_receipt = store.create_pod(replay_create()).unwrap();
+    let replayed_receipt = store.create_pod(replay_create()).unwrap();
+    assert_eq!(original_receipt, replayed_receipt);
+    drop(store);
+
     let reopened = test_runtime_with_tools(root, provider, team_tools(project));
     let persisted = reopened.project_roster(project, 20).await.unwrap();
     assert_eq!(persisted.pods, roster.pods);
     assert_eq!(persisted.seats[0].pod, None);
-    let reopened_receipt = reopened.submit(replay_create()).await.unwrap();
-    assert_eq!(reopened_receipt, original_receipt);
     assert_eq!(
         reopened
             .project_roster(project, 20)

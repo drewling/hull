@@ -5,7 +5,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU8, Ordering},
     },
 };
 use uuid::Uuid;
@@ -66,6 +66,12 @@ impl DraftRevision {
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum VoiceTarget {
+    NewWork {
+        project: ProjectId,
+        seat: Option<SeatId>,
+        target: VoiceTargetId,
+        draft_revision: DraftRevision,
+    },
     Composer {
         project: ProjectId,
         seat: SeatId,
@@ -85,6 +91,21 @@ pub enum VoiceTarget {
 }
 
 impl VoiceTarget {
+    #[must_use]
+    pub const fn new_work(
+        project: ProjectId,
+        seat: Option<SeatId>,
+        target: VoiceTargetId,
+        draft_revision: DraftRevision,
+    ) -> Self {
+        Self::NewWork {
+            project,
+            seat,
+            target,
+            draft_revision,
+        }
+    }
+
     #[must_use]
     pub const fn composer(
         project: ProjectId,
@@ -126,30 +147,35 @@ impl VoiceTarget {
     #[must_use]
     pub const fn target_id(&self) -> VoiceTargetId {
         match self {
-            Self::Composer { target, .. } | Self::DecisionAnswer { target, .. } => *target,
+            Self::NewWork { target, .. }
+            | Self::Composer { target, .. }
+            | Self::DecisionAnswer { target, .. } => *target,
         }
     }
 
     #[must_use]
     pub const fn draft_revision(&self) -> DraftRevision {
         match self {
-            Self::Composer { draft_revision, .. } | Self::DecisionAnswer { draft_revision, .. } => {
-                *draft_revision
-            }
+            Self::NewWork { draft_revision, .. }
+            | Self::Composer { draft_revision, .. }
+            | Self::DecisionAnswer { draft_revision, .. } => *draft_revision,
         }
     }
 
     #[must_use]
     pub const fn project(&self) -> ProjectId {
         match self {
-            Self::Composer { project, .. } | Self::DecisionAnswer { project, .. } => *project,
+            Self::NewWork { project, .. }
+            | Self::Composer { project, .. }
+            | Self::DecisionAnswer { project, .. } => *project,
         }
     }
 
     #[must_use]
-    pub const fn seat(&self) -> SeatId {
+    pub const fn seat(&self) -> Option<SeatId> {
         match self {
-            Self::Composer { seat, .. } | Self::DecisionAnswer { seat, .. } => *seat,
+            Self::NewWork { seat, .. } => *seat,
+            Self::Composer { seat, .. } | Self::DecisionAnswer { seat, .. } => Some(*seat),
         }
     }
 
@@ -159,13 +185,14 @@ impl VoiceTarget {
             Self::Composer { generation, .. } | Self::DecisionAnswer { generation, .. } => {
                 *generation
             }
+            Self::NewWork { .. } => None,
         }
     }
 
     #[must_use]
     pub const fn decision(&self) -> Option<(DecisionId, DecisionRevision)> {
         match self {
-            Self::Composer { .. } => None,
+            Self::NewWork { .. } | Self::Composer { .. } => None,
             Self::DecisionAnswer {
                 decision,
                 request_revision,
@@ -468,9 +495,19 @@ pub enum TranscribeError {
     ClosedSession,
 }
 
-/// Shared, idempotent cancellation signal. Dropping a clone does not cancel work.
+/// Shared cancellation signal and atomic admission fence for microphone startup.
+///
+/// Dropping a clone does not cancel work. Capture startup is admitted at the atomic transition
+/// immediately before the input stream is started. If cancellation wins before that transition,
+/// the stream opener must not run. If startup admission wins first, cancellation is ordered after
+/// startup began and the caller must promptly discard any resulting capture.
 #[derive(Clone, Default)]
-pub struct VoiceCancellation(Arc<AtomicBool>);
+pub struct VoiceCancellation(Arc<AtomicU8>);
+
+const VOICE_PENDING: u8 = 0;
+const VOICE_CANCELLED: u8 = 1;
+const VOICE_START_ADMITTED: u8 = 2;
+const VOICE_CANCELLED_AFTER_ADMISSION: u8 = 3;
 
 impl VoiceCancellation {
     #[must_use]
@@ -479,12 +516,51 @@ impl VoiceCancellation {
     }
 
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::Release);
+        loop {
+            let state = self.0.load(Ordering::Acquire);
+            let next = match state {
+                VOICE_PENDING => VOICE_CANCELLED,
+                VOICE_START_ADMITTED => VOICE_CANCELLED_AFTER_ADMISSION,
+                _ => return,
+            };
+            if self
+                .0
+                .compare_exchange(state, next, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                return;
+            }
+        }
     }
 
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        matches!(
+            self.0.load(Ordering::Acquire),
+            VOICE_CANCELLED | VOICE_CANCELLED_AFTER_ADMISSION
+        )
+    }
+
+    /// Atomically admits microphone startup unless cancellation has already won.
+    #[must_use]
+    pub fn try_admit_capture_start(&self) -> bool {
+        self.0
+            .compare_exchange(
+                VOICE_PENDING,
+                VOICE_START_ADMITTED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+    }
+
+    /// Reports whether startup admission won, including when cancellation came afterward.
+    #[must_use]
+    pub fn capture_start_was_admitted(&self) -> bool {
+        matches!(
+            self.0.load(Ordering::Acquire),
+            VOICE_START_ADMITTED | VOICE_CANCELLED_AFTER_ADMISSION
+        )
     }
 }
 
@@ -569,8 +645,27 @@ pub trait TranscriptionSession: Send {
 #[cfg(test)]
 mod tests {
     use super::VoiceTargetId;
-    use super::{DraftRevision, InvalidTranscriptText, TranscriptText, VoiceSession, VoiceTarget};
+    use super::{
+        DraftRevision, InvalidTranscriptText, TranscriptText, VoiceCancellation, VoiceSession,
+        VoiceTarget,
+    };
     use crate::{DecisionId, DecisionRevision, Generation, ProjectId, SeatId};
+
+    #[test]
+    fn cancellation_and_capture_admission_have_one_atomic_winner() {
+        let cancelled_first = VoiceCancellation::new();
+        cancelled_first.cancel();
+        assert!(!cancelled_first.try_admit_capture_start());
+        assert!(cancelled_first.is_cancelled());
+        assert!(!cancelled_first.capture_start_was_admitted());
+
+        let admitted_first = VoiceCancellation::new();
+        assert!(admitted_first.try_admit_capture_start());
+        admitted_first.cancel();
+        assert!(admitted_first.is_cancelled());
+        assert!(admitted_first.capture_start_was_admitted());
+        assert!(!admitted_first.try_admit_capture_start());
+    }
 
     #[test]
     fn draft_revision_accepts_zero_and_increment_is_checked() {
@@ -613,6 +708,28 @@ mod tests {
 
         assert!(target.generation().is_none());
         assert!(target.decision().is_none());
+    }
+
+    #[test]
+    fn new_work_target_pins_project_auto_or_seat_mode_and_draft_revision() {
+        let project = ProjectId::new();
+        let target_id = VoiceTargetId::new();
+        let revision = DraftRevision::new(3);
+        let auto = VoiceTarget::new_work(project, None, target_id, revision);
+        let seat = SeatId::new();
+        let assigned = VoiceTarget::new_work(project, Some(seat), target_id, revision);
+
+        assert_eq!(auto.project(), project);
+        assert_eq!(auto.seat(), None);
+        assert_eq!(auto.target_id(), target_id);
+        assert_eq!(auto.draft_revision(), revision);
+        assert_eq!(auto.generation(), None);
+        assert_eq!(auto.decision(), None);
+        assert_ne!(auto, assigned);
+        assert_ne!(
+            auto,
+            VoiceTarget::new_work(project, None, target_id, DraftRevision::new(4))
+        );
     }
 
     #[test]

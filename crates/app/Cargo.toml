@@ -2,6 +2,7 @@
 name = "hull-app"
 version.workspace = true
 edition.workspace = true
+build = "build.rs"
 rust-version.workspace = true
 
 [dependencies]
@@ -13,10 +14,14 @@ gpui-kit = { version = "=0.8.0", default-features = false, features = ["componen
 chrono.workspace = true
 jiff.workspace = true
 serde_json.workspace = true
+tracing.workspace = true
 hull-core = { path = "../core" }
 hull-runtime = { path = "../runtime" }
 tokio.workspace = true
 uuid.workspace = true
+
+[build-dependencies]
+cc = "=1.9.0"
 
 [dev-dependencies]
 futures-util.workspace = true
