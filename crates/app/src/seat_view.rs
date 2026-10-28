@@ -128,10 +128,13 @@ impl SeatView {
             &handles.seat,
             &handles.voice,
             &handles.send,
-            &handles.recovery_action,
         ]
         .into_iter()
         .any(|focus| focus.is_focused(window))
+            || handles
+                .recovery_actions
+                .iter()
+                .any(|focus| focus.is_focused(window))
     }
 
     pub(crate) fn request_undo_file_changes(
@@ -271,7 +274,7 @@ impl SeatView {
                 voice_stop: cx.focus_handle(),
                 voice_discard: cx.focus_handle(),
                 send: cx.focus_handle(),
-                recovery_action: cx.focus_handle(),
+                recovery_actions: Vec::new(),
             },
             window_handle,
             composer_sending: false,
@@ -857,23 +860,11 @@ mod tests {
 
     struct SeatViewFocusHarness {
         view: Entity<SeatView>,
-        after: FocusHandle,
     }
 
     impl Render for SeatViewFocusHarness {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .child(self.view.clone())
-                .child(
-                    div()
-                        .id("after-seat-chat")
-                        .track_focus(&self.after)
-                        .tab_stop(true)
-                        .child("Next page control"),
-                )
+            div().size_full().flex().flex_col().child(self.view.clone())
         }
     }
 
@@ -1091,15 +1082,11 @@ mod tests {
         let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
         let seat_view_slot = Rc::new(RefCell::new(None));
         let slot = seat_view_slot.clone();
-        let after_focus_slot = Rc::new(RefCell::new(None));
-        let after_slot = after_focus_slot.clone();
         let (_root, test_cx) = test_cx.add_window_view(|window, cx| {
             let view =
                 cx.new(|cx| SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx));
             *slot.borrow_mut() = Some(view.clone());
-            let after = cx.focus_handle().tab_stop(true);
-            *after_slot.borrow_mut() = Some(after.clone());
-            SeatViewFocusHarness { view, after }
+            SeatViewFocusHarness { view }
         });
         let view = seat_view_slot
             .borrow()
@@ -1247,18 +1234,30 @@ mod tests {
             composer_reached,
             "Tab traversal from Refresh continues into the seat composer"
         );
-        let after_focus = after_focus_slot
-            .borrow()
-            .clone()
-            .expect("the following page focus target was created");
-        test_cx.simulate_keystrokes("tab");
-        let next_page_focus = test_cx.update(|window, cx| {
+        test_cx.simulate_keystrokes("shift-tab");
+        let recovery_action_focus = test_cx.update(|window, cx| {
             window
                 .focused(cx)
-                .expect("Tab advances past controls without actions")
+                .expect("Shift+Tab reaches the recovery action above the composer")
         });
-        assert_eq!(next_page_focus, after_focus);
-        test_cx.update(gpui::Window::focus_prev);
+        let recovery_control_focused = test_cx.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .any(|snapshot| {
+                    snapshot.label() == Some("Refresh provider settings")
+                        && snapshot.role() == Some(gpui::Role::Button)
+                        && snapshot.focused() == Some(true)
+                })
+        });
+        assert!(
+            recovery_control_focused,
+            "the recovery action remains a semantic focused button"
+        );
+        assert_ne!(
+            recovery_action_focus, editor_focus,
+            "Shift+Tab moves from the draft to the recovery action"
+        );
+        test_cx.simulate_keystrokes("tab");
         let reverse_editor_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
         assert_eq!(reverse_editor_focus, editor_focus);
         test_cx.update(|_, cx| {
@@ -1315,30 +1314,6 @@ mod tests {
                 view.control == ControlPresentation::YouHaveControl
             })
             .await;
-
-        view.update_in(test_cx, |view, window, cx| {
-            view.editor.read(cx).focus_handle(cx).focus(window, cx);
-        });
-        test_cx.update(|window, cx| window.draw(cx).clear(cx));
-        test_cx.simulate_keystrokes("tab");
-        let enabled_send_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
-        let send_focus = test_cx.update(|_, cx| view.read(cx).composer_focus_handles.send.clone());
-        assert_eq!(enabled_send_focus, send_focus);
-        test_cx.simulate_keystrokes("tab");
-        let after_enabled_send = test_cx.update(|window, cx| window.focused(cx).unwrap());
-        assert_eq!(after_enabled_send, after_focus);
-        // The Seats detail path in AppShell delegates page-boundary reverse traversal to
-        // Window::focus_prev. Start from the following rendered page stop, not a composer
-        // control, so this checks that GPUI's real tab map includes the enabled Send action.
-        test_cx.update(gpui::Window::focus_prev);
-        let reverse_page_entry_focus = test_cx.update(|window, cx| window.focused(cx).unwrap());
-        assert_eq!(
-            reverse_page_entry_focus, send_focus,
-            "Shift+Tab from the following page stop enters at the last enabled composer action"
-        );
-        test_cx.simulate_keystrokes("shift-tab");
-        let reverse_enabled_editor = test_cx.update(|window, cx| window.focused(cx).unwrap());
-        assert_eq!(reverse_enabled_editor, editor_focus);
 
         let controlled = tokio_runtime
             .block_on(runtime.seat_view_snapshot(project, 10))

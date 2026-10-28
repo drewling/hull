@@ -224,6 +224,26 @@ impl Render for SeatView {
         );
         let feedback = control_send_feedback(self.control, is_active_task, &self.seat.display_name);
         let recovery_notice = self.recovery_notice(cx);
+        self.composer_focus_handles.recovery_actions = recovery_notice
+            .as_ref()
+            .map(|notice| {
+                notice
+                    .actions
+                    .iter()
+                    .enumerate()
+                    .map(|(index, _)| {
+                        window
+                            .use_keyed_state(
+                                format!("seat-chat.recovery-action-{index}"),
+                                cx,
+                                |_, cx| cx.focus_handle(),
+                            )
+                            .read(cx)
+                            .clone()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let composer = ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
             editor: self.editor.clone(),
@@ -329,8 +349,9 @@ impl SeatView {
                         let listener = std::rc::Rc::new(cx.listener(move |this, _, window, cx| {
                             let restore_focus = this
                                 .composer_focus_handles
-                                .recovery_action
-                                .is_focused(window);
+                                .recovery_actions
+                                .iter()
+                                .any(|focus| focus.is_focused(window));
                             this.run_provider_recovery_action(
                                 action_for_listener.clone(),
                                 restore_focus,

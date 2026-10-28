@@ -9,7 +9,6 @@ use gpui_component::{
     Disableable, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
     input::{IndentInline, OutdentInline, Textarea, TextareaState},
-    menu::{DropdownMenu, PopupMenuItem},
 };
 
 use crate::keymap::{self, ActionId, KeymapState};
@@ -62,7 +61,7 @@ pub(crate) struct ComposerPillFocusHandles {
     pub voice_stop: FocusHandle,
     pub voice_discard: FocusHandle,
     pub send: FocusHandle,
-    pub recovery_action: FocusHandle,
+    pub recovery_actions: Vec<FocusHandle>,
 }
 
 #[derive(Clone)]
@@ -656,6 +655,7 @@ impl ComposerPill {
     fn focus_order(
         &self,
         presentation: &ComposerPillPresentation,
+        recovery_focus: &[FocusHandle],
         cx: &mut App,
     ) -> Vec<FocusHandle> {
         let mut order = Vec::new();
@@ -663,9 +663,9 @@ impl ComposerPill {
             .props
             .recovery_notice
             .as_ref()
-            .is_some_and(|notice| !notice.actions.is_empty())
+            .is_some_and(|notice| !notice.busy)
         {
-            order.push(self.props.focus_handles.recovery_action.clone());
+            order.extend(recovery_focus.iter().cloned());
         }
         order.push(self.props.editor.read(cx).focus_handle(cx));
         if self.props.show_schedule && self.handlers.schedule.is_some() {
@@ -779,58 +779,54 @@ impl ComposerPill {
 
     fn recovery_notice_view(
         notice: ComposerRecoveryNotice,
-        focus: &FocusHandle,
-        window: &Window,
+        focus_handles: &[FocusHandle],
         theme: &Theme,
         id_prefix: &str,
     ) -> impl IntoElement {
-        let button = || {
-            Button::new(format!("{id_prefix}.recovery-action"))
-                .accessibility_id(format!("{id_prefix}.recovery-action"))
-                .label(notice.action_label.clone())
-                .small()
-                .ghost()
-                .rounded(px(CONTROL_RADIUS))
-                .flex_shrink_0()
-                .disabled(notice.busy)
-                .focus(|style| style.border_1().border_color(theme.focus))
-                .tab_stop(false)
-        };
-        let action =
-            match notice.actions.as_slice() {
-                [action] => {
-                    let listener = action.listener.clone();
-                    Some(
-                        crate::theme::focus_ring(
-                            button().on_click(move |event, window, cx| listener(event, window, cx)),
-                            focus,
-                            window,
-                            theme,
-                        )
-                        .into_any_element(),
-                    )
-                }
-                [] => None,
-                actions => {
-                    let actions = actions.to_vec();
-                    Some(
-                        crate::theme::focus_ring(
-                            button().dropdown_menu(move |menu, _, _| {
-                                actions.iter().fold(menu, |menu, action| {
-                                    let listener = action.listener.clone();
-                                    menu.item(PopupMenuItem::new(action.label.clone()).on_click(
-                                        move |event, window, cx| listener(event, window, cx),
-                                    ))
-                                })
-                            }),
-                            focus,
-                            window,
-                            theme,
-                        )
-                        .into_any_element(),
-                    )
-                }
-            };
+        let actions = notice
+            .actions
+            .iter()
+            .zip(focus_handles)
+            .enumerate()
+            .map(|(index, (action, focus))| {
+                let listener = action.listener.clone();
+                let label = if notice.busy {
+                    notice.action_label.as_str()
+                } else {
+                    action.label.as_str()
+                };
+                gpui_kit::base::Button::new(format!("{id_prefix}.recovery-action-{index}"))
+                    .track_focus(focus)
+                    .accessibility_label(label.to_owned())
+                    .disabled(notice.busy)
+                    .tab_stop(true)
+                    .on_click(move |event, window, cx| listener(event, window, cx))
+                    .px(px(spacing::SM))
+                    .py(px(spacing::XS))
+                    .rounded(px(CONTROL_RADIUS))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.surface)
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text)
+                    .flex_shrink_0()
+                    .focus_visible(|style| style.border_color(theme.focus))
+                    .active(|style| style.bg(theme.selected))
+                    .styles(|styles| {
+                        styles.disabled(|style| {
+                            style
+                                .bg(theme.disabled_surface)
+                                .border_color(theme.disabled_border)
+                                .text_color(theme.disabled_text)
+                        })
+                    })
+                    .when(!notice.busy, |button| {
+                        button.hover(|style| style.bg(theme.hover))
+                    })
+                    .child(label.to_owned())
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>();
         div()
             .w_full()
             .flex()
@@ -842,25 +838,46 @@ impl ComposerPill {
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
             .child(div().min_w_0().flex_1().child(notice.message))
-            .when_some(action, gpui::ParentElement::child)
+            .children(actions)
     }
 
     fn recovery_notice_element(
         props: &ComposerPillProps,
-        window: &Window,
         theme: &Theme,
     ) -> Option<gpui::AnyElement> {
         props.recovery_notice.clone().map(|notice| {
             Self::recovery_notice_view(
                 notice,
-                &props.focus_handles.recovery_action,
-                window,
+                &props.focus_handles.recovery_actions,
                 theme,
                 &props.id_prefix,
             )
             .into_any_element()
         })
     }
+}
+
+fn composer_container(
+    id: String,
+    max_width: f32,
+    recovery_notice: Option<gpui::AnyElement>,
+    pill: impl IntoElement,
+    focus_order: Vec<FocusHandle>,
+    focus_mode: ComposerFocusMode,
+    capture_handler: Option<KeyListener>,
+) -> gpui::AnyElement {
+    let composer = div()
+        .id(id)
+        .w_full()
+        .max_w(px(max_width))
+        .mx_auto()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XS))
+        .when_some(recovery_notice, gpui::ParentElement::child)
+        .child(pill);
+    ComposerPill::attach_focus_handlers(composer, focus_order, focus_mode, capture_handler)
+        .into_any_element()
 }
 
 impl RenderOnce for ComposerPill {
@@ -888,8 +905,12 @@ impl RenderOnce for ComposerPill {
             .try_global::<KeymapState>()
             .and_then(|keymap| keymap::display_state_chord(ActionId::ScheduleWork, keymap));
         let toolbar = self.toolbar(window, &theme, &presentation, schedule_shortcut);
-        let focus_order = self.focus_order(&presentation, cx);
-        let recovery_notice = Self::recovery_notice_element(&self.props, window, &theme);
+        let focus_order = self.focus_order(
+            &presentation,
+            &self.props.focus_handles.recovery_actions,
+            cx,
+        );
+        let recovery_notice = Self::recovery_notice_element(&self.props, &theme);
 
         let mut pill = div()
             .id(id("surface"))
@@ -947,26 +968,18 @@ impl RenderOnce for ComposerPill {
             gpui::ParentElement::child,
         );
 
-        pill = Self::attach_focus_handlers(
+        if let Some(handler) = self.handlers.key_down {
+            pill = pill.on_key_down(move |event, window, cx| handler(event, window, cx));
+        }
+        composer_container(
+            id("composer"),
+            self.props.max_width,
+            recovery_notice,
             pill,
             focus_order,
             self.props.focus_mode,
             self.handlers.capture_key_down,
-        );
-        if let Some(handler) = self.handlers.key_down {
-            pill = pill.on_key_down(move |event, window, cx| handler(event, window, cx));
-        }
-        let composer = div()
-            .w_full()
-            .max_w(px(self.props.max_width))
-            .mx_auto()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XS));
-        composer
-            .when_some(recovery_notice, gpui::ParentElement::child)
-            .child(pill)
-            .into_any_element()
+        )
     }
 }
 
