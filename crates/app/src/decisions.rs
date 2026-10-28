@@ -251,8 +251,33 @@ impl InboxState {
     pub fn set_project_names(&mut self, names: HashMap<ProjectId, String>) {
         self.project_names = names;
     }
-    pub fn set_authorized_projects(&mut self, projects: Vec<ProjectId>) {
-        self.authorized_projects = projects;
+    pub fn apply_load_metadata(
+        &mut self,
+        request: CommandId,
+        project_names: Option<HashMap<ProjectId, String>>,
+        authorized_projects: Option<Vec<ProjectId>>,
+        seat_names: HashMap<(ProjectId, SeatId), String>,
+        inbox_count: Option<InboxCountState>,
+        append: bool,
+    ) -> bool {
+        if request != self.request {
+            return false;
+        }
+        if !append {
+            if let Some(names) = project_names {
+                self.project_names = names;
+            }
+            if let Some(projects) = authorized_projects {
+                self.authorized_projects = projects;
+            }
+            self.seat_names = seat_names;
+            if let Some(count) = inbox_count {
+                self.inbox_count = count;
+            }
+        } else {
+            self.seat_names.extend(seat_names);
+        }
+        true
     }
     pub fn visible_rows(&self) -> impl Iterator<Item = &DecisionSnapshot> {
         self.ordered_visible_ids()
@@ -726,6 +751,45 @@ pub(crate) mod tests {
         assert!(s.finish_load(current, Ok(page(vec![])), false));
         assert_eq!(s.empty_message(), "No answered decisions yet");
         assert!(!s.can_answer());
+    }
+    #[test]
+    fn stale_load_cannot_replace_inbox_metadata_or_count() {
+        let mut state = InboxState::default();
+        let old_request = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        let existing_project = ProjectId::new();
+        state
+            .project_names
+            .insert(existing_project, "Current project".into());
+        state.inbox_count = InboxCountState::Ready(7);
+        let current_request = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+
+        assert!(!state.apply_load_metadata(
+            old_request,
+            Some(HashMap::from([(ProjectId::new(), "Stale project".into())])),
+            Some(vec![ProjectId::new()]),
+            HashMap::new(),
+            Some(InboxCountState::Ready(0)),
+            false,
+        ));
+        assert_eq!(state.inbox_count, InboxCountState::Ready(7));
+        assert_eq!(
+            state
+                .project_names
+                .get(&existing_project)
+                .map(String::as_str),
+            Some("Current project")
+        );
+        assert!(state.authorized_projects.is_empty());
+
+        assert!(state.apply_load_metadata(
+            current_request,
+            Some(HashMap::new()),
+            Some(vec![]),
+            HashMap::new(),
+            Some(InboxCountState::Ready(2)),
+            false,
+        ));
+        assert_eq!(state.inbox_count, InboxCountState::Ready(2));
     }
     #[test]
     fn failure_keeps_exact_retry_success_waits_for_refresh() {
