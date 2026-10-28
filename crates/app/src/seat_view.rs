@@ -306,6 +306,12 @@ impl SeatView {
             todo_view.set_target(data.clone(), target, cx);
         });
         let target_changed = self.target != target;
+        let refresh_provider_recovery = target_changed
+            || (!self.provider_recovery_busy
+                && self
+                    .provider_recovery
+                    .as_ref()
+                    .is_some_and(|recovery| recovery.blocks_send));
         if target_changed {
             self.target = target;
             self.control = ControlPresentation::Observing;
@@ -325,7 +331,7 @@ impl SeatView {
         }
         self.data = data;
         self.seat = seat;
-        if target_changed {
+        if refresh_provider_recovery && !self.provider_recovery_busy {
             self.provider_recovery = provider_recovery::load(&self.data);
         }
         self.refresh_control_presentation();
@@ -1275,6 +1281,7 @@ mod tests {
             recovery_action_focus, editor_focus,
             "Shift+Tab moves from the draft to the recovery action"
         );
+
         view.update_in(test_cx, |view, _, cx| {
             view.provider_recovery_busy = true;
             cx.notify();
@@ -1483,6 +1490,67 @@ mod tests {
             store.held_delivery(project, seat_id, delivery).unwrap().disposition,
             HeldDeliveryDisposition::Submitted { new_command, .. } if new_command == submit_command
         ));
+
+        let refreshed_recovery = provider_recovery::load(&data);
+        view.update_in(test_cx, |view, window, cx| {
+            view.provider_recovery = Some(provider_recovery::Feedback {
+                message: "Stale provider state".to_owned(),
+                action_label: "Refresh settings".to_owned(),
+                actions: vec![provider_recovery::Action::Refresh {
+                    provider_name: "provider",
+                }],
+                blocks_send: true,
+            });
+            view.set_target(data.clone(), target, seat.clone(), window, cx);
+        });
+        test_cx.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).provider_recovery,
+                refreshed_recovery,
+                "refreshing the same mounted seat reloads stale blocking provider state"
+            );
+        });
+
+        let in_flight_feedback = provider_recovery::Feedback {
+            message: "Provider connection completed".to_owned(),
+            action_label: String::new(),
+            actions: Vec::new(),
+            blocks_send: false,
+        };
+        view.update_in(test_cx, |view, window, cx| {
+            view.provider_recovery_busy = true;
+            view.provider_recovery = Some(in_flight_feedback.clone());
+            view.set_target(data.clone(), target, seat.clone(), window, cx);
+        });
+        test_cx.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).provider_recovery,
+                Some(in_flight_feedback.clone()),
+                "same-seat refresh does not overwrite an in-flight recovery result"
+            );
+            assert!(view.read(cx).provider_recovery_busy);
+        });
+
+        let unrelated_feedback = provider_recovery::Feedback {
+            message: "Provider connected; current route unchanged".to_owned(),
+            action_label: "Use provider".to_owned(),
+            actions: vec![provider_recovery::Action::Refresh {
+                provider_name: "provider",
+            }],
+            blocks_send: false,
+        };
+        view.update_in(test_cx, |view, window, cx| {
+            view.provider_recovery_busy = false;
+            view.provider_recovery = Some(unrelated_feedback.clone());
+            view.set_target(data.clone(), target, seat.clone(), window, cx);
+        });
+        test_cx.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).provider_recovery,
+                Some(unrelated_feedback),
+                "same-seat refresh preserves nonblocking provider feedback"
+            );
+        });
 
         tokio_runtime
             .block_on(runtime.shutdown(ShutdownMode::Drain))
