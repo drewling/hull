@@ -125,6 +125,8 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         .icon(spec.icon)
         .size(px(COMPOSER_ACTION_SIZE))
         .ghost()
+        .border_1()
+        .border_color(props.theme.border)
         .rounded(px(CONTROL_RADIUS))
         .tab_stop(spec.focus.is_none())
         .tooltip(tooltip)
