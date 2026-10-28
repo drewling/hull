@@ -507,14 +507,16 @@ mod tests {
     #[gpui::test]
     #[allow(
         clippy::too_many_lines,
-        reason = "Exercises delayed completion through the mounted Inbox view lifecycle."
+        reason = "Exercises stale and valid completion through the mounted Inbox lifecycle."
     )]
-    fn delayed_transcription_after_cancel_and_restart_preserves_mounted_attempt(
+    fn mounted_inbox_rejects_stale_completion_and_inserts_current_transcript(
         test_cx: &mut gpui::TestAppContext,
     ) {
         use crate::shell::runtime_data::RuntimeProjectData;
         use gpui::AppContext;
-        use hull_core::{CommandId, ProjectId, VoiceCancellation, VoiceTarget};
+        use hull_core::{
+            CommandId, ProjectId, TranscriptText, VoiceCancellation, VoiceTarget, VoiceUpdate,
+        };
         use hull_runtime::{Runtime, RuntimeCommand, Store};
 
         test_cx.executor().allow_parking();
@@ -560,7 +562,7 @@ mod tests {
         });
 
         let (completion_tx, completion_rx) = tokio::sync::oneshot::channel();
-        let (new_attempt, new_session) = window.update(|_window, cx| {
+        let (new_attempt, new_session, new_target) = window.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.load_task = None;
                 let (mut snapshot, _) = crate::decisions::tests::fixture();
@@ -575,8 +577,14 @@ mod tests {
                 view.detail_open = true;
                 view.editor_decision = Some(decision);
 
+                let previous_text = "prefix target suffix".to_owned();
+                view.editor.update(cx, |editor, cx| {
+                    editor.set_value(previous_text.clone(), window, cx);
+                    editor.set_selected_range(7..13, cx);
+                });
+                view.state.draft.clone_from(&previous_text);
                 let target_id = hull_core::VoiceTargetId::new();
-                let revision = hull_core::DraftRevision::new(0);
+                let revision = view.inbox_voice.revision;
                 let target = VoiceTarget::decision_answer(
                     project,
                     None,
@@ -592,8 +600,8 @@ mod tests {
                     attempt: old_attempt,
                     target: target.clone(),
                     cancellation: VoiceCancellation::new(),
-                    selection: 0..0,
-                    previous_text: String::new(),
+                    selection: 7..13,
+                    previous_text: previous_text.clone(),
                 });
                 view.inbox_voice.target_id = target_id;
                 view.inbox_voice.revision = revision;
@@ -625,15 +633,15 @@ mod tests {
                 let new_session = VoiceSessionId::new();
                 view.inbox_voice.context = Some(super::VoiceContext {
                     attempt: new_attempt,
-                    target,
+                    target: target.clone(),
                     cancellation: VoiceCancellation::new(),
-                    selection: 0..0,
-                    previous_text: String::new(),
+                    selection: 7..13,
+                    previous_text,
                 });
                 view.inbox_voice.state = VoiceState::Transcribing {
                     session: new_session,
                 };
-                (new_attempt, new_session)
+                (new_attempt, new_session, target)
             })
         });
 
@@ -662,6 +670,53 @@ mod tests {
         assert_eq!(
             current.2.as_deref(),
             Some("Recording cancelled. Your answer draft is unchanged.")
+        );
+
+        let transcript = TranscriptText::new("spoken words", 64).expect("valid transcript");
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.finish_answer_transcription(
+                    new_attempt,
+                    new_session,
+                    Ok(VoiceUpdate::Draft {
+                        session: new_session,
+                        target: new_target,
+                        text: transcript,
+                    }),
+                    window,
+                    cx,
+                );
+            });
+        });
+
+        let inserted = window.update(|_, cx| {
+            let view = view.read(cx);
+            let editor = view.editor.read(cx);
+            (
+                view.state.draft.clone(),
+                editor.value().to_string(),
+                editor.selected_range(),
+                view.inbox_voice.state,
+                view.state.answer_status.clone(),
+                view.answer_task.is_none(),
+                view.confirmation.is_none(),
+            )
+        });
+        assert_eq!(inserted.0, "prefix spoken words suffix");
+        assert_eq!(inserted.1, "prefix spoken words suffix");
+        assert_eq!(inserted.2, 19..19);
+        assert!(matches!(inserted.3, VoiceState::Draft));
+        assert_eq!(
+            inserted.4.as_deref(),
+            Some("Transcript added to the editable answer. Review it before answering.")
+        );
+        assert!(
+            inserted.5,
+            "transcript completion must not submit an answer"
+        );
+        assert!(
+            inserted.6,
+            "transcript completion must not open confirmation"
         );
     }
 
