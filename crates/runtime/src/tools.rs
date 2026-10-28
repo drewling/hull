@@ -5,6 +5,8 @@ use hull_mcp::{McpSession, SessionKey, StdioServer, TransportIdentity};
 use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
+pub(crate) mod delegation;
+
 /// Boxed future for an immutable Runtime-owned tool implementation.
 pub type ToolFuture<'a> =
     Pin<Box<dyn Future<Output = Result<ToolOutcome, ToolFailure>> + Send + 'a>>;
@@ -173,6 +175,9 @@ pub(crate) enum ToolBackend {
     ProjectSetSeatPod {
         project: ProjectId,
     },
+    ProjectDelegateWork {
+        project: ProjectId,
+    },
     BoundedProcess {
         project: ProjectId,
         root: PathBuf,
@@ -198,7 +203,8 @@ impl ToolBackend {
         match self {
             Self::ProjectCreatePod { project }
             | Self::ProjectRenamePod { project }
-            | Self::ProjectSetSeatPod { project } => Some(*project),
+            | Self::ProjectSetSeatPod { project }
+            | Self::ProjectDelegateWork { project } => Some(*project),
             _ => None,
         }
     }
@@ -230,6 +236,7 @@ impl ToolRegistration {
             | ToolBackend::ProjectCreatePod { project }
             | ToolBackend::ProjectRenamePod { project }
             | ToolBackend::ProjectSetSeatPod { project }
+            | ToolBackend::ProjectDelegateWork { project }
             | ToolBackend::BoundedProcess { project, .. }
             | ToolBackend::Mcp { project, .. } => Some(*project),
         }
@@ -518,6 +525,32 @@ impl ToolRegistration {
         );
         Self {
             backend: ToolBackend::ProjectRenamePod { project },
+            schema,
+        }
+    }
+
+    /// Registers project work delegation, available only to the designated project lead.
+    #[must_use]
+    pub fn project_delegate_work(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.delegate_work",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "outcome": {"type": "string"},
+                    "done_condition": {"type": "string"},
+                    "instruction": {"type": "string"},
+                    "owner": {"type": "string"},
+                    "mission": {"type": ["string", "null"]},
+                    "slice": {"type": ["string", "null"]}
+                },
+                "required": ["title", "outcome", "done_condition", "instruction", "owner", "mission", "slice"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectDelegateWork { project },
             schema,
         }
     }
