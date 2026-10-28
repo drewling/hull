@@ -2718,7 +2718,7 @@ async fn imported_seat_instructions_reach_generation_with_pinned_source() {
         run: run_id,
         attempt,
         task,
-        scope: scope.clone(),
+        scope,
         owner: seat,
         route: RouteId::from("scripted-route"),
         route_source: SourceRevision::new(

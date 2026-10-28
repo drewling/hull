@@ -111,6 +111,37 @@ struct PortableImportNotice {
     choose_folder: bool,
 }
 
+fn portable_import_capture_notice(capture_mode: bool) -> Option<PortableImportNotice> {
+    #[cfg(feature = "offscreen-capture")]
+    {
+        if !capture_mode && std::env::var_os("HULL_CAPTURE_OFFSCREEN").is_none() {
+            return None;
+        }
+        let state = std::env::var("HULL_CAPTURE_PORTABLE_IMPORT_NOTICE").ok()?;
+        let (message, choose_folder) = match state.as_str() {
+            "validation" => (
+                "Could not import Example Project: its project definition or referenced files are invalid.",
+                true,
+            ),
+            "conflict" => (
+                "Your local projects and seats are unchanged. Example Project conflicts with an existing project definition.",
+                true,
+            ),
+            "success" => ("Example Project and its team were imported.", false),
+            _ => return None,
+        };
+        Some(PortableImportNotice {
+            message: message.to_owned(),
+            choose_folder,
+        })
+    }
+    #[cfg(not(feature = "offscreen-capture"))]
+    {
+        let _ = capture_mode;
+        None
+    }
+}
+
 #[derive(Clone)]
 struct SidebarSelection {
     rail_index: usize,
@@ -326,7 +357,7 @@ impl AppShell {
             rename_input,
             _rename_subscription: rename_subscription,
             project_notice: None,
-            portable_import_notice: None,
+            portable_import_notice: portable_import_capture_notice(launch.fixture.is_some()),
             runtime_seats: Vec::new(),
             pending_run_stream: None,
             started_seat_to_select: None,
