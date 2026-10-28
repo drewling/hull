@@ -39,8 +39,9 @@ impl Runtime {
             .map_err(|_| RuntimeError::ProviderUsageUnavailable)?
             .clone();
         let mut snapshots = Vec::new();
-        for route in self.inner.routes.values() {
-            let Some(provider) = self.inner.providers.get(&route.provider) else {
+        let registry = self.route_registry_snapshot()?;
+        for route in registry.routes.values() {
+            let Some(provider) = registry.providers.get(&route.provider) else {
                 continue;
             };
             let Some(kinds) = provider.adapter.oauth_rate_limit_window_kinds(route) else {

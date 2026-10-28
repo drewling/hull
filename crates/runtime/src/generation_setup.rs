@@ -1,6 +1,6 @@
 use crate::{
     Capability, DEFAULT_STARTUP_RECOVERY_LIMIT, OWNER_LEASE_SECONDS, ProviderRegistration, Route,
-    RouteId, Runtime, RuntimeError, ToolDispatchMode,
+    RouteId, RouteRegistry, Runtime, RuntimeError, ToolDispatchMode,
 };
 use hull_core::{AttemptId, RunId, Scope, Timestamp};
 use hull_store::WakeGenerateAdmission;
@@ -13,9 +13,11 @@ pub(super) struct RoutePreparationInput<'a> {
     pub(super) attempt: AttemptId,
     pub(super) scope: &'a Scope,
     pub(super) route_id: &'a RouteId,
+    pub(super) route_source: &'a hull_core::SourceRevision,
     pub(super) route_plan: Option<&'a [(AttemptId, RouteId)]>,
     pub(super) wake_admission: Option<&'a WakeGenerateAdmission>,
     pub(super) tool_dispatch: ToolDispatchMode,
+    pub(super) route_registry: Option<&'a RouteRegistry>,
 }
 
 pub(super) struct PreparedGenerationRoutes {
@@ -42,8 +44,19 @@ impl Runtime {
         self.reconcile_project_startup(input.scope.project(), DEFAULT_STARTUP_RECOVERY_LIMIT)
             .await?;
 
-        let primary = resolve_primary_route(self, &input)?;
-        let candidate_routes = resolve_candidate_routes(self, &input, &primary)?;
+        let registry = match input.route_registry {
+            Some(registry) => registry.clone(),
+            None => self.route_registry_snapshot()?,
+        };
+        if registry
+            .host_settings
+            .as_ref()
+            .is_some_and(|settings| settings.route_source.as_ref() != Some(input.route_source))
+        {
+            return Err(RuntimeError::ProviderRouteSettingsChanged);
+        }
+        let primary = resolve_primary_route(self, &registry, &input)?;
+        let candidate_routes = resolve_candidate_routes(&registry, &input, &primary)?;
         let expiry = Timestamp::from_utc(
             chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
         );
@@ -83,10 +96,10 @@ fn validate_route_plan(input: &RoutePreparationInput<'_>) -> Result<(), RuntimeE
 
 fn resolve_primary_route(
     runtime: &Runtime,
+    registry: &RouteRegistry,
     input: &RoutePreparationInput<'_>,
 ) -> Result<PrimaryRoute, RuntimeError> {
-    let route = runtime
-        .inner
+    let route = registry
         .routes
         .get(input.route_id)
         .cloned()
@@ -118,8 +131,7 @@ fn resolve_primary_route(
     {
         return Err(RuntimeError::UnsupportedCapability);
     }
-    let provider = runtime
-        .inner
+    let provider = registry
         .providers
         .get(&route.provider)
         .cloned()
@@ -140,7 +152,7 @@ fn resolve_primary_route(
 }
 
 fn resolve_candidate_routes(
-    runtime: &Runtime,
+    registry: &RouteRegistry,
     input: &RoutePreparationInput<'_>,
     primary: &PrimaryRoute,
 ) -> Result<Vec<CandidateRoute>, RuntimeError> {
@@ -154,8 +166,7 @@ fn resolve_candidate_routes(
     };
 
     for (candidate_attempt, candidate_id) in routes.iter().skip(1) {
-        let candidate_route = runtime
-            .inner
+        let candidate_route = registry
             .routes
             .get(candidate_id)
             .cloned()
@@ -177,8 +188,7 @@ fn resolve_candidate_routes(
         {
             return Err(RuntimeError::UnsupportedCapability);
         }
-        let candidate_provider = runtime
-            .inner
+        let candidate_provider = registry
             .providers
             .get(&candidate_route.provider)
             .cloned()
