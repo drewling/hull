@@ -91,6 +91,36 @@ impl Runtime {
         })
         .await
     }
+
+    /// Reads multiple saved plans for a project authorized by the local host.
+    ///
+    /// Results are returned in the same order as `seats`; membership or malformed-plan errors
+    /// remain scoped to the corresponding seat. Provider tools cannot supply this context or
+    /// choose the target seats through the seat-scoped todo tool.
+    ///
+    /// # Errors
+    /// Returns an authorization, Store, or shutdown error if the project is outside the host
+    /// context or the batch read cannot be completed. Individual seat errors are returned in the
+    /// result entries.
+    pub async fn seat_todo_plans_for_user(
+        &self,
+        context: &DecisionReadContext,
+        project: hull_core::ProjectId,
+        seats: &[hull_core::SeatId],
+    ) -> Result<Vec<Result<hull_core::TodoPlan, RuntimeError>>, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let authorized_projects = context.authorized_projects.clone();
+        let seats = seats.to_vec();
+        self.store_call(move |store| {
+            let plans =
+                store.get_seat_todo_plans_for_user(&authorized_projects, project, &seats)?;
+            Ok(plans
+                .into_iter()
+                .map(|plan| plan.map_err(RuntimeError::Store))
+                .collect())
+        })
+        .await
+    }
 }
 
 #[derive(Deserialize)]
@@ -632,10 +662,22 @@ mod tests {
                 .unwrap(),
             *expected
         );
+        let plans = runtime
+            .seat_todo_plans_for_user(&context, project, &[seat])
+            .await
+            .unwrap();
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].as_ref().unwrap(), expected);
         let unrelated = DecisionReadContext::for_local_user(vec![ProjectId::new()]).unwrap();
         assert!(matches!(
             runtime
                 .seat_todo_plan_for_user(&unrelated, project, seat)
+                .await,
+            Err(RuntimeError::Store(StoreError::TodoNotAuthorized))
+        ));
+        assert!(matches!(
+            runtime
+                .seat_todo_plans_for_user(&unrelated, project, &[seat])
                 .await,
             Err(RuntimeError::Store(StoreError::TodoNotAuthorized))
         ));
