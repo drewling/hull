@@ -312,7 +312,7 @@ pub(super) fn sidebar(
             .iter()
             .any(|project| project.archived_at.is_none() && selected_project == Some(project.id))
         {
-            sidebar = sidebar.child(loading_sidebar(theme, selection, shell));
+            sidebar = sidebar.child(loading_sidebar(window, cx, theme, selection, shell));
         }
     } else if snapshot.screen == AppScreen::NoSeats {
         sidebar = sidebar
@@ -967,11 +967,32 @@ pub(super) fn rail_inbox_button(
 }
 
 pub(super) fn loading_sidebar(
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
     theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
-    super::sidebar_rendering::project_navigation_rows(theme, shell, selection)
+) -> AnyElement {
+    let scroll_handle = window
+        .use_keyed_state("project-sidebar-list-scroll", cx, |_, _| {
+            gpui::ScrollHandle::new()
+        })
+        .read(cx)
+        .clone();
+    let traversal = super::sidebar_keyboard::SidebarKeyboardTraversal::default();
+    super::sidebar_rendering::project_navigation_rows(
+        window,
+        cx,
+        theme,
+        shell,
+        selection,
+        &scroll_handle,
+        &traversal,
+        0,
+        &selection.project_tree_focus,
+        0,
+    )
+    .into_any_element()
 }
 
 fn loading_main(

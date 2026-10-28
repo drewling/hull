@@ -1,0 +1,135 @@
+use super::{
+    AnyElement, AppShell, FocusHandle, IntoElement, ParentElement, ScrollHandle, Styled, Window,
+    div,
+};
+use gpui::{InteractiveElement, WeakEntity};
+use std::{cell::RefCell, rc::Rc};
+
+#[derive(Clone, Default)]
+pub(super) struct SidebarKeyboardTraversal(Rc<RefCell<Vec<(FocusHandle, usize)>>>);
+
+impl SidebarKeyboardTraversal {
+    pub(super) fn register(&self, focus: FocusHandle, scroll_index: usize) -> usize {
+        let mut targets = self.0.borrow_mut();
+        let position = targets.len();
+        targets.push((focus, scroll_index));
+        position
+    }
+
+    pub(super) fn first(&self) -> Option<FocusHandle> {
+        self.0.borrow().first().map(|(focus, _)| focus.clone())
+    }
+
+    pub(super) fn first_scroll_index(&self) -> Option<usize> {
+        self.0
+            .borrow()
+            .first()
+            .map(|(_, scroll_index)| *scroll_index)
+    }
+
+    pub(super) fn position_for_scroll_index(&self, scroll_index: usize) -> Option<usize> {
+        self.0
+            .borrow()
+            .iter()
+            .position(|(_, target_scroll_index)| *target_scroll_index == scroll_index)
+    }
+
+    pub(super) fn move_to(
+        &self,
+        position: usize,
+        down: bool,
+        window: &mut Window,
+        cx: &mut gpui::App,
+        scroll_handle: &ScrollHandle,
+    ) -> bool {
+        let targets = self.0.borrow();
+        let target_position = if down {
+            position.checked_add(1).filter(|next| *next < targets.len())
+        } else {
+            position.checked_sub(1)
+        };
+        let Some((focus, scroll_index)) = target_position.and_then(|next| targets.get(next)) else {
+            return false;
+        };
+        focus.focus(window, cx);
+        scroll_handle.scroll_to_item(*scroll_index);
+        true
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn handle_key(
+    event: &gpui::KeyDownEvent,
+    window: &mut Window,
+    cx: &mut gpui::App,
+    traversal: &SidebarKeyboardTraversal,
+    position: usize,
+    scroll_handle: &ScrollHandle,
+    parent_focus: &FocusHandle,
+    parent_scroll_index: usize,
+    shell: &WeakEntity<AppShell>,
+) {
+    if event.is_held {
+        return;
+    }
+    let handled = match event.keystroke.key.as_str() {
+        "up" => {
+            if !traversal.move_to(position, false, window, cx, scroll_handle) {
+                parent_focus.focus(window, cx);
+                scroll_handle.scroll_to_item(parent_scroll_index);
+            }
+            true
+        }
+        "down" => {
+            if !traversal.move_to(position, true, window, cx, scroll_handle) {
+                window.focus_next(cx);
+            }
+            true
+        }
+        "left" => {
+            parent_focus.focus(window, cx);
+            scroll_handle.scroll_to_item(parent_scroll_index);
+            true
+        }
+        _ => false,
+    };
+    if !handled {
+        return;
+    }
+    let _ = shell.update(cx, AppShell::clear_keyboard_navigation);
+    window.prevent_default();
+    cx.stop_propagation();
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn traversal_wrapper(
+    row: impl IntoElement,
+    position: usize,
+    scroll_handle: &ScrollHandle,
+    traversal: &SidebarKeyboardTraversal,
+    parent_focus: &FocusHandle,
+    parent_scroll_index: usize,
+    shell: &WeakEntity<AppShell>,
+) -> AnyElement {
+    let traversal = traversal.clone();
+    let scroll_handle = scroll_handle.clone();
+    let parent_focus = parent_focus.clone();
+    let shell = shell.clone();
+    div()
+        .w_full()
+        .on_key_down(move |event, window, cx| {
+            handle_key(
+                event,
+                window,
+                cx,
+                &traversal,
+                position,
+                &scroll_handle,
+                &parent_focus,
+                parent_scroll_index,
+                &shell,
+            );
+        })
+        .child(row)
+        .into_any_element()
+}
