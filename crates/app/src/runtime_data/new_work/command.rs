@@ -275,6 +275,9 @@ impl NewWorkComposer {
                             Ok((_, SeatMessageResult::Held)) => format!(
                                 "Routine request queued for the project lead in {project_name}."
                             ),
+                            Ok((_, SeatMessageResult::Compacted)) => {
+                                format!("Context compacted for the project lead in {project_name}.")
+                            }
                             Err(reason) => {
                                 format!("Routine request was not sent to {project_name}: {reason}")
                             }
@@ -309,6 +312,17 @@ impl NewWorkComposer {
                                 project_name,
                             });
                             this.close(window, cx);
+                        }
+                        Ok((_, SeatMessageResult::Compacted)) => {
+                            draft.ask.clear();
+                            draft.command_instruction = None;
+                            draft.routine_intent = false;
+                            this.editor.update(cx, |editor, cx| {
+                                editor.set_value(String::new(), window, cx);
+                            });
+                            this.status.routine_notice = Some(format!(
+                                "Context compacted for the project lead in {project_name}."
+                            ));
                         }
                         Err(reason) => {
                             this.status.error = Some(reason);
