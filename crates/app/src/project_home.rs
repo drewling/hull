@@ -475,7 +475,10 @@ impl ProjectHomeModel {
                 carry_active_work_seat_facts(&mut incoming, current);
             } else {
                 for item in &mut incoming.items {
-                    item.current_running_seat_ids = ViewAvailability::Unknown;
+                    item.observed_active_seat_ids = ViewAvailability::Unknown;
+                    item.observed_active_seat_ids_coverage = ViewAvailability::Unknown;
+                    item.recorded_running_seat_ids = ViewAvailability::Unknown;
+                    item.recorded_running_seat_ids_coverage = ViewAvailability::Unknown;
                 }
                 if let Some(freshness) = self.active_work_seat_freshness {
                     incoming.seat_snapshot = ViewAvailability::Available(freshness);
@@ -721,12 +724,24 @@ fn carry_active_work_seat_facts(
     current: &ProjectActiveWorkSnapshot,
 ) {
     for item in &mut incoming.items {
-        item.current_running_seat_ids = current
+        let current_item = current
             .items
             .iter()
-            .find(|current_item| current_item.task == item.task)
-            .map_or(ViewAvailability::Unknown, |current_item| {
-                current_item.current_running_seat_ids.clone()
+            .find(|current_item| current_item.task == item.task);
+        item.observed_active_seat_ids = current_item.map_or(ViewAvailability::Unknown, |current| {
+            current.observed_active_seat_ids.clone()
+        });
+        item.observed_active_seat_ids_coverage = current_item
+            .map_or(ViewAvailability::Unknown, |current| {
+                current.observed_active_seat_ids_coverage.clone()
+            });
+        item.recorded_running_seat_ids = current_item
+            .map_or(ViewAvailability::Unknown, |current| {
+                current.recorded_running_seat_ids.clone()
+            });
+        item.recorded_running_seat_ids_coverage = current_item
+            .map_or(ViewAvailability::Unknown, |current| {
+                current.recorded_running_seat_ids_coverage.clone()
             });
     }
     incoming.seat_snapshot = current.seat_snapshot.clone();
@@ -737,12 +752,25 @@ fn update_active_work_seat_facts(
     incoming: &ProjectActiveWorkSnapshot,
 ) {
     for item in &mut current.items {
-        item.current_running_seat_ids = incoming
+        let incoming_item = incoming
             .items
             .iter()
-            .find(|incoming_item| incoming_item.task == item.task)
-            .map_or(ViewAvailability::Unknown, |incoming_item| {
-                incoming_item.current_running_seat_ids.clone()
+            .find(|incoming_item| incoming_item.task == item.task);
+        item.observed_active_seat_ids = incoming_item
+            .map_or(ViewAvailability::Unknown, |incoming| {
+                incoming.observed_active_seat_ids.clone()
+            });
+        item.observed_active_seat_ids_coverage = incoming_item
+            .map_or(ViewAvailability::Unknown, |incoming| {
+                incoming.observed_active_seat_ids_coverage.clone()
+            });
+        item.recorded_running_seat_ids = incoming_item
+            .map_or(ViewAvailability::Unknown, |incoming| {
+                incoming.recorded_running_seat_ids.clone()
+            });
+        item.recorded_running_seat_ids_coverage = incoming_item
+            .map_or(ViewAvailability::Unknown, |incoming| {
+                incoming.recorded_running_seat_ids_coverage.clone()
             });
     }
     current.seat_snapshot = incoming.seat_snapshot.clone();
@@ -1235,7 +1263,7 @@ mod tests {
         );
         assert_eq!(active_work.items[0].title, "Newest work title");
         assert_eq!(
-            active_work.items[0].current_running_seat_ids,
+            active_work.items[0].observed_active_seat_ids,
             ViewAvailability::Available(vec![known_running_seat])
         );
         assert!(matches!(
@@ -1302,7 +1330,7 @@ mod tests {
         );
         assert_eq!(active_work.items[0].title, "Current work title");
         assert_eq!(
-            active_work.items[0].current_running_seat_ids,
+            active_work.items[0].observed_active_seat_ids,
             ViewAvailability::Available(vec![running_seat])
         );
         assert!(matches!(
@@ -1474,8 +1502,26 @@ mod tests {
                 task,
                 title: title.to_owned(),
                 scope: ViewAvailability::Unknown,
-                current_running_seat_ids: match &seat_snapshot {
+                observed_active_seat_ids: match &seat_snapshot {
                     ViewAvailability::Available(_) => ViewAvailability::Available(running_seats),
+                    ViewAvailability::Unknown => ViewAvailability::Unknown,
+                    ViewAvailability::Unavailable => ViewAvailability::Unavailable,
+                    ViewAvailability::Unsupported => ViewAvailability::Unsupported,
+                },
+                observed_active_seat_ids_coverage: match &seat_snapshot {
+                    ViewAvailability::Available(_) => ViewAvailability::Available(()),
+                    ViewAvailability::Unknown => ViewAvailability::Unknown,
+                    ViewAvailability::Unavailable => ViewAvailability::Unavailable,
+                    ViewAvailability::Unsupported => ViewAvailability::Unsupported,
+                },
+                recorded_running_seat_ids: match &seat_snapshot {
+                    ViewAvailability::Available(_) => ViewAvailability::Available(Vec::new()),
+                    ViewAvailability::Unknown => ViewAvailability::Unknown,
+                    ViewAvailability::Unavailable => ViewAvailability::Unavailable,
+                    ViewAvailability::Unsupported => ViewAvailability::Unsupported,
+                },
+                recorded_running_seat_ids_coverage: match &seat_snapshot {
+                    ViewAvailability::Available(_) => ViewAvailability::Available(()),
                     ViewAvailability::Unknown => ViewAvailability::Unknown,
                     ViewAvailability::Unavailable => ViewAvailability::Unavailable,
                     ViewAvailability::Unsupported => ViewAvailability::Unsupported,

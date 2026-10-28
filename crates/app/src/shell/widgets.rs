@@ -226,12 +226,31 @@ pub(super) fn sidebar(
         .border_color(theme.border);
 
     if narrow {
-        let status_unconfirmed = selected_project
-            .and_then(|project| project_home.filter(|home| home.project == project))
+        let project_home = selected_project
+            .and_then(|project| project_home.filter(|home| home.project == project));
+        let status_unconfirmed = project_home
             .is_some_and(|home| home.folder_issue.is_some() || home.recovery_issue.is_some());
+        let unconfirmed_seat_ids = project_home
+            .and_then(|home| match &home.seats {
+                crate::project_home::ProjectHomeSection::Ready(seats) => Some(
+                    seats
+                        .iter()
+                        .filter(|seat| {
+                            matches!(
+                                seat.view.current_run,
+                                hull_core::ViewAvailability::Available(Some(_))
+                            ) && seat.view.delivery.execution != hull_core::ExecutionState::Active
+                        })
+                        .map(|seat| seat.view.seat.to_string())
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            })
+            .unwrap_or_default();
         return narrow_sidebar(
             snapshot,
             status_unconfirmed,
+            &unconfirmed_seat_ids,
             theme,
             selection,
             shell,
@@ -597,6 +616,7 @@ pub(super) fn displayed_inbox_count(
 pub(super) fn narrow_sidebar(
     snapshot: &AppSnapshot,
     status_unconfirmed: bool,
+    unconfirmed_seat_ids: &[String],
     theme: &Theme,
     selection: &SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
@@ -615,7 +635,7 @@ pub(super) fn narrow_sidebar(
         .iter()
         .map(|seat| {
             (
-                if status_unconfirmed {
+                if status_unconfirmed || unconfirmed_seat_ids.iter().any(|id| id == &seat.id) {
                     AppSeatStatus::Unknown
                 } else {
                     seat.status
