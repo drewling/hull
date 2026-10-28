@@ -30,6 +30,7 @@ pub(super) fn project_list_rows(
         .clone();
     let theme = *theme;
     let mut rows = div()
+        .id("project-sidebar-list")
         .w_full()
         .flex()
         .flex_col()
@@ -264,7 +265,7 @@ pub(super) fn project_list_rows(
                 .clone()
         };
         let rail_focus = selection.project_rail_focus.clone();
-        let scroll_handle = scroll_handle.clone();
+        let row_scroll_handle = scroll_handle.clone();
         let first_needs_you_focus = first_needs_you_focus.clone();
         row = row.track_focus(&focus).focusable();
         let row = {
@@ -280,24 +281,24 @@ pub(super) fn project_list_rows(
                     match event.keystroke.key.as_str() {
                         "up" if active && project_overlay_open => {
                             window.focus_prev(cx);
-                            scroll_handle.scroll_to_item(row_scroll_index.saturating_sub(1));
+                            row_scroll_handle.scroll_to_item(row_scroll_index.saturating_sub(1));
                         }
                         "up" => {
                             window.focus_prev(cx);
-                            scroll_handle.scroll_to_item(row_scroll_index.saturating_sub(1));
+                            row_scroll_handle.scroll_to_item(row_scroll_index.saturating_sub(1));
                         }
                         "down" => {
                             if active && project_overlay_open {
                                 if let Some(next_focus) = &first_needs_you_focus {
                                     next_focus.focus(window, cx);
-                                    scroll_handle.scroll_to_item(tree_scroll_start + 1);
+                                    row_scroll_handle.scroll_to_item(tree_scroll_start + 1);
                                 } else {
                                     window.focus_next(cx);
-                                    scroll_handle.scroll_to_item(row_scroll_index + 1);
+                                    row_scroll_handle.scroll_to_item(row_scroll_index + 1);
                                 }
                             } else {
                                 window.focus_next(cx);
-                                scroll_handle.scroll_to_item(row_scroll_index + 1);
+                                row_scroll_handle.scroll_to_item(row_scroll_index + 1);
                             }
                         }
                         "right" => {
