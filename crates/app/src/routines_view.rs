@@ -42,7 +42,7 @@ use hull_runtime::{
 };
 
 use crate::components::{empty_state, error_state, loading_state};
-use crate::shell::runtime_data::{ProjectSelection, RuntimeProjectData};
+use crate::shell::runtime_data::{ProjectCommandError, ProjectSelection, RuntimeProjectData};
 use crate::{
     shell::{AppShell, runtime_data::routines::RoutinesViewState},
     theme::{
@@ -53,6 +53,10 @@ use crate::{
 };
 
 const ROUTINES_MAX_WIDTH: f32 = 1120.;
+
+pub(crate) fn is_routine_revision_conflict(error: &ProjectCommandError) -> bool {
+    matches!(error, ProjectCommandError::Runtime(error) if error.is_revision_conflict())
+}
 
 pub(crate) fn editor_tab_bindings() -> [gpui::KeyBinding; 2] {
     [
@@ -904,12 +908,22 @@ impl RoutinesView {
                     return;
                 }
                 view.mutation_busy = false;
-                if result.is_ok() {
-                    view.pending_command = None;
-                    view.reload(cx);
-                } else {
-                    view.mutation_error = Some("Routine change failed. Retry the same command.");
-                    cx.notify();
+                match result {
+                    Ok(()) => {
+                        view.pending_command = None;
+                        view.reload(cx);
+                    }
+                    Err(error) if is_routine_revision_conflict(&error) => {
+                        view.pending_command = None;
+                        view.mutation_error = Some(
+                            "This routine changed elsewhere. The list is refreshing. Review its current version before trying again.",
+                        );
+                        view.reload(cx);
+                    }
+                    Err(_) => {
+                        view.mutation_error = Some("Routine change failed. Retry the same command.");
+                        cx.notify();
+                    }
                 }
             });
         })
