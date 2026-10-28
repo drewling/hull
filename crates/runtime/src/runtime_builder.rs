@@ -168,6 +168,7 @@ impl Runtime {
         mcp_sessions: Vec<Arc<McpSession>>,
         hook_config_paths: Option<hooks::HookConfigPaths>,
     ) -> Result<Self, RuntimeError> {
+        let artifact_root = artifact_root.into();
         let mut tools = tools;
         let store = Arc::new(Mutex::new(Some(store)));
         tools.push(todo::tool_registration(store.clone())?);
@@ -214,7 +215,7 @@ impl Runtime {
         Ok(Self {
             inner: Arc::new(RuntimeInner {
                 store,
-                artifact_root: artifact_root.into(),
+                artifact_root: artifact_root.clone(),
                 hook_config_paths,
                 routes: route_map,
                 providers: provider_map,
@@ -246,6 +247,8 @@ impl Runtime {
                 shell_tasks: Arc::new(shell::ShellTasks::default()),
                 terminal_input_gate: AsyncMutex::new(()),
                 terminal_input_queue: Semaphore::new(16),
+                #[cfg(target_os = "macos")]
+                voice: super::voice::VoiceRuntime::new(&artifact_root),
                 #[cfg(test)]
                 checkpoint_after_write_hook: Mutex::new(None),
                 #[cfg(test)]

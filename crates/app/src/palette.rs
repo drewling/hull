@@ -529,7 +529,6 @@ mod tests {
                             | PaletteCommandId::NewWork
                             | PaletteCommandId::ScheduleWork
                             | PaletteCommandId::StartWork
-                            | PaletteCommandId::PreviewSampleVoiceDraft
                             | PaletteCommandId::TakeControl
                             | PaletteCommandId::HandBackControl
                             | PaletteCommandId::OpenInbox
