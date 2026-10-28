@@ -1,6 +1,6 @@
 # Owned terminal transport
 
-Runtime's [terminal module](../../crates/runtime/src/terminal.rs) implements the PTY/session facade with portable-pty. The GPUI app has no terminal destination or terminal palette action. This transport is not a second harness or a separate seat screen. The approved [seat view](seat-view-ui.md) is one chat; a shell tool and human PTY input are different execution paths.
+Runtime's [terminal module](../../crates/runtime/src/terminal.rs) implements the PTY/session facade with portable-pty. The GPUI app has no separate transcript or terminal destination in its palette. This transport is not a second harness or a separate seat screen. The approved [seat view](seat-view-ui.md) is one chat; a shell tool and human PTY input are different execution paths.
 
 ## Ownership and admission
 
