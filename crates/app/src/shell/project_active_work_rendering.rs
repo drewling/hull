@@ -332,16 +332,20 @@ fn running_seats_label(
         };
     }
 
-    match observed_coverage {
-        hull_core::ViewAvailability::Available(()) => match observed {
+    match recorded_coverage {
+        hull_core::ViewAvailability::Available(()) => match recorded {
             hull_core::ViewAvailability::Available(_) => "No recorded running seats".to_owned(),
-            hull_core::ViewAvailability::Unknown => "Seat activity unknown".to_owned(),
-            hull_core::ViewAvailability::Unavailable => "Seat activity unavailable".to_owned(),
-            hull_core::ViewAvailability::Unsupported => "Seat activity not supported".to_owned(),
+            hull_core::ViewAvailability::Unknown => "Recorded run status unknown".to_owned(),
+            hull_core::ViewAvailability::Unavailable => {
+                "Recorded run status unavailable".to_owned()
+            }
+            hull_core::ViewAvailability::Unsupported => {
+                "Recorded run status not supported".to_owned()
+            }
         },
-        hull_core::ViewAvailability::Unknown => "Seat activity unknown".to_owned(),
-        hull_core::ViewAvailability::Unavailable => "Seat activity unavailable".to_owned(),
-        hull_core::ViewAvailability::Unsupported => "Seat activity not supported".to_owned(),
+        hull_core::ViewAvailability::Unknown => "Recorded run status unknown".to_owned(),
+        hull_core::ViewAvailability::Unavailable => "Recorded run status unavailable".to_owned(),
+        hull_core::ViewAvailability::Unsupported => "Recorded run status not supported".to_owned(),
     }
 }
 
@@ -415,6 +419,27 @@ mod tests {
                 &ViewAvailability::Available(()),
             ),
             "1 seat recorded as running"
+        );
+    }
+
+    #[test]
+    fn unknown_recorded_coverage_never_claims_no_running_seats() {
+        let item = hull_runtime::ProjectActiveWorkItem {
+            observed_active_seat_ids: ViewAvailability::Available(Vec::new()),
+            observed_active_seat_ids_coverage: ViewAvailability::Available(()),
+            recorded_running_seat_ids: ViewAvailability::Unknown,
+            recorded_running_seat_ids_coverage: ViewAvailability::Unknown,
+            ..pending_item(ViewAvailability::Available(Vec::new()))
+        };
+
+        assert_eq!(
+            running_seats_label(
+                &item.observed_active_seat_ids,
+                &item.observed_active_seat_ids_coverage,
+                &item.recorded_running_seat_ids,
+                &item.recorded_running_seat_ids_coverage,
+            ),
+            "Recorded run status unknown"
         );
     }
 
