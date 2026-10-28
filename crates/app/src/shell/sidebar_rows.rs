@@ -314,7 +314,7 @@ pub(super) fn seat_row(
         .accessibility_label(tooltip_text.clone())
         .tooltip(tooltip_text.clone())
         .h(px(if has_task { 44.0 } else { 28.0 }))
-        .pl(px(48.0))
+        .pl(px(28.0))
         .pr(px(8.0))
         .py_0()
         .items_center()

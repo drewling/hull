@@ -591,123 +591,134 @@ fn needs_you_sidebar_section(
             let exact_count = needs_you.next.is_none().then_some(needs_you.rows.len());
             section = section.child(sidebar_tree_group_heading("Needs you", exact_count, theme));
             for (index, row) in needs_you.rows.iter().take(5).enumerate() {
-                let decision = row.decision.request.id;
-                let title = row.decision.request.question.clone();
-                let weak = shell.clone();
-                let focus = window
-                    .use_keyed_state(
-                        format!("sidebar-needs-you-focus-{decision}"),
-                        cx,
-                        |_, cx| cx.focus_handle(),
-                    )
-                    .read(cx)
-                    .clone();
-                let weak_keyboard = shell.clone();
-                section = section.child(
-                    div()
-                        .w_full()
-                        .on_key_down(move |event, window, cx| {
-                            if event.is_held {
-                                return;
-                            }
-                            match event.keystroke.key.as_str() {
-                                "up" | "left" => window.focus_prev(cx),
-                                "down" => window.focus_next(cx),
-                                "enter" | "return" => {
-                                    let _ = weak_keyboard.update(cx, |shell, cx| {
-                                        shell.open_inbox_decision(decision, window, cx);
-                                        if let Some(trigger_focus) =
-                                            shell.project_overlay_return_focus.take()
-                                        {
-                                            shell.project_overlay_open = false;
-                                            trigger_focus.focus(window, cx);
-                                            cx.notify();
-                                        }
-                                    });
-                                }
-                                _ => return,
-                            }
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        })
-                        .child(
-                            crate::hull_row::HullRow::new(("sidebar-needs-you-row", index), theme)
-                                .track_focus(&focus)
-                                .focusable()
-                                .rounded(px(CONTROL_RADIUS))
-                                .w_full()
-                                .h(px(SEAT_ROW_HEIGHT))
-                                .child(
-                                    Button::new(("sidebar-needs-you", index))
-                                        .ghost()
-                                        .tab_stop(false)
-                                        .w_full()
-                                        .min_w_0()
-                                        .px(px(36.))
-                                        .justify_start()
-                                        .text_size(px(META_SIZE))
-                                        .truncate()
-                                        .child(
-                                            div()
-                                                .w_full()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_left()
-                                                .child(title),
-                                        )
-                                        .on_click(move |_, window, cx| {
-                                            let _ = weak.update(cx, |shell, cx| {
-                                                shell.open_inbox_decision(decision, window, cx);
-                                                if let Some(trigger_focus) =
-                                                    shell.project_overlay_return_focus.take()
-                                                {
-                                                    shell.project_overlay_open = false;
-                                                    trigger_focus.focus(window, cx);
-                                                    cx.notify();
-                                                }
-                                            });
-                                        }),
-                                ),
-                        )
-                        .into_any_element(),
-                );
+                section =
+                    section.child(needs_you_sidebar_row(window, cx, index, row, theme, shell));
             }
             if needs_you.rows.len() > 5 || needs_you.next.is_some() {
-                let label = match needs_you.next {
-                    Some(_) => "Show all".to_owned(),
-                    None => format!("Show all {}", needs_you.rows.len()),
-                };
-                let accessibility_label = label.clone();
-                let weak = shell.clone();
-                section = section.child(
-                    Button::new("sidebar-needs-you-show-all")
-                        .ghost()
-                        .w_full()
-                        .h(px(SEAT_ROW_HEIGHT))
-                        .min_w_0()
-                        .px(px(36.))
-                        .justify_start()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .accessibility_label(accessibility_label)
-                        .child(div().w_full().min_w_0().text_left().child(label))
-                        .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |shell, cx| {
-                                shell.show_project_home(cx);
-                                shell.project_overlay_open = false;
-                                if let Some(trigger_focus) =
-                                    shell.project_overlay_return_focus.take()
-                                {
-                                    trigger_focus.focus(window, cx);
-                                }
-                                cx.notify();
-                            });
-                        }),
-                );
+                section = section.child(needs_you_show_all_button(
+                    needs_you.rows.len(),
+                    needs_you.next.is_some(),
+                    theme,
+                    shell,
+                ));
             }
         }
     }
     section
+}
+
+fn needs_you_sidebar_row(
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
+    index: usize,
+    row: &crate::project_home::NeedsYouRow,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let decision = row.decision.request.id;
+    let title = row.decision.request.question.clone();
+    let weak = shell.clone();
+    let focus = window
+        .use_keyed_state(
+            format!("sidebar-needs-you-focus-{decision}"),
+            cx,
+            |_, cx| cx.focus_handle(),
+        )
+        .read(cx)
+        .clone();
+    let weak_keyboard = shell.clone();
+    div()
+        .w_full()
+        .on_key_down(move |event, window, cx| {
+            if event.is_held {
+                return;
+            }
+            match event.keystroke.key.as_str() {
+                "up" | "left" => window.focus_prev(cx),
+                "down" => window.focus_next(cx),
+                "enter" | "return" => {
+                    let _ = weak_keyboard.update(cx, |shell, cx| {
+                        shell.open_inbox_decision(decision, window, cx);
+                        if let Some(trigger_focus) = shell.project_overlay_return_focus.take() {
+                            shell.project_overlay_open = false;
+                            trigger_focus.focus(window, cx);
+                            cx.notify();
+                        }
+                    });
+                }
+                _ => return,
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .child(
+            crate::hull_row::HullRow::new(("sidebar-needs-you-row", index), theme)
+                .track_focus(&focus)
+                .focusable()
+                .rounded(px(CONTROL_RADIUS))
+                .w_full()
+                .h(px(SEAT_ROW_HEIGHT))
+                .child(
+                    Button::new(("sidebar-needs-you", index))
+                        .ghost()
+                        .tab_stop(false)
+                        .w_full()
+                        .min_w_0()
+                        .px(px(36.))
+                        .justify_start()
+                        .text_size(px(META_SIZE))
+                        .truncate()
+                        .child(div().w_full().min_w_0().truncate().text_left().child(title))
+                        .on_click(move |_, window, cx| {
+                            let _ = weak.update(cx, |shell, cx| {
+                                shell.open_inbox_decision(decision, window, cx);
+                                if let Some(trigger_focus) =
+                                    shell.project_overlay_return_focus.take()
+                                {
+                                    shell.project_overlay_open = false;
+                                    trigger_focus.focus(window, cx);
+                                    cx.notify();
+                                }
+                            });
+                        }),
+                ),
+        )
+        .into_any_element()
+}
+
+fn needs_you_show_all_button(
+    row_count: usize,
+    has_more: bool,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let label = if has_more {
+        "Show all".to_owned()
+    } else {
+        format!("Show all {row_count}")
+    };
+    let weak = shell.clone();
+    Button::new("sidebar-needs-you-show-all")
+        .ghost()
+        .w_full()
+        .h(px(SEAT_ROW_HEIGHT))
+        .min_w_0()
+        .px(px(36.))
+        .justify_start()
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_muted)
+        .accessibility_label(label.clone())
+        .child(div().w_full().min_w_0().text_left().child(label))
+        .on_click(move |_, window, cx| {
+            let _ = weak.update(cx, |shell, cx| {
+                shell.show_project_home(cx);
+                shell.project_overlay_open = false;
+                if let Some(trigger_focus) = shell.project_overlay_return_focus.take() {
+                    trigger_focus.focus(window, cx);
+                }
+                cx.notify();
+            });
+        })
 }
 
 fn mission_sidebar_section(
