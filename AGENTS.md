@@ -14,11 +14,15 @@ The team is managed by agents; the only manual team-setting UI control is changi
 
 ## How work flows
 
-1. Take the next step from the slice `PROGRESS.md`.
+1. Own throughput, progress, and quality for the assigned outcome. Take the next step from the slice `PROGRESS.md`; keep independent work moving when blocked.
 2. Work in your own `.worktrees/<seat>` worktree, branched from main. Switch branches inside it. Merge `origin/main` into your branch if it moves.
 3. Build and check (see Building).
 4. Open one PR (see Pull requests). One reviewer OK, then merge to main.
 5. Delete the merged branch, local and remote. Take the next step.
+
+`rig queue create` persists a work item and sends a destination nudge by default unless `--no-nudge` is used. `rig queue undelivered` lists pending items whose create-path nudge failed. A successful create-time nudge does not prove the work was claimed or read, and does not establish continuous polling. Verify ownership and progress from queue state.
+
+Keep a small ready queue for each role where useful work exists. When a seat claims its last ready item, notify the lead to refill it. Do not wait for a periodic backstop.
 
 ### Worktrees
 
@@ -91,7 +95,7 @@ Ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, g
 ## Lessons (2026-10-23 reset)
 
 - Minutes, not hours. No padded deadlines and no waiting for slots. A seat that needs nothing starts now.
-- Before adding an abstraction, process, seat, harness or follow-up, identify the concrete problem and simplest existing path. Timebox investigation, ship a cohesive fix and remove temporary scaffolding.
+- Fix concrete friction at its simplest existing seam. When a process improvement proves useful, update existing authoritative guidance and replace obsolete instructions. Timebox investigation, ship a cohesive fix and remove temporary scaffolding. Avoid duplicate processes, ledgers, gates or seats without a concrete need.
 - Seats never wait on each other. If blocked, pick the next independent step.
 - Only the lead sends orders. One message, one owner, one outcome.
 - Process is build, check, one review, merge. Adding a gate needs Tayo's say-so. No other gates, status PRs, proof files or grade records.
