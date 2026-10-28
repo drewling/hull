@@ -34,7 +34,6 @@ pub(super) struct InboxVoice {
     pub(super) state: VoiceState,
     pub(super) target_id: VoiceTargetId,
     pub(super) revision: DraftRevision,
-    attempt: u64,
     context: Option<VoiceContext>,
 }
 
@@ -44,7 +43,6 @@ impl Default for InboxVoice {
             state: VoiceState::Idle,
             target_id: VoiceTargetId::new(),
             revision: DraftRevision::new(0),
-            attempt: 0,
             context: None,
         }
     }
@@ -52,7 +50,7 @@ impl Default for InboxVoice {
 
 #[derive(Clone)]
 pub(super) struct VoiceContext {
-    attempt: u64,
+    attempt: VoiceTargetId,
     target: VoiceTarget,
     cancellation: VoiceCancellation,
     selection: Range<usize>,
@@ -156,8 +154,7 @@ impl DecisionsView {
         if !self.state.can_answer() || self.editor_decision != Some(snapshot.request.id) {
             return;
         }
-        self.inbox_voice.attempt = self.inbox_voice.attempt.wrapping_add(1);
-        let attempt = self.inbox_voice.attempt;
+        let attempt = VoiceTargetId::new();
         let target = VoiceTarget::decision_answer(
             snapshot.request.scope.project(),
             None,
@@ -186,8 +183,14 @@ impl DecisionsView {
                 Ok(session) => {
                     let accepted = this
                         .update(cx, |this, cx| {
-                            let current = this.voice_attempt_matches(attempt)
-                                && matches!(this.inbox_voice.state, VoiceState::Starting);
+                            let current = voice_start_attempt_is_current(
+                                attempt,
+                                this.inbox_voice
+                                    .context
+                                    .as_ref()
+                                    .map(|context| context.attempt),
+                                this.inbox_voice.state,
+                            );
                             if !current {
                                 return false;
                             }
@@ -240,7 +243,7 @@ impl DecisionsView {
     }
 
     fn monitor(
-        attempt: u64,
+        attempt: VoiceTargetId,
         session: VoiceSessionId,
         window: gpui::AnyWindowHandle,
         cx: &mut Context<Self>,
@@ -283,7 +286,6 @@ impl DecisionsView {
             .inbox_voice
             .context
             .as_ref()
-            .filter(|context| context.attempt == self.inbox_voice.attempt)
             .map(|context| context.attempt)
         else {
             return;
@@ -371,7 +373,6 @@ impl DecisionsView {
         };
         let wait_for_start = matches!(self.inbox_voice.state, VoiceState::Starting)
             && context.cancellation.capture_start_was_admitted();
-        self.inbox_voice.attempt = self.inbox_voice.attempt.wrapping_add(1);
         if wait_for_start {
             self.inbox_voice.state = VoiceState::CancellingStart;
         } else {
@@ -421,7 +422,7 @@ impl DecisionsView {
         });
     }
 
-    fn voice_attempt_matches(&self, attempt: u64) -> bool {
+    fn voice_attempt_matches(&self, attempt: VoiceTargetId) -> bool {
         self.inbox_voice
             .context
             .as_ref()
@@ -429,10 +430,18 @@ impl DecisionsView {
     }
 }
 
+fn voice_start_attempt_is_current(
+    attempt: VoiceTargetId,
+    context_attempt: Option<VoiceTargetId>,
+    state: VoiceState,
+) -> bool {
+    context_attempt == Some(attempt) && matches!(state, VoiceState::Starting)
+}
+
 fn transcription_attempt_is_current(
-    completed_attempt: u64,
+    completed_attempt: VoiceTargetId,
     completed_session: VoiceSessionId,
-    current_attempt: u64,
+    current_attempt: VoiceTargetId,
     state: VoiceState,
 ) -> bool {
     completed_attempt == current_attempt
@@ -469,11 +478,34 @@ fn voice_error_message(error: &crate::shell::runtime_data::VoiceTaskError) -> St
 
 #[cfg(test)]
 mod tests {
-    use super::{VoiceState, replace_at_selection, transcription_attempt_is_current};
+    use super::{
+        VoiceState, replace_at_selection, transcription_attempt_is_current,
+        voice_start_attempt_is_current,
+    };
     use hull_core::VoiceSessionId;
 
     #[test]
+    fn delayed_start_after_selection_change_cannot_adopt_the_new_attempt() {
+        let old_attempt = hull_core::VoiceTargetId::new();
+        let new_attempt = hull_core::VoiceTargetId::new();
+        let state = VoiceState::Starting;
+
+        assert!(!voice_start_attempt_is_current(
+            old_attempt,
+            Some(new_attempt),
+            state,
+        ));
+        assert!(voice_start_attempt_is_current(
+            new_attempt,
+            Some(new_attempt),
+            state,
+        ));
+    }
+
+    #[test]
     fn delayed_transcription_after_cancel_and_restart_cannot_claim_new_session() {
+        let cancelled_attempt = hull_core::VoiceTargetId::new();
+        let restarted_attempt = hull_core::VoiceTargetId::new();
         let cancelled_session = VoiceSessionId::new();
         let restarted_session = VoiceSessionId::new();
         let restarted_state = VoiceState::Transcribing {
@@ -481,15 +513,15 @@ mod tests {
         };
 
         assert!(!transcription_attempt_is_current(
-            4,
+            cancelled_attempt,
             cancelled_session,
-            6,
+            restarted_attempt,
             restarted_state,
         ));
         assert!(transcription_attempt_is_current(
-            6,
+            restarted_attempt,
             restarted_session,
-            6,
+            restarted_attempt,
             restarted_state,
         ));
     }
