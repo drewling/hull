@@ -1268,10 +1268,14 @@ async fn two_runtimes_concurrent_startup_checks_preserve_live_project_admission(
 async fn runtime_startup_waits_for_shared_recovery_and_is_cancellable() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
+    let unrelated_project = ProjectId::new();
     let store_path = root.path().join("store.sqlite");
     let initial_store = Store::open(&store_path).unwrap();
     initial_store
         .create_project(CommandId::new(), project, "Concurrent recovery")
+        .unwrap();
+    initial_store
+        .create_project(CommandId::new(), unrelated_project, "Independent recovery")
         .unwrap();
     drop(initial_store);
 
@@ -1310,6 +1314,30 @@ async fn runtime_startup_waits_for_shared_recovery_and_is_cancellable() {
             .is_err(),
         "a competing Runtime should wait instead of surfacing a transient recovery error"
     );
+
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        first_runtime.reconcile_startup(unrelated_project, 32),
+    )
+    .await
+    .expect("recovery contention for one project must not block another project")
+    .unwrap();
+
+    assert!(matches!(
+        first_runtime
+            .begin_project_recovery_with_wait_limit(ProjectId::new(), Duration::from_millis(50))
+            .await,
+        Err(RuntimeError::Store(hull_store::StoreError::ProjectNotFound))
+    ));
+    assert!(matches!(
+        second_runtime
+            .begin_project_recovery_with_wait_limit(project, Duration::from_millis(50))
+            .await,
+        Err(RuntimeError::Store(
+            hull_store::StoreError::RecoveryInProgress
+        ))
+    ));
+
     first_reconciliation.abort();
     assert!(first_reconciliation.await.unwrap_err().is_cancelled());
 
