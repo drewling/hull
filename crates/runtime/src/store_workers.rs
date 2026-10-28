@@ -1,5 +1,6 @@
 use crate::RuntimeError;
-use hull_store::Store;
+use hull_core::RunId;
+use hull_store::{ProjectOperationRef, Store};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -31,6 +32,34 @@ impl StoreWorkerPool {
         T: Send + 'static,
         F: FnOnce(Store) -> Result<T, RuntimeError> + Send + 'static,
     {
+        self.call_inner(store_handle, None, operation).await
+    }
+
+    pub(crate) async fn call_for_run<T, F>(
+        self: &Arc<Self>,
+        store_handle: Arc<Mutex<Option<Store>>>,
+        project_operation: ProjectOperationRef,
+        run: RunId,
+        operation: F,
+    ) -> Result<T, RuntimeError>
+    where
+        T: Send + 'static,
+        F: FnOnce(Store) -> Result<T, RuntimeError> + Send + 'static,
+    {
+        self.call_inner(store_handle, Some((project_operation, run)), operation)
+            .await
+    }
+
+    async fn call_inner<T, F>(
+        self: &Arc<Self>,
+        store_handle: Arc<Mutex<Option<Store>>>,
+        project_operation: Option<(ProjectOperationRef, RunId)>,
+        operation: F,
+    ) -> Result<T, RuntimeError>
+    where
+        T: Send + 'static,
+        F: FnOnce(Store) -> Result<T, RuntimeError> + Send + 'static,
+    {
         let guard = self.begin();
         let permit = self
             .permits
@@ -44,10 +73,19 @@ impl StoreWorkerPool {
             .as_ref()
             .cloned()
             .ok_or(RuntimeError::ShuttingDown)?;
+        let operation_use = match project_operation {
+            Some((project_operation, run)) => Some(
+                project_operation
+                    .enter_run(&store, run)
+                    .map_err(RuntimeError::Store)?,
+            ),
+            None => None,
+        };
 
         tokio::task::spawn_blocking(move || {
             let _guard = guard;
             let _permit = permit;
+            let _operation_use = operation_use;
             operation(store)
         })
         .await
