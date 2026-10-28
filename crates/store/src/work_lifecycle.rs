@@ -939,7 +939,14 @@ impl Store {
                 second_version,
                 command_id,
                 Actor::Seat(from_owner),
-                DomainEvent::QueueItemHandedOff { task, source, successor, from_owner, to_owner },
+                DomainEvent::QueueItemHandedOff {
+                    task,
+                    source,
+                    successor,
+                    from_owner,
+                    to_owner,
+                    context: context.cloned(),
+                },
             )?;
             let last = append_event(
                 &transaction,

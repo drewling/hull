@@ -81,6 +81,30 @@ fn create_mission_and_slice(store: &Store, project: ProjectId) -> (MissionId, Sl
     (mission, slice)
 }
 
+fn assert_contextual_handoff_event(
+    store: &Store,
+    project: ProjectId,
+    task: TaskId,
+    source: QueueItemId,
+    successor: QueueItemId,
+    context: &WorkHandoffContext,
+) {
+    let events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
+    assert!(events.events.iter().any(|event| matches!(
+        &event.event,
+        hull_core::DomainEvent::QueueItemHandedOff {
+            task: event_task,
+            source: event_source,
+            successor: event_successor,
+            context: Some(event_context),
+            ..
+        } if *event_task == task
+            && *event_source == source
+            && *event_successor == successor
+            && event_context == context
+    )));
+}
+
 fn create_scoped_work(
     store: &Store,
     project: ProjectId,
@@ -340,6 +364,7 @@ fn contextual_handoff_rejects_unattached_refs_and_persists_exact_context_across_
     assert_eq!(handoff.from_owner, owner);
     assert_eq!(handoff.to_owner, target);
     assert_eq!(handoff.context, context);
+    assert_contextual_handoff_event(&reopened, project, task, source, successor, &context);
 }
 
 #[test]
