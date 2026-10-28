@@ -265,9 +265,17 @@ impl Runtime {
         } else if let ToolBackend::ProjectListDir { project, root } = &registration.backend {
             project_list_dir::list_dir(*project, root.clone(), context, &call, cancellation.clone())
                 .await
-        } else if let ToolBackend::Skill { user_root } = &registration.backend {
+        } else if let ToolBackend::Skill {
+            project_root: registered_project_root,
+            user_root,
+        } = &registration.backend
+        {
             let roster = self.project_roster(project, 1).await?;
-            let project_root = roster.project.root;
+            let project_root = registered_project_root
+                .as_ref()
+                .filter(|(registered_project, _)| *registered_project == project)
+                .map(|(_, root)| root.clone())
+                .or(roster.project.root);
             let user_root = user_root.clone();
             let name = call.arguments()["name"]
                 .as_str()
