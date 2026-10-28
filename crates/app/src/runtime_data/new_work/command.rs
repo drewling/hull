@@ -381,7 +381,7 @@ impl NewWorkComposer {
             };
             let _ = cx.update_window(window_handle, |_, window, app| {
                 let _ = this.update(app, |this, cx| {
-                    this.complete_start(result, task, project_name, window, cx);
+                    this.complete_start(result, project, task, project_name, window, cx);
                 });
             });
         })
@@ -391,7 +391,8 @@ impl NewWorkComposer {
 
     pub(super) fn complete_start(
         &mut self,
-        result: Result<StartedRun, String>,
+        result: Result<StartedRun, super::super::WorkStartError>,
+        project: ProjectId,
         task: TaskId,
         project_name: String,
         window: &mut Window,
@@ -406,7 +407,10 @@ impl NewWorkComposer {
                 self.status.started_work = Some(StartedWork { project_name, run });
                 self.close(window, cx);
             }
-            Err(error) => self.status.error = Some(error),
+            Err(error) => {
+                error.report(project);
+                self.status.error = Some(error.to_string());
+            }
             Ok(_) => {
                 self.status.error = Some(
                     "The run started for a different work item. Reload the project.".to_owned(),
