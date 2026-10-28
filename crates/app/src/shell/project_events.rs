@@ -508,6 +508,105 @@ mod tests {
             .expect("test seat is created");
     }
 
+    fn create_routed_decision(
+        executor: &tokio::runtime::Runtime,
+        runtime: &Runtime,
+        project: ProjectId,
+        name: &str,
+    ) -> DecisionId {
+        let requester = SeatId::new();
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat: requester,
+                name: format!("{name} requester"),
+                role: "worker".to_owned(),
+            }))
+            .expect("decision requester is created");
+
+        let task = hull_core::TaskId::new();
+        let obligation = hull_core::QueueItemId::new();
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateWork {
+                input: hull_runtime::CreateWorkInput {
+                    command_id: CommandId::new(),
+                    task,
+                    scope: Scope::new(project, None, None).expect("project scope is valid"),
+                    title: name.to_owned(),
+                    outcome: "The question is answered".to_owned(),
+                    done_condition: "The selected option is recorded".to_owned(),
+                    first_obligation: obligation,
+                    owner: requester,
+                    source_revision: None,
+                },
+            }))
+            .expect("decision work is created");
+
+        let now = Timestamp::now();
+        let holder = "project-event-inbox-test";
+        let fence = executor
+            .block_on(runtime.acquire_owner(
+                project,
+                requester,
+                holder.to_owned(),
+                Timestamp::from_utc(now.as_utc() + std::time::Duration::from_secs(300)),
+            ))
+            .expect("requester acquires its work")
+            .fence;
+        let mut request = match inbox_decision_event(project).event {
+            DomainEvent::DecisionCreated { snapshot } => snapshot.request,
+            _ => unreachable!("decision fixture has a create event"),
+        };
+        request.created_at = now;
+        request.origin = DecisionOrigin {
+            task: Some(task),
+            obligation: Some(obligation),
+            requester,
+            requester_generation: fence.generation,
+        };
+        request.route = vec![
+            DecisionRouteHop {
+                holder: Actor::Seat(requester),
+                entered_at: now,
+                state: hull_core::DecisionHopState::Current,
+            },
+            DecisionRouteHop {
+                holder: Actor::User,
+                entered_at: now,
+                state: hull_core::DecisionHopState::Waiting,
+            },
+        ];
+        request.current_hop = Some(0);
+        let decision = request.id;
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateDecision(
+                hull_runtime::CreateDecisionInput {
+                    command_id: CommandId::new(),
+                    actor: Actor::Seat(requester),
+                    fence,
+                    request,
+                },
+            )))
+            .expect("decision is created in Runtime");
+        executor
+            .block_on(runtime.submit(RuntimeCommand::AdvanceDecisionRoute(
+                hull_runtime::AdvanceDecisionRouteInput {
+                    command_id: CommandId::new(),
+                    decision,
+                    expected_revision: DecisionRevision::FIRST,
+                    actor: Actor::Seat(requester),
+                    fence: Some(fence),
+                    user_override_reason: None,
+                },
+            )))
+            .expect("decision is routed to the user");
+        executor
+            .block_on(runtime.release_owner(project, fence, holder.to_owned()))
+            .expect("requester releases its work");
+        decision
+    }
+
     fn seat_view(
         executor: &tokio::runtime::Runtime,
         runtime: &Runtime,
@@ -592,6 +691,42 @@ mod tests {
                 "AppShell event consumer did not report in time"
             );
         }
+    }
+
+    fn wait_for_inbox_decision(mut contains_decision: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if contains_decision() {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "mounted Inbox did not load the decision refreshed by AppShell"
+            );
+        }
+    }
+
+    fn pump_runtime_window(
+        executor: &tokio::runtime::Runtime,
+        window: &mut gpui::VisualTestContext,
+    ) {
+        executor.block_on(tokio::task::yield_now());
+        window.run_until_parked();
+    }
+
+    fn mounted_inbox_contains(
+        window: &mut gpui::VisualTestContext,
+        harness: &gpui::Entity<EventConsumerHarness>,
+        decision: DecisionId,
+    ) -> bool {
+        window.update(|_, cx| {
+            let shell_entity = harness.read(cx).shell.clone();
+            let shell = shell_entity.read(cx);
+            shell
+                .inbox
+                .as_ref()
+                .is_some_and(|inbox| inbox.read(cx).contains_decision_for_test(decision))
+        })
     }
 
     fn runtime_and_executor(root: &std::path::Path) -> (tokio::runtime::Runtime, Runtime) {
@@ -698,6 +833,103 @@ mod tests {
             super::project_event_decision_changes(foreign_project, &[event]),
             Vec::<DecisionId>::new()
         );
+    }
+
+    #[gpui::test]
+    fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_confirmation(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        let root = tempfile::tempdir().expect("test data directory");
+        let (executor, runtime) = runtime_and_executor(root.path());
+        let (project, _) = open_test_project(&executor, &runtime, root.path(), "Inbox events");
+        let first_decision = create_routed_decision(&executor, &runtime, project, "First question");
+        let last_ack = executor
+            .block_on(runtime.events_after(project, EventCursor::ZERO))
+            .expect("initial Inbox event cursor loads")
+            .next_cursor;
+        let data = runtime_data(runtime.clone(), &executor, project, "Inbox events");
+        let (applied_tx, applied_rx) = mpsc::channel();
+        data.observe_event_apply_for_test(applied_tx);
+        test_cx.update(gpui_kit::init);
+        let (harness, window) = test_cx.add_window_view(shell_harness_view);
+
+        window.update(|window, cx| {
+            let shell_entity = harness.read(cx).shell.clone();
+            shell_entity.update(cx, |shell, cx| {
+                shell.runtime_data = Some(data.clone());
+                shell.project_event_generation = 9;
+                shell.destination = super::super::AppDestination::Inbox;
+                shell.project_home = Some(crate::project_home::ProjectHomeModel::new(
+                    ProjectSelection::new(project, CommandId::new()),
+                    "Inbox events",
+                ));
+                shell.initialize_inbox(window, cx);
+                shell.project_event_progress.seed(last_ack);
+                shell.start_project_event_consumer(data.clone(), last_ack, 9, cx);
+            });
+        });
+
+        wait_for_inbox_decision(|| {
+            pump_runtime_window(&executor, window);
+            mounted_inbox_contains(window, &harness, first_decision)
+        });
+        window.update(|window, cx| {
+            let shell_entity = harness.read(cx).shell.clone();
+            shell_entity.update(cx, |shell, cx| {
+                let inbox = shell.inbox.as_ref().expect("Inbox is mounted");
+                inbox.update(cx, |inbox, cx| {
+                    assert!(inbox.prepare_confirmation_for_test(first_decision, window, cx));
+                });
+            });
+        });
+
+        let second_decision =
+            create_routed_decision(&executor, &runtime, project, "Second question");
+        let expected_cursor = executor
+            .block_on(runtime.events_after(project, last_ack))
+            .expect("new decision event page loads")
+            .next_cursor;
+        assert!(receive_with_window(&applied_rx, || pump_runtime_window(
+            &executor, window
+        )));
+        wait_for_inbox_decision(|| {
+            pump_runtime_window(&executor, window);
+            mounted_inbox_contains(window, &harness, second_decision)
+        });
+
+        window.update(|_, cx| {
+            let shell_entity = harness.read(cx).shell.clone();
+            let shell = shell_entity.read(cx);
+            assert_eq!(shell.project_event_generation, 9);
+            assert_eq!(
+                shell
+                    .runtime_data
+                    .as_ref()
+                    .map(crate::shell::runtime_data::RuntimeProjectData::project),
+                Some(project)
+            );
+            assert_eq!(
+                shell
+                    .project_event_progress
+                    .resume_cursor(EventCursor::ZERO),
+                expected_cursor
+            );
+            let inbox = shell
+                .inbox
+                .as_ref()
+                .expect("Inbox remains mounted")
+                .read(cx);
+            assert!(inbox.contains_decision_for_test(first_decision));
+            assert!(inbox.contains_decision_for_test(second_decision));
+            assert_eq!(inbox.confirmation_decision_for_test(), Some(first_decision));
+        });
+        window.update(|_, cx| {
+            let shell_entity = harness.read(cx).shell.clone();
+            shell_entity.update(cx, |shell, _| shell.reset_project_event_consumer());
+        });
+        executor
+            .block_on(runtime.shutdown(ShutdownMode::Drain))
+            .expect("Runtime drains after Inbox event refresh");
     }
 
     #[test]
