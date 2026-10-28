@@ -37,14 +37,14 @@ Single column, max width 880 px, centered in the main area, 24 px side padding. 
 2. **Needs you.** Rows match the Inbox rows: who asks, what's blocked, the proposed answer, and the waiting time in words. Enter opens the question in the Inbox. Hidden when empty.
 3. **Active work.** One row per mission or ad-hoc thread: status mark, title, one-line state ("Running, seat Builder", "Blocked on you", "Failed: tests"), and on the right the seats working it. Up to 8 rows, then "Show all N".
 4. **Seats.** A compact strip of wrapping chips, each with a status dot, the current task title (truncated) and the role in muted text. Click opens the seat view. When the task is unknown it says "No current task". Shift-click or "Take over" in the chip menu takes control.
-5. **Recently done.** The last 5 finished items, each with its title, the outcome in words and when it finished ("Merged 2h ago", "Answered for you yesterday"). Collapsed under a header by default when Needs you is non-empty.
+5. **Recently done.** The last 5 work items accepted by the user, each with its title, the authored outcome description that was accepted (not generated result text), and when it was accepted. This is a bounded accepted-work subset, not a full history of finished or closed work. Collapsed under a header by default when Needs you is non-empty.
 6. **Routines.** Name, schedule in words, and next run. Hidden when there are no routines. No placeholder card.
 
 Section headers use small-caps muted labels with a count, the same as the sidebar. 32 px between sections, 36 px rows, with the hover state from kit `ListItem`.
 
 States: loading shows skeleton rows in each section, with the header name real and the counts as skeletons. Error shows an inline "Couldn't load this project" with Retry, in place of the sections, and the header stays. A project with no seats and no work shows a single empty block, "Nothing running here yet", with New work. Agents add the seats the work needs. Partial data renders what is known and marks unknown counts as loading, never as 0.
 
-Data: the header, Seats and cost come from `seat_view_snapshot`. Needs you comes from the Inbox load filtered by project. Runtime's `project_mission_snapshot` projects the mission/slice tree and its needs-you counts; it is not an Active work or Recently done projection. Those sections still need task/thread state and outcomes. Hide unavailable sections rather than inventing their contents.
+Data: the header, Seats and cost come from `seat_view_snapshot`. Needs you comes from the Inbox load filtered by project. Runtime's `project_mission_snapshot` projects the mission/slice tree and its needs-you counts; it is not an Active work or full Recently done projection. Active work still needs task/thread state. Runtime's bounded Recently done projection includes user-accepted work only, with its authored outcome description and acceptance time; it does not claim actual result text or include every terminal outcome. Hide unavailable sections rather than inventing their contents.
 
 Keyboard: J and K move across all rows in page order, Enter opens, Cmd-N opens New work for this project, Escape returns focus to the sidebar.
 
