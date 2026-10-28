@@ -5,8 +5,8 @@ use super::{
     validate_seat_membership,
 };
 use hull_core::{
-    Occurrence, OccurrenceDisposition, OccurrenceFailureReason, RoutineDefinition, RoutineId,
-    RoutineRevision, RunId, RunState, TaskId, WakeId,
+    Occurrence, OccurrenceDisposition, OccurrenceFailureReason, OwnerFence, RoutineDefinition,
+    RoutineId, RoutineRevision, RunId, RunState, TaskId, WakeId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -290,13 +290,44 @@ impl Store {
     /// Returns an error if validation, persistence, or command replay fails.
     #[allow(clippy::needless_pass_by_value)] // Store commands are submitted as owned immutable payloads.
     pub fn create_routine(&self, input: CreateRoutineInput) -> Result<CommitReceipt, StoreError> {
+        self.create_routine_inner(input, None)
+    }
+
+    /// Persists a routine only while the creating run remains owned by the designated project lead.
+    ///
+    /// # Errors
+    /// Returns an error when the routine is invalid, the run no longer has lead authority, or the
+    /// command receipt conflicts with a prior command.
+    pub fn create_routine_for_lead(
+        &self,
+        input: CreateRoutineInput,
+        run: RunId,
+        fence: OwnerFence,
+    ) -> Result<CommitReceipt, StoreError> {
+        self.create_routine_inner(input, Some((run, fence)))
+    }
+
+    #[allow(clippy::needless_pass_by_value)] // Store commands are submitted as owned immutable payloads.
+    fn create_routine_inner(
+        &self,
+        input: CreateRoutineInput,
+        lead_run: Option<(RunId, OwnerFence)>,
+    ) -> Result<CommitReceipt, StoreError> {
         validate_routine_definition(&input.definition)?;
         let project = input.definition.scope.project();
-        let hash = payload_hash("create_routine", &(input.scheduled_at, &input.definition))?;
+        let hash = create_routine_payload_hash(&input, lead_run.is_some())?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt(&transaction, input.command_id, &hash)? {
                 return Ok(receipt);
+            }
+            if let Some((run, fence)) = lead_run {
+                super::team_composition::validate_lead_mutation(
+                    &transaction,
+                    project,
+                    Actor::Seat(fence.seat),
+                    Some((run, fence)),
+                )?;
             }
             if input.definition.revision != RoutineRevision::FIRST || !input.definition.enabled {
                 return Err(StoreError::InvalidRoutine);
@@ -341,7 +372,7 @@ impl Store {
                 AggregateId::Routine(input.definition.id),
                 next_aggregate_version(&transaction, "routine", &input.definition.id.to_string())?,
                 input.command_id,
-                Actor::User,
+                lead_run.map_or(Actor::User, |(_, fence)| Actor::Seat(fence.seat)),
                 DomainEvent::RoutineCreated {
                     definition: input.definition.clone(),
                 },
@@ -767,6 +798,23 @@ impl Store {
                 next_after,
             })
         })
+    }
+}
+
+fn create_routine_payload_hash(
+    input: &CreateRoutineInput,
+    is_lead_command: bool,
+) -> Result<hull_core::ContentHash, StoreError> {
+    // The lead tool derives `scheduled_at` and `next_due` from the current clock. A crash after
+    // commit but before tool-result settlement must replay the same logical command even if that
+    // clock has advanced. The command ID and immutable routine definition still fence changed
+    // tool arguments.
+    if is_lead_command {
+        let mut definition = input.definition.clone();
+        definition.next_due = None;
+        payload_hash("create_routine_for_lead", &definition)
+    } else {
+        payload_hash("create_routine", &(input.scheduled_at, &input.definition))
     }
 }
 
