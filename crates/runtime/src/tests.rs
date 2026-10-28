@@ -37,6 +37,8 @@ mod process_policy;
 mod project_file_tools;
 #[path = "tests/project_write_invalid_root.rs"]
 mod project_write_invalid_root;
+#[path = "tests/repeated_tool_failure.rs"]
+mod repeated_tool_failure;
 #[path = "tests/skill_tool_fallback_root.rs"]
 mod skill_tool_fallback_root;
 #[path = "tests/team_composition.rs"]

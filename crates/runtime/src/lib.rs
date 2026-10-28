@@ -55,6 +55,7 @@ mod team_composition;
 pub mod terminal;
 mod todo;
 mod tool_dispatch;
+mod tool_failure_loop;
 mod tool_schema;
 mod transcript_artifacts;
 mod turn_loop;
@@ -1623,6 +1624,7 @@ impl Runtime {
                 SeatTurnLimit::Unlimited => None,
             };
             let mut turn_loop = turn_loop::TurnLoop::new(turn_limit);
+            let mut tool_failure_loop = tool_failure_loop::ToolFailureLoop::default();
             let mut final_text = String::new();
             let mut tokens = None;
             let mut usage_aggregation_overflowed = false;
@@ -2194,22 +2196,38 @@ impl Runtime {
                     conversation.push(assistant_message);
                     let tool_round = turn_loop.current_tool_round();
                     for call in turn.tool_calls {
-                        let (effective_call, tool_result) = match self
-                            .dispatch_tool(
-                                &context,
-                                attempt,
+                        let blocked_before_dispatch = tool_failure_loop.is_blocked(&call);
+                        let (effective_call, tool_result) = if blocked_before_dispatch {
+                            let message = "Loop protection blocked this exact tool call for the rest of this user request after five failures with the same error. Change the arguments or use a different approach.";
+                            (
                                 call.clone(),
-                                tool_round,
-                                &mut transcript_sequence,
-                                cancellation.clone(),
-                                operation_ref.clone(),
+                                ToolResult::new(
+                                    call.id(),
+                                    hull_core::EffectId::new(),
+                                    ToolOutcome::Error {
+                                        code: "loop_detected".to_owned(),
+                                        message: message.to_owned(),
+                                    },
+                                ),
                             )
-                            .await
-                        {
-                            Ok(result) => result,
-                            Err(error) => {
-                                provider_error = Some(error);
-                                break;
+                        } else {
+                            match self
+                                .dispatch_tool(
+                                    &context,
+                                    attempt,
+                                    call.clone(),
+                                    tool_round,
+                                    &mut transcript_sequence,
+                                    cancellation.clone(),
+                                    operation_ref.clone(),
+                                )
+                                .await
+                            {
+                                Ok(result) => result,
+                                Err(error) => {
+                                    provider_error = Some(error);
+                                    break;
+                                }
                             }
                         };
                         let outcome = tool_result.outcome().clone();
@@ -2236,6 +2254,9 @@ impl Runtime {
                         committed_turn = true;
                         compaction_history.push(result_message.clone());
                         conversation.push(result_message);
+                        if blocked_before_dispatch {
+                            continue;
+                        }
                         if uncertain {
                             provider_error = Some(RuntimeError::EffectOutcomeUncertain);
                             break;
@@ -2253,6 +2274,31 @@ impl Runtime {
                             .await?;
                         protected_context.extend(feedback.iter().cloned());
                         conversation.extend(feedback);
+                        match tool_failure_loop.observe(&effective_call, &outcome) {
+                            tool_failure_loop::FailureAction::None => {}
+                            tool_failure_loop::FailureAction::Warn => {
+                                let warning = Message::new(
+                                    MessageId::new(),
+                                    Role::System,
+                                    vec![ContentBlock::Text {
+                                        text: "LOOP_PROTECTION_WARNING: this exact tool call has failed three times with the same error. Diagnose the cause or change the call. Do not retry it unchanged.".to_owned(),
+                                    }],
+                                );
+                                protected_context.push(warning.clone());
+                                conversation.push(warning);
+                            }
+                            tool_failure_loop::FailureAction::Block => {
+                                let notice = Message::new(
+                                    MessageId::new(),
+                                    Role::System,
+                                    vec![ContentBlock::Text {
+                                        text: "LOOP_PROTECTION_BLOCK: this exact tool name and arguments are blocked for the rest of this user request. Use different arguments or another approach.".to_owned(),
+                                    }],
+                                );
+                                protected_context.push(notice.clone());
+                                conversation.push(notice);
+                            }
+                        }
                     }
                     if provider_error.is_some() {
                         break;
