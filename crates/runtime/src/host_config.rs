@@ -231,6 +231,7 @@ fn host_tool_registrations_with_user_root(
     ));
     tools.push(crate::web_fetch::registration());
     tools.push(ToolRegistration::project_create_pod(project));
+    tools.push(ToolRegistration::project_rename_pod(project));
     tools.push(ToolRegistration::project_set_seat_pod(project));
     tools
 }
@@ -869,6 +870,11 @@ mod tests {
             tools
                 .iter()
                 .any(|tool| tool.schema().name == "project.create_pod")
+        );
+        assert!(
+            tools
+                .iter()
+                .any(|tool| tool.schema().name == "project.rename_pod")
         );
         assert!(
             tools

@@ -167,6 +167,9 @@ pub(crate) enum ToolBackend {
     ProjectCreatePod {
         project: ProjectId,
     },
+    ProjectRenamePod {
+        project: ProjectId,
+    },
     ProjectSetSeatPod {
         project: ProjectId,
     },
@@ -188,6 +191,17 @@ pub(crate) enum ToolBackend {
         project_root: Option<(ProjectId, PathBuf)>,
         user_root: Option<PathBuf>,
     },
+}
+
+impl ToolBackend {
+    pub(crate) fn requires_project_lead(&self) -> Option<ProjectId> {
+        match self {
+            Self::ProjectCreatePod { project }
+            | Self::ProjectRenamePod { project }
+            | Self::ProjectSetSeatPod { project } => Some(*project),
+            _ => None,
+        }
+    }
 }
 
 const MAX_PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
@@ -214,6 +228,7 @@ impl ToolRegistration {
             | ToolBackend::ProjectListDir { project, .. }
             | ToolBackend::ProjectApplyPatch { project, .. }
             | ToolBackend::ProjectCreatePod { project }
+            | ToolBackend::ProjectRenamePod { project }
             | ToolBackend::ProjectSetSeatPod { project }
             | ToolBackend::BoundedProcess { project, .. }
             | ToolBackend::Mcp { project, .. } => Some(*project),
@@ -482,6 +497,27 @@ impl ToolRegistration {
         );
         Self {
             backend: ToolBackend::ProjectSetSeatPod { project },
+            schema,
+        }
+    }
+
+    /// Registers the project-scoped team command for renaming a pod.
+    #[must_use]
+    pub fn project_rename_pod(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.rename_pod",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "pod": {"type": "string"},
+                    "name": {"type": "string"}
+                },
+                "required": ["pod", "name"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectRenamePod { project },
             schema,
         }
     }
