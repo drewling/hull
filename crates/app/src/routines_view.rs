@@ -135,6 +135,8 @@ pub(crate) struct RoutinesView {
     weekly: Option<bool>,
     #[cfg(debug_assertions)]
     capture_fixture: Option<RoutinesCaptureFixture>,
+    #[cfg(test)]
+    page_load_gate: Option<std::sync::Arc<(std::sync::atomic::AtomicBool, tokio::sync::Notify)>>,
 }
 
 enum EditorReturnTarget {
@@ -266,6 +268,8 @@ impl RoutinesView {
             weekly: None,
             #[cfg(debug_assertions)]
             capture_fixture,
+            #[cfg(test)]
+            page_load_gate: None,
         };
         #[cfg(debug_assertions)]
         let view = {
@@ -550,6 +554,30 @@ impl RoutinesView {
         }
     }
 
+    fn refresh_after_revision_conflict(
+        &mut self,
+        edited_routine: Option<RoutineId>,
+        conflict_draft: Option<ConflictDraft>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(conflict_draft) = conflict_draft {
+            self.conflict_draft = Some(conflict_draft);
+            self.revision_conflict = Some(RevisionConflictNotice {
+                stage: RevisionConflictStage::Refreshing,
+                edited_routine,
+                edit_rebased: false,
+            });
+            self.edit_base_state = EditBaseState::Stale;
+        } else if self.conflict_draft.is_none() {
+            self.revision_conflict = Some(RevisionConflictNotice {
+                stage: RevisionConflictStage::Refreshing,
+                edited_routine,
+                edit_rebased: false,
+            });
+        }
+        self.reload(cx);
+    }
+
     fn load_more(&mut self, cx: &mut Context<Self>) {
         let Some(offset) = self.state.next_offset else {
             return;
@@ -564,6 +592,8 @@ impl RoutinesView {
         }
         let selection = self.selection;
         let request = CommandId::new();
+        #[cfg(test)]
+        let page_load_gate = self.page_load_gate.take();
         if offset == 0 {
             self.state.begin(selection, request);
         } else {
@@ -572,9 +602,28 @@ impl RoutinesView {
         let data = self.data.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let outcome = data.load_routines(selection, request, offset).await;
+            #[cfg(test)]
+            if let Some(gate) = page_load_gate {
+                gate.0.store(true, std::sync::atomic::Ordering::Release);
+                gate.1.notified().await;
+            }
             let _ = this.update(cx, |view, cx| {
                 if view.state.apply(outcome) {
                     view.load_task = None;
+                    let draft_rebased = view.conflict_draft.as_mut().is_some_and(|draft| {
+                        if let Some(current) = view
+                            .state
+                            .rows
+                            .iter()
+                            .find(|row| row.id == draft.editing.id)
+                            .cloned()
+                        {
+                            draft.editing = current;
+                            true
+                        } else {
+                            false
+                        }
+                    });
                     if let Some(notice) = view.revision_conflict
                         && notice.stage == RevisionConflictStage::Refreshing
                     {
@@ -584,35 +633,20 @@ impl RoutinesView {
                                 ..notice
                             });
                         } else {
-                            let rebased = notice.edited_routine.and_then(|routine| {
-                                view.state
-                                    .rows
-                                    .iter()
-                                    .find(|row| row.id == routine)
-                                    .cloned()
-                            });
-                            if let Some(current) = rebased {
-                                view.editing = Some(current);
-                                view.edit_base_state = EditBaseState::Current;
-                            } else if notice.edited_routine.is_some() {
-                                view.edit_base_state = EditBaseState::Stale;
-                            }
-                            let edit_rebased = notice.edited_routine.is_none()
-                                || view.edit_base_state == EditBaseState::Current;
-                            if edit_rebased
-                                && let Some(draft) = view.conflict_draft.as_mut()
-                                && let Some(current) = notice.edited_routine.and_then(|id| {
-                                    view.state.rows.iter().find(|row| row.id == id).cloned()
-                                })
-                            {
-                                draft.editing = current;
-                            }
+                            let edit_rebased = notice.edited_routine.is_none() || draft_rebased;
                             view.revision_conflict = Some(RevisionConflictNotice {
                                 stage: RevisionConflictStage::Refreshed,
                                 edit_rebased,
                                 ..notice
                             });
                         }
+                    } else if let Some(notice) = view.revision_conflict
+                        && notice.edited_routine.is_some()
+                    {
+                        view.revision_conflict = Some(RevisionConflictNotice {
+                            edit_rebased: draft_rebased,
+                            ..notice
+                        });
                     }
                     view.load_missing_previews(cx);
                     cx.notify();
@@ -1134,20 +1168,7 @@ impl RoutinesView {
                     }
                     Err(error) if is_routine_revision_conflict(&error) => {
                         view.pending_command = None;
-                        if let Some(conflict_draft) = conflict_draft.clone() {
-                            view.conflict_draft = Some(conflict_draft);
-                        }
-                        view.revision_conflict = Some(RevisionConflictNotice {
-                            stage: RevisionConflictStage::Refreshing,
-                            edited_routine,
-                            edit_rebased: false,
-                        });
-                        view.edit_base_state = if edited_routine.is_some() {
-                            EditBaseState::Stale
-                        } else {
-                            EditBaseState::Current
-                        };
-                        view.reload(cx);
+                        view.refresh_after_revision_conflict(edited_routine, conflict_draft, cx);
                     }
                     Err(_) => {
                         view.mutation_error =
@@ -1304,7 +1325,7 @@ mod tests {
             .expect("another surface updates the routine");
 
         let data = crate::shell::runtime_data::RuntimeProjectData::for_test(
-            runtime,
+            runtime.clone(),
             executor.handle().clone(),
             project,
             "Routine conflict test",
@@ -1340,8 +1361,13 @@ mod tests {
         let mut draft_definition = definition.clone();
         draft_definition.revision = RoutineRevision::FIRST.next().expect("next revision");
         draft_definition.work.outcome = "My unsaved draft".to_owned();
+        let page_load_gate = std::sync::Arc::new((
+            std::sync::atomic::AtomicBool::new(false),
+            tokio::sync::Notify::new(),
+        ));
         window.update(|window, cx| {
             view.update(cx, |view, cx| {
+                view.page_load_gate = Some(page_load_gate.clone());
                 view.editing = Some(definition);
                 view.selected_target = Some(seat);
                 view.outcome_input.update(cx, |input, cx| {
@@ -1360,6 +1386,21 @@ mod tests {
                 );
             });
         });
+        let gate_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !page_load_gate.0.load(std::sync::atomic::Ordering::Acquire) {
+            executor.block_on(async {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            });
+            window.run_until_parked();
+            assert!(
+                std::time::Instant::now() < gate_deadline,
+                "routine refresh did not reach the interleaving gate"
+            );
+        }
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| view.open_editor(None, window, cx));
+        });
+        page_load_gate.1.notify_one();
         wait_for_routine_view_idle(&executor, window, &view);
         window.update(|window, cx| window.draw(cx).clear(cx));
 
@@ -1385,17 +1426,14 @@ mod tests {
                     edit_rebased: true,
                 }),
                 true,
+                None,
                 Some(RoutineRevision::FIRST.next().expect("next revision")),
-                Some(RoutineRevision::FIRST.next().expect("next revision")),
-                "My unsaved draft".to_owned(),
+                String::new(),
                 false,
                 None,
                 false,
             )
         );
-        window.update(|window, cx| {
-            view.update(cx, |view, cx| view.open_editor(None, window, cx));
-        });
         window.update(|window, cx| {
             view.update(cx, |view, cx| view.begin_save(window, cx));
         });
@@ -1418,6 +1456,62 @@ mod tests {
                 Some(routine),
                 true,
                 Some("Review or discard the preserved draft before saving another routine."),
+            )
+        );
+        let stale_pause = window.update(|_, cx| {
+            view.read(cx)
+                .state
+                .rows
+                .first()
+                .cloned()
+                .expect("refreshed routine is present")
+        });
+        let mut later_revision = stale_pause.clone();
+        later_revision.revision = stale_pause.revision.next().expect("third revision");
+        later_revision.work.outcome = "Latest concurrent update".to_owned();
+        executor
+            .block_on(runtime.edit_routine(EditRoutineInput {
+                command_id: CommandId::new(),
+                routine,
+                expected_revision: stale_pause.revision,
+                scheduled_at: Timestamp::now(),
+                definition: later_revision,
+            }))
+            .expect("another surface advances the routine again");
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| view.pause_or_resume(&stale_pause, cx));
+        });
+        wait_for_routine_view_idle(&executor, window, &view);
+        let still_preserved = window.update(|_, cx| {
+            let view = view.read(cx);
+            (
+                view.revision_conflict,
+                view.conflict_draft
+                    .as_ref()
+                    .map(|draft| draft.editing.revision),
+                view.conflict_draft
+                    .as_ref()
+                    .map(|draft| draft.title.clone()),
+                view.editing.is_none(),
+            )
+        });
+        assert_eq!(
+            still_preserved,
+            (
+                Some(super::RevisionConflictNotice {
+                    stage: super::RevisionConflictStage::Refreshed,
+                    edited_routine: Some(routine),
+                    edit_rebased: true,
+                }),
+                Some(
+                    RoutineRevision::FIRST
+                        .next()
+                        .expect("second revision")
+                        .next()
+                        .expect("third revision")
+                ),
+                Some("My unsaved draft".to_owned()),
+                true,
             )
         );
         window.update(|window, cx| {
@@ -1443,7 +1537,7 @@ mod tests {
             (
                 true,
                 Some(routine),
-                Some("Concurrent update".to_owned()),
+                Some("Latest concurrent update".to_owned()),
                 "My unsaved draft".to_owned(),
                 Some(seat),
                 super::EditBaseState::Current,
