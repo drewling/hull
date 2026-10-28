@@ -238,6 +238,7 @@ struct TurnLimitProvider {
     calls: Arc<AtomicUsize>,
     tool_rounds: usize,
     final_call_had_no_tools: Arc<AtomicBool>,
+    final_call_proposes_tool: bool,
 }
 
 struct ConfigurableToolProvider {
@@ -769,6 +770,33 @@ impl Provider for TurnLimitProvider {
         }
         self.final_call_had_no_tools
             .store(request.tools().is_empty(), Ordering::SeqCst);
+        if self.final_call_proposes_tool {
+            let provider_call_id = ProviderCallId::new("turn-limit-landing-call")
+                .expect("test provider call id is valid");
+            let name = "echo".to_owned();
+            let arguments = serde_json::json!({"text": "must not run"});
+            return Box::pin(async move {
+                Ok(Box::pin(stream::iter(vec![
+                    Ok(ProviderEvent::TextDelta("wrap up".into())),
+                    Ok(ProviderEvent::ToolCallStarted {
+                        index: 0,
+                        provider_call_id: provider_call_id.clone(),
+                        name: name.clone(),
+                    }),
+                    Ok(ProviderEvent::ToolCallArgumentsDelta {
+                        index: 0,
+                        fragment: serde_json::to_string(&arguments).unwrap(),
+                    }),
+                    Ok(ProviderEvent::ToolCallComplete {
+                        index: 0,
+                        provider_call_id,
+                        name,
+                        arguments,
+                    }),
+                    Ok(ProviderEvent::Completed),
+                ])) as ProviderStream)
+            });
+        }
         Box::pin(async {
             Ok(Box::pin(stream::iter(vec![
                 Ok(ProviderEvent::TextDelta("wrap up".into())),
@@ -2218,6 +2246,7 @@ async fn configured_seat_turn_limit_runs_one_tools_off_landing_call() {
             calls: provider_calls.clone(),
             tool_rounds: 1,
             final_call_had_no_tools: landing_call_had_no_tools.clone(),
+            final_call_proposes_tool: true,
         }),
         vec![tool],
     );
@@ -2234,10 +2263,11 @@ async fn configured_seat_turn_limit_runs_one_tools_off_landing_call() {
         Some(SeatTurnLimit::Limited(1))
     );
 
+    let run = RunId::new();
     let result = runtime
         .submit(generate_command(
             CommandId::new(),
-            RunId::new(),
+            run,
             AttemptId::new(),
             task,
             Scope::new(project, None, None).unwrap(),
@@ -2252,6 +2282,42 @@ async fn configured_seat_turn_limit_runs_one_tools_off_landing_call() {
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
     assert!(landing_call_had_no_tools.load(Ordering::SeqCst));
+
+    let events = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .events;
+    let transcript_paths = events
+        .into_iter()
+        .filter_map(|event| match event.event {
+            hull_core::DomainEvent::TranscriptCommitted {
+                run: committed_run,
+                artifact,
+                ..
+            } if committed_run == run => Some(artifact.path),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let transcript_messages = transcript_paths
+        .into_iter()
+        .map(|path| {
+            let bytes = fs::read(root.path().join("artifacts").join(path.as_str())).unwrap();
+            serde_json::from_slice::<Message>(&bytes).unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert!(transcript_messages.iter().any(|message| {
+        message.role() == Role::System
+            && message.content().iter().any(|block| {
+                matches!(
+                    block,
+                    ContentBlock::Text { text }
+                        if text.contains("turn limit reached")
+                            && text.contains("1 tool call")
+                            && text.contains("none were dispatched")
+                )
+            })
+    }));
 }
 
 #[tokio::test]
@@ -2281,6 +2347,7 @@ async fn unattended_generation_runs_past_twenty_rounds_without_an_explicit_limit
             calls: provider_calls.clone(),
             tool_rounds: 21,
             final_call_had_no_tools: final_call_had_no_tools.clone(),
+            final_call_proposes_tool: false,
         }),
         vec![tool],
     );
