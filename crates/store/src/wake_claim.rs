@@ -65,6 +65,7 @@ fn eligible_target(
     };
     let task = parse_id::<TaskId>(&task_text)?;
     let seat = parse_id::<SeatId>(&seat_text)?;
+    super::seat_view::ensure_project_active(transaction, project)?;
     super::seat_view::ensure_automatic_admission(transaction, project, seat, now)?;
 
     let assigned_owner: Option<(String, Option<String>)> = transaction
