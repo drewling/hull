@@ -1,7 +1,7 @@
 use super::{
     ContentHash, McpServerRegistration, McpSession, McpTransportConfig, ProviderRegistration,
     Route, Runtime, RuntimeError, RuntimeInner, Store, ToolBackend, ToolRegistration,
-    close_mcp_sessions, hooks, project_edit, shell, terminal, todo,
+    close_mcp_sessions, hooks, project_edit, shell, store_workers::StoreWorkerPool, terminal, todo,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -11,7 +11,7 @@ use std::{
         atomic::{AtomicBool, AtomicUsize},
     },
 };
-use tokio::sync::{Mutex as AsyncMutex, Notify, Semaphore, broadcast};
+use tokio::sync::{Mutex as AsyncMutex, Semaphore, broadcast};
 use tokio_util::sync::CancellationToken;
 
 impl Runtime {
@@ -171,7 +171,11 @@ impl Runtime {
         let artifact_root = artifact_root.into();
         let mut tools = tools;
         let store = Arc::new(Mutex::new(Some(store)));
-        tools.push(todo::tool_registration(store.clone())?);
+        let store_workers = Arc::new(StoreWorkerPool::new(super::STORE_CONCURRENCY));
+        tools.push(todo::tool_registration(
+            store.clone(),
+            store_workers.clone(),
+        )?);
         let mut route_map = HashMap::new();
         for route in routes {
             if route_map.insert(route.id.clone(), route).is_some() {
@@ -228,7 +232,7 @@ impl Runtime {
                 project_host_contexts: RwLock::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
                 mcp_sessions,
-                store_permits: Arc::new(Semaphore::new(super::STORE_CONCURRENCY)),
+                store_workers,
                 active: Mutex::new(HashMap::new()),
                 runtime_epoch: super::CommandId::new(),
                 active_control: Mutex::new(HashMap::new()),
@@ -243,8 +247,6 @@ impl Runtime {
                 routine_scheduler_changed: Arc::new(tokio::sync::Notify::new()),
                 routine_scheduler_task: Mutex::new(None),
                 routine_scheduler_clock: Mutex::new(None),
-                in_flight_store_calls: AtomicUsize::new(0),
-                store_calls_changed: Notify::new(),
                 active_public_operations: AtomicUsize::new(0),
                 admission_gate: Mutex::new(()),
                 terminals: Arc::new(terminal::TerminalRuntime::default()),
