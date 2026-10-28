@@ -217,6 +217,7 @@ pub fn host_tool_registrations(
     tools.push(ToolRegistration::project_create_pod(project));
     tools.push(ToolRegistration::project_rename_pod(project));
     tools.push(ToolRegistration::project_set_seat_pod(project));
+    tools.push(ToolRegistration::project_delegate_work(project));
     tools
 }
 

@@ -29,6 +29,7 @@ mod migration;
 mod persistence;
 mod project_active_work;
 mod project_lead;
+mod project_lead_work;
 mod project_mutation;
 mod project_reads;
 mod project_tree;
@@ -79,6 +80,7 @@ pub use project_active_work::{
     ProjectActiveWorkPage,
 };
 pub use project_lead::{ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState};
+pub use project_lead_work::CreateProjectLeadWorkInput;
 pub use project_mutation::{
     ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectMutationSnapshotState,
@@ -136,6 +138,7 @@ pub use user_model::{
     RecordEvidenceInput, RemoveModelSourceInput, ReplaceUserModelInput, SetLearningControlsInput,
     UserModelSnapshot,
 };
+pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
@@ -225,6 +228,8 @@ pub enum StoreError {
     WorkExecutionInputNotFound,
     #[error("work execution input is not authorized for this actor")]
     WorkExecutionInputNotAuthorized,
+    #[error("work execution input is invalid for the requested project")]
+    InvalidWorkExecutionInput,
     #[error("work execution input pin changed before admission")]
     WorkExecutionInputChanged,
     #[error("work obligation does not belong to the task")]
@@ -265,6 +270,8 @@ pub enum StoreError {
     InvalidCloseSuccessor,
     #[error("snapshot or event query exceeded the configured limit")]
     LimitExceeded,
+    #[error("due-wake cursor does not belong to the requested project")]
+    WakeCursorInvalid,
     #[error("database result was malformed")]
     MalformedRecord,
     #[error("{context}")]

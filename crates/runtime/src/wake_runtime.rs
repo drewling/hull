@@ -1,8 +1,8 @@
 use super::{
-    AttemptId, Capability, CommandId, CommitReceipt, ProjectId, ProviderEffort, RouteId, RunId,
-    Runtime, RuntimeError, SourceRevision, Timestamp, ToolDispatchMode, WakeBackoffPolicy,
-    WakeClaim, WakeFailure, WakeId, WakeIntent, WakeRetryDecision, WakeState, WakeStopReason,
-    lifecycle, workflows,
+    AttemptId, Capability, CommandId, CommitReceipt, DueWakePage, ProjectId, ProviderEffort,
+    RouteId, RunId, Runtime, RuntimeError, SourceRevision, Timestamp, ToolDispatchMode,
+    WakeBackoffPolicy, WakeClaim, WakeFailure, WakeId, WakeIntent, WakeRetryDecision, WakeState,
+    WakeStopReason, lifecycle, workflows,
 };
 
 /// Trusted host configuration and durable wake identity for one automatic work dispatch.
@@ -44,6 +44,27 @@ pub enum WakeDispatchOutcome {
 }
 
 impl Runtime {
+    /// Reads one bounded page of due wakes in stable wake-ID order.
+    ///
+    /// Continue with `page.next_cursor` until it is `None`, then restart from the beginning on
+    /// the next poll. Use one injected `now` for all pages in a scan so an unavailable early wake
+    /// cannot prevent later due work from being visited.
+    ///
+    /// # Errors
+    /// Returns a Store or blocking-worker error when the page cannot be loaded or the cursor is
+    /// invalid for this project.
+    pub async fn pending_wakes_due_page(
+        &self,
+        project: ProjectId,
+        now: Timestamp,
+        after: Option<WakeId>,
+        limit: usize,
+    ) -> Result<DueWakePage, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.pending_wakes_due_page(project, now, after, limit))
+            .await
+    }
+
     /// Returns due, still-owed wake intents in deterministic Store order.
     ///
     /// # Errors
