@@ -1,7 +1,22 @@
-use super::*;
+use super::{CommandId, Runtime, RuntimeCommand, SeatId, Timestamp, marker_lines, wait_for_marker};
 use hull_core::ProjectId;
+use hull_providers::RouteId;
+use hull_runtime::ShutdownMode;
 use hull_runtime::cli;
-use std::{fs::File, io};
+use std::{
+    collections::HashSet,
+    error::Error,
+    fs::{self, File},
+    io,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+use tokio::sync::watch;
 
 const READINESS_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -110,6 +125,7 @@ pub(super) async fn measure_active_cell(
     })
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) async fn measure_cli_idle_cell(
     hull_bin: &Path,
     seat_count: usize,
@@ -461,7 +477,7 @@ fn read_lifecycle_evidence(
     }
     let ids = seats
         .iter()
-        .map(|seat| format!("'{}'", seat))
+        .map(|seat| format!("'{seat}'"))
         .collect::<Vec<_>>()
         .join(",");
     let owner_query = format!(
