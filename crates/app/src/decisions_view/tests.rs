@@ -618,9 +618,19 @@ fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui:
     test_cx.executor().allow_parking();
     test_cx.update(gpui_kit::init);
     test_cx.update(|cx| cx.bind_keys(super::inbox_editor_tab_bindings()));
-    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
 
     let root = tempfile::tempdir().expect("test data directory");
+    let mut keymap = crate::keymap::KeymapState::with_path(root.path().join("keymap.json"));
+    keymap
+        .set(crate::keymap::ActionId::AnswerInbox, None)
+        .expect("unbind the default answer chord for this routing regression");
+    keymap
+        .set(
+            crate::keymap::ActionId::NextInbox,
+            Some("cmd-enter".to_owned()),
+        )
+        .expect("bind a custom command chord for the routing regression");
+    test_cx.update(|cx| cx.set_global(keymap));
     let project = ProjectId::new();
     let runtime = Runtime::new(
         Store::open(root.path().join("inbox-snooze-undo.sqlite")).expect("test store"),
@@ -671,10 +681,14 @@ fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui:
             alternate.id = hull_core::DecisionOptionId::new();
             alternate.label = "Alternate answer".into();
             selected.request.response_options.push(alternate);
-            view.state.rows = vec![snoozed, selected];
+            let (mut following, _) = crate::decisions::tests::fixture();
+            following.request.scope = snoozed.request.scope;
+            following.request.question = "Next after custom shortcut".into();
+            let following_id = following.request.id;
+            view.state.rows = vec![snoozed, selected, following];
             view.state.authorized_projects = vec![project];
             view.state.status = crate::decisions::InboxStatus::Ready;
-            view.state.inbox_count = crate::decisions::InboxCountState::Ready(2);
+            view.state.inbox_count = crate::decisions::InboxCountState::Ready(3);
             assert!(view.state.select(Some(snoozed_id)));
             assert_eq!(view.state.snooze_selected(), Some(snoozed_id));
             view.detail_open = true;
@@ -684,9 +698,10 @@ fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui:
                 Instant::now(),
             );
             view.row_focus_handle.focus(window, cx);
-            snoozed_id
+            (snoozed_id, following_id)
         })
     });
+    let (snoozed_id, following_id) = snoozed_id;
     window.update(|window, cx| window.draw(cx).clear(cx));
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -742,6 +757,51 @@ fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui:
             assert_eq!(focused, expected, "unexpected focus after Tab {index}");
         });
     }
+
+    for chord in [
+        "ctrl-enter",
+        "alt-enter",
+        "shift-enter",
+        "cmd-space",
+        "ctrl-space",
+        "alt-space",
+        "shift-space",
+    ] {
+        window.simulate_keystrokes(chord);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.update(|_, cx| {
+            let view = view.read(cx);
+            assert!(
+                view.state.snoozed.contains(&snoozed_id),
+                "modified {chord} must not undo the snooze"
+            );
+            assert!(
+                view.notices.toast.is_some(),
+                "modified {chord} must not dismiss the Undo toast"
+            );
+        });
+    }
+
+    // Cmd+Enter is a user-configurable Inbox shortcut here. It must dispatch
+    // normally while Undo has focus instead of being consumed as activation.
+    window.simulate_keystrokes("cmd-enter");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(
+            view.state.selected().map(|snapshot| snapshot.request.id),
+            Some(following_id),
+            "the modified shortcut must still dispatch while Undo is focused"
+        );
+        assert!(view.state.snoozed.contains(&snoozed_id));
+        assert!(view.notices.toast.is_some());
+    });
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.snooze_undo_focus_handle.focus(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
 
     window.update(|window, cx| {
         view.update(cx, |view, _cx| {
