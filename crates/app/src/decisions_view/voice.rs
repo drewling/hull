@@ -279,6 +279,15 @@ impl DecisionsView {
         let VoiceState::Recording { session, .. } = self.inbox_voice.state else {
             return;
         };
+        let Some(attempt) = self
+            .inbox_voice
+            .context
+            .as_ref()
+            .filter(|context| context.attempt == self.inbox_voice.attempt)
+            .map(|context| context.attempt)
+        else {
+            return;
+        };
         self.inbox_voice.state = VoiceState::Transcribing { session };
         let data = self.data.clone();
         let window = self.window_handle;
@@ -288,9 +297,16 @@ impl DecisionsView {
             let _ = cx.update_window(window, |_, window, app| {
                 let _ = this.update(app, |this, app| {
                     let Some(context) = this.inbox_voice.context.clone() else { return };
+                    if !transcription_attempt_is_current(
+                        attempt,
+                        session,
+                        context.attempt,
+                        this.inbox_voice.state,
+                    ) {
+                        return;
+                    }
                     let decision_pin = context.target.decision();
                     let current = this.state.can_answer()
-                        && matches!(this.inbox_voice.state, VoiceState::Transcribing { session: active } if active == session)
                         && decision_pin.is_some_and(|(id, revision)| this.state.selected().is_some_and(|snapshot| {
                             snapshot.request.id == id && snapshot.request.revision == revision
                         }))
@@ -413,6 +429,16 @@ impl DecisionsView {
     }
 }
 
+fn transcription_attempt_is_current(
+    completed_attempt: u64,
+    completed_session: VoiceSessionId,
+    current_attempt: u64,
+    state: VoiceState,
+) -> bool {
+    completed_attempt == current_attempt
+        && matches!(state, VoiceState::Transcribing { session } if session == completed_session)
+}
+
 fn replace_at_selection(
     previous: &str,
     selection: Range<usize>,
@@ -443,7 +469,30 @@ fn voice_error_message(error: &crate::shell::runtime_data::VoiceTaskError) -> St
 
 #[cfg(test)]
 mod tests {
-    use super::replace_at_selection;
+    use super::{VoiceState, replace_at_selection, transcription_attempt_is_current};
+    use hull_core::VoiceSessionId;
+
+    #[test]
+    fn delayed_transcription_after_cancel_and_restart_cannot_claim_new_session() {
+        let cancelled_session = VoiceSessionId::new();
+        let restarted_session = VoiceSessionId::new();
+        let restarted_state = VoiceState::Transcribing {
+            session: restarted_session,
+        };
+
+        assert!(!transcription_attempt_is_current(
+            4,
+            cancelled_session,
+            6,
+            restarted_state,
+        ));
+        assert!(transcription_attempt_is_current(
+            6,
+            restarted_session,
+            6,
+            restarted_state,
+        ));
+    }
 
     #[test]
     fn transcript_replaces_only_the_pinned_answer_selection() {
