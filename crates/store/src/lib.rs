@@ -45,6 +45,7 @@ mod project_work;
 mod receipts;
 mod recovery_gate;
 mod routine;
+mod run_handoff_fence;
 mod run_state;
 mod schema_migration;
 mod seat_turn;
@@ -121,8 +122,9 @@ pub use recovery_gate::{
 };
 pub(crate) use run_state::{
     attempt_state_text, load_run_context, load_unsettled_effects, parse_attempt_state,
-    parse_effect_state, parse_run_state, run_state_text, validate_run_owner,
+    parse_effect_state, parse_run_state, pending_queue_item_id, run_state_text, validate_run_owner,
     validate_run_owner_fence, validate_run_owner_fence_for_attempt_start,
+    validate_run_recovery_fence, validate_run_terminal_fence,
 };
 pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
@@ -174,7 +176,7 @@ pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 34;
+pub const CURRENT_SCHEMA_VERSION: i64 = 35;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
