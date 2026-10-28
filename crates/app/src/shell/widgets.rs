@@ -84,11 +84,11 @@ pub(super) fn sidebar_overlay(
     } else {
         SIDEBAR_WIDTH
     };
-    let height = (window.bounds().size.height - px(top) - px(8.)).max(px(0.));
+    let height = (window.bounds().size.height - px(top)).max(px(0.));
     let panel = div()
         .w(px(width))
         .when(anchored_to_rail, |panel| panel.h(height))
-        .when(!anchored_to_rail, |panel| panel.max_h_full())
+        .when(!anchored_to_rail, gpui::Styled::max_h_full)
         .pb(px(8.))
         .bg(theme.surface)
         .border_r_1()
@@ -268,7 +268,7 @@ pub(super) fn sidebar(
 ) -> impl IntoElement {
     let mut sidebar = div()
         .w(px(width))
-        .when(!content_sized, |sidebar| sidebar.h_full())
+        .when(!content_sized, gpui::Styled::h_full)
         .flex()
         .flex_col()
         .flex_shrink_0()
