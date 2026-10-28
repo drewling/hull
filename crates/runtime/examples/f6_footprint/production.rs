@@ -9,7 +9,7 @@ use std::{
     fs::{self, File},
     io,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -168,18 +168,25 @@ pub(super) async fn measure_cli_idle_cell(
     let stderr = stdout.try_clone()?;
     let idle_arg = idle_after_seconds.to_string();
     let startup_begin = Instant::now();
-    let mut child = Command::new(&hull_bin)
+    let mut command = Command::new(&hull_bin);
+    command
         .args(["run", "--idle-after-seconds", &idle_arg])
         .current_dir(&project_root)
         .env("HULL_DATA_DIR", &data_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::from(stdout))
-        .stderr(Stdio::from(stderr))
-        .spawn()?;
+        .stderr(Stdio::from(stderr));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let child = command.spawn()?;
+    let mut child = ChildGuard::new(child);
     let pid = child.id();
-    if let Err(error) = wait_for_cli_start(&mut child, &start_marker).await {
+    if let Err(error) = wait_for_cli_start(child.child_mut(), &start_marker).await {
         let _ = interrupt_child(pid);
-        let _ = wait_child_exit(&mut child, Duration::from_secs(10)).await;
+        let _ = wait_child_exit(child.child_mut(), Duration::from_secs(10)).await;
         return Err(error);
     }
     let startup_ms = startup_begin.elapsed().as_secs_f64() * 1_000.0;
@@ -188,18 +195,19 @@ pub(super) async fn measure_cli_idle_cell(
         // Wait through the first production coordinator poll before sampling.
         tokio::time::sleep(Duration::from_secs(6)).await;
     }
-    let dormant_evidence = wait_for_cli_dormancy(&mut child, &data_dir, project, &seats).await;
+    let dormant_evidence =
+        wait_for_cli_dormancy(child.child_mut(), &data_dir, project, &seats).await;
     let dormant_evidence = match dormant_evidence {
         Ok(evidence) => evidence,
         Err(error) => {
             let _ = interrupt_child(pid);
-            let _ = wait_child_exit(&mut child, Duration::from_secs(10)).await;
+            let _ = wait_child_exit(child.child_mut(), Duration::from_secs(10)).await;
             return Err(error);
         }
     };
     let process = super::sample_process_for_root(pid, super::WINDOW).await?;
     interrupt_child(pid)?;
-    let status = wait_child_exit(&mut child, Duration::from_secs(30)).await?;
+    let status = wait_child_exit(child.child_mut(), Duration::from_secs(30)).await?;
     if !status.success() {
         return Err(format!("Hull CLI exited unsuccessfully after SIGINT: {status}").into());
     }
@@ -207,6 +215,7 @@ pub(super) async fn measure_cli_idle_cell(
     if !exit_marker.exists() {
         return Err("production CLI Drain did not close its MCP fixture child".into());
     }
+    child.disarm();
     let after_drain = read_lifecycle_evidence(&data_dir, project, &seats)?;
     if after_drain.dormant_seats != seat_count || after_drain.released_owners != seat_count {
         return Err(format!(
@@ -437,10 +446,10 @@ async fn wait_for_cli_dormancy(
 }
 
 async fn wait_child_exit(
-    child: &mut std::process::Child,
+    child: &mut Child,
     timeout: Duration,
 ) -> Result<std::process::ExitStatus, Box<dyn Error>> {
-    tokio::time::timeout(timeout, async {
+    let wait_result = tokio::time::timeout(timeout, async {
         loop {
             if let Some(status) = child.try_wait()? {
                 return Ok::<std::process::ExitStatus, std::io::Error>(status);
@@ -448,9 +457,73 @@ async fn wait_child_exit(
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     })
+    .await;
+    if let Ok(result) = wait_result {
+        return result.map_err(Into::into);
+    }
+
+    terminate_child_group(child.id())?;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if child.try_wait()?.is_some() {
+                return Ok::<(), std::io::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
     .await
-    .map_err(|_| -> Box<dyn Error> { "Hull CLI did not exit after SIGINT".into() })?
-    .map_err(Into::into)
+    .map_err(|_| -> Box<dyn Error> { "Hull CLI did not exit after forced termination".into() })??;
+    Err("Hull CLI did not exit after SIGINT; it was force-terminated".into())
+}
+
+struct ChildGuard {
+    child: Child,
+    cleanup_on_drop: bool,
+}
+
+impl ChildGuard {
+    fn new(child: Child) -> Self {
+        Self {
+            child,
+            cleanup_on_drop: true,
+        }
+    }
+
+    fn id(&self) -> u32 {
+        self.child.id()
+    }
+
+    fn child_mut(&mut self) -> &mut Child {
+        &mut self.child
+    }
+
+    fn disarm(&mut self) {
+        self.cleanup_on_drop = false;
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if !self.cleanup_on_drop {
+            return;
+        }
+        let pid = self.child.id();
+        let _ = interrupt_child(pid);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if matches!(self.child.try_wait(), Ok(Some(_)))
+                && matches!(process_group_exists(pid), Ok(false))
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let _ = terminate_child_group(pid);
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
+    }
 }
 
 fn read_lifecycle_evidence(
@@ -550,10 +623,60 @@ fn write_project_mcp_config(
     Ok(())
 }
 
+fn process_group_exists(pid: u32) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        let result = unsafe { libc::kill(-(pid as libc::pid_t), 0) };
+        if result == 0 {
+            Ok(true)
+        } else {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::ESRCH) {
+                Ok(false)
+            } else {
+                Err(error)
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        Ok(false)
+    }
+}
+
+fn terminate_child_group(pid: u32) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        // The CLI is spawned into a dedicated process group so fixture MCP children
+        // receive the same forced teardown as their coordinator.
+        let result = unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
+        if result == 0 {
+            Ok(())
+        } else {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::ESRCH) {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "F6 production CLI lifecycle measurement requires Unix process groups",
+        ))
+    }
+}
+
 fn interrupt_child(pid: u32) -> io::Result<()> {
     #[cfg(unix)]
     {
-        // This PID was returned by Child::id for the process spawned by this measurement.
+        // This PID belongs to the CLI child and receives SIGINT so its async Drain
+        // can close MCP sessions before the process group is force-killed if needed.
         let result = unsafe { libc::kill(pid as libc::pid_t, libc::SIGINT) };
         if result == 0 {
             Ok(())
@@ -568,5 +691,45 @@ fn interrupt_child(pid: u32) -> io::Result<()> {
             io::ErrorKind::Unsupported,
             "F6 production CLI lifecycle measurement requires Unix SIGINT",
         ))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{ChildGuard, wait_child_exit};
+    use std::{process::Command, time::Duration};
+
+    #[tokio::test]
+    async fn timed_out_cli_wait_force_kills_and_reaps_child() {
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        let mut child = command.spawn().expect("sleep command should start");
+
+        let result = wait_child_exit(&mut child, Duration::from_millis(10)).await;
+
+        assert!(result.is_err());
+        assert!(child.try_wait().expect("child should be reaped").is_some());
+    }
+
+    #[test]
+    fn dropping_cli_guard_kills_and_reaps_child() {
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        let child = command.spawn().expect("sleep command should start");
+        let pid = child.id();
+        drop(ChildGuard::new(child));
+
+        let result = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        assert_eq!(result, -1, "guard should leave no running child process");
     }
 }
