@@ -94,7 +94,10 @@ impl AppShell {
             .is_some_and(|state| keymap::matches_state(event, ActionId::SwitchProject, state))
             && !event.is_held
             && !self.palette.is_open()
-            && self.new_work.is_none()
+            && self
+                .new_work
+                .as_ref()
+                .is_none_or(|composer| !composer.read(cx).is_open())
         {
             self.ui.switcher_open = !self.ui.switcher_open;
             window.prevent_default();
@@ -243,6 +246,21 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
+        if !event.is_held
+            && self
+                .new_work
+                .as_ref()
+                .is_none_or(|composer| !composer.read(cx).is_open())
+            && cx
+                .try_global::<KeymapState>()
+                .is_some_and(|state| keymap::matches_state(event, ActionId::SwitchProject, state))
+        {
+            self.close_palette(window, cx);
+            self.ui.switcher_open = true;
+            window.prevent_default();
+            cx.notify();
+            return;
+        }
         if cx
             .try_global::<KeymapState>()
             .is_some_and(|state| keymap::matches_state(event, ActionId::ToggleSidebar, state))
