@@ -69,18 +69,48 @@ impl Runtime {
         operation: ProjectOperationRef,
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
         let project = context.scope.project();
-        let registration = self
-            .inner
-            .tools
-            .get(&(Some(project), call.name().to_owned()))
-            .or_else(|| self.inner.tools.get(&(None, call.name().to_owned())))
-            .cloned();
+        let project_registration =
+            self.inner
+                .project_host_contexts
+                .read()
+                .ok()
+                .and_then(|contexts| {
+                    contexts
+                        .get(&project)
+                        .and_then(|context| context.tools.get(call.name()).cloned())
+                });
+        let registration = project_registration
+            .or_else(|| {
+                self.inner
+                    .tools
+                    .get(&(Some(project), call.name().to_owned()))
+                    .cloned()
+            })
+            .or_else(|| {
+                self.inner
+                    .tools
+                    .get(&(None, call.name().to_owned()))
+                    .cloned()
+            });
+        let registration = if registration.is_none() && call.name() == "skill" {
+            self.project_skill_registration(project).await
+        } else {
+            registration
+        };
         let Some(registration) = registration else {
-            if self
-                .inner
-                .tools
-                .keys()
-                .any(|(tool_project, name)| *tool_project != Some(project) && name == call.name())
+            let context_has_other_tool =
+                self.inner
+                    .project_host_contexts
+                    .read()
+                    .is_ok_and(|contexts| {
+                        contexts.iter().any(|(tool_project, context)| {
+                            *tool_project != project && context.tools.contains_key(call.name())
+                        })
+                    });
+            if context_has_other_tool
+                || self.inner.tools.keys().any(|(tool_project, name)| {
+                    *tool_project != Some(project) && name == call.name()
+                })
             {
                 return Ok((
                     call.clone(),
@@ -117,7 +147,7 @@ impl Runtime {
         {
             return Err(RuntimeError::InvalidToolArguments);
         }
-        if let Some(paths) = self.inner.hook_config_paths.clone() {
+        if let Some(paths) = self.hook_paths_for_project(context.scope.project()) {
             match self
                 .run_pre_tool_use_hooks(PreToolUseSpec {
                     paths: &paths,
