@@ -160,7 +160,13 @@ impl RuntimeTool for TodoTool {
         call: ToolCall,
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
-        let store = self.store.lock().ok().and_then(|store| store.clone());
+        let store = match self.store.lock() {
+            Ok(store) => store.clone(),
+            Err(error) => {
+                tracing::warn!(error = %error, "todo tool store mutex is poisoned");
+                None
+            }
+        };
         Box::pin(async move {
             let Some(store) = store else {
                 return Ok(tool_error(
@@ -263,8 +269,9 @@ mod tests {
     use crate::{ProviderRegistration, Runtime, RuntimeCommand, SeatTurnLimit};
     use futures_util::stream;
     use hull_core::{
-        AttemptId, ContentBlock, Message, MessageId, ProjectId, ProjectRelativePath, Role, RunId,
-        Scope, SeatId, SourceRevision, TaskId, TodoStatus,
+        AttemptId, ContentBlock, EffectId, Generation, Message, MessageId, OwnerFence, ProjectId,
+        ProjectRelativePath, Role, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
+        TodoStatus, ToolCallId,
     };
     use hull_providers::{
         Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
@@ -272,8 +279,94 @@ mod tests {
     };
     use std::{
         collections::BTreeSet,
+        io,
         sync::atomic::{AtomicUsize, Ordering},
     };
+    use tracing_subscriber::fmt::MakeWriter;
+
+    #[derive(Clone)]
+    struct TraceBuffer(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for TraceBuffer {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0
+                .lock()
+                .map_err(|_| io::Error::other("trace buffer mutex is poisoned"))?
+                .extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> MakeWriter<'a> for TraceBuffer {
+        type Writer = Self;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    #[test]
+    fn poisoned_todo_store_lock_is_logged_without_exposing_diagnostics_to_tool_output() {
+        let store = Arc::new(Mutex::new(None));
+        let store_for_poison = store.clone();
+        assert!(
+            std::thread::spawn(move || {
+                let _guard = store_for_poison.lock().unwrap();
+                panic!("test poison");
+            })
+            .join()
+            .is_err()
+        );
+
+        let registration = tool_registration(store).unwrap();
+        let crate::tools::ToolBackend::Host(tool) = registration.backend else {
+            panic!("todo registration must use the Runtime tool backend");
+        };
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let context = crate::tools::ToolExecutionContext {
+            run: RunContext::new(
+                RunId::new(),
+                TaskId::new(),
+                Scope::new(project, None, None).unwrap(),
+                OwnerFence::new(seat, Generation::new(1).unwrap()),
+                Vec::new(),
+            ),
+            attempt: AttemptId::new(),
+            effect: EffectId::new(),
+        };
+        let call = ToolCall::new(ToolCallId::new(), TOOL_NAME, json!({"action": "read"})).unwrap();
+        let trace_bytes = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_ansi(false)
+            .without_time()
+            .with_writer(TraceBuffer(trace_bytes.clone()))
+            .finish();
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+
+        let outcome = tracing::subscriber::with_default(subscriber, || {
+            executor.block_on(tool.invoke(context, call, CancellationToken::new()))
+        })
+        .unwrap();
+
+        assert!(matches!(
+            outcome,
+            ToolOutcome::Error { ref code, ref message }
+                if code == "runtime_unavailable"
+                    && message == "The todo store is no longer available."
+        ));
+        let diagnostics = String::from_utf8(trace_bytes.lock().unwrap().clone()).unwrap();
+        assert!(diagnostics.contains("todo tool store mutex is poisoned"));
+        assert!(diagnostics.contains("error=poisoned lock"));
+        assert!(!diagnostics.contains("test poison"));
+    }
 
     type ObservedRequests = Arc<Mutex<Vec<Vec<(Role, Vec<String>)>>>>;
 
