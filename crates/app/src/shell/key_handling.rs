@@ -434,7 +434,10 @@ impl AppShell {
             return;
         }
 
-        if wide_mode && self.ui.roster.wide_focus_target != Some(WideFocusTarget::Detail) {
+        if wide_mode
+            && self.ui.roster.wide_focus_target != Some(WideFocusTarget::Detail)
+            && !self.main_content_focus.contains_focused(window, cx)
+        {
             let target = step_wide_focus_target(
                 self.ui.roster.wide_focus_target,
                 reverse,
