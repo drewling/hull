@@ -101,7 +101,13 @@ impl Runtime {
             });
         }
 
-        if !self.wake_route_ready(input.project, &input.route) {
+        let route_registry = self.route_registry_snapshot()?;
+        if !self.wake_route_ready(
+            &route_registry,
+            input.project,
+            &input.route,
+            &input.route_source,
+        ) {
             return Ok(WakeDispatchOutcome::Unavailable {
                 wake: wake_id,
                 reason: WakeUnavailableReason::RouteUnavailable,
@@ -171,6 +177,12 @@ impl Runtime {
                 return Err(error);
             }
         };
+        #[cfg(test)]
+        if let Ok(mut hook) = self.inner.wake_after_claim_hook.lock()
+            && let Some(hook) = hook.take()
+        {
+            hook();
+        }
         let wake_admission = hull_store::WakeGenerateAdmission {
             wake: wake_id,
             wake_revision: input.wake.revision,
@@ -199,6 +211,7 @@ impl Runtime {
                 ToolDispatchMode::Enabled,
                 None,
                 Some(operation),
+                Some(route_registry),
             )
             .await?;
         Ok(WakeDispatchOutcome::Dispatched {
@@ -207,11 +220,24 @@ impl Runtime {
         })
     }
 
-    fn wake_route_ready(&self, project: ProjectId, route_id: &RouteId) -> bool {
-        let Some(route) = self.inner.routes.get(route_id) else {
+    fn wake_route_ready(
+        &self,
+        registry: &super::RouteRegistry,
+        project: ProjectId,
+        route_id: &RouteId,
+        route_source: &hull_core::SourceRevision,
+    ) -> bool {
+        if registry
+            .host_settings
+            .as_ref()
+            .is_some_and(|settings| settings.route_source.as_ref() != Some(route_source))
+        {
+            return false;
+        }
+        let Some(route) = registry.routes.get(route_id).cloned() else {
             return false;
         };
-        let Some(provider) = self.inner.providers.get(&route.provider) else {
+        let Some(provider) = registry.providers.get(&route.provider).cloned() else {
             return false;
         };
         let route_supports_tools = route.available_capabilities.contains(Capability::ToolCalls);
@@ -229,7 +255,7 @@ impl Runtime {
                 || self.inner.tools.keys().any(|(tool_project, _)| {
                     tool_project.is_none() || *tool_project == Some(project)
                 }));
-        let adapter_capabilities = provider.adapter.capabilities(route);
+        let adapter_capabilities = provider.adapter.capabilities(&route);
         let tools_required = route.required_capabilities.contains(Capability::ToolCalls);
         let adapter_supports_tools = adapter_capabilities.contains(Capability::ToolCalls);
         route
