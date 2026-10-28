@@ -366,7 +366,18 @@ async fn seed(
         seed_revoked_lead_fixture(&runtime, project).await?;
     }
     runtime.shutdown(ShutdownMode::Drain).await?;
-    Ok(format!(
+    Ok(format_seed_summary(root, project, fixture, questions.len()))
+}
+
+fn format_seed_summary(
+    root: &std::path::Path,
+    project: ProjectId,
+    fixture: CaptureFixture,
+    question_count: usize,
+) -> String {
+    let proposal_fixture = matches!(fixture, CaptureFixture::Proposal { .. });
+    let resolve_block_fixture = matches!(fixture, CaptureFixture::ResolveBlock);
+    format!(
         "seeded {} with project {project}, {} seats, {} transcript messages, {} open questions{}",
         root.display(),
         SEATS.len(),
@@ -375,13 +386,13 @@ async fn seed(
         } else {
             TRANSCRIPT.len()
         },
-        questions.len(),
+        question_count,
         if proposal_fixture {
             " and Store-admitted proposal capture data"
         } else {
             ""
         }
-    ))
+    )
 }
 
 async fn seed_revoked_lead_fixture(
