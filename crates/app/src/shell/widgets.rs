@@ -1,5 +1,6 @@
 use super::sidebar_rendering::project_list_rows;
 use super::*;
+use gpui::StatefulInteractiveElement;
 
 pub(super) fn disconnected_banner_visible(snapshot: &AppSnapshot) -> bool {
     matches!(snapshot.screen, AppScreen::Disconnected)
@@ -242,7 +243,8 @@ pub(super) fn sidebar(
                 cx,
                 projects,
                 selected_project,
-                project_list_loading,
+                project_list_loading
+                    || (snapshot.screen == AppScreen::Loading && !project_list_error),
                 project_list_error,
                 project_list_next_offset,
                 project_command_busy,
@@ -815,6 +817,88 @@ pub(super) fn skeleton(theme: &Theme, width: f32) -> impl IntoElement {
         .bg(theme.hover)
 }
 
+fn loading_main(snapshot: &AppSnapshot, theme: &Theme) -> impl IntoElement {
+    let project_name = snapshot
+        .project_name
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or("Project");
+
+    div()
+        .id("project-loading-main")
+        .flex_1()
+        .h_full()
+        .overflow_y_scroll()
+        .bg(theme.bg)
+        .child(
+            div().w_full().flex().justify_center().child(
+                div()
+                    .w_full()
+                    .max_w(px(PROJECT_HOME_MAX_WIDTH))
+                    .px(px(spacing::LG))
+                    .py(px(spacing::XL))
+                    .flex()
+                    .flex_col()
+                    .gap(px(PROJECT_HOME_SECTION_GAP))
+                    .child(
+                        div()
+                            .text_size(px(PAGE_TITLE_SIZE))
+                            .line_height(px(PAGE_TITLE_LINE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(project_name.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(BODY_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("Loading project…"),
+                    )
+                    .child(loading_section_placeholder(
+                        "Needs you",
+                        theme,
+                        &[210., 160.],
+                    ))
+                    .child(loading_section_placeholder(
+                        "Active work",
+                        theme,
+                        &[320., 250.],
+                    ))
+                    .child(loading_section_placeholder(
+                        "Seats",
+                        theme,
+                        &[180., 240., 200.],
+                    )),
+            ),
+        )
+}
+
+fn loading_section_placeholder(
+    title: &'static str,
+    theme: &Theme,
+    row_widths: &[f32],
+) -> impl IntoElement {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XS))
+        .child(
+            div()
+                .text_size(px(META_SIZE))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text_muted)
+                .child(title),
+        )
+        .children(row_widths.iter().map(|width| {
+            div()
+                .h(px(SEAT_ROW_HEIGHT))
+                .w_full()
+                .max_w(px(*width))
+                .rounded(px(CONTROL_RADIUS))
+                .bg(theme.hover)
+        }))
+}
+
 pub(super) fn main_region(
     snapshot: &AppSnapshot,
     theme: &Theme,
@@ -824,7 +908,7 @@ pub(super) fn main_region(
         AppScreen::NoProject => {
             empty_state("No project open", "Open a folder to see its seats.", theme)
         }
-        AppScreen::Loading => div().size_full(),
+        AppScreen::Loading => div().flex_1().h_full().child(loading_main(snapshot, theme)),
         AppScreen::LoadError => div()
             .flex_1()
             .w_full()
