@@ -1,4 +1,7 @@
-use super::{ProjectId, Store, StoreError, StoreInner, parse_attempt_state, parse_run_state};
+use super::{
+    PoisonedStoreMutex, ProjectId, Store, StoreError, StoreInner, parse_attempt_state,
+    parse_run_state,
+};
 use rusqlite::OptionalExtension;
 use std::collections::HashMap;
 use std::sync::{Arc, MutexGuard};
@@ -588,10 +591,9 @@ impl Store {
     }
 
     pub(crate) fn lock_recovery_gate(&self) -> Result<MutexGuard<'_, RecoveryGate>, StoreError> {
-        self.inner
-            .recovery_gate
-            .lock()
-            .map_err(|_| StoreError::Poisoned)
+        self.inner.recovery_gate.lock().map_err(|source| {
+            StoreError::caused(StoreError::Poisoned, PoisonedStoreMutex(source.to_string()))
+        })
     }
 }
 
@@ -1206,7 +1208,9 @@ impl Drop for RecoveryLease {
 }
 
 fn lock_inner_gate(inner: &StoreInner) -> Result<MutexGuard<'_, RecoveryGate>, StoreError> {
-    inner.recovery_gate.lock().map_err(|_| StoreError::Poisoned)
+    inner.recovery_gate.lock().map_err(|source| {
+        StoreError::caused(StoreError::Poisoned, PoisonedStoreMutex(source.to_string()))
+    })
 }
 
 fn abandon_operation(inner: &StoreInner, project: ProjectId, token: u64) {
@@ -1360,6 +1364,38 @@ mod tests {
             Err(StoreError::InvalidOperationPermit)
         ));
         drop(permit);
+    }
+
+    #[test]
+    fn bind_generation_preserves_poisoned_gate_source() {
+        use std::error::Error as _;
+
+        let (_directory, store, project) = store_with_project();
+        let permit = store
+            .begin_project_operation(project)
+            .expect("operation is admitted");
+        let inner = Arc::clone(&permit.inner);
+        let poison_result = std::thread::spawn(move || {
+            let _guard = inner
+                .recovery_gate
+                .lock()
+                .expect("gate is initially healthy");
+            panic!("poison recovery gate for regression test");
+        })
+        .join();
+        assert!(poison_result.is_err());
+
+        let error = permit
+            .bind_generation(hull_core::RunId::new(), hull_core::AttemptId::new())
+            .expect_err("poisoned gate must fail closed");
+        assert!(error.is_kind(&StoreError::Poisoned));
+        assert_eq!(error.to_string(), "database mutex was poisoned");
+        assert!(
+            error
+                .source()
+                .and_then(|source| source.downcast_ref::<PoisonedStoreMutex>())
+                .is_some()
+        );
     }
 
     #[test]

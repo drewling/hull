@@ -965,6 +965,7 @@ mod tests {
                         provisional,
                         completion,
                     }),
+                    ProjectId::new(),
                     task,
                     "Focus test".to_owned(),
                     window,

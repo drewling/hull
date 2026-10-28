@@ -99,8 +99,10 @@ pub struct HostProviderRouteSettings {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConfiguredRouteSummary {
     pub id: RouteId,
+    pub provider_id: String,
     pub model: String,
     pub provider_name: &'static str,
+    pub oauth_provider: Option<AuthProvider>,
     pub has_credential_metadata: bool,
 }
 
@@ -168,8 +170,12 @@ pub async fn open_host_runtime(
         route_summaries: host_routes.route_summaries,
     };
     let tools = host_tool_registrations(project, &project_root, data_dir);
-    let servers = load_project_mcp_servers(project, &project_root)
-        .map_err(OpenHostRuntimeError::McpConfig)?;
+    let mcp_project_root = project_root.clone();
+    let servers =
+        tokio::task::spawn_blocking(move || load_project_mcp_servers(project, &mcp_project_root))
+            .await
+            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
+            .map_err(OpenHostRuntimeError::McpConfig)?;
     let runtime = Runtime::new_with_mcp_servers_and_hooks(
         store,
         data_dir.join("artifacts"),
@@ -184,6 +190,9 @@ pub async fn open_host_runtime(
     )
     .await
     .map_err(OpenHostRuntimeError::Runtime)?;
+    runtime
+        .set_initial_host_provider_route_settings(route_settings.clone())
+        .map_err(OpenHostRuntimeError::Runtime)?;
     runtime
         .set_host_project(project)
         .map_err(OpenHostRuntimeError::Runtime)?;
@@ -268,13 +277,19 @@ impl Runtime {
         let stored_root = roster.project.root.ok_or_else(|| {
             OpenHostRuntimeError::ProjectRoot(std::io::Error::other("project has no trusted root"))
         })?;
-        let root = fs::canonicalize(stored_root).map_err(OpenHostRuntimeError::ProjectRoot)?;
-        if !root.is_dir() {
-            return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
-                "not a directory",
-            )));
-        }
-        Ok(root)
+        self.blocking_call(move || {
+            let root = fs::canonicalize(stored_root).and_then(|root| {
+                if root.is_dir() {
+                    Ok(root)
+                } else {
+                    Err(std::io::Error::other("not a directory"))
+                }
+            });
+            Ok(root)
+        })
+        .await
+        .map_err(OpenHostRuntimeError::Runtime)?
+        .map_err(OpenHostRuntimeError::ProjectRoot)
     }
 
     fn project_tools(
@@ -353,8 +368,12 @@ impl Runtime {
         root: &Path,
         tools: &mut HashMap<String, ToolRegistration>,
     ) -> Result<Vec<std::sync::Arc<crate::McpSession>>, OpenHostRuntimeError> {
-        let servers =
-            load_project_mcp_servers(project, root).map_err(OpenHostRuntimeError::McpConfig)?;
+        let project_root = root.to_path_buf();
+        let servers = self
+            .blocking_call(move || Ok(load_project_mcp_servers(project, &project_root)))
+            .await
+            .map_err(OpenHostRuntimeError::Runtime)?
+            .map_err(OpenHostRuntimeError::McpConfig)?;
         let mut sessions = Vec::with_capacity(servers.len());
         let mut session_keys = HashSet::new();
         for registration in servers {
@@ -495,6 +514,8 @@ pub enum HostProviderConfigError {
     AnthropicSession(#[source] AnthropicOAuthError),
     #[error("provider route configuration could not be fingerprinted")]
     Fingerprint,
+    #[error("provider route configuration could not be refreshed in Runtime")]
+    Runtime(#[source] RuntimeError),
 }
 
 #[derive(Deserialize)]
@@ -687,6 +708,11 @@ fn load_host_provider_routes_with_sources(
         let stream_idle_timeout =
             configured_stream_idle_timeout(entry.stream_idle_timeout_seconds)?;
         let auth_mode = entry.auth.unwrap_or(RouteAuth::ApiKey);
+        let oauth_provider = match auth_mode {
+            RouteAuth::OpenaiSiwc => Some(AuthProvider::OpenAi),
+            RouteAuth::AnthropicSubscriptionOauth => Some(AuthProvider::Anthropic),
+            RouteAuth::ApiKey => None,
+        };
         let (credential_ref, adapter): (Option<CredentialRef>, Arc<dyn hull_providers::Provider>) =
             match (entry.provider, auth_mode) {
                 (ProviderKind::Openai, RouteAuth::ApiKey) => (
@@ -797,8 +823,10 @@ fn load_host_provider_routes_with_sources(
         );
         route_summaries.push(ConfiguredRouteSummary {
             id: route_id.clone(),
+            provider_id: entry.provider_id.clone(),
             model: entry.model.clone(),
             provider_name: entry.provider.display_name(),
+            oauth_provider,
             has_credential_metadata,
         });
         providers.push(ProviderRegistration {
@@ -1022,6 +1050,14 @@ pub fn host_provider_routes_path(data_dir: &Path) -> PathBuf {
 /// Returns an error if the data directory cannot be created or the default config cannot be
 /// written atomically.
 pub fn initialize_host_provider_routes(data_dir: &Path) -> Result<(), HostProviderConfigError> {
+    let _lock = crate::provider_connection::lock_provider_routes(data_dir)
+        .map_err(HostProviderConfigError::Read)?;
+    initialize_host_provider_routes_unlocked(data_dir)
+}
+
+pub(crate) fn initialize_host_provider_routes_unlocked(
+    data_dir: &Path,
+) -> Result<(), HostProviderConfigError> {
     fs::create_dir_all(data_dir).map_err(HostProviderConfigError::Read)?;
     let destination = host_provider_routes_path(data_dir);
     if destination.exists() {
@@ -1054,7 +1090,13 @@ pub fn initialize_host_provider_routes(data_dir: &Path) -> Result<(), HostProvid
     let install = fs::hard_link(&temporary, &destination);
     let cleanup = fs::remove_file(temporary);
     match install {
-        Ok(()) => cleanup.map_err(HostProviderConfigError::Read),
+        Ok(()) => {
+            cleanup.map_err(HostProviderConfigError::Read)?;
+            let contents =
+                read_route_config(&destination).map_err(HostProviderConfigError::Read)?;
+            crate::provider_connection::mark_generated_default_state(data_dir, &contents)
+                .map_err(HostProviderConfigError::Read)
+        }
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             cleanup.map_err(HostProviderConfigError::Read)
         }
@@ -1068,13 +1110,82 @@ pub fn initialize_host_provider_routes(data_dir: &Path) -> Result<(), HostProvid
 #[cfg(test)]
 mod tests {
     use super::{
-        HostProviderConfigError, RouteEntry, configured_oauth_profiles,
-        configured_stream_idle_timeout, host_provider_routes_path, initialize_host_provider_routes,
-        load_host_provider_routes, valid_model_id,
+        HostMcpConfigError, HostProviderConfigError, OpenHostRuntimeError, RouteEntry,
+        configured_oauth_profiles, configured_stream_idle_timeout, host_provider_routes_path,
+        initialize_host_provider_routes, load_host_provider_routes, valid_model_id,
     };
-    use hull_core::ProjectId;
+    use hull_core::{CommandId, ProjectId};
     use hull_providers::ProviderEffort;
     use std::{fs, time::Duration};
+
+    #[tokio::test]
+    async fn project_context_registration_and_startup_preserve_file_errors() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path().join("data");
+        let project_root = directory.path().join("project");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&project_root).unwrap();
+        let project = ProjectId::new();
+        let runtime = crate::Runtime::new(
+            hull_store::Store::open(data_dir.join("hull.sqlite")).unwrap(),
+            data_dir.join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        runtime
+            .submit(crate::RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Project context registration".into(),
+                root: Some(project_root.clone()),
+            })
+            .await
+            .unwrap();
+
+        fs::write(project_root.join(".mcp.json"), b"{").unwrap();
+        assert!(matches!(
+            runtime
+                .register_host_project_context(&data_dir, project)
+                .await,
+            Err(OpenHostRuntimeError::McpConfig(
+                HostMcpConfigError::InvalidJson(_)
+            ))
+        ));
+        assert!(
+            !runtime
+                .inner
+                .project_host_contexts
+                .read()
+                .unwrap()
+                .contains_key(&project)
+        );
+
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+        assert!(matches!(
+            super::open_host_runtime(&data_dir, project, &project_root).await,
+            Err(OpenHostRuntimeError::McpConfig(
+                HostMcpConfigError::InvalidJson(_)
+            ))
+        ));
+
+        fs::remove_dir_all(&project_root).unwrap();
+        fs::write(&project_root, "not a directory").unwrap();
+        let runtime = crate::Runtime::new(
+            hull_store::Store::open(data_dir.join("hull.sqlite")).unwrap(),
+            data_dir.join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        assert!(matches!(
+            runtime
+                .register_host_project_context(&data_dir, project)
+                .await,
+            Err(OpenHostRuntimeError::ProjectRoot(_))
+        ));
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
 
     #[test]
     fn missing_host_config_is_a_valid_unconfigured_runtime() {

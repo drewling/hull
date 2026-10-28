@@ -1,0 +1,331 @@
+use super::{GenerateOutcome, Runtime, RuntimeError, StoreError, ToolDispatchMode};
+use crate::{generation_payload, project_operation::ProjectOperationOwner};
+use hull_core::{
+    AttemptId, CommandId, Message, ProjectId, RunId, RunState, Scope, SeatId, SourceRevision,
+    TaskId,
+};
+use hull_providers::{ProviderEffort, RouteId};
+use hull_store::{
+    CommitReceipt, HeldGenerateAdmission, SeatMessageAdmissionInput, WakeGenerateAdmission,
+};
+
+impl Runtime {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn generate_or_retry_interrupted(
+        &self,
+        command_id: CommandId,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: Scope,
+        owner: SeatId,
+        route: RouteId,
+        route_source: SourceRevision,
+        messages: Vec<Message>,
+        max_output_tokens: Option<u32>,
+        effort: Option<ProviderEffort>,
+        tool_dispatch: ToolDispatchMode,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        let snapshot_project = scope.project();
+        let snapshot = self
+            .store_call(move |store| {
+                store.generation_retry_snapshot(snapshot_project, run, attempt)
+            })
+            .await?;
+        let interrupted = snapshot
+            .run
+            .as_ref()
+            .filter(|record| record.state == RunState::Interrupted);
+        let attempt_already_exists = snapshot.requested_attempt.is_some();
+        if let Some(record) = interrupted.filter(|_| !attempt_already_exists) {
+            if tool_dispatch == ToolDispatchMode::Disabled {
+                return Err(RuntimeError::StartupReconciliationRequired);
+            }
+            let context = &record.context;
+            let prior_route = snapshot.latest_attempt.as_ref().map(|record| &record.route);
+            if context.task != task
+                || context.scope != scope
+                || context.owner.seat != owner
+                || prior_route.is_none_or(|prior| {
+                    prior.route != route.as_str() || prior.source_revision != route_source
+                })
+            {
+                return Err(RuntimeError::StartupReconciliationRequired);
+            }
+            return self
+                .retry_interrupted(
+                    command_id,
+                    scope.project(),
+                    run,
+                    attempt,
+                    messages,
+                    max_output_tokens,
+                    effort,
+                )
+                .await;
+        }
+
+        self.generate(
+            command_id,
+            run,
+            attempt,
+            task,
+            scope,
+            owner,
+            route,
+            route_source,
+            messages,
+            max_output_tokens,
+            effort,
+            false,
+            None,
+            None,
+            None,
+            tool_dispatch,
+            None,
+            None,
+            None,
+        )
+        .await
+    }
+
+    pub(super) async fn submit_generate_routes(
+        &self,
+        command: super::RuntimeCommand,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        let super::RuntimeCommand::GenerateRoutes {
+            command_id,
+            run,
+            task,
+            scope,
+            owner,
+            routes,
+            route_source,
+            messages,
+            max_output_tokens,
+        } = command
+        else {
+            unreachable!("only GenerateRoutes commands are dispatched here")
+        };
+        self.generate_routes(
+            command_id,
+            run,
+            task,
+            scope,
+            owner,
+            routes,
+            route_source,
+            messages,
+            max_output_tokens,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn generate_routes(
+        &self,
+        command_id: CommandId,
+        run: RunId,
+        task: TaskId,
+        scope: Scope,
+        owner: SeatId,
+        routes: Vec<(AttemptId, RouteId)>,
+        route_source: SourceRevision,
+        messages: Vec<Message>,
+        max_output_tokens: Option<u32>,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        // The common generation path performs durable replay before route validation. Empty
+        // route plans therefore use inert placeholders that never reach Store or provider setup.
+        let (attempt, route_id) = routes
+            .first()
+            .cloned()
+            .unwrap_or_else(|| (AttemptId::new(), RouteId::from("")));
+        self.generate(
+            command_id,
+            run,
+            attempt,
+            task,
+            scope,
+            owner,
+            route_id,
+            route_source,
+            messages,
+            max_output_tokens,
+            None,
+            false,
+            Some(routes),
+            None,
+            None,
+            ToolDispatchMode::Enabled,
+            None,
+            None,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn retry_interrupted(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        run: RunId,
+        attempt: AttemptId,
+        messages: Vec<Message>,
+        max_output_tokens: Option<u32>,
+        effort: Option<ProviderEffort>,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        let snapshot = self
+            .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
+            .await?;
+        let run_record = snapshot
+            .run
+            .as_ref()
+            .ok_or(RuntimeError::StartupReconciliationRequired)?;
+        let context = run_record.context.clone();
+        let existing_attempt = snapshot.requested_attempt.as_ref();
+        if let Some(existing_attempt) = existing_attempt {
+            let route = existing_attempt.route.clone();
+            return self
+                .generate(
+                    command_id,
+                    run,
+                    attempt,
+                    context.task,
+                    context.scope,
+                    context.owner.seat,
+                    RouteId::from(route.route.as_str()),
+                    route.source_revision,
+                    messages,
+                    max_output_tokens,
+                    effort,
+                    false,
+                    None,
+                    None,
+                    None,
+                    ToolDispatchMode::Enabled,
+                    None,
+                    None,
+                    None,
+                )
+                .await;
+        }
+        if run_record.state != RunState::Interrupted {
+            return Err(RuntimeError::StartupReconciliationRequired);
+        }
+        let prior_attempt = snapshot.latest_attempt.as_ref();
+        let route = prior_attempt
+            .map(|record| record.route.clone())
+            .ok_or(RuntimeError::StartupReconciliationRequired)?;
+        let route_id = RouteId::from(route.route.as_str());
+        self.generate(
+            command_id,
+            run,
+            attempt,
+            context.task,
+            context.scope,
+            context.owner.seat,
+            route_id,
+            route.source_revision,
+            messages,
+            max_output_tokens,
+            effort,
+            true,
+            None,
+            None,
+            None,
+            ToolDispatchMode::Enabled,
+            None,
+            None,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    pub(super) async fn generate(
+        &self,
+        command_id: CommandId,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: Scope,
+        owner: SeatId,
+        route_id: RouteId,
+        route_source: SourceRevision,
+        messages: Vec<Message>,
+        max_output_tokens: Option<u32>,
+        effort: Option<ProviderEffort>,
+        retry_interrupted: bool,
+        route_plan: Option<Vec<(AttemptId, RouteId)>>,
+        held_submission: Option<HeldGenerateAdmission>,
+        wake_admission: Option<WakeGenerateAdmission>,
+        tool_dispatch: ToolDispatchMode,
+        rewrite_pin: Option<super::UserModelRewriteDispatchPin>,
+        operation: Option<ProjectOperationOwner>,
+        route_registry: Option<super::RouteRegistry>,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        let result = Box::pin(self.generate_inner(generation_payload::GenerateInnerInput {
+            command_id,
+            run,
+            attempt,
+            task,
+            scope,
+            owner,
+            route_id,
+            route_source,
+            messages,
+            max_output_tokens,
+            effort,
+            retry_interrupted,
+            route_plan,
+            held_submission,
+            wake_admission,
+            tool_dispatch,
+            rewrite_pin,
+            seat_message: None,
+            operation,
+            route_registry,
+        }))
+        .await;
+        self.inner.shell_tasks.finish_run(run).await;
+        match result? {
+            GenerateOutcome::Submitted(receipt) => Ok(receipt),
+            GenerateOutcome::Held { .. } => Err(StoreError::InvalidTransition.into()),
+        }
+    }
+
+    pub(super) async fn generate_for_seat_message(
+        &self,
+        input: crate::DeliverSeatMessageInput,
+        seat_message: SeatMessageAdmissionInput,
+    ) -> Result<GenerateOutcome, RuntimeError> {
+        let execution = input.execution;
+        let run = execution.run;
+        let result = Box::pin(self.generate_inner(generation_payload::GenerateInnerInput {
+            command_id: input.command_id,
+            run: execution.run,
+            attempt: execution.attempt,
+            task: execution.task,
+            scope: execution.scope,
+            owner: input.seat,
+            route_id: execution.route,
+            route_source: execution.route_source,
+            messages: vec![input.message],
+            max_output_tokens: execution.max_output_tokens,
+            effort: None,
+            retry_interrupted: false,
+            route_plan: None,
+            held_submission: None,
+            wake_admission: None,
+            tool_dispatch: ToolDispatchMode::Enabled,
+            rewrite_pin: None,
+            seat_message: Some(seat_message),
+            operation: None,
+            route_registry: None,
+        }))
+        .await;
+        self.inner.shell_tasks.finish_run(run).await;
+        result
+    }
+}
