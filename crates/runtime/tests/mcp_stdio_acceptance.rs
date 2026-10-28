@@ -238,6 +238,33 @@ async fn create_project_and_task(runtime: &Runtime, project: ProjectId) -> (Task
     (task, owner)
 }
 
+async fn create_task_for_project(runtime: &Runtime, project: ProjectId) -> (TaskId, SeatId) {
+    let task = TaskId::new();
+    let owner = SeatId::new();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat: owner,
+            name: "MCP owner".into(),
+            role: "implementer".into(),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task,
+            title: "exercise MCP session reuse".into(),
+            queue_item: QueueItemId::new(),
+            owner,
+        })
+        .await
+        .unwrap();
+    (task, owner)
+}
+
 fn generate_command(project: ProjectId, task: TaskId, owner: SeatId) -> RuntimeCommand {
     RuntimeCommand::Generate {
         command_id: CommandId::new(),
@@ -269,6 +296,7 @@ fn stdio_registration(
     call_log: &Path,
     exit_marker: &Path,
 ) -> McpServerRegistration {
+    let start_marker = call_log.with_extension("started");
     let server = StdioServer {
         program: "python3".into(),
         arguments: vec![fixture().into_os_string(), OsString::from("stdio")],
@@ -277,6 +305,10 @@ fn stdio_registration(
             (
                 OsString::from("MCP_CALL_LOG"),
                 call_log.as_os_str().to_owned(),
+            ),
+            (
+                OsString::from("MCP_START_MARKER"),
+                start_marker.as_os_str().to_owned(),
             ),
             (
                 OsString::from("MCP_EXIT_MARKER"),
@@ -527,6 +559,8 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
 }
 
 #[tokio::test]
+// Runtime keeps one session per registration; this proves repeated calls reuse
+// those owned sessions without asserting MCP-pool behavior or key coalescing.
 async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -537,6 +571,8 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
     let log_b = root.path().join("project-b-calls.jsonl");
     let exit_a = root.path().join("project-a-exit");
     let exit_b = root.path().join("project-b-exit");
+    let start_a = log_a.with_extension("started");
+    let start_b = log_b.with_extension("started");
     let server_a = stdio_registration(project_a, &project_root, &log_a, &exit_a);
     let server_b = stdio_registration(project_b, &project_root, &log_b, &exit_b);
     let runtime_dir = tempfile::tempdir().unwrap();
@@ -590,6 +626,39 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
         call_log_lines(&log_b),
         1,
         "project B call should reach B's server"
+    );
+
+    let (task_a_again, owner_a_again) = create_task_for_project(&runtime, project_a).await;
+    runtime
+        .submit(generate_command(project_a, task_a_again, owner_a_again))
+        .await
+        .unwrap();
+    assert_eq!(call_log_lines(&log_a), 2, "project A reuses its session");
+    assert_eq!(
+        call_log_lines(&log_b),
+        1,
+        "repeated project A work must not reach B's server"
+    );
+    let (task_b_again, owner_b_again) = create_task_for_project(&runtime, project_b).await;
+    runtime
+        .submit(generate_command(project_b, task_b_again, owner_b_again))
+        .await
+        .unwrap();
+    assert_eq!(
+        call_log_lines(&log_a),
+        2,
+        "repeated project B work must not reach A's server"
+    );
+    assert_eq!(call_log_lines(&log_b), 2, "project B reuses its session");
+    assert_eq!(
+        call_log_lines(&start_a),
+        1,
+        "Runtime should start one stdio server for the project A registration key"
+    );
+    assert_eq!(
+        call_log_lines(&start_b),
+        1,
+        "Runtime should start one stdio server for the project B registration key"
     );
 
     drop(runtime);
