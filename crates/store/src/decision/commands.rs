@@ -7,13 +7,239 @@ use super::{
 };
 use crate::{CommitReceipt, Store, StoreError};
 use hull_core::{
-    Actor, AggregateId, AnswerOrigin, DecisionHopState, DecisionQuestionKind, DecisionRevision,
-    DecisionSnapshot, DecisionState, DomainEvent, ModelProposalContent, ModelProposalStatus,
-    ModelScope, Timestamp,
+    Actor, AggregateId, AnswerOrigin, AttemptState, DecisionHopState, DecisionQuestionKind,
+    DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent, Generation,
+    ModelProposalContent, ModelProposalStatus, ModelScope, OwnerFence, RunState, Timestamp,
 };
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 impl Store {
+    /// Atomically interrupts an active generation, records its typed stop reason, and creates the
+    /// corresponding user-routed inbox decision.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for stale ownership, active or uncertain effects, invalid decision data,
+    /// or persistence failure. Reusing the same command and payload replays the original receipt.
+    #[allow(
+        clippy::needless_pass_by_value,
+        clippy::too_many_lines,
+        reason = "The immutable input is hashed and persisted by one atomic transaction whose checks and receipt must stay together."
+    )]
+    pub fn stop_run_with_decision(
+        &self,
+        input: super::StopRunWithDecisionInput,
+        operation: &crate::ProjectOperationRef,
+    ) -> Result<CommitReceipt, StoreError> {
+        let _operation_use = operation.enter_run(self, input.run)?;
+        let hash = crate::payload_hash(
+            "stop_run_with_decision",
+            &(
+                input.run,
+                input.attempt,
+                input.reason,
+                input.fence,
+                &input.decision,
+            ),
+        )?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            crate::execution::validate_operation_run(
+                &transaction,
+                input.run,
+                operation.project(),
+            )?;
+            if let Some(receipt) = crate::replay_receipt(&transaction, input.command_id, &hash)? {
+                return Ok(receipt);
+            }
+
+            let request = &input.decision;
+            if request.state != DecisionState::Open
+                || request.revision != DecisionRevision::FIRST
+                || request.current_hop != Some(0)
+                || request.route.len() != 1
+                || request.route.first().is_none_or(|hop| {
+                    hop.state != DecisionHopState::Current || hop.holder != Actor::User
+                })
+                || request
+                    .route
+                    .iter()
+                    .skip(1)
+                    .any(|hop| hop.state != DecisionHopState::Waiting)
+                || request.question_kind != DecisionQuestionKind::Choose
+                || request.origin.task.is_some()
+                || request.origin.obligation.is_some()
+                || request.origin.requester != input.fence.seat
+                || request.origin.requester_generation != input.fence.generation
+                || request.scope.project() != operation.project()
+                || request.blocked.count != 0
+                || !request.blocked.items.is_empty()
+                || request
+                    .response_options
+                    .iter()
+                    .any(|option| option.response != hull_core::DecisionResponseKind::Choose)
+            {
+                return Err(StoreError::InvalidDecisionState);
+            }
+            let decision_exists: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM decision_snapshots WHERE decision_id=?1)",
+                [request.id.to_string()],
+                |row| row.get(0),
+            )?;
+            if decision_exists {
+                return Err(StoreError::DecisionAlreadyExists);
+            }
+            request
+                .validate()
+                .map_err(|_| StoreError::InvalidDecision)?;
+            crate::validate_seat_membership(
+                &transaction,
+                operation.project(),
+                input.fence.seat,
+            )?;
+            crate::validate_run_owner_fence(&transaction, input.run, input.fence)?;
+
+            let attempt_row: Option<(String, String, i64)> = transaction
+                .query_row(
+                    "SELECT state,owner_seat,owner_generation FROM attempts WHERE run_id=?1 AND attempt_id=?2",
+                    rusqlite::params![input.run.to_string(), input.attempt.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            let Some((attempt_state, owner_seat, owner_generation)) = attempt_row else {
+                return Err(StoreError::AttemptNotFound);
+            };
+            let attempt_fence = OwnerFence::new(
+                crate::parse_id(&owner_seat)?,
+                Generation::new(
+                    u64::try_from(owner_generation)
+                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                )
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            );
+            if attempt_fence != input.fence
+                || crate::parse_attempt_state(&attempt_state)? != AttemptState::Running
+            {
+                return Err(StoreError::InvalidTransition);
+            }
+            let unresolved_effect: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1 AND state IN ('intent','dispatched','unknown'))",
+                [input.run.to_string()],
+                |row| row.get(0),
+            )?;
+            if unresolved_effect {
+                return Err(StoreError::InvalidTransition);
+            }
+
+            let context = crate::load_run_context(&transaction, input.run)?;
+            if request.scope != context.scope {
+                return Err(StoreError::InvalidDecisionState);
+            }
+            crate::validate_scope_parents(&transaction, &request.scope)?;
+
+            let changed = transaction.execute(
+                "UPDATE attempts SET state='interrupted' WHERE run_id=?1 AND attempt_id=?2 AND state='running'",
+                rusqlite::params![input.run.to_string(), input.attempt.to_string()],
+            )?;
+            if changed != 1 {
+                return Err(StoreError::InvalidTransition);
+            }
+            let attempt_cursor = crate::append_event(
+                &transaction,
+                &context.scope,
+                AggregateId::Attempt(input.attempt),
+                crate::next_aggregate_version(
+                    &transaction,
+                    "attempt",
+                    &input.attempt.to_string(),
+                )?,
+                input.command_id,
+                Actor::Seat(input.fence.seat),
+                DomainEvent::AttemptTransitioned {
+                    run: input.run,
+                    attempt: input.attempt,
+                    state: AttemptState::Interrupted,
+                },
+            )?;
+
+            let changed = transaction.execute(
+                "UPDATE runs SET state='interrupted' WHERE id=?1 AND state='running'",
+                [input.run.to_string()],
+            )?;
+            if changed != 1 {
+                return Err(StoreError::InvalidTransition);
+            }
+            super::super::routine::occurrence_run_transition(
+                &transaction,
+                context.scope.project(),
+                input.run,
+                RunState::Interrupted,
+                Timestamp::now(),
+            )?;
+            crate::append_event(
+                &transaction,
+                &context.scope,
+                AggregateId::Run(input.run),
+                crate::next_aggregate_version(
+                    &transaction,
+                    "run",
+                    &input.run.to_string(),
+                )?,
+                input.command_id,
+                Actor::Seat(input.fence.seat),
+                DomainEvent::RunTransitioned {
+                    run: input.run,
+                    state: RunState::Interrupted,
+                },
+            )?;
+            crate::append_event(
+                &transaction,
+                &context.scope,
+                AggregateId::Run(input.run),
+                crate::next_aggregate_version(
+                    &transaction,
+                    "run",
+                    &input.run.to_string(),
+                )?,
+                input.command_id,
+                Actor::Seat(input.fence.seat),
+                DomainEvent::RunStopRecorded {
+                    run: input.run,
+                    attempt: input.attempt,
+                    reason: input.reason,
+                },
+            )?;
+            let snapshot = DecisionSnapshot {
+                request: request.clone(),
+                blocker_pin: None,
+                model_proposal: None,
+            };
+            let decision_cursor = crate::append_event(
+                &transaction,
+                &request.scope,
+                AggregateId::Decision(request.id),
+                request.revision.get(),
+                input.command_id,
+                Actor::Seat(input.fence.seat),
+                DomainEvent::DecisionCreated {
+                    snapshot: snapshot.clone(),
+                },
+            )?;
+            save_snapshot(&transaction, &snapshot, decision_cursor)?;
+            let receipt = CommitReceipt {
+                command_id: input.command_id,
+                first_cursor: Some(attempt_cursor),
+                last_cursor: Some(decision_cursor),
+                task: Some(context.task),
+                queue_item: None,
+            };
+            crate::save_receipt(&transaction, &hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
     /// Persists a validated first decision request and its immutable blocker pin.
     ///
     /// # Errors
