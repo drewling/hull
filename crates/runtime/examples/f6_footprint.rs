@@ -210,7 +210,11 @@ fn print_plan(samples: usize) {
     println!("seat_count,state,sample,path,window_seconds");
     for sample in 1..=samples {
         println!(
-            "0,reference,{sample},runtime-reference,{}",
+            "0,active-reference,{sample},runtime-facade-active+mcp,{}",
+            WINDOW.as_secs()
+        );
+        println!(
+            "1,idle-reference,{sample},production-cli-idle,{}",
             WINDOW.as_secs()
         );
     }
@@ -319,13 +323,15 @@ async fn run_measurement(args: &[String], samples: usize) -> Result<(), Box<dyn 
     print_csv_header();
     for sample in 1..=samples {
         let active_reference = production::measure_active_cell(0, sample).await?;
+        // The production CLI creates its default project lead during host open. Count that real
+        // durable seat in the idle baseline instead of reporting an impossible zero-seat host.
         let idle_reference =
-            production::measure_cli_idle_cell(&hull_bin, 0, sample, idle_after_seconds).await?;
-        for (reference, observation) in [
-            ("active-reference", active_reference),
-            ("idle-reference", idle_reference),
+            production::measure_cli_idle_cell(&hull_bin, 1, sample, idle_after_seconds).await?;
+        for (seat_count, reference, observation) in [
+            (0, "active-reference", active_reference),
+            (1, "idle-reference", idle_reference),
         ] {
-            print_csv_observation(0, reference, sample, &observation);
+            print_csv_observation(seat_count, reference, sample, &observation);
         }
     }
     for seats in [1, 5, 20] {
