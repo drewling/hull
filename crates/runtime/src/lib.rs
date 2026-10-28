@@ -2143,9 +2143,7 @@ impl Runtime {
 
             let terminal_reason = if was_cancelled {
                 TerminalReason::Cancelled
-            } else if effect_uncertain {
-                TerminalReason::Interrupted
-            } else if loop_stop_requested {
+            } else if effect_uncertain || loop_stop_requested {
                 TerminalReason::Interrupted
             } else if completed {
                 TerminalReason::Completed
