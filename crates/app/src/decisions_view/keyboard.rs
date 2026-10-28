@@ -5,6 +5,7 @@ pub(super) enum InboxKeyAction {
     CloseDetail,
     MoveSelection(isize),
     Snooze,
+    Dictate,
     AcceptSelected,
     AnswerSelected,
     RejectSelected,
@@ -55,6 +56,16 @@ pub(super) enum InboxChoiceKey {
     RowPrevious,
 }
 
+pub(super) fn voice_capture_blocks_key(
+    key: &str,
+    named_action: Option<InboxKeyAction>,
+    voice_active: bool,
+) -> bool {
+    voice_active
+        && (key.eq_ignore_ascii_case("escape")
+            || named_action == Some(InboxKeyAction::AnswerSelected))
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct InboxKeyRoutingContext {
     pub(super) named_action: Option<InboxKeyAction>,
@@ -79,6 +90,9 @@ pub(super) fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute 
         choice_key,
     } = context;
     if focus == InboxFocusStop::Editor {
+        if named_action == Some(InboxKeyAction::Dictate) {
+            return InboxKeyRoute::Action(InboxKeyAction::Dictate);
+        }
         if named_action == Some(InboxKeyAction::AnswerSelected) {
             return InboxKeyRoute::AnswerManual;
         }
@@ -225,6 +239,7 @@ pub(super) fn named_inbox_key_action(
 ) -> Option<InboxKeyAction> {
     let keymap = keymap?;
     [
+        (crate::keymap::ActionId::Dictate, InboxKeyAction::Dictate),
         (
             crate::keymap::ActionId::AcceptInbox,
             InboxKeyAction::AcceptSelected,

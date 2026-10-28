@@ -16,6 +16,7 @@ use crate::theme::{
     COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM,
     META_SIZE, RECOVERY_NOTICE_MIN_MESSAGE_WIDTH, SURFACE_RADIUS, Theme, spacing,
 };
+use crate::voice_controls::{VoiceControlHandlers, VoiceControlState, render_voice_controls};
 
 const MIN_LINES: usize = 3;
 const MAX_LINES: usize = 10;
@@ -176,20 +177,6 @@ pub(crate) struct ComposerPill {
     handlers: ComposerPillHandlers,
     voice_state: VoiceControlState,
     voice_status: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum VoiceControlState {
-    #[default]
-    Hidden,
-    Ready,
-    Starting,
-    Cancelling,
-    Recording,
-    Transcribing,
-    Draft,
-    DraftEdited,
-    Failed,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -454,6 +441,7 @@ impl ComposerPill {
         theme: &Theme,
         presentation: &ComposerPillPresentation,
         _schedule_shortcut: Option<String>,
+        dictate_shortcut: Option<String>,
     ) -> gpui::AnyElement {
         let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
         let model_handler = self
@@ -470,7 +458,6 @@ impl ComposerPill {
 
         let selectors = div()
             .flex()
-            .flex_wrap()
             .items_center()
             .gap(px(spacing::ICON_GAP))
             .flex_1()
@@ -504,9 +491,9 @@ impl ComposerPill {
             ));
         let actions = div()
             .flex()
-            .flex_wrap()
             .items_center()
             .justify_end()
+            .flex_shrink_0()
             .gap(px(spacing::ICON_GAP))
             .when_some(self.props.progress.clone(), |this, progress| {
                 this.child(progress_indicator(progress, theme))
@@ -532,7 +519,7 @@ impl ComposerPill {
                 ))
             })
             .when_some(
-                self.voice_control_group(&id, window, theme),
+                self.voice_control_group(&id, dictate_shortcut, window, theme),
                 gpui::ParentElement::child,
             )
             .child(send_button);
@@ -542,7 +529,6 @@ impl ComposerPill {
             .max_w(px(720.))
             .mx_auto()
             .flex()
-            .flex_wrap()
             .items_center()
             .gap(px(spacing::ICON_GAP))
             .child(selectors)
@@ -631,91 +617,28 @@ impl ComposerPill {
     fn voice_control_group(
         &self,
         id: &impl Fn(&str) -> String,
+        shortcut: Option<String>,
         window: &Window,
         theme: &Theme,
     ) -> Option<gpui::AnyElement> {
-        let make_button = |suffix: &str,
-                           label: &str,
-                           icon: IconName,
-                           handler: Option<Listener>,
-                           focus: &FocusHandle| {
-            handler.map(|handler| {
-                let button = Button::new(id(suffix))
-                    .label(label)
-                    .icon(icon)
-                    .small()
-                    .outline()
-                    .on_click(move |event, window, cx| handler(event, window, cx))
-                    .into_any_element();
-                Self::focusable_control(button, focus, window, theme, None)
-            })
+        let handlers = VoiceControlHandlers {
+            record: self.handlers.voice_record.clone(),
+            stop: self.handlers.voice_stop.clone(),
+            cancel: self.handlers.voice_cancel.clone(),
+            discard: self.handlers.voice_discard.clone(),
         };
-        let buttons: Vec<gpui::AnyElement> = match self.voice_state {
-            VoiceControlState::Hidden => return None,
-            VoiceControlState::Ready | VoiceControlState::Failed => make_button(
-                "voice-record",
-                "Record",
-                IconName::Mic,
-                self.handlers.voice_record.clone(),
-                &self.props.focus_handles.voice,
-            )
-            .into_iter()
-            .collect::<Vec<_>>(),
-            VoiceControlState::Starting | VoiceControlState::Transcribing => make_button(
-                "voice-cancel",
-                "Cancel",
-                IconName::Close,
-                self.handlers.voice_cancel.clone(),
-                &self.props.focus_handles.voice_cancel,
-            )
-            .into_iter()
-            .collect::<Vec<_>>(),
-            VoiceControlState::Cancelling => Vec::new(),
-            VoiceControlState::Recording => {
-                let cancel = make_button(
-                    "voice-cancel",
-                    "Cancel",
-                    IconName::Close,
-                    self.handlers.voice_cancel.clone(),
-                    &self.props.focus_handles.voice_cancel,
-                );
-                let stop = make_button(
-                    "voice-stop",
-                    "Stop",
-                    IconName::Square,
-                    self.handlers.voice_stop.clone(),
-                    &self.props.focus_handles.voice_stop,
-                );
-                cancel.into_iter().chain(stop).collect::<Vec<_>>()
-            }
-            VoiceControlState::Draft => make_button(
-                "voice-discard",
-                "Discard draft",
-                IconName::Close,
-                self.handlers.voice_discard.clone(),
-                &self.props.focus_handles.voice_discard,
-            )
-            .into_iter()
-            .collect::<Vec<_>>(),
-            VoiceControlState::DraftEdited => make_button(
-                "voice-discard",
-                "Keep edits",
-                IconName::Check,
-                self.handlers.voice_discard.clone(),
-                &self.props.focus_handles.voice_discard,
-            )
-            .into_iter()
-            .collect::<Vec<_>>(),
-        };
-        Some(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(spacing::XS))
-                .children(buttons)
-                .into_any_element(),
-        )
+        render_voice_controls(&crate::voice_controls::VoiceControlProps {
+            id_prefix: &id("voice"),
+            state: self.voice_state,
+            status: self.voice_status.clone(),
+            disabled_reason: None,
+            shortcut,
+            handlers: &handlers,
+            record_enabled: true,
+            focus_handles: Some(&self.props.focus_handles),
+            theme,
+            window: Some(window),
+        })
     }
 
     fn focus_order(
@@ -994,7 +917,16 @@ impl RenderOnce for ComposerPill {
         let schedule_shortcut = cx
             .try_global::<KeymapState>()
             .and_then(|keymap| keymap::display_state_chord(ActionId::ScheduleWork, keymap));
-        let toolbar = self.toolbar(window, &theme, &presentation, schedule_shortcut);
+        let dictate_shortcut = cx
+            .try_global::<KeymapState>()
+            .and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap));
+        let toolbar = self.toolbar(
+            window,
+            &theme,
+            &presentation,
+            schedule_shortcut,
+            dictate_shortcut,
+        );
         let focus_order = self.focus_order(
             &presentation,
             &self.props.focus_handles.recovery_actions,
@@ -1040,11 +972,7 @@ impl RenderOnce for ComposerPill {
             );
 
         pill = pill
-            .children(Self::status_messages(
-                self.voice_status,
-                self.props.notice,
-                &theme,
-            ))
+            .children(Self::status_messages(None, self.props.notice, &theme))
             .child(toolbar);
         pill = pill.when_some(
             Self::error_view(

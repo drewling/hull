@@ -148,6 +148,18 @@ fn inbox_key_routes_respect_row_choice_and_editor_focus() {
     });
     assert_eq!(editor_submit, InboxKeyRoute::AnswerManual);
 
+    let editor_dictate = inbox_key_route(InboxKeyRoutingContext {
+        named_action: Some(InboxKeyAction::Dictate),
+        focus: InboxFocusStop::Editor,
+        detail_open: true,
+        input_state: InboxKeyInputState::Modified,
+        ..routing_context()
+    });
+    assert_eq!(
+        editor_dictate,
+        InboxKeyRoute::Action(InboxKeyAction::Dictate)
+    );
+
     let choice_submit = inbox_key_route(InboxKeyRoutingContext {
         named_action: Some(InboxKeyAction::AnswerSelected),
         focus: InboxFocusStop::Choices,
@@ -156,6 +168,26 @@ fn inbox_key_routes_respect_row_choice_and_editor_focus() {
         ..routing_context()
     });
     assert_eq!(choice_submit, InboxKeyRoute::AnswerChoice);
+}
+
+#[test]
+fn active_inbox_voice_capture_blocks_answer_and_escape_but_not_dictate() {
+    assert!(voice_capture_blocks_key(
+        "enter",
+        Some(InboxKeyAction::AnswerSelected),
+        true
+    ));
+    assert!(voice_capture_blocks_key("escape", None, true));
+    assert!(!voice_capture_blocks_key(
+        "secondary-shift-d",
+        Some(InboxKeyAction::Dictate),
+        true
+    ));
+    assert!(!voice_capture_blocks_key(
+        "secondary-enter",
+        Some(InboxKeyAction::AnswerSelected),
+        false
+    ));
 }
 
 fn routing_context() -> InboxKeyRoutingContext {

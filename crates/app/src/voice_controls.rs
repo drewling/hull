@@ -1,0 +1,334 @@
+use gpui::{
+    AnyElement, ClickEvent, FocusHandle, KeyDownEvent, Styled, Window, div, prelude::*, px,
+};
+use gpui_component::{
+    Disableable, IconName, Sizable,
+    button::{Button, ButtonVariants},
+};
+
+use crate::{
+    composer_pill::{ComposerPillFocusHandles, Listener},
+    theme::{COMPOSER_ACTION_SIZE, CONTROL_RADIUS, META_SIZE, Theme, spacing},
+};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum VoiceControlState {
+    #[default]
+    Hidden,
+    Ready,
+    Starting,
+    Cancelling,
+    Recording,
+    Transcribing,
+    Draft,
+    DraftEdited,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VoiceToggleAction {
+    Start,
+    Stop,
+    Cancel,
+    Ignore,
+}
+
+pub(crate) fn voice_toggle_action(state: VoiceControlState) -> VoiceToggleAction {
+    match state {
+        VoiceControlState::Ready | VoiceControlState::Failed => VoiceToggleAction::Start,
+        VoiceControlState::Starting => VoiceToggleAction::Cancel,
+        VoiceControlState::Recording => VoiceToggleAction::Stop,
+        VoiceControlState::Hidden
+        | VoiceControlState::Cancelling
+        | VoiceControlState::Transcribing
+        | VoiceControlState::Draft
+        | VoiceControlState::DraftEdited => VoiceToggleAction::Ignore,
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct VoiceControlHandlers {
+    pub record: Option<Listener>,
+    pub stop: Option<Listener>,
+    pub cancel: Option<Listener>,
+    pub discard: Option<Listener>,
+}
+
+pub(crate) struct VoiceControlProps<'a> {
+    pub id_prefix: &'a str,
+    pub state: VoiceControlState,
+    pub status: Option<String>,
+    pub disabled_reason: Option<String>,
+    pub shortcut: Option<String>,
+    pub handlers: &'a VoiceControlHandlers,
+    pub record_enabled: bool,
+    pub focus_handles: Option<&'a ComposerPillFocusHandles>,
+    pub theme: &'a Theme,
+    pub window: Option<&'a Window>,
+}
+
+struct ButtonSpec {
+    suffix: &'static str,
+    label: &'static str,
+    icon: IconName,
+    handler: Option<Listener>,
+    focus: Option<FocusHandle>,
+    tooltip: String,
+    icon_color: Option<gpui::Rgba>,
+    show_shortcut: bool,
+}
+
+fn focusable(
+    button: AnyElement,
+    focus: Option<&FocusHandle>,
+    handler: Option<Listener>,
+    window: Option<&Window>,
+    theme: &Theme,
+) -> AnyElement {
+    if let (Some(focus), Some(handler), Some(window)) = (focus, handler, window) {
+        div()
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    handler(&ClickEvent::default(), window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            })
+            .child(crate::theme::focus_ring(button, focus, window, theme))
+            .into_any_element()
+    } else {
+        button
+    }
+}
+
+fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyElement> {
+    let handler = spec.handler?;
+    let id = format!("{}.{}", props.id_prefix, spec.suffix);
+    let tooltip = if spec.show_shortcut {
+        props
+            .shortcut
+            .as_deref()
+            .map(|chord| format!("{} · {chord}", spec.tooltip))
+            .unwrap_or(spec.tooltip)
+    } else {
+        spec.tooltip
+    };
+    let active_handler = if spec.suffix == "voice-record" && !props.record_enabled {
+        None
+    } else {
+        Some(handler)
+    };
+    let key_handler = active_handler.clone();
+    let mut control = Button::new(id.clone())
+        .accessibility_id(id)
+        .accessibility_label(spec.label)
+        .icon(spec.icon)
+        .size(px(COMPOSER_ACTION_SIZE))
+        .ghost()
+        .rounded(px(CONTROL_RADIUS))
+        .tab_stop(spec.focus.is_none())
+        .tooltip(tooltip)
+        .when(spec.suffix == "voice-record", |button| {
+            button.disabled(!props.record_enabled)
+        })
+        .when_some(active_handler, |button, handler| {
+            button.on_click(move |event, window, cx| handler(event, window, cx))
+        });
+    if let Some(color) = spec.icon_color {
+        control = control.text_color(color);
+    }
+    Some(focusable(
+        control.into_any_element(),
+        spec.focus.as_ref(),
+        key_handler,
+        props.window,
+        props.theme,
+    ))
+}
+
+fn status_element(status: String, theme: &Theme, id_prefix: &str, announce: bool) -> AnyElement {
+    let id = if announce {
+        format!("{id_prefix}.voice-status")
+    } else {
+        format!("{id_prefix}.voice-recording-clock")
+    };
+    let element = div()
+        .id(id)
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_muted)
+        .flex_shrink_0();
+    if announce {
+        element
+            .role(gpui::Role::Status)
+            .child(status)
+            .into_any_element()
+    } else {
+        element.child(status).into_any_element()
+    }
+}
+
+fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
+    let handler = props.handlers.discard.clone()?;
+    let label = if props.state == VoiceControlState::DraftEdited {
+        "Keep edits"
+    } else {
+        "Discard draft"
+    };
+    let id = format!("{}.voice-discard", props.id_prefix);
+    let control = Button::new(id.clone())
+        .accessibility_id(id)
+        .accessibility_label(label)
+        .label(label)
+        .small()
+        .ghost()
+        .rounded(px(CONTROL_RADIUS))
+        .tab_stop(false)
+        .on_click(move |event, window, cx| handler(event, window, cx))
+        .into_any_element();
+    Some(focusable(
+        control,
+        props.focus_handles.map(|handles| &handles.voice_discard),
+        props.handlers.discard.clone(),
+        props.window,
+        props.theme,
+    ))
+}
+
+pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
+    if props.state == VoiceControlState::Hidden {
+        return None;
+    }
+    let mut status = props.status.clone();
+    let mut children = match props.state {
+        VoiceControlState::Hidden => return None,
+        VoiceControlState::Ready | VoiceControlState::Failed => {
+            render_ready_control(props).into_iter().collect()
+        }
+        VoiceControlState::Starting | VoiceControlState::Transcribing => {
+            render_cancel_control(props, false).into_iter().collect()
+        }
+        VoiceControlState::Cancelling => Vec::new(),
+        VoiceControlState::Recording => render_recording_controls(props, status.take()),
+        VoiceControlState::Draft | VoiceControlState::DraftEdited => {
+            render_discard(props).into_iter().collect()
+        }
+    };
+    if let Some(status) = status.filter(|text| !text.is_empty()) {
+        children.push(status_element(
+            status,
+            props.theme,
+            props.id_prefix,
+            props.state != VoiceControlState::Recording,
+        ));
+    }
+    Some(
+        div()
+            .id(format!("{}.voice-controls", props.id_prefix))
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .gap(px(spacing::XS))
+            .children(children)
+            .into_any_element(),
+    )
+}
+
+fn render_ready_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
+    render_button(
+        props,
+        ButtonSpec {
+            suffix: "voice-record",
+            label: "Dictate",
+            icon: IconName::Mic,
+            handler: props.handlers.record.clone(),
+            focus: props.focus_handles.map(|handles| handles.voice.clone()),
+            tooltip: props
+                .disabled_reason
+                .clone()
+                .unwrap_or_else(|| "Dictate".into()),
+            icon_color: None,
+            show_shortcut: true,
+        },
+    )
+}
+
+fn render_cancel_control(props: &VoiceControlProps<'_>, recording: bool) -> Option<AnyElement> {
+    render_button(
+        props,
+        ButtonSpec {
+            suffix: "voice-cancel",
+            label: if recording {
+                "Cancel recording"
+            } else {
+                "Cancel voice capture"
+            },
+            icon: IconName::Close,
+            handler: props.handlers.cancel.clone(),
+            focus: props
+                .focus_handles
+                .map(|handles| handles.voice_cancel.clone()),
+            tooltip: if recording {
+                "Cancel recording and discard captured audio".into()
+            } else {
+                "Cancel voice capture".into()
+            },
+            icon_color: None,
+            show_shortcut: false,
+        },
+    )
+}
+
+fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
+    render_button(
+        props,
+        ButtonSpec {
+            suffix: "voice-stop",
+            label: "Stop and transcribe",
+            icon: IconName::Square,
+            handler: props.handlers.stop.clone(),
+            focus: props
+                .focus_handles
+                .map(|handles| handles.voice_stop.clone()),
+            tooltip: "Stop and transcribe".into(),
+            icon_color: Some(props.theme.accent),
+            show_shortcut: false,
+        },
+    )
+}
+
+fn render_recording_controls(
+    props: &VoiceControlProps<'_>,
+    status: Option<String>,
+) -> Vec<AnyElement> {
+    render_cancel_control(props, true)
+        .into_iter()
+        .chain(
+            status
+                .filter(|text| !text.is_empty())
+                .map(|text| status_element(text, props.theme, props.id_prefix, false)),
+        )
+        .chain(render_stop_control(props))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dictate_toggles_only_between_ready_starting_and_recording() {
+        for (state, expected) in [
+            (VoiceControlState::Ready, VoiceToggleAction::Start),
+            (VoiceControlState::Failed, VoiceToggleAction::Start),
+            (VoiceControlState::Starting, VoiceToggleAction::Cancel),
+            (VoiceControlState::Recording, VoiceToggleAction::Stop),
+            (VoiceControlState::Cancelling, VoiceToggleAction::Ignore),
+            (VoiceControlState::Transcribing, VoiceToggleAction::Ignore),
+            (VoiceControlState::Draft, VoiceToggleAction::Ignore),
+            (VoiceControlState::DraftEdited, VoiceToggleAction::Ignore),
+            (VoiceControlState::Hidden, VoiceToggleAction::Ignore),
+        ] {
+            assert_eq!(voice_toggle_action(state), expected, "{state:?}");
+        }
+    }
+}

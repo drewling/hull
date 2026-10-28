@@ -1,14 +1,17 @@
-use std::ops::Range;
 use std::time::{Duration, Instant};
+use std::{ops::Range, rc::Rc};
 
-use gpui::{AppContext, Context, div, prelude::*, px};
-use gpui_component::{Disableable, IconName, Sizable, button::Button};
+use gpui::{AppContext, Context, div, prelude::*};
 use hull_core::{
     DraftRevision, VoiceCancellation, VoiceSessionId, VoiceTarget, VoiceTargetId, VoiceUpdate,
 };
 
 use super::DecisionsView;
-use crate::theme::{META_SIZE, Theme, spacing};
+use crate::{
+    keymap::{ActionId, KeymapState},
+    theme::Theme,
+    voice_controls::{VoiceControlHandlers, VoiceControlState, render_voice_controls},
+};
 
 const MAX_RECORDING: Duration = Duration::from_secs(30);
 const MONITOR_INTERVAL: Duration = Duration::from_millis(250);
@@ -64,81 +67,60 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let can_record = self.state.can_answer() && self.editor_decision == self.state.selected;
-        let mut controls = div().w_full().flex().items_center().gap(px(spacing::SM));
-        match self.inbox_voice.state {
-            VoiceState::Idle | VoiceState::Draft | VoiceState::Failed => {
-                controls = controls.child(
-                    Button::new("inbox-voice-record")
-                        .icon(IconName::Mic)
-                        .label(if matches!(self.inbox_voice.state, VoiceState::Failed) {
-                            "Try again"
-                        } else {
-                            "Record"
-                        })
-                        .small()
-                        .disabled(!can_record)
-                        .on_click(cx.listener(|this, _, _, cx| this.record_answer(cx))),
-                );
-            }
-            VoiceState::Starting => {
-                controls = controls.child(
-                    Button::new("inbox-voice-cancel-start")
-                        .label("Cancel")
-                        .small()
-                        .on_click(cx.listener(|this, _, _, cx| this.cancel_answer_recording(cx))),
-                );
-            }
+        let (state, status) = match self.inbox_voice.state {
+            VoiceState::Idle | VoiceState::Draft => (VoiceControlState::Ready, None),
+            VoiceState::Failed => (VoiceControlState::Failed, None),
+            VoiceState::Starting => (
+                VoiceControlState::Starting,
+                Some("Preparing microphone…".to_owned()),
+            ),
+            VoiceState::CancellingStart => (
+                VoiceControlState::Cancelling,
+                Some("Stopping microphone startup…".to_owned()),
+            ),
             VoiceState::Recording { started, .. } => {
                 let seconds = started.elapsed().as_secs().min(MAX_RECORDING.as_secs());
-                controls = controls
-                    .child(
-                        Button::new("inbox-voice-stop")
-                            .label("Stop and transcribe")
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| this.stop_answer_recording(cx))),
-                    )
-                    .child(
-                        Button::new("inbox-voice-cancel")
-                            .label("Cancel")
-                            .small()
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.cancel_answer_recording(cx)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child(format!("Recording · {seconds:02}s")),
-                    );
+                (
+                    VoiceControlState::Recording,
+                    Some(format!("Recording · {seconds:02}s")),
+                )
             }
-            VoiceState::CancellingStart => {
-                controls = controls.child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Stopping microphone startup…"),
-                );
-            }
-            VoiceState::Transcribing { .. } => {
-                controls = controls
-                    .child(
-                        Button::new("inbox-voice-cancel-transcription")
-                            .label("Cancel")
-                            .small()
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.cancel_answer_recording(cx)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("Transcribing locally…"),
-                    );
-            }
-        }
-        controls
+            VoiceState::Transcribing { .. } => (
+                VoiceControlState::Transcribing,
+                Some("Transcribing locally…".to_owned()),
+            ),
+        };
+        let handlers = VoiceControlHandlers {
+            record: Some(Rc::new(
+                cx.listener(|this, _, _, cx| this.record_answer(cx)),
+            )),
+            stop: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.stop_answer_recording(cx);
+            }))),
+            cancel: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.cancel_answer_recording(cx);
+            }))),
+            discard: None,
+        };
+        let shortcut = cx
+            .try_global::<KeymapState>()
+            .and_then(|keymap| crate::keymap::display_state_chord(ActionId::Dictate, keymap));
+        div().w_full().child(
+            render_voice_controls(&crate::voice_controls::VoiceControlProps {
+                id_prefix: "inbox",
+                state,
+                status,
+                disabled_reason: (!can_record)
+                    .then(|| "Voice input is unavailable for this question".to_owned()),
+                shortcut,
+                handlers: &handlers,
+                record_enabled: can_record,
+                focus_handles: None,
+                theme,
+                window: None,
+            })
+            .unwrap_or_else(|| div().into_any_element()),
+        )
     }
 
     pub(super) fn record_answer(&mut self, cx: &mut Context<Self>) {

@@ -9,7 +9,7 @@ use keyboard::{
     InboxActionAvailability, InboxChoiceKey, InboxFocusStop, InboxKeyAction, InboxKeyContext,
     InboxKeyInputState, InboxKeyRoute, InboxKeyRoutingContext, InboxTabTarget, inbox_choice_key,
     inbox_key_action, inbox_key_route, inbox_tab_target, named_inbox_key_action,
-    proposal_action_is_available,
+    proposal_action_is_available, voice_capture_blocks_key,
 };
 #[cfg(test)]
 use presentation::option_button_label;
@@ -515,21 +515,12 @@ impl DecisionsView {
         if self.handle_confirmation_key(event, window, cx) {
             return true;
         }
-        let keymap = cx.try_global::<crate::keymap::KeymapState>();
-        let named_action = named_inbox_key_action(event, keymap);
         let key = event.keystroke.key.to_ascii_lowercase();
-        let editor_focused = self.editor.read(cx).focus_handle(cx).is_focused(window);
-        let choice_focused = self.choice_focus_handle.is_focused(window);
-        let row_focused = self.row_focus_handle.is_focused(window);
-        let focus = forced_focus.unwrap_or(if editor_focused {
-            InboxFocusStop::Editor
-        } else if choice_focused {
-            InboxFocusStop::Choices
-        } else if row_focused {
-            InboxFocusStop::Row
-        } else {
-            InboxFocusStop::Other
-        });
+        let named_action = named_inbox_key_action(event, cx.try_global());
+        if self.handle_active_voice_key(event, &key, named_action, window, cx) {
+            return true;
+        }
+        let focus = self.inbox_focus_at(forced_focus, window, cx);
         if self.handle_inbox_tab_key(event, focus, window, cx) {
             return true;
         }
@@ -606,6 +597,51 @@ impl DecisionsView {
         }
     }
 
+    fn handle_active_voice_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        key: &str,
+        named_action: Option<InboxKeyAction>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let voice_active = matches!(
+            self.inbox_voice.state,
+            voice::VoiceState::Starting
+                | voice::VoiceState::CancellingStart
+                | voice::VoiceState::Recording { .. }
+                | voice::VoiceState::Transcribing { .. }
+        );
+        if !voice_capture_blocks_key(key, named_action, voice_active) {
+            return false;
+        }
+        if !event.is_held && key == "escape" {
+            self.cancel_answer_recording(cx);
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+        true
+    }
+
+    fn inbox_focus_at(
+        &self,
+        forced_focus: Option<InboxFocusStop>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> InboxFocusStop {
+        forced_focus.unwrap_or_else(|| {
+            if self.editor.read(cx).focus_handle(cx).is_focused(window) {
+                InboxFocusStop::Editor
+            } else if self.choice_focus_handle.is_focused(window) {
+                InboxFocusStop::Choices
+            } else if self.row_focus_handle.is_focused(window) {
+                InboxFocusStop::Row
+            } else {
+                InboxFocusStop::Other
+            }
+        })
+    }
+
     fn dispatch_inbox_action(
         &mut self,
         action: InboxKeyAction,
@@ -613,6 +649,42 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> bool {
         match action {
+            InboxKeyAction::Dictate => {
+                if !self.inbox_voice_can_toggle() {
+                    window.prevent_default();
+                    return true;
+                }
+                let control_state = match self.inbox_voice.state {
+                    voice::VoiceState::Idle | voice::VoiceState::Draft => {
+                        crate::voice_controls::VoiceControlState::Ready
+                    }
+                    voice::VoiceState::Starting => {
+                        crate::voice_controls::VoiceControlState::Starting
+                    }
+                    voice::VoiceState::CancellingStart => {
+                        crate::voice_controls::VoiceControlState::Cancelling
+                    }
+                    voice::VoiceState::Recording { .. } => {
+                        crate::voice_controls::VoiceControlState::Recording
+                    }
+                    voice::VoiceState::Transcribing { .. } => {
+                        crate::voice_controls::VoiceControlState::Transcribing
+                    }
+                    voice::VoiceState::Failed => crate::voice_controls::VoiceControlState::Failed,
+                };
+                match crate::voice_controls::voice_toggle_action(control_state) {
+                    crate::voice_controls::VoiceToggleAction::Start => self.record_answer(cx),
+                    crate::voice_controls::VoiceToggleAction::Cancel => {
+                        self.cancel_answer_recording(cx);
+                    }
+                    crate::voice_controls::VoiceToggleAction::Stop => {
+                        self.stop_answer_recording(cx);
+                    }
+                    crate::voice_controls::VoiceToggleAction::Ignore => {}
+                }
+                window.prevent_default();
+                true
+            }
             InboxKeyAction::CloseDetail => {
                 self.detail_open = false;
                 cx.notify();
@@ -655,6 +727,10 @@ impl DecisionsView {
             }
             InboxKeyAction::Unhandled => false,
         }
+    }
+
+    fn inbox_voice_can_toggle(&self) -> bool {
+        self.detail_open && self.state.can_answer() && self.editor_decision == self.state.selected
     }
 
     fn handle_confirmation_key(

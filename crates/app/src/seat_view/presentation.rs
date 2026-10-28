@@ -228,8 +228,45 @@ impl SeatView {
     }
 }
 
-impl Render for SeatView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl SeatView {
+    fn handle_voice_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keymap = cx.try_global::<crate::keymap::KeymapState>();
+        let dictate = keymap.is_some_and(|state| {
+            crate::keymap::matches_state(event, crate::keymap::ActionId::Dictate, state)
+        });
+        if dictate {
+            if !event.is_held {
+                match crate::voice_controls::voice_toggle_action(self.voice_presentation(cx).0) {
+                    crate::voice_controls::VoiceToggleAction::Start => {
+                        self.begin_voice_capture(cx);
+                    }
+                    crate::voice_controls::VoiceToggleAction::Cancel => {
+                        self.cancel_voice_capture(cx);
+                    }
+                    crate::voice_controls::VoiceToggleAction::Stop => {
+                        self.stop_voice_capture(cx);
+                    }
+                    crate::voice_controls::VoiceToggleAction::Ignore => {}
+                }
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+        } else if !event.is_held
+            && self.voice_state.is_active()
+            && event.keystroke.key.eq_ignore_ascii_case("escape")
+        {
+            self.cancel_voice_capture(cx);
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+    }
+
+    fn composer_pill(&mut self, window: &mut Window, cx: &mut Context<Self>) -> ComposerPill {
         let is_active_task = matches!(
             &self.seat.current_task,
             ViewAvailability::Available(Some(_))
@@ -256,7 +293,8 @@ impl Render for SeatView {
                     .collect()
             })
             .unwrap_or_default();
-        let composer = ComposerPill::new(ComposerPillProps {
+        let (voice_state, voice_status) = self.voice_presentation(cx);
+        ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
             editor: self.editor.clone(),
             input_label: format!("Message {}", self.seat.display_name),
@@ -291,13 +329,35 @@ impl Render for SeatView {
             focus_handles: self.composer_focus_handles.clone(),
             focus_mode: ComposerFocusMode::Inline,
         })
+        .voice_controls(voice_state, voice_status)
         .handlers(ComposerPillHandlers {
-            send: Some(std::rc::Rc::new(cx.listener(|this, _, window, cx| {
+            send: Some(Rc::new(cx.listener(|this, _, window, cx| {
                 let _ = window;
                 this.send_message(cx);
             }))),
+            voice_record: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.begin_voice_capture(cx);
+            }))),
+            voice_stop: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.stop_voice_capture(cx);
+            }))),
+            voice_cancel: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.cancel_voice_capture(cx);
+            }))),
+            voice_discard: Some(Rc::new(cx.listener(|this, _, window, cx| {
+                this.discard_voice_draft(window, cx);
+            }))),
+            capture_key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
+                this.handle_voice_key_down(event, window, cx);
+            }))),
             ..Default::default()
-        });
+        })
+    }
+}
+
+impl Render for SeatView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let composer = self.composer_pill(window, cx);
         let held_count = match self.seat.delivery.held_delivery_count {
             ViewAvailability::Available(count) if count > 0 => Some(count),
             _ => None,

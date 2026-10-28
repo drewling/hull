@@ -2,6 +2,7 @@
 
 mod presentation;
 mod provider_recovery;
+mod voice;
 
 use std::time::Duration;
 
@@ -110,6 +111,13 @@ pub(crate) struct SeatView {
     composer_focus_handles: ComposerPillFocusHandles,
     window_handle: gpui::AnyWindowHandle,
     composer_sending: bool,
+    voice_state: voice::SeatVoiceState,
+    voice_attempt: u64,
+    voice_target_id: hull_core::VoiceTargetId,
+    voice_revision: u64,
+    voice_context: Option<voice::SeatVoiceContext>,
+    voice_previous_text: Option<String>,
+    voice_inserted_text: Option<String>,
     composer_error: Option<String>,
     provider_recovery: Option<provider_recovery::Feedback>,
     provider_recovery_busy: bool,
@@ -228,6 +236,10 @@ impl SeatView {
             InputEvent::Change => {
                 view.composer_error = None;
                 view.composer_notice = None;
+                view.voice_revision = view.voice_revision.wrapping_add(1);
+                if view.voice_state.is_active() {
+                    view.cancel_voice_capture(cx);
+                }
                 let has_text = !editor_for_events.read(cx).value().trim().is_empty();
                 if has_text
                     && view.control == ControlPresentation::Observing
@@ -280,6 +292,13 @@ impl SeatView {
             },
             window_handle,
             composer_sending: false,
+            voice_state: voice::SeatVoiceState::Idle,
+            voice_attempt: 0,
+            voice_target_id: hull_core::VoiceTargetId::new(),
+            voice_revision: 0,
+            voice_context: None,
+            voice_previous_text: None,
+            voice_inserted_text: None,
             composer_error: None,
             provider_recovery,
             provider_recovery_busy: false,
@@ -313,6 +332,11 @@ impl SeatView {
                     .as_ref()
                     .is_some_and(|recovery| recovery.blocks_send));
         if target_changed {
+            self.cancel_voice_capture(cx);
+            self.voice_target_id = hull_core::VoiceTargetId::new();
+            self.voice_revision = 0;
+            self.voice_previous_text = None;
+            self.voice_inserted_text = None;
             self.target = target;
             self.control = ControlPresentation::Observing;
             self.control_error = None;
@@ -754,7 +778,7 @@ impl SeatView {
 
     fn send_message(&mut self, cx: &mut Context<Self>) {
         let message = self.editor.read(cx).value().trim().to_owned();
-        if message.is_empty() || self.composer_sending {
+        if message.is_empty() || self.composer_sending || self.voice_state.is_active() {
             return;
         }
         if matches!(self.seat.current_task, ViewAvailability::Available(Some(_)))
