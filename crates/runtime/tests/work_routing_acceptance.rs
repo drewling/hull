@@ -113,6 +113,7 @@ async fn work_commands_report_queued_creation_and_status_from_binary() {
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     let project_text = project.to_string();
+    let seat_text = seat.to_string();
 
     let (created_stdout, created_json) = run_json_command(
         directory.path(),
@@ -121,6 +122,8 @@ async fn work_commands_report_queued_creation_and_status_from_binary() {
             "create",
             "--project",
             project_text.as_str(),
+            "--seat",
+            seat_text.as_str(),
             "A CLI acceptance task",
             "--json",
         ],
