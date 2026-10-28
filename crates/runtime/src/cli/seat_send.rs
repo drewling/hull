@@ -23,7 +23,13 @@ pub(super) async fn send(
     max_output_tokens_override: Option<u32>,
     persist_held_delivery: bool,
 ) -> Result<Value, CliError> {
-    let message = message_for_send(runtime, project, text).await?;
+    let compact = crate::commands::parse_compact_command(text)
+        .map_err(|error| CliError(error.to_string()))?;
+    let message = if compact.is_none() {
+        Some(message_for_send(runtime, project, text).await?)
+    } else {
+        None
+    };
     let seat_id = parse_id::<SeatId>(seat_id, "seat")?;
     let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
     let seat = snapshot
@@ -36,6 +42,11 @@ pub(super) async fn send(
             "seat generation is unknown; refresh the seat projection".into(),
         ));
     };
+    if compact.is_some() && generation.is_none() {
+        return Err(CliError(
+            "seat generation is unknown; refresh the seat projection".into(),
+        ));
+    }
     let ViewAvailability::Available(control_revision) = seat.delivery.control_revision else {
         return Err(CliError("seat control revision is unknown".into()));
     };
@@ -56,12 +67,20 @@ pub(super) async fn send(
         }
     };
     let command = CommandId::new();
+    if compact.is_some() && held_reason.is_some() {
+        return Err(CliError(
+            "Cannot compact while delivery is paused or human control is active.".into(),
+        ));
+    }
     if held_reason.is_some() && !persist_held_delivery {
         return Err(CliError(
             "pipe mode cannot continue while delivery is paused or human control is active".into(),
         ));
     }
     if let Some(reason) = held_reason {
+        let message = message.as_ref().ok_or_else(|| {
+            CliError("Cannot persist a compact command as a held message.".into())
+        })?;
         let delivery = HeldDeliveryId::new();
         let relative = ProjectRelativePath::new(format!("cli/held/{delivery}.json"))
             .map_err(|error| CliError(error.to_string()))?;
@@ -136,6 +155,32 @@ pub(super) async fn send(
         .unwrap_or_default();
     let effort = effort_override.or(defaults.effort);
     let max_output_tokens = max_output_tokens_override.or(defaults.max_output_tokens);
+    if let Some(compact) = compact {
+        let generation = generation.ok_or_else(|| {
+            CliError("seat generation is unknown; refresh the seat projection".into())
+        })?;
+        let receipt = runtime
+            .compact_context(crate::CompactContextInput {
+                command_id: command,
+                project,
+                seat: seat_id,
+                owner: hull_core::OwnerFence::new(seat_id, generation),
+                route,
+                what_to_keep: compact.what_to_keep,
+                effort,
+                max_output_tokens,
+                cancellation: tokio_util::sync::CancellationToken::new(),
+            })
+            .await
+            .map_err(|error| CliError(format!("conversation compaction failed: {error}")))?;
+        return Ok(json!({
+            "compacted": true,
+            "seat": seat_id,
+            "revision": receipt.revision,
+            "covered_messages": receipt.covered_message_count,
+        }));
+    }
+    let message = message.ok_or_else(|| CliError("seat message is unavailable".into()))?;
     let source_revision = if let Some(source_path) = source_path {
         let source_display = source_path.display().to_string();
         let source_path_buf = source_path.to_path_buf();

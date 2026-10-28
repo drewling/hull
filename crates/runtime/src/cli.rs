@@ -1061,6 +1061,42 @@ fn provider_usage_events(snapshots: Vec<crate::ProviderUsageSnapshot>) -> Vec<Va
 mod tests {
     use super::*;
     use crate::{RuntimeCommand, ShutdownMode};
+    use hull_core::{DomainEvent, EventCursor};
+
+    #[tokio::test]
+    async fn cli_compact_requires_a_target_seat_and_does_not_create_a_task() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, project) = open_runtime(directory.path()).await.unwrap();
+        let artifact_root = directory.path().join("artifacts");
+
+        let error = send(
+            &runtime,
+            project,
+            &artifact_root,
+            "not-a-seat-id",
+            "/compact Preserve the unresolved migration decision",
+            None,
+            None,
+            None,
+            None,
+            false,
+        )
+        .await
+        .expect_err("compact must not fall through to task creation");
+
+        assert!(error.to_string().to_lowercase().contains("seat"));
+        let events = runtime
+            .events_after(project, EventCursor::ZERO)
+            .await
+            .unwrap();
+        assert!(
+            !events
+                .events
+                .iter()
+                .any(|event| matches!(event.event, DomainEvent::TaskCreated { .. }))
+        );
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
 
     #[tokio::test]
     async fn cli_workspace_uses_the_launch_directory_as_its_project_root() {

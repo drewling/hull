@@ -18,6 +18,7 @@ tracing.workspace = true
 hull-core = { path = "../core" }
 hull-runtime = { path = "../runtime" }
 tokio.workspace = true
+tokio-util.workspace = true
 uuid.workspace = true
 
 [build-dependencies]
