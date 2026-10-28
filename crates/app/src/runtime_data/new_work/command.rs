@@ -265,12 +265,18 @@ impl NewWorkComposer {
                         .get(&project)
                         .is_some_and(|draft| draft.ask == ask && draft.routine_intent);
                     if !current_editor || !submitted_draft_is_current {
-                        if result.is_ok() {
+                        if matches!(
+                            &result,
+                            Ok((_, SeatMessageResult::Started(_) | SeatMessageResult::Held))
+                        ) {
                             clear_accepted_routine_draft(this.drafts.get_mut(&project), &ask);
                         }
                         this.status.routine_notice = Some(match &result {
                             Ok((_, SeatMessageResult::Started(_))) => format!(
                                 "Routine request sent to the project lead in {project_name}."
+                            ),
+                            Ok((_, SeatMessageResult::Compacted)) => format!(
+                                "Project lead context compacted in {project_name}. Your routine request was not sent."
                             ),
                             Ok((_, SeatMessageResult::Held)) => format!(
                                 "Routine request queued for the project lead in {project_name}."
@@ -295,6 +301,12 @@ impl NewWorkComposer {
                             });
                             this.status.started_work = Some(StartedWork { project_name, run });
                             this.close(window, cx);
+                        }
+                        Ok((_, SeatMessageResult::Compacted)) => {
+                            this.status.error = Some(format!(
+                                "Project lead context was compacted in {project_name}; your routine request was not sent. Review the draft and try again."
+                            ));
+                            this.submit_attempted = true;
                         }
                         Ok((owner, SeatMessageResult::Held)) => {
                             draft.ask.clear();
