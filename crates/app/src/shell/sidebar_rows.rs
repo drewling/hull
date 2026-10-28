@@ -377,8 +377,8 @@ pub(super) fn seat_row(
                 }),
         )
         .on_click(on_click);
-    if keyboard_focused && let Some(focus_handle) = focus_handle {
-        row = row.track_focus(focus_handle);
+    if let Some(focus_handle) = focus_handle {
+        row = row.track_focus(focus_handle).focusable();
     }
     row
 }

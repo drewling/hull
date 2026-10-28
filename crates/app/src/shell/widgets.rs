@@ -439,12 +439,14 @@ pub(super) fn settings_sidebar_row(
 }
 
 pub(super) fn sidebar_seat_roster(
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
     seats: &[(usize, AppSeat)],
     sidebar_width: f32,
     theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
+) -> Vec<AnyElement> {
     let entries = seats
         .iter()
         .map(|(fixture_index, seat)| SidebarEntry::Seat {
@@ -465,24 +467,38 @@ pub(super) fn sidebar_seat_roster(
         destination: selection.destination,
     };
     let weak_shell = shell.clone();
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
-        .children(entries.iter().map(move |entry| match entry {
-            SidebarEntry::Seat {
+    entries
+        .iter()
+        .enumerate()
+        .map(|(row_index, entry)| {
+            let SidebarEntry::Seat {
                 fixture_index,
                 seat,
-            } => {
-                let seat_index = *fixture_index;
-                let weak_shell = weak_shell.clone();
-                let focus_handle = selection
+            } = entry;
+            let seat_index = *fixture_index;
+            let focus_handle = if selection.project_overlay_open {
+                Some(
+                    window
+                        .use_keyed_state(
+                            format!("sidebar-project-seat-focus-{seat_index}"),
+                            cx,
+                            |_, cx| cx.focus_handle(),
+                        )
+                        .read(cx)
+                        .clone(),
+                )
+            } else {
+                selection
                     .overlay_focus
                     .as_ref()
                     .filter(|(focused_index, _)| *focused_index == seat_index)
-                    .map(|(_, handle)| handle);
-                seat_row(
+                    .map(|(_, handle)| handle.clone())
+            };
+            let weak_shell = weak_shell.clone();
+            div()
+                .w_full()
+                .mt(px(if row_index == 0 { 0.0 } else { 2.0 }))
+                .child(seat_row(
                     seat_index,
                     seat.clone(),
                     sidebar_width,
@@ -490,13 +506,14 @@ pub(super) fn sidebar_seat_roster(
                     RowState {
                         selected: selection.destination != AppDestination::Inbox
                             && selection.selected_index == Some(seat_index),
-                        keyboard_focused: keyboard_row_is_focused(
-                            selection.keyboard_navigation_active,
-                            selection.rail_index,
-                            seat_index,
-                        ),
+                        keyboard_focused: !selection.project_overlay_open
+                            && keyboard_row_is_focused(
+                                selection.keyboard_navigation_active,
+                                selection.rail_index,
+                                seat_index,
+                            ),
                     },
-                    focus_handle,
+                    focus_handle.as_ref(),
                     move |_, _, cx| {
                         let _ = weak_shell.update(cx, |shell, cx| {
                             shell.selected_index = Some(seat_index);
@@ -506,10 +523,10 @@ pub(super) fn sidebar_seat_roster(
                             cx.notify();
                         });
                     },
-                )
+                ))
                 .into_any_element()
-            }
-        }))
+        })
+        .collect()
 }
 
 pub(super) fn projects_status(text: &str, theme: &Theme) -> impl IntoElement {
