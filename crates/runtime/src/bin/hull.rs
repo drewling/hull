@@ -72,6 +72,9 @@ async fn run() -> Result<(), (String, bool)> {
         .map(PathBuf::from)
         .map_or_else(cli::default_data_dir, Ok)
         .map_err(|error| (error.to_string(), json_output))?;
+    if request.command == CliCommand::VoiceInstall {
+        return install_voice_model(&data_dir, json_output).await;
+    }
     let _headless_keychain_guard = cli::suppress_keychain_prompts_for_command(&request.command)
         .map_err(|error| (error.to_string(), json_output))?;
     if let CliCommand::Pipe {
@@ -131,6 +134,24 @@ async fn run() -> Result<(), (String, bool)> {
     let shutdown = runtime.shutdown(hull_runtime::ShutdownMode::Drain).await;
     let value = value?;
     shutdown.map_err(|error| (error.to_string(), json_output))?;
+    println!(
+        "{}",
+        cli::render_output(&value, json_output)
+            .map_err(|error| (error.to_string(), json_output))?
+    );
+    Ok(())
+}
+
+async fn install_voice_model(data_dir: &Path, json_output: bool) -> Result<(), (String, bool)> {
+    let installed =
+        hull_runtime::voice_model_install::install_voice_model(&data_dir.join("artifacts"))
+            .await
+            .map_err(|error| (error.to_string(), json_output))?;
+    let value = json!({
+        "model": "parakeet-v3-int8",
+        "installed": installed,
+        "license": "CC BY 4.0",
+    });
     println!(
         "{}",
         cli::render_output(&value, json_output)
