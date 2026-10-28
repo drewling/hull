@@ -1,7 +1,8 @@
+use super::ProjectRuntimeContexts;
 use super::{
     Arc, CommandId, HostProviderRouteSettings, Mutex, Notify, PathBuf, ProjectId, ReadTracker,
-    Reads, Runtime, RuntimeCommand, RuntimeError, RuntimeProjectData, ShutdownMode, StoreError,
-    mpsc, oneshot, open_host_runtime,
+    Reads, Runtime, RuntimeCommand, RuntimeError, RuntimeProjectData, StoreError, mpsc, oneshot,
+    open_host_runtime,
 };
 use std::{
     fs,
@@ -74,8 +75,16 @@ impl RuntimeHost {
                     }),
                     changed: Notify::new(),
                 });
+                let wake_routes = route_settings.clone();
+                let project_contexts = Arc::new(ProjectRuntimeContexts::new(
+                    root.clone(),
+                    project,
+                    runtime.clone(),
+                    wake_routes,
+                ));
                 let data = RuntimeProjectData {
                     runtime: runtime.clone(),
+                    project_contexts: project_contexts.clone(),
                     executor: tokio.handle().clone(),
                     tracker: tracker.clone(),
                     #[cfg(test)]
@@ -92,14 +101,24 @@ impl RuntimeHost {
                     project,
                     project_name,
                 };
+                let wake_consumer = tokio.spawn(super::wake_consumer::run(
+                    project_contexts.clone(),
+                    format!("hull-app-{}-{}", std::process::id(), Uuid::new_v4()),
+                    stop_rx,
+                ));
                 if ready_tx.send(Ok(data)).is_err() {
-                    let _ = tokio.block_on(runtime.shutdown(ShutdownMode::Drain));
+                    tokio.block_on(async {
+                        let _ = wake_consumer.await;
+                        project_contexts.shutdown().await;
+                    });
                     return;
                 }
                 tokio.block_on(async move {
-                    let _ = stop_rx.await;
+                    if let Err(error) = wake_consumer.await {
+                        tracing::error!(%error, "app wake consumer stopped unexpectedly");
+                    }
                     tracker.close_and_drain().await;
-                    let _ = runtime.shutdown(ShutdownMode::Drain).await;
+                    project_contexts.shutdown().await;
                 });
             })
             .map_err(|_| "Runtime driver thread could not start".to_owned())?;
