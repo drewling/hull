@@ -113,6 +113,8 @@ pub(crate) struct RoutinesView {
     pending_author: Option<PendingAuthor>,
     mutation_busy: bool,
     mutation_error: Option<&'static str>,
+    revision_conflict: Option<RevisionConflictNotice>,
+    edit_base_state: EditBaseState,
     editor_open: bool,
     focus_title_after_open: bool,
     editor_focus: FocusHandle,
@@ -134,6 +136,26 @@ pub(crate) struct RoutinesView {
 
 enum EditorReturnTarget {
     Focus(FocusHandle),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RevisionConflictStage {
+    Refreshing,
+    Refreshed,
+    RefreshFailed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EditBaseState {
+    Current,
+    Stale,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RevisionConflictNotice {
+    stage: RevisionConflictStage,
+    edited_routine: Option<RoutineId>,
+    edit_rebased: bool,
 }
 
 #[derive(Clone)]
@@ -212,6 +234,8 @@ impl RoutinesView {
             pending_author: None,
             mutation_busy: false,
             mutation_error: None,
+            revision_conflict: None,
+            edit_base_state: EditBaseState::Current,
             editor_open: false,
             focus_title_after_open: false,
             editor_focus: cx.focus_handle(),
@@ -386,6 +410,8 @@ impl RoutinesView {
             self.confirm_delete = None;
             self.mutation_busy = false;
             self.mutation_error = None;
+            self.revision_conflict = None;
+            self.edit_base_state = EditBaseState::Current;
             #[cfg(debug_assertions)]
             match self.capture_fixture {
                 Some(RoutinesCaptureFixture::LoadError) => self.state.error = true,
@@ -410,6 +436,26 @@ impl RoutinesView {
             self.state = RoutinesViewState::default();
         }
         self.load_page(0, cx);
+    }
+
+    fn retry_conflict_refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(mut notice) = self.revision_conflict else {
+            return;
+        };
+        notice.stage = RevisionConflictStage::Refreshing;
+        self.revision_conflict = Some(notice);
+        self.reload(cx);
+    }
+
+    fn review_conflict_draft(&mut self, cx: &mut Context<Self>) {
+        self.editor_open = true;
+        self.focus_title_after_open = true;
+        cx.notify();
+    }
+
+    fn dismiss_conflict_notice(&mut self, cx: &mut Context<Self>) {
+        self.revision_conflict = None;
+        cx.notify();
     }
 
     fn load_more(&mut self, cx: &mut Context<Self>) {
@@ -437,6 +483,37 @@ impl RoutinesView {
             let _ = this.update(cx, |view, cx| {
                 if view.state.apply(outcome) {
                     view.load_task = None;
+                    if let Some(notice) = view.revision_conflict
+                        && notice.stage == RevisionConflictStage::Refreshing
+                    {
+                        if view.state.error {
+                            view.revision_conflict = Some(RevisionConflictNotice {
+                                stage: RevisionConflictStage::RefreshFailed,
+                                ..notice
+                            });
+                        } else {
+                            let rebased = notice.edited_routine.and_then(|routine| {
+                                view.state
+                                    .rows
+                                    .iter()
+                                    .find(|row| row.id == routine)
+                                    .cloned()
+                            });
+                            if let Some(current) = rebased {
+                                view.editing = Some(current);
+                                view.edit_base_state = EditBaseState::Current;
+                            } else if notice.edited_routine.is_some() {
+                                view.edit_base_state = EditBaseState::Stale;
+                            }
+                            let edit_rebased = notice.edited_routine.is_none()
+                                || view.edit_base_state == EditBaseState::Current;
+                            view.revision_conflict = Some(RevisionConflictNotice {
+                                stage: RevisionConflictStage::Refreshed,
+                                edit_rebased,
+                                ..notice
+                            });
+                        }
+                    }
                     view.load_missing_previews(cx);
                     cx.notify();
                 }
@@ -582,6 +659,7 @@ impl RoutinesView {
         self.instruction_input
             .update(cx, |input, cx| input.set_value(String::new(), window, cx));
         self.editor_open = true;
+        self.edit_base_state = EditBaseState::Current;
         self.focus_title_after_open = true;
         self.editor_error = if target.is_none() {
             Some("Add a seat to this project before creating a routine.")
@@ -611,6 +689,7 @@ impl RoutinesView {
     fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor_open = false;
         self.editing = None;
+        self.edit_base_state = EditBaseState::Current;
         self.editor_error = None;
         if let Some(EditorReturnTarget::Focus(focus)) = self.editor_return.take() {
             cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
@@ -677,6 +756,13 @@ impl RoutinesView {
     }
 
     fn begin_save(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.edit_base_state == EditBaseState::Stale {
+            self.editor_error = Some(
+                "The current routine version is not visible yet. Close this draft and locate the current routine before saving.",
+            );
+            cx.notify();
+            return;
+        }
         let title = self.outcome_input.read(cx).value().to_string();
         let time_text = self.time_input.read(cx).value().to_string();
         let Some(target) = self.selected_target else {
@@ -851,9 +937,15 @@ impl RoutinesView {
     }
 
     fn submit_command(&mut self, command: PendingCommand, cx: &mut Context<Self>) {
+        let edited_routine = match &command {
+            PendingCommand::Edit(input) => Some(input.routine),
+            _ => None,
+        };
         self.pending_command = Some(command.clone());
         self.mutation_busy = true;
         self.mutation_error = None;
+        self.revision_conflict = None;
+        self.edit_base_state = EditBaseState::Current;
         let selection = self.selection;
         let data = self.data.clone();
         cx.spawn(async move |this, cx| {
@@ -915,13 +1007,21 @@ impl RoutinesView {
                     }
                     Err(error) if is_routine_revision_conflict(&error) => {
                         view.pending_command = None;
-                        view.mutation_error = Some(
-                            "This routine changed elsewhere. The list is refreshing. Review its current version before trying again.",
-                        );
+                        view.revision_conflict = Some(RevisionConflictNotice {
+                            stage: RevisionConflictStage::Refreshing,
+                            edited_routine,
+                            edit_rebased: false,
+                        });
+                        view.edit_base_state = if edited_routine.is_some() {
+                            EditBaseState::Stale
+                        } else {
+                            EditBaseState::Current
+                        };
                         view.reload(cx);
                     }
                     Err(_) => {
-                        view.mutation_error = Some("Routine change failed. Retry the same command.");
+                        view.mutation_error =
+                            Some("Routine change failed. Retry the same command.");
                         cx.notify();
                     }
                 }
@@ -956,6 +1056,219 @@ mod tests {
     };
     use gpui_component::input::{Textarea, TextareaState};
     use hull_core::{Recurrence, Timestamp};
+
+    fn wait_for_routine_view_idle(
+        executor: &tokio::runtime::Runtime,
+        window: &mut gpui::VisualTestContext,
+        view: &gpui::Entity<super::RoutinesView>,
+    ) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            executor.block_on(async {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            });
+            window.run_until_parked();
+            let idle = window.update(|_, cx| {
+                let view = view.read(cx);
+                !view.state.loading && !view.mutation_busy
+            });
+            if idle {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "routine view did not finish its load and mutation"
+            );
+        }
+    }
+
+    #[gpui::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Exercises the real mounted Routines edit conflict through refresh and draft review."
+    )]
+    fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::TestAppContext) {
+        use std::collections::HashMap;
+
+        use hull_core::{
+            CommandId, MissedRunPolicy, PinnedRoutineWork, ProjectId, RoutineDefinition, RoutineId,
+            RoutineRevision, Scope, SeatId,
+        };
+        use hull_runtime::{CreateRoutineInput, EditRoutineInput, Runtime, RuntimeCommand, Store};
+
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+
+        let root = tempfile::tempdir().expect("test data directory");
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let runtime = Runtime::new(
+            Store::open(root.path().join("routines-conflict.sqlite")).expect("test store"),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .expect("test runtime");
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test executor");
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Routine conflict test".to_owned(),
+                root: Some(root.path().to_owned()),
+            }))
+            .expect("test project");
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "Worker".to_owned(),
+                role: "worker".to_owned(),
+            }))
+            .expect("test seat");
+        let authored = executor
+            .block_on(runtime.author_routine_input(project, "Complete the task".to_owned()))
+            .expect("routine input is authored");
+        let now = Timestamp::now();
+        let routine = RoutineId::new();
+        let definition = RoutineDefinition {
+            id: routine,
+            revision: RoutineRevision::FIRST,
+            scope: Scope::new(project, None, None).expect("project scope"),
+            target: seat,
+            work: PinnedRoutineWork {
+                outcome: "Original routine".to_owned(),
+                done_condition: "The result is recorded".to_owned(),
+                payload: authored.payload,
+                source_revision: authored.source_revision,
+            },
+            recurrence: Recurrence::OneOff { at: now },
+            enabled: true,
+            missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+            paused_ranges: Vec::new(),
+            next_due: None,
+        };
+        executor
+            .block_on(runtime.create_routine(CreateRoutineInput {
+                command_id: CommandId::new(),
+                scheduled_at: now,
+                definition: definition.clone(),
+            }))
+            .expect("routine is created");
+        let mut current = definition.clone();
+        current.revision = RoutineRevision::FIRST.next().expect("next revision");
+        current.work.outcome = "Concurrent update".to_owned();
+        executor
+            .block_on(runtime.edit_routine(EditRoutineInput {
+                command_id: CommandId::new(),
+                routine,
+                expected_revision: RoutineRevision::FIRST,
+                scheduled_at: Timestamp::now(),
+                definition: current,
+            }))
+            .expect("another surface updates the routine");
+
+        let data = crate::shell::runtime_data::RuntimeProjectData::for_test(
+            runtime,
+            executor.handle().clone(),
+            project,
+            "Routine conflict test",
+        );
+        let (view, window) = test_cx.add_window_view(move |window, cx| {
+            let shell = cx.new(|cx| {
+                crate::shell::AppShell::new(
+                    window,
+                    cx,
+                    crate::launch::AppLaunch {
+                        data_dir: None,
+                        fixture: Some(crate::fixtures::AppSnapshot::loading(
+                            "Routine conflict test".to_owned(),
+                        )),
+                        provider_usage_fixture: None,
+                        capture_decision: None,
+                        capture_answered: false,
+                        capture_retry_proposal: false,
+                    },
+                )
+            });
+            super::RoutinesView::new(
+                data,
+                HashMap::from([(seat, "Worker".to_owned())]),
+                shell.downgrade(),
+                window,
+                cx,
+            )
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        wait_for_routine_view_idle(&executor, window, &view);
+
+        let mut draft_definition = definition.clone();
+        draft_definition.revision = RoutineRevision::FIRST.next().expect("next revision");
+        draft_definition.work.outcome = "My unsaved draft".to_owned();
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.editing = Some(definition);
+                view.selected_target = Some(seat);
+                view.outcome_input.update(cx, |input, cx| {
+                    input.set_value("My unsaved draft", window, cx);
+                });
+                view.editor_open = false;
+                view.submit_command(
+                    super::PendingCommand::Edit(EditRoutineInput {
+                        command_id: CommandId::new(),
+                        routine,
+                        expected_revision: RoutineRevision::FIRST,
+                        scheduled_at: Timestamp::now(),
+                        definition: draft_definition,
+                    }),
+                    cx,
+                );
+            });
+        });
+        wait_for_routine_view_idle(&executor, window, &view);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+
+        let refreshed = window.update(|_, cx| {
+            let view = view.read(cx);
+            (
+                view.revision_conflict,
+                view.pending_command.is_none(),
+                view.editing.as_ref().map(|item| item.revision),
+                view.state.rows.first().map(|item| item.revision),
+                view.outcome_input.read(cx).value().to_string(),
+                view.edit_base_state == super::EditBaseState::Stale,
+                view.mutation_error,
+                view.mutation_busy,
+            )
+        });
+        assert_eq!(
+            refreshed,
+            (
+                Some(super::RevisionConflictNotice {
+                    stage: super::RevisionConflictStage::Refreshed,
+                    edited_routine: Some(routine),
+                    edit_rebased: true,
+                }),
+                true,
+                Some(RoutineRevision::FIRST.next().expect("next revision")),
+                Some(RoutineRevision::FIRST.next().expect("next revision")),
+                "My unsaved draft".to_owned(),
+                false,
+                None,
+                false,
+            )
+        );
+        window.update(|_, cx| {
+            view.update(cx, super::RoutinesView::review_conflict_draft);
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(window.update(|_, cx| view.read(cx).editor_open));
+    }
 
     struct FocusHarness {
         group: FocusHandle,
