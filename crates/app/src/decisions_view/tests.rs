@@ -557,35 +557,211 @@ fn approve_payload_requires_confirmation_for_every_submission_path() {
 }
 
 #[test]
-fn inbox_tab_moves_between_selected_row_choices_and_answer_editor() {
+fn inbox_tab_moves_through_snooze_undo_when_available() {
     assert_eq!(
-        inbox_tab_target(false, InboxFocusStop::Row, true),
+        inbox_tab_target(false, InboxFocusStop::Row, true, false),
         InboxTabTarget::Choices
     );
     assert_eq!(
-        inbox_tab_target(false, InboxFocusStop::Choices, true),
+        inbox_tab_target(false, InboxFocusStop::Choices, true, false),
         InboxTabTarget::Editor
     );
     assert_eq!(
-        inbox_tab_target(true, InboxFocusStop::Editor, true),
+        inbox_tab_target(true, InboxFocusStop::Editor, true, false),
         InboxTabTarget::Choices
     );
     assert_eq!(
-        inbox_tab_target(false, InboxFocusStop::Editor, true),
+        inbox_tab_target(false, InboxFocusStop::Editor, true, false),
         InboxTabTarget::Row
     );
     assert_eq!(
-        inbox_tab_target(true, InboxFocusStop::Choices, true),
+        inbox_tab_target(true, InboxFocusStop::Choices, true, false),
         InboxTabTarget::Row
     );
     assert_eq!(
-        inbox_tab_target(false, InboxFocusStop::Row, false),
+        inbox_tab_target(false, InboxFocusStop::Row, false, false),
         InboxTabTarget::Editor
     );
     assert_eq!(
-        inbox_tab_target(false, InboxFocusStop::Other, true),
+        inbox_tab_target(false, InboxFocusStop::Other, true, false),
         InboxTabTarget::Unhandled
     );
+    assert_eq!(
+        inbox_tab_target(false, InboxFocusStop::Editor, true, true),
+        InboxTabTarget::SnoozeUndo
+    );
+    assert_eq!(
+        inbox_tab_target(false, InboxFocusStop::SnoozeUndo, true, true),
+        InboxTabTarget::Row
+    );
+    assert_eq!(
+        inbox_tab_target(true, InboxFocusStop::Row, true, true),
+        InboxTabTarget::SnoozeUndo
+    );
+    assert_eq!(
+        inbox_tab_target(true, InboxFocusStop::SnoozeUndo, true, true),
+        InboxTabTarget::Editor
+    );
+}
+
+#[gpui::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Exercises the rendered Snooze Undo focus, timeout pause, and keyboard activation path."
+)]
+fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui::TestAppContext) {
+    use crate::shell::runtime_data::RuntimeProjectData;
+    use hull_core::{CommandId, ProjectId};
+    use hull_runtime::{Runtime, RuntimeCommand, Store};
+    use std::time::{Duration, Instant};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.bind_keys(super::inbox_editor_tab_bindings()));
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+
+    let root = tempfile::tempdir().expect("test data directory");
+    let project = ProjectId::new();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("inbox-snooze-undo.sqlite")).expect("test store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test executor");
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Inbox Snooze Undo test".into(),
+            root: Some(root.path().to_owned()),
+        }))
+        .expect("test project");
+    let data = RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Inbox Snooze Undo test",
+    );
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        DecisionsView::new(
+            data,
+            hull_runtime::DecisionInboxFilter::WaitingOnYou,
+            false,
+            window,
+            cx,
+        )
+    });
+
+    let snoozed_id = window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.load_task = None;
+            let (mut snoozed, _) = crate::decisions::tests::fixture();
+            snoozed.request.scope =
+                hull_core::Scope::new(project, None, None).expect("project scope");
+            let snoozed_id = snoozed.request.id;
+            let (mut selected, _) = crate::decisions::tests::fixture();
+            selected.request.scope = snoozed.request.scope;
+            selected.request.question = "Selected after snooze".into();
+            let mut alternate = selected.request.response_options[0].clone();
+            alternate.id = hull_core::DecisionOptionId::new();
+            alternate.label = "Alternate answer".into();
+            selected.request.response_options.push(alternate);
+            view.state.rows = vec![snoozed, selected];
+            view.state.authorized_projects = vec![project];
+            view.state.status = crate::decisions::InboxStatus::Ready;
+            view.state.inbox_count = crate::decisions::InboxCountState::Ready(2);
+            assert!(view.state.select(Some(snoozed_id)));
+            assert_eq!(view.state.snooze_selected(), Some(snoozed_id));
+            view.detail_open = true;
+            view.snoozed_toast = Some(snoozed_id);
+            view.notices.confirm_action(
+                "Snoozed for this session. It returns on restart.",
+                Instant::now(),
+            );
+            view.row_focus_handle.focus(window, cx);
+            snoozed_id
+        })
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            // Initial focus can close detail in narrow test windows. Re-open it after that
+            // callback so this test exercises detail Tab routing.
+            view.detail_open = true;
+            view.row_focus_handle.focus(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    window.update(|window, cx| {
+        let view = view.read(cx);
+        assert!(view.detail_open, "detail must remain open for Tab routing");
+        assert!(
+            view.notices.toast.is_some(),
+            "Undo toast must be present before traversal"
+        );
+        assert!(
+            view.row_focus_handle.is_focused(window),
+            "traversal must start at the selected row"
+        );
+    });
+    for (index, expected) in [
+        (1, InboxFocusStop::Choices),
+        (2, InboxFocusStop::Editor),
+        (3, InboxFocusStop::SnoozeUndo),
+    ] {
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.update(|window, cx| {
+            let view = view.read(cx);
+            assert!(view.detail_open, "detail closed before Tab {index}");
+            assert!(
+                view.snoozed_toast.is_some(),
+                "snooze Undo state disappeared before Tab {index}"
+            );
+            assert!(
+                view.notices.toast.is_some(),
+                "Undo toast expired before Tab {index}"
+            );
+            let focused = if view.snooze_undo_focus_handle.is_focused(window) {
+                InboxFocusStop::SnoozeUndo
+            } else if view.choice_focus_handle.is_focused(window) {
+                InboxFocusStop::Choices
+            } else if view.row_focus_handle.is_focused(window) {
+                InboxFocusStop::Row
+            } else if view.editor.read(cx).focus_handle(cx).is_focused(window) {
+                InboxFocusStop::Editor
+            } else {
+                InboxFocusStop::Other
+            };
+            assert_eq!(focused, expected, "unexpected focus after Tab {index}");
+        });
+    }
+
+    window.update(|window, cx| {
+        view.update(cx, |view, _cx| {
+            view.notices.tick(Instant::now() + Duration::from_secs(10));
+            assert!(view.notices.toast.is_some());
+            assert!(view.state.snoozed.contains(&snoozed_id));
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    window.simulate_keystrokes("enter enter");
+    let undone = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            !view.state.snoozed.contains(&snoozed_id),
+            view.snoozed_toast.is_none(),
+            view.notices.toast.is_none(),
+        )
+    });
+    assert_eq!(undone, (true, true, true));
 }
 
 #[test]
