@@ -2,9 +2,9 @@ use super::palette_rendering::app_shell_palette_overlay;
 use super::project_home_rendering::{project_home_view, project_scope_view};
 use super::seat_control_feedback;
 use super::widgets::{
-    detail_header, disconnected_banner, disconnected_banner_visible, displayed_inbox_count,
-    empty_state, fixture_appearance, main_region, new_work_started_notice, project_rename_overlay,
-    sidebar, sidebar_overlay,
+    SidebarOverlayAnchor, detail_header, disconnected_banner, disconnected_banner_visible,
+    displayed_inbox_count, empty_state, fixture_appearance, main_region, new_work_started_notice,
+    project_rename_overlay, sidebar, sidebar_overlay,
 };
 use super::*;
 use crate::shortcuts_view::ShortcutsView;
@@ -300,7 +300,7 @@ impl AppShell {
                     project_tree_expanded: self.project_tree_expanded,
                     destination: self.destination,
                 },
-                cx.entity().downgrade(),
+                &cx.entity().downgrade(),
                 &self.provider_usage,
                 project_switcher_header(
                     self.snapshot.project_name.as_deref().unwrap_or("Hull"),
@@ -359,7 +359,7 @@ impl AppShell {
                     project_tree_expanded: self.project_tree_expanded,
                     destination: self.destination,
                 },
-                cx.entity().downgrade(),
+                &cx.entity().downgrade(),
                 project_switcher_header(
                     self.snapshot.project_name.as_deref().unwrap_or("Hull"),
                     &self.project_items,
@@ -375,22 +375,27 @@ impl AppShell {
                     self.switcher_menu.clone(),
                 ),
                 &self.provider_usage,
-                false,
+                SidebarOverlayAnchor::Sidebar,
             ));
         }
         if layout.narrow && self.project_overlay_open {
             let overlay_shell = cx.entity().downgrade();
             body = body.child(
-                div()
+                Button::new("project-overlay-dismiss")
+                    .ghost()
+                    .tab_stop(false)
                     .absolute()
                     .left(px(SIDEBAR_RAIL_WIDTH))
                     .top(px(0.))
                     .right(px(0.))
                     .bottom(px(0.))
-                    .on_click(move |_, _, cx| {
+                    .accessibility_label("Close project navigation")
+                    .on_click(move |_, window, cx| {
                         let _ = overlay_shell.update(cx, |shell, cx| {
                             shell.project_overlay_open = false;
-                            shell.project_overlay_return_focus = None;
+                            if let Some(trigger_focus) = shell.project_overlay_return_focus.take() {
+                                trigger_focus.focus(window, cx);
+                            }
                             cx.notify();
                         });
                     }),
@@ -421,7 +426,7 @@ impl AppShell {
                     project_tree_expanded: self.project_tree_expanded,
                     destination: self.destination,
                 },
-                cx.entity().downgrade(),
+                &cx.entity().downgrade(),
                 project_switcher_header(
                     self.snapshot.project_name.as_deref().unwrap_or("Hull"),
                     &self.project_items,
@@ -437,7 +442,7 @@ impl AppShell {
                     self.switcher_menu.clone(),
                 ),
                 &self.provider_usage,
-                true,
+                SidebarOverlayAnchor::Rail,
             ));
         }
         body

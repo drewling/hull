@@ -285,11 +285,13 @@ pub const CHIP_HEIGHT: f32 = 20.0;
 pub const LIST_ROW_HEIGHT: f32 = 32.0;
 pub const ICON_SIZE: f32 = 16.0;
 pub const ICON_SIZE_SM: f32 = 12.0;
+pub const RAIL_ICON_BOX_SIZE: f32 = 32.0;
 pub const RAIL_ICON_SIZE: f32 = 18.0;
 pub const PROJECT_COUNT_BADGE_HEIGHT: f32 = 12.0;
 pub const PROJECT_COUNT_BADGE_MIN_WIDTH: f32 = 12.0;
 pub const PROJECT_COUNT_BADGE_PAD_X: f32 = 3.0;
 pub const PROJECT_COUNT_BADGE_TEXT_SIZE: f32 = 9.0;
+pub const PROJECT_COUNT_BADGE_DOT_SIZE: f32 = 6.0;
 /// The coloured status dot in chips and rows.
 pub const STATUS_DOT_SIZE: f32 = 6.0;
 /// The seat chat column (seat-view spec: centred, max 720).

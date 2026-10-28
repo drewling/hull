@@ -109,7 +109,7 @@ pub(super) fn project_list_rows(
         let weak_menu = shell.clone();
         let menu_is_open = open_menu == Some(project_id);
         let project_overlay_open = selection.project_overlay_open;
-        let mut row = crate::hull_row::HullRow::new(("project-row-container", index), &theme)
+        let row = crate::hull_row::HullRow::new(("project-row-container", index), &theme)
             .selected(selected)
             .rounded(px(CONTROL_RADIUS))
             .group(format!("project-row-group-{index}"))
@@ -173,7 +173,7 @@ pub(super) fn project_list_rows(
                         });
                     }),
             );
-        let row = row.child(
+        let mut row = row.child(
             Button::new(format!("project-menu-{index}"))
                 .icon(IconName::Ellipsis)
                 .flex_none()
@@ -211,6 +211,7 @@ pub(super) fn project_list_rows(
                 .read(cx)
                 .clone()
         };
+        let rail_focus = selection.project_rail_focus.clone();
         row = row.track_focus(&focus).focusable();
         let row = {
             let weak_keyboard = shell.clone();
@@ -225,23 +226,28 @@ pub(super) fn project_list_rows(
                     match event.keystroke.key.as_str() {
                         "up" => window.focus_prev(cx),
                         "down" => window.focus_next(cx),
-                        "right" if active && project_overlay_open => {
-                            let _ = weak_keyboard.update(cx, |shell, cx| {
-                                if shell.project_tree_expanded {
-                                    window.focus_next(cx);
-                                } else {
-                                    shell.project_tree_expanded = true;
-                                    cx.notify();
-                                }
-                            });
+                        "right" => {
+                            if active && project_overlay_open {
+                                let _ = weak_keyboard.update(cx, |shell, cx| {
+                                    if shell.project_tree_expanded {
+                                        window.focus_next(cx);
+                                    } else {
+                                        shell.project_tree_expanded = true;
+                                        cx.notify();
+                                    }
+                                });
+                            } else {
+                                window.focus_next(cx);
+                            }
                         }
-                        "right" => window.focus_next(cx),
                         "left" => {
                             if active && project_overlay_open {
                                 let _ = weak_keyboard.update(cx, |shell, cx| {
                                     if shell.project_tree_expanded {
                                         shell.project_tree_expanded = false;
                                         cx.notify();
+                                    } else {
+                                        rail_focus.focus(window, cx);
                                     }
                                 });
                             }
@@ -578,9 +584,8 @@ fn needs_you_sidebar_section(
                                 return;
                             }
                             match event.keystroke.key.as_str() {
-                                "up" => window.focus_prev(cx),
+                                "up" | "left" => window.focus_prev(cx),
                                 "down" => window.focus_next(cx),
-                                "left" => window.focus_prev(cx),
                                 "enter" | "return" => {
                                     let _ = weak_keyboard.update(cx, |shell, cx| {
                                         shell.open_inbox_decision(decision, window, cx);

@@ -1,6 +1,19 @@
 use super::sidebar_rendering::project_list_rows;
 use super::*;
 use gpui::StatefulInteractiveElement;
+use gpui_component::scroll::ScrollableElement;
+
+#[derive(Clone, Copy)]
+pub(super) enum SidebarOverlayAnchor {
+    Sidebar,
+    Rail,
+}
+
+#[derive(Clone, Copy)]
+enum ProjectBadge {
+    Count(usize),
+    Dot,
+}
 
 pub(super) fn disconnected_banner_visible(snapshot: &AppSnapshot) -> bool {
     matches!(snapshot.screen, AppScreen::Disconnected)
@@ -55,11 +68,12 @@ pub(super) fn sidebar_overlay(
     inbox_count: crate::decisions::InboxCountState,
     theme: &Theme,
     selection: &SidebarSelection,
-    shell: gpui::WeakEntity<AppShell>,
+    shell: &gpui::WeakEntity<AppShell>,
     switcher: AnyElement,
     provider_usage: &[crate::provider_usage::ProviderUsage],
-    anchored_to_rail: bool,
+    anchor: SidebarOverlayAnchor,
 ) -> impl IntoElement {
+    let anchored_to_rail = matches!(anchor, SidebarOverlayAnchor::Rail);
     div()
         .absolute()
         .top(px(0.))
@@ -75,10 +89,10 @@ pub(super) fn sidebar_overlay(
         }))
         .h_full()
         .max_h_full()
-        .overflow_y_scroll()
+        .overflow_y_scrollbar()
         .border_r_1()
         .border_color(theme.border_strong)
-        .when(anchored_to_rail, |this| this.shadow_md())
+        .when(anchored_to_rail, gpui::Styled::shadow_md)
         .child(sidebar(
             window,
             cx,
@@ -228,7 +242,7 @@ pub(super) fn sidebar(
     inbox_count: crate::decisions::InboxCountState,
     theme: &Theme,
     selection: &SidebarSelection,
-    shell: gpui::WeakEntity<AppShell>,
+    shell: &gpui::WeakEntity<AppShell>,
     provider_usage: &[crate::provider_usage::ProviderUsage],
     switcher: AnyElement,
 ) -> impl IntoElement {
@@ -268,7 +282,7 @@ pub(super) fn sidebar(
                 project_menu,
                 project_notice,
                 theme,
-                &shell,
+                shell,
                 &[],
                 project_home,
                 width,
@@ -278,7 +292,7 @@ pub(super) fn sidebar(
             .iter()
             .any(|project| project.archived_at.is_none() && selected_project == Some(project.id))
         {
-            sidebar = sidebar.child(loading_sidebar(theme, selection, &shell));
+            sidebar = sidebar.child(loading_sidebar(theme, selection, shell));
         }
     } else if snapshot.screen == AppScreen::NoSeats {
         sidebar = sidebar
@@ -299,7 +313,7 @@ pub(super) fn sidebar(
                 project_menu,
                 project_notice,
                 theme,
-                &shell,
+                shell,
                 &[],
                 project_home,
                 width,
@@ -333,7 +347,7 @@ pub(super) fn sidebar(
                 project_menu,
                 project_notice,
                 &theme,
-                &shell,
+                shell,
                 &snapshot.seats,
                 project_home,
                 width,
@@ -613,17 +627,17 @@ pub(super) fn narrow_sidebar(
     project_home: Option<&crate::project_home::ProjectHomeModel>,
     theme: &Theme,
     selection: &SidebarSelection,
-    shell: gpui::WeakEntity<AppShell>,
+    shell: &gpui::WeakEntity<AppShell>,
     switcher: AnyElement,
 ) -> gpui::Div {
     let destination = selection.destination;
     let theme = *theme;
-    let needs_you_count = project_home.and_then(|home| match &home.needs_you {
+    let needs_you_badge = project_home.and_then(|home| match &home.needs_you {
         crate::project_home::ProjectHomeSection::Ready(section) if !section.rows.is_empty() => {
             Some(if section.next.is_some() {
-                10
+                ProjectBadge::Dot
             } else {
-                section.rows.len()
+                ProjectBadge::Count(section.rows.len())
             })
         }
         _ => None,
@@ -647,8 +661,8 @@ pub(super) fn narrow_sidebar(
         .child(projects_rail_button(
             &theme,
             selection,
-            needs_you_count,
-            shell.clone(),
+            needs_you_badge,
+            shell,
         ))
         .child(rail_destination_button(
             &theme,
@@ -694,8 +708,8 @@ pub(super) fn narrow_sidebar(
 fn projects_rail_button(
     theme: &Theme,
     selection: &SidebarSelection,
-    needs_you_count: Option<usize>,
-    shell: gpui::WeakEntity<AppShell>,
+    needs_you_badge: Option<ProjectBadge>,
+    shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     let trigger_focus = selection.project_rail_focus.clone();
     let tree_focus = selection.project_tree_focus.clone();
@@ -705,6 +719,15 @@ fn projects_rail_button(
     let keyboard_tree_focus = selection.project_tree_focus.clone();
     let keyboard_trigger = selection.project_rail_focus.clone();
     let click_shell = shell.clone();
+    let keyboard_shell = shell.clone();
+    let accessibility_label = match needs_you_badge {
+        Some(ProjectBadge::Count(1)) => "Projects, 1 item needs your attention".to_owned(),
+        Some(ProjectBadge::Count(count)) => {
+            format!("Projects, {count} items need your attention")
+        }
+        Some(ProjectBadge::Dot) => "Projects, more than five items need your attention".to_owned(),
+        None => "Projects".to_owned(),
+    };
     let button = HullRow::new("rail-projects", theme)
         .selected(selected || selection.project_overlay_open)
         .focusable()
@@ -718,11 +741,11 @@ fn projects_rail_button(
                 .ghost()
                 .tab_stop(false)
                 .size(px(crate::sidebar::RAIL_BUTTON))
-                .accessibility_label("Projects")
+                .accessibility_label(accessibility_label)
                 .tooltip("Projects")
                 .child(
                     div()
-                        .size(px(32.))
+                        .size(px(RAIL_ICON_BOX_SIZE))
                         .relative()
                         .flex()
                         .items_center()
@@ -732,27 +755,8 @@ fn projects_rail_button(
                                 .size(px(RAIL_ICON_SIZE))
                                 .text_color(theme.text_muted),
                         )
-                        .when_some(needs_you_count, |tile, count| {
-                            tile.child(
-                                div()
-                                    .absolute()
-                                    .top(px(spacing::XXXS))
-                                    .right(px(spacing::XXXS))
-                                    .min_w(px(PROJECT_COUNT_BADGE_MIN_WIDTH))
-                                    .h(px(PROJECT_COUNT_BADGE_HEIGHT))
-                                    .px(px(PROJECT_COUNT_BADGE_PAD_X))
-                                    .rounded_full()
-                                    .bg(theme.accent)
-                                    .text_color(theme.bg)
-                                    .text_size(px(PROJECT_COUNT_BADGE_TEXT_SIZE))
-                                    .line_height(px(PROJECT_COUNT_BADGE_HEIGHT))
-                                    .text_center()
-                                    .child(if count > 9 {
-                                        "9+".to_owned()
-                                    } else {
-                                        count.to_string()
-                                    }),
-                            )
+                        .when_some(needs_you_badge, |tile, badge| {
+                            tile.child(project_count_badge(badge, theme))
                         }),
                 )
                 .on_click(move |_, window, cx| {
@@ -764,7 +768,7 @@ fn projects_rail_button(
                             shell.project_tree_expanded = true;
                             shell.project_overlay_return_focus = Some(trigger_focus);
                             cx.on_next_frame(window, move |_, window, cx| {
-                                tree_focus.focus(window, cx)
+                                tree_focus.focus(window, cx);
                             });
                         } else {
                             shell.project_overlay_return_focus = None;
@@ -782,7 +786,7 @@ fn projects_rail_button(
             {
                 return;
             }
-            let _ = shell.update(cx, |shell, cx| {
+            let _ = keyboard_shell.update(cx, |shell, cx| {
                 shell.project_overlay_open = !shell.project_overlay_open;
                 if shell.project_overlay_open {
                     shell.project_tree_expanded = true;
@@ -798,6 +802,38 @@ fn projects_rail_button(
             cx.stop_propagation();
         })
         .child(button)
+}
+
+fn project_count_badge(badge: ProjectBadge, theme: &Theme) -> AnyElement {
+    match badge {
+        ProjectBadge::Count(count) => div()
+            .absolute()
+            .top(px(spacing::XXXS))
+            .right(px(spacing::XXXS))
+            .min_w(px(PROJECT_COUNT_BADGE_MIN_WIDTH))
+            .h(px(PROJECT_COUNT_BADGE_HEIGHT))
+            .px(px(PROJECT_COUNT_BADGE_PAD_X))
+            .rounded_full()
+            .bg(theme.accent)
+            .text_color(theme.bg)
+            .text_size(px(PROJECT_COUNT_BADGE_TEXT_SIZE))
+            .line_height(px(PROJECT_COUNT_BADGE_HEIGHT))
+            .text_center()
+            .child(if count > 9 {
+                "9+".to_owned()
+            } else {
+                count.to_string()
+            })
+            .into_any_element(),
+        ProjectBadge::Dot => div()
+            .absolute()
+            .top(px(spacing::XXS))
+            .right(px(spacing::XXS))
+            .size(px(PROJECT_COUNT_BADGE_DOT_SIZE))
+            .rounded_full()
+            .bg(theme.accent)
+            .into_any_element(),
+    }
 }
 
 pub(super) fn rail_destination_button(
