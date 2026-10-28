@@ -6,6 +6,11 @@ use hull_runtime::{
 };
 use std::time::Duration;
 use tokio::sync::oneshot;
+#[path = "runtime_diagnostics.rs"]
+pub(super) mod runtime_diagnostics;
+use runtime_diagnostics::{
+    Severity, report_runtime_error, report_wake_retry, report_wake_retry_persist_failed,
+};
 
 const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -42,7 +47,12 @@ pub(super) async fn run(
                 Ok(Some(routes)) => routes,
                 Ok(None) => context.route_settings.clone(),
                 Err(error) => {
-                    tracing::warn!(%project, %error, "could not read the active provider route snapshot");
+                    report_runtime_error(
+                        Severity::Warning,
+                        Some(project),
+                        "active_provider_route_snapshot",
+                        &error,
+                    );
                     continue;
                 }
             };
@@ -59,7 +69,12 @@ pub(super) async fn run(
             let scan_now = match context.runtime.scheduler_now() {
                 Ok(now) => now,
                 Err(error) => {
-                    tracing::warn!(%project, %error, "could not read the wake scan clock");
+                    report_runtime_error(
+                        Severity::Warning,
+                        Some(project),
+                        "wake_scan_clock",
+                        &error,
+                    );
                     continue;
                 }
             };
@@ -84,7 +99,7 @@ pub(super) async fn run(
                     tracing::error!(%project, dispatched = report.receipts.len(), "wake scan cursor did not advance; remaining wakes are left pending");
                 }
                 Err(error) => {
-                    tracing::warn!(%project, %error, "wake scan failed; it will retry on the next poll");
+                    report_runtime_error(Severity::Warning, Some(project), "wake_scan", &error);
                 }
             }
         }
@@ -151,41 +166,7 @@ async fn scan_due_wakes(
                     tracing::debug!(%project, %wake, ?reason, "wake remains pending until dispatch prerequisites are available");
                 }
                 Err(error) => {
-                    if matches!(
-                        &error,
-                        RuntimeError::Store(
-                            StoreError::WakeAlreadyClaimed
-                                | StoreError::ControlBlocked
-                                | StoreError::HumanControlActive
-                                | StoreError::WakeNotEligible
-                                | StoreError::WorkBlocked
-                                | StoreError::ProjectArchived
-                        )
-                    ) {
-                        tracing::debug!(%project, wake = %wake.id, %error, "wake was not claimed by this host and remains available for a later scan");
-                        continue;
-                    }
-                    let failed_at = runtime.scheduler_now().unwrap_or_else(|_| Timestamp::now());
-                    match runtime
-                        .defer_wake_failure(
-                            CommandId::new(),
-                            wake.clone(),
-                            WakeFailure::Transient,
-                            failed_at,
-                            WakeBackoffPolicy::default(),
-                        )
-                        .await
-                    {
-                        Ok(WakeRetryDecision::RetryAt(next_attempt_at)) => {
-                            tracing::warn!(%project, wake = %wake.id, %error, ?next_attempt_at, "wake dispatch failed and was deferred");
-                        }
-                        Ok(WakeRetryDecision::Stop) => {
-                            tracing::error!(%project, wake = %wake.id, %error, "wake retries exhausted; work remains pending and needs attention");
-                        }
-                        Err(defer_error) => {
-                            tracing::error!(%project, wake = %wake.id, %error, %defer_error, "wake dispatch and retry persistence both failed");
-                        }
-                    }
+                    handle_dispatch_error(runtime, project, &wake, &error).await;
                 }
             }
         }
@@ -196,6 +177,58 @@ async fn scan_due_wakes(
             return Ok((ScanOutcome::CursorStalled, report));
         }
         cursor = Some(next_cursor);
+    }
+}
+
+async fn handle_dispatch_error(
+    runtime: &Runtime,
+    project: ProjectId,
+    wake: &hull_runtime::WakeIntent,
+    error: &RuntimeError,
+) {
+    if matches!(
+        error,
+        RuntimeError::Store(
+            StoreError::WakeAlreadyClaimed
+                | StoreError::ControlBlocked
+                | StoreError::HumanControlActive
+                | StoreError::WakeNotEligible
+                | StoreError::WorkBlocked
+                | StoreError::ProjectArchived
+        )
+    ) {
+        tracing::debug!(project = %project, wake = %wake.id, "wake was not claimed by this host and remains available for a later scan");
+        return;
+    }
+
+    let failed_at = runtime.scheduler_now().unwrap_or_else(|_| Timestamp::now());
+    match runtime
+        .defer_wake_failure(
+            CommandId::new(),
+            wake.clone(),
+            WakeFailure::Transient,
+            failed_at,
+            WakeBackoffPolicy::default(),
+        )
+        .await
+    {
+        Ok(WakeRetryDecision::RetryAt(next_attempt_at)) => report_wake_retry(
+            Severity::Warning,
+            project,
+            wake.id,
+            "wake_dispatch_deferred",
+            error,
+            Some(next_attempt_at),
+        ),
+        Ok(WakeRetryDecision::Stop) => report_wake_retry(
+            Severity::Error,
+            project,
+            wake.id,
+            "wake_retries_exhausted",
+            error,
+            None,
+        ),
+        Err(defer_error) => report_wake_retry_persist_failed(project, wake.id, error, &defer_error),
     }
 }
 
