@@ -17,6 +17,7 @@ mod transcript;
 pub(crate) mod user_model;
 #[cfg(target_os = "macos")]
 mod voice;
+mod wake_consumer;
 pub(crate) use decisions::{AnswerSubmissionError, InboxCountOutcome, ProposalTransitionError};
 pub(crate) use project_home::{ProjectHomeLoadOutcome, ProjectHomeTodo};
 pub use runtime_host::RuntimeHost;

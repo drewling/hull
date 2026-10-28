@@ -74,6 +74,7 @@ impl RuntimeHost {
                     }),
                     changed: Notify::new(),
                 });
+                let wake_routes = route_settings.clone();
                 let data = RuntimeProjectData {
                     runtime: runtime.clone(),
                     executor: tokio.handle().clone(),
@@ -92,12 +93,24 @@ impl RuntimeHost {
                     project,
                     project_name,
                 };
+                let wake_consumer = tokio.spawn(super::wake_consumer::run(
+                    runtime.clone(),
+                    wake_routes,
+                    project,
+                    format!("hull-app-{}-{}", std::process::id(), Uuid::new_v4()),
+                    stop_rx,
+                ));
                 if ready_tx.send(Ok(data)).is_err() {
-                    let _ = tokio.block_on(runtime.shutdown(ShutdownMode::Drain));
+                    tokio.block_on(async {
+                        let _ = wake_consumer.await;
+                        let _ = runtime.shutdown(ShutdownMode::Drain).await;
+                    });
                     return;
                 }
                 tokio.block_on(async move {
-                    let _ = stop_rx.await;
+                    if let Err(error) = wake_consumer.await {
+                        tracing::error!(%error, "app wake consumer stopped unexpectedly");
+                    }
                     tracker.close_and_drain().await;
                     let _ = runtime.shutdown(ShutdownMode::Drain).await;
                 });
