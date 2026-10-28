@@ -5,14 +5,15 @@ pub(crate) use bootstrap::ProjectHomeLoadOutcome;
 pub(crate) use bootstrap::ProjectHomeTodo;
 pub(crate) use bootstrap::ProposalTransitionError;
 pub(crate) use bootstrap::TodoPlanLoadState;
+pub(crate) use bootstrap::VoiceTaskError;
 pub(crate) use bootstrap::new_work;
 #[expect(
     unused_imports,
     reason = "Project and Routines screens consume these adapters in their UI steps"
 )]
 pub(crate) use bootstrap::{
-    InboxCountOutcome, ProjectCommandError, ProjectListLoadOutcome, SeatControlRequest,
-    SeatMessageResult, StartedRun, WorkStartPlan, routines, user_model,
+    InboxCountOutcome, ProjectCommandError, ProjectListLoadOutcome, ProjectListSnapshotLoadOutcome,
+    SeatControlRequest, SeatMessageResult, StartedRun, WorkStartPlan, routines, user_model,
 };
 pub use bootstrap::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,

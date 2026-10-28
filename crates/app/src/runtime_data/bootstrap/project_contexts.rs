@@ -1,3 +1,4 @@
+use super::wake_consumer::runtime_diagnostics::{Severity, report_runtime_error};
 use super::{HostProviderRouteSettings, Runtime};
 use hull_core::ProjectId;
 use hull_runtime::ShutdownMode;
@@ -89,6 +90,10 @@ impl ProjectRuntimeContexts {
 
     pub fn data_dir(&self) -> Option<&std::path::Path> {
         self.data_dir.as_deref()
+    }
+
+    pub fn is_startup_project(&self, project: ProjectId) -> bool {
+        self.startup_project == project
     }
 
     pub async fn ensure(&self, project: ProjectId) -> Result<ProjectRuntimeContext, String> {
@@ -188,7 +193,12 @@ impl ProjectRuntimeContexts {
         {
             Ok(page) => page,
             Err(error) => {
-                tracing::warn!(%error, "project wake discovery page failed; it will retry on the next sweep");
+                report_runtime_error(
+                    Severity::Warning,
+                    None,
+                    "project_wake_discovery_page",
+                    &error,
+                );
                 self.discovery_offset.store(0, Ordering::Relaxed);
                 return paused;
             }
@@ -225,7 +235,12 @@ impl ProjectRuntimeContexts {
             {
                 Ok(page) => !page.wakes.is_empty(),
                 Err(error) => {
-                    tracing::warn!(project = %project.id, %error, "project wake discovery failed; it will retry on the next sweep");
+                    report_runtime_error(
+                        Severity::Warning,
+                        Some(project.id),
+                        "project_wake_due_query",
+                        &error,
+                    );
                     false
                 }
             };
@@ -236,10 +251,10 @@ impl ProjectRuntimeContexts {
                 .contains(&project.id);
             if due || recovery_pending {
                 match self.ensure(project.id).await {
-                    Err(error) => {
+                    Err(_) => {
                         self.record_reconciliation(project.id, false).await;
                         paused.insert(project.id);
-                        tracing::error!(project = %project.id, %error, "due project wakes are blocked because their project context could not open");
+                        tracing::error!(project = %project.id, operation = "project_context_open", "due project wakes are blocked because their project context could not open");
                     }
                     Ok(context) => {
                         if let Err(error) =
@@ -247,7 +262,12 @@ impl ProjectRuntimeContexts {
                         {
                             self.record_reconciliation(project.id, false).await;
                             paused.insert(project.id);
-                            tracing::error!(project = %project.id, %error, "due project wakes are paused until startup recovery completes");
+                            report_runtime_error(
+                                Severity::Error,
+                                Some(project.id),
+                                "wake_startup_reconciliation",
+                                &error,
+                            );
                         } else {
                             self.record_reconciliation(project.id, true).await;
                             paused.remove(&project.id);

@@ -146,7 +146,7 @@ impl RenderOnce for HullRow {
     }
 }
 
-fn keyboard_focus_ring(theme: &Theme) -> BoxShadow {
+pub(crate) fn keyboard_focus_ring(theme: &Theme) -> BoxShadow {
     BoxShadow::new(px(0.), px(0.), theme.focus.into())
         .spread_radius(px(1.))
         .inset()
