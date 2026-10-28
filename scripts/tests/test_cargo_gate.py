@@ -102,13 +102,15 @@ class CargoGateTests(unittest.TestCase):
             )
             fake_cargo.chmod(0o755)
 
-            for variable in (
-                "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
-                "RUSTC_WORKSPACE_WRAPPER",
-            ):
-                with self.subTest(variable=variable):
-                    output = root / f"{variable}.txt"
-                    override = f"/explicit/{variable.lower()}"
+            overrides = (
+                ("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "/explicit/cargo-wrapper"),
+                ("RUSTC_WORKSPACE_WRAPPER", "/explicit/legacy-wrapper"),
+                ("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", ""),
+                ("RUSTC_WORKSPACE_WRAPPER", ""),
+            )
+            for index, (variable, override) in enumerate(overrides):
+                with self.subTest(variable=variable, override=override):
+                    output = root / f"{variable}-{index}.txt"
                     completed = run_fake_cargo(
                         fake_cargo,
                         output,
