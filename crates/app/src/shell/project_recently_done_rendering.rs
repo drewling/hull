@@ -13,7 +13,7 @@ pub(super) fn project_home_recently_done(
     let ProjectHomeSection::Ready(snapshot) = &model.recently_done else {
         return div().into_any_element();
     };
-    if snapshot.project != model.project || snapshot.items.is_empty() {
+    if snapshot.project != model.project {
         return div().into_any_element();
     }
 
@@ -22,6 +22,9 @@ pub(super) fn project_home_recently_done(
             return recently_done_missing_item(theme, shell).into_any_element();
         };
         return recently_done_detail(item, theme, shell).into_any_element();
+    }
+    if snapshot.items.is_empty() {
+        return div().into_any_element();
     }
 
     let needs_you_nonempty = matches!(
