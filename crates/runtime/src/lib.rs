@@ -2635,12 +2635,26 @@ impl Runtime {
 
     async fn skill_model_index(&self, project: ProjectId) -> Option<String> {
         let registration = self.inner.tools.get(&(None, "skill".to_owned()))?;
-        let ToolBackend::Skill { user_root } = &registration.backend else {
+        let ToolBackend::Skill {
+            project_root: registered_project_root,
+            user_root,
+        } = &registration.backend
+        else {
             return None;
         };
         let roster = self.project_roster(project, 1).await.ok()?;
-        let project_root = roster.project.root.as_deref().map(Path::new);
-        Some(SkillRegistry::discover(project_root, Some(user_root)).model_index())
+        let project_root = registered_project_root
+            .as_ref()
+            .filter(|(registered_project, _)| *registered_project == project)
+            .map(|(_, root)| root.as_path())
+            .or(roster.project.root.as_deref().map(Path::new));
+        let mut index = SkillRegistry::discover(project_root, user_root.as_deref()).model_index();
+        if user_root.is_none() {
+            index.push_str(
+                "\nUser-level skills are unavailable because HOME is not set. Set HOME to enable them.\n",
+            );
+        }
+        Some(index)
     }
 
     async fn cleanup_failed_attempt_admission(
