@@ -672,6 +672,39 @@ fn needs_you_sidebar_section(
                         .into_any_element(),
                 );
             }
+            if needs_you.rows.len() > 5 || needs_you.next.is_some() {
+                let label = match needs_you.next {
+                    Some(_) => "Show all".to_owned(),
+                    None => format!("Show all {}", needs_you.rows.len()),
+                };
+                let accessibility_label = label.clone();
+                let weak = shell.clone();
+                section = section.child(
+                    Button::new("sidebar-needs-you-show-all")
+                        .ghost()
+                        .w_full()
+                        .h(px(SEAT_ROW_HEIGHT))
+                        .min_w_0()
+                        .px(px(36.))
+                        .justify_start()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .accessibility_label(accessibility_label)
+                        .child(div().w_full().min_w_0().text_left().child(label))
+                        .on_click(move |_, window, cx| {
+                            let _ = weak.update(cx, |shell, cx| {
+                                shell.show_project_home(cx);
+                                shell.project_overlay_open = false;
+                                if let Some(trigger_focus) =
+                                    shell.project_overlay_return_focus.take()
+                                {
+                                    trigger_focus.focus(window, cx);
+                                }
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
         }
     }
     section

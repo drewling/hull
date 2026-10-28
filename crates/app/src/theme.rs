@@ -46,6 +46,7 @@ pub struct Theme {
     pub status_error: Rgba,
     pub status_human: Rgba,
     pub overlay_scrim: Rgba,
+    pub sidebar_flyout_scrim: Rgba,
 }
 
 impl Theme {
@@ -104,6 +105,7 @@ impl Theme {
                 status_error: rgb(0x00f8_7171),
                 status_human: rgb(0x00c4_a5ff),
                 overlay_scrim: rgba(0x0000_0066),
+                sidebar_flyout_scrim: rgba(0x0000_001a),
             }
         } else {
             Self {
@@ -138,6 +140,7 @@ impl Theme {
                 status_error: rgb(0x00b4_2318),
                 status_human: rgb(0x007a_3fd1),
                 overlay_scrim: rgba(0x0000_0033),
+                sidebar_flyout_scrim: rgba(0x0000_001a),
             }
         }
     }

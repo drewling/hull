@@ -74,33 +74,28 @@ pub(super) fn sidebar_overlay(
     anchor: SidebarOverlayAnchor,
 ) -> impl IntoElement {
     let anchored_to_rail = matches!(anchor, SidebarOverlayAnchor::Rail);
-    div()
-        .absolute()
-        .top(px(0.))
-        .left(px(if anchored_to_rail {
-            SIDEBAR_RAIL_WIDTH
-        } else {
-            0.
-        }))
-        .w(px(if anchored_to_rail {
-            crate::sidebar::PROJECT_OVERLAY_WIDTH
-        } else {
-            SIDEBAR_WIDTH
-        }))
-        .h_full()
+    let top = if anchored_to_rail {
+        TITLEBAR_HEIGHT
+    } else {
+        0.0
+    };
+    let width = if anchored_to_rail {
+        crate::sidebar::PROJECT_OVERLAY_WIDTH
+    } else {
+        SIDEBAR_WIDTH
+    };
+    let panel = div()
+        .w(px(width))
         .max_h_full()
         .overflow_y_scrollbar()
+        .pb(px(8.))
         .border_r_1()
         .border_color(theme.border_strong)
         .when(anchored_to_rail, gpui::Styled::shadow_md)
         .child(sidebar(
             window,
             cx,
-            if anchored_to_rail {
-                crate::sidebar::PROJECT_OVERLAY_WIDTH
-            } else {
-                SIDEBAR_WIDTH
-            },
+            width,
             false,
             snapshot,
             projects,
@@ -118,7 +113,27 @@ pub(super) fn sidebar_overlay(
             shell,
             provider_usage,
             switcher,
-        ))
+        ));
+
+    if anchored_to_rail {
+        let height = (window.bounds().size.height - px(top) - px(8.)).max(px(0.));
+        gpui::deferred(
+            gpui::anchored()
+                .anchor(gpui::Anchor::TopLeft)
+                .position(gpui::point(px(SIDEBAR_RAIL_WIDTH), px(top)))
+                .child(panel.h(height)),
+        )
+        .priority(1)
+        .into_any_element()
+    } else {
+        div()
+            .absolute()
+            .top(px(0.))
+            .left(px(0.))
+            .h_full()
+            .child(panel)
+            .into_any_element()
+    }
 }
 
 pub(super) fn fixture_appearance(system_appearance: WindowAppearance) -> WindowAppearance {
@@ -588,6 +603,7 @@ pub(super) fn inbox_row(
         .child(
             h_flex()
                 .h(px(28.))
+                .w_full()
                 .gap(px(crate::sidebar::STATUS_GAP))
                 .child(
                     div()
@@ -732,6 +748,8 @@ fn projects_rail_button(
         .selected(selected || selection.project_overlay_open)
         .focusable()
         .size(px(crate::sidebar::RAIL_BUTTON))
+        .ml(px((SIDEBAR_RAIL_WIDTH - crate::sidebar::RAIL_BUTTON) / 2.))
+        .rounded(px(CONTROL_RADIUS))
         .flex()
         .items_center()
         .justify_center()
