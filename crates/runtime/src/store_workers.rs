@@ -73,19 +73,21 @@ impl StoreWorkerPool {
             .as_ref()
             .cloned()
             .ok_or(RuntimeError::ShuttingDown)?;
-        let operation_use = match project_operation {
-            Some((project_operation, run)) => Some(
-                project_operation
-                    .enter_run(&store, run)
-                    .map_err(RuntimeError::Store)?,
-            ),
-            None => None,
-        };
-
         tokio::task::spawn_blocking(move || {
             let _guard = guard;
             let _permit = permit;
-            let _operation_use = operation_use;
+            // Entering the project gate takes a synchronous mutex that recovery
+            // may hold while doing SQLite work. Keep that contention off Tokio
+            // workers. If recovery closes admission before this closure starts,
+            // entry fails here and the Store mutation is not run.
+            let _operation_use = match project_operation {
+                Some((project_operation, run)) => Some(
+                    project_operation
+                        .enter_run(&store, run)
+                        .map_err(RuntimeError::Store)?,
+                ),
+                None => None,
+            };
             operation(store)
         })
         .await

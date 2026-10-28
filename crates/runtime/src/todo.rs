@@ -657,6 +657,86 @@ mod tests {
         ));
     }
 
+    #[tokio::test]
+    async fn queued_store_call_cannot_enter_after_project_recovery_closes_admission() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path().join("store.sqlite")).unwrap();
+        let project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), project, "Queued recovery")
+            .unwrap();
+        let operation_permit = store.begin_project_operation(project).unwrap();
+        let project_operation = operation_permit.as_ref();
+        let store_handle = Arc::new(Mutex::new(Some(store.clone())));
+        let workers = Arc::new(crate::store_workers::StoreWorkerPool::new(1));
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let first_workers = workers.clone();
+        let first_store = store_handle.clone();
+        let first = tokio::spawn(async move {
+            first_workers
+                .call(first_store, move |_store| {
+                    started_tx
+                        .send(())
+                        .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+                    release_rx
+                        .recv()
+                        .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+                    Ok(())
+                })
+                .await
+        });
+        tokio::task::spawn_blocking(move || started_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        let mutation_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mutation_started_in_worker = mutation_started.clone();
+        let queued_workers = workers.clone();
+        let queued_store = store_handle.clone();
+        let queued = tokio::spawn(async move {
+            queued_workers
+                .call_for_run(
+                    queued_store,
+                    project_operation,
+                    RunId::new(),
+                    move |_store| {
+                        mutation_started_in_worker.store(true, Ordering::Release);
+                        Ok(())
+                    },
+                )
+                .await
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            while workers.in_flight() != 2 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+
+        drop(operation_permit);
+        let recovery = match store.begin_project_recovery(project).unwrap() {
+            crate::RecoveryStart::Lease(recovery) => recovery,
+            crate::RecoveryStart::AlreadyReady => {
+                panic!("abandoned operation must close admission")
+            }
+        };
+        release_tx.send(()).unwrap();
+        assert!(matches!(first.await.unwrap(), Ok(())));
+        assert!(matches!(
+            queued.await.unwrap(),
+            Err(RuntimeError::Store(StoreError::InvalidOperationPermit))
+        ));
+        assert!(
+            !mutation_started.load(Ordering::Acquire),
+            "a Store mutation must not run after recovery wins admission"
+        );
+        drop(recovery);
+        assert_eq!(workers.in_flight(), 0);
+    }
+
     type ObservedRequests = Arc<Mutex<Vec<Vec<(Role, Vec<String>)>>>>;
 
     struct TodoToolProvider {
