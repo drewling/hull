@@ -216,23 +216,23 @@ fn coordinator_child() {
             let fence = acquire_owner(&store, project, seat, "coordinator-sequential-child").fence;
             let before = store.startup_snapshot(project, 100).unwrap();
             assert_eq!(before.seats.len(), 1);
-            assert_eq!(before.seats[0].revision, 1);
+            assert_eq!(before.seats[0].revision, 2);
             assert_eq!(before.seats[0].state, SeatLifecycleState::IdlePending);
             let cursor = store.snapshot(project).unwrap().cursor;
 
             assert!(matches!(
-                set_lifecycle(&store, project, seat, 0, SeatLifecycleState::Awake, fence),
+                set_lifecycle(&store, project, seat, 1, SeatLifecycleState::Awake, fence),
                 Err(StoreError::RevisionConflict)
             ));
             assert_eq!(store.snapshot(project).unwrap().cursor, cursor);
             let unchanged = store.startup_snapshot(project, 100).unwrap();
-            assert_eq!(unchanged.seats[0].revision, 1);
+            assert_eq!(unchanged.seats[0].revision, 2);
             assert_eq!(unchanged.seats[0].state, SeatLifecycleState::IdlePending);
 
-            set_lifecycle(&store, project, seat, 1, SeatLifecycleState::Awake, fence)
+            set_lifecycle(&store, project, seat, 2, SeatLifecycleState::Awake, fence)
                 .expect("fresh revision commits after stale CAS rejection");
             let after = store.startup_snapshot(project, 100).unwrap();
-            assert_eq!(after.seats[0].revision, 2);
+            assert_eq!(after.seats[0].revision, 3);
             assert_eq!(after.seats[0].state, SeatLifecycleState::Awake);
             println!("STORE_COORDINATOR_SEQUENTIAL_CHILD_CAS_OK");
         }
@@ -264,7 +264,7 @@ fn cloned_store_handles_interleave_independent_writes_without_lost_updates() {
                 &first_store,
                 project,
                 first_seat,
-                0,
+                1,
                 SeatLifecycleState::IdlePending,
                 first_fence,
             )
@@ -277,7 +277,7 @@ fn cloned_store_handles_interleave_independent_writes_without_lost_updates() {
                 &second_store,
                 project,
                 second_seat,
-                0,
+                1,
                 SeatLifecycleState::IdlePending,
                 second_fence,
             )
@@ -289,7 +289,7 @@ fn cloned_store_handles_interleave_independent_writes_without_lost_updates() {
 
     let snapshot = store.startup_snapshot(project, 100).unwrap();
     assert_eq!(snapshot.seats.len(), 2);
-    assert!(snapshot.seats.iter().all(|seat| seat.revision == 1));
+    assert!(snapshot.seats.iter().all(|seat| seat.revision == 2));
     assert_eq!(
         store
             .events_after(project, starting_cursor, 10)
@@ -316,7 +316,7 @@ fn same_revision_cloned_handle_writers_have_one_cas_winner_without_lost_updates(
         &store,
         project,
         first_seat,
-        0,
+        1,
         SeatLifecycleState::IdlePending,
         first_fence,
     )
@@ -325,7 +325,7 @@ fn same_revision_cloned_handle_writers_have_one_cas_winner_without_lost_updates(
         &store,
         project,
         second_seat,
-        0,
+        1,
         SeatLifecycleState::IdlePending,
         second_fence,
     )
@@ -335,7 +335,7 @@ fn same_revision_cloned_handle_writers_have_one_cas_winner_without_lost_updates(
         &store,
         project,
         first_seat,
-        1,
+        2,
         SeatLifecycleState::Awake,
         SeatLifecycleState::IdlePending,
         first_fence,
@@ -357,7 +357,7 @@ fn same_revision_cloned_handle_writers_have_one_cas_winner_without_lost_updates(
             .find(|seat| seat.seat == first_seat)
             .unwrap()
             .revision,
-        2
+        3
     );
     assert_eq!(
         final_snapshot
@@ -366,7 +366,7 @@ fn same_revision_cloned_handle_writers_have_one_cas_winner_without_lost_updates(
             .find(|seat| seat.seat == second_seat)
             .unwrap()
             .revision,
-        1,
+        2,
         "the unrelated concurrent seat update must not be lost"
     );
     assert_eq!(
@@ -418,7 +418,7 @@ fn sequential_second_process_rejects_stale_cas_then_preserves_both_commits() {
         &store,
         project,
         seat,
-        0,
+        1,
         SeatLifecycleState::IdlePending,
         initial_fence,
     )
@@ -447,7 +447,7 @@ fn sequential_second_process_rejects_stale_cas_then_preserves_both_commits() {
     let reopened = Store::open(&database).unwrap();
     let snapshot = reopened.startup_snapshot(project, 100).unwrap();
     assert_eq!(snapshot.seats.len(), 1);
-    assert_eq!(snapshot.seats[0].revision, 2);
+    assert_eq!(snapshot.seats[0].revision, 3);
     assert_eq!(snapshot.seats[0].state, SeatLifecycleState::Awake);
     assert_eq!(
         reopened
