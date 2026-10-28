@@ -24,7 +24,7 @@ Source guides: [core](../../crates/core/README.md), [store](../../crates/store/R
 
 - [Domain](domain.md): projects required, missions and slices optional, task vs obligation, seat ownership.
 - [Durability and events](durability-and-events.md): one SQLite store is operational truth; commands, restart, effect uncertainty, cursors.
-- [Terminal](terminal.md): runtime owns PTY and trusted input, app owns rendering and focus.
+- [Terminal](terminal.md): Runtime owns PTY transport and trusted input. The app currently has no terminal or transcript destination.
 - [Decision runtime](decision-runtime.md), [Routine scheduler](routine-scheduler.md), [User model](user-model.md), [Autonomy](autonomy.md), [Voice](voice.md).
 
 ## Rules
