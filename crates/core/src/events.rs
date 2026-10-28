@@ -210,6 +210,9 @@ pub enum DomainEvent {
         #[serde(default)]
         root: Option<PathBuf>,
     },
+    PortableProjectDefinitionImported {
+        source_hash: crate::ContentHash,
+    },
     ProjectRenamed {
         name: String,
     },
