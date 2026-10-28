@@ -55,73 +55,7 @@ fn project_home_active_work_rows(
         .rounded(px(SURFACE_RADIUS))
         .overflow_hidden();
     for (index, item) in snapshot.items.iter().enumerate() {
-        let scope = active_work_scope_label(item, model);
-        let pending = pending_obligations_label(&item.pending_obligations);
-        let running = running_seats_label(&item.current_running_seat_ids);
-        let status = active_work_status_label(item);
-        let status_color = if status == "Running" {
-            theme.status_running
-        } else {
-            theme.text_muted
-        };
-        let title = item.title.clone();
-        list = list.child(
-            h_flex()
-                .w_full()
-                .items_start()
-                .gap(px(spacing::SM))
-                .px(px(spacing::MD))
-                .py(px(spacing::SM))
-                .when(index > 0, |row| row.border_t_1().border_color(theme.border))
-                .child(
-                    div()
-                        .mt(px(spacing::XS))
-                        .size(px(spacing::SM))
-                        .rounded(px(SURFACE_RADIUS))
-                        .bg(status_color),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(spacing::XXXS))
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .min_w_0()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(spacing::SM))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(px(BODY_SIZE))
-                                        .child(title),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(META_SIZE))
-                                        .text_color(theme.text_muted)
-                                        .child(status),
-                                ),
-                        )
-                        .child(
-                            h_flex()
-                                .flex_wrap()
-                                .gap(px(spacing::XS))
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text_muted)
-                                .child(scope)
-                                .child("·")
-                                .child(pending)
-                                .child("·")
-                                .child(running),
-                        ),
-                ),
-        );
+        list = list.child(project_home_active_work_row(index, item, model, theme));
     }
     let mut content = div()
         .w_full()
@@ -138,6 +72,108 @@ fn project_home_active_work_rows(
         );
     }
     content
+}
+
+fn project_home_active_work_row(
+    index: usize,
+    item: &hull_runtime::ProjectActiveWorkItem,
+    model: &ProjectHomeModel,
+    theme: &Theme,
+) -> impl IntoElement {
+    let scope = active_work_scope_label(item, model);
+    let pending = pending_obligations_label(&item.pending_obligations);
+    let status_unconfirmed = model.folder_issue.is_some() || model.recovery_issue.is_some();
+    let running = running_seats_label(&item.current_running_seat_ids, status_unconfirmed);
+    let recovery_issue = project_recovery_issue_for_item(item, model.recovery_issue);
+    let status = active_work_status_label(item, recovery_issue, status_unconfirmed);
+    let status_color = if status == "Running" {
+        theme.status_running
+    } else {
+        theme.text_muted
+    };
+    let title = item.title.clone();
+
+    h_flex()
+        .w_full()
+        .items_start()
+        .gap(px(spacing::SM))
+        .px(px(spacing::MD))
+        .py(px(spacing::SM))
+        .when(index > 0, |row| row.border_t_1().border_color(theme.border))
+        .child(
+            div()
+                .mt(px(spacing::XS))
+                .size(px(spacing::SM))
+                .rounded(px(SURFACE_RADIUS))
+                .bg(status_color),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XXXS))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(spacing::SM))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(BODY_SIZE))
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child(status),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap(px(spacing::XS))
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(scope)
+                        .child("·")
+                        .child(pending)
+                        .child("·")
+                        .child(running),
+                )
+                .when_some(recovery_issue, |row, issue| {
+                    row.child(
+                        div()
+                            .w_full()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(issue.wake_admission_message()),
+                    )
+                }),
+        )
+}
+
+fn project_recovery_issue_for_item(
+    item: &hull_runtime::ProjectActiveWorkItem,
+    recovery_issue: Option<crate::shell::runtime_data::ProjectRecoveryIssue>,
+) -> Option<crate::shell::runtime_data::ProjectRecoveryIssue> {
+    let pending = matches!(
+        &item.pending_obligations,
+        hull_core::ViewAvailability::Available(pending) if pending.count > 0
+    );
+    let no_running_seats = matches!(
+        &item.current_running_seat_ids,
+        hull_core::ViewAvailability::Available(seats) if seats.is_empty()
+    );
+    (pending && no_running_seats)
+        .then_some(recovery_issue)
+        .flatten()
 }
 
 fn active_work_scope_label(
@@ -185,12 +221,24 @@ fn active_work_scope_label(
     }
 }
 
-fn active_work_status_label(item: &hull_runtime::ProjectActiveWorkItem) -> &'static str {
-    if matches!(
+fn active_work_status_label(
+    item: &hull_runtime::ProjectActiveWorkItem,
+    recovery_issue: Option<crate::shell::runtime_data::ProjectRecoveryIssue>,
+    status_unconfirmed: bool,
+) -> &'static str {
+    let has_running_seats = matches!(
         &item.current_running_seat_ids,
         hull_core::ViewAvailability::Available(seats) if !seats.is_empty()
-    ) {
-        return "Running";
+    );
+    if has_running_seats {
+        return if status_unconfirmed {
+            "Recorded as running"
+        } else {
+            "Running"
+        };
+    }
+    if recovery_issue.is_some() {
+        return "Wake admission paused";
     }
     if matches!(
         &item.pending_obligations,
@@ -234,11 +282,20 @@ fn pending_obligations_label(
 
 fn running_seats_label(
     availability: &hull_core::ViewAvailability<Vec<hull_core::SeatId>>,
+    status_unconfirmed: bool,
 ) -> String {
     match availability {
+        hull_core::ViewAvailability::Available(seats) if seats.is_empty() && status_unconfirmed => {
+            "No recorded running seats".to_owned()
+        }
         hull_core::ViewAvailability::Available(seats) if seats.is_empty() => {
             "No running seats".to_owned()
         }
+        hull_core::ViewAvailability::Available(seats) if status_unconfirmed => format!(
+            "{} {} recorded as running",
+            seats.len(),
+            if seats.len() == 1 { "seat" } else { "seats" }
+        ),
         hull_core::ViewAvailability::Available(seats) => format!(
             "{} running {}",
             seats.len(),
@@ -247,5 +304,62 @@ fn running_seats_label(
         hull_core::ViewAvailability::Unknown => "Running seats unknown".to_owned(),
         hull_core::ViewAvailability::Unavailable => "Running seats unavailable".to_owned(),
         hull_core::ViewAvailability::Unsupported => "Running seat status not supported".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell::runtime_data::ProjectRecoveryIssue;
+    use hull_core::{SeatId, TaskId, ViewAvailability};
+
+    fn pending_item(
+        running_seats: ViewAvailability<Vec<SeatId>>,
+    ) -> hull_runtime::ProjectActiveWorkItem {
+        hull_runtime::ProjectActiveWorkItem {
+            task: TaskId::new(),
+            title: "Continue project work".to_owned(),
+            scope: ViewAvailability::Unknown,
+            current_running_seat_ids: running_seats,
+            pending_obligations: ViewAvailability::Available(
+                hull_runtime::PendingWorkObligations {
+                    count: 1,
+                    owner_seat_ids: Vec::new(),
+                },
+            ),
+        }
+    }
+
+    #[test]
+    fn project_recovery_pauses_only_known_pending_work_without_running_seats() {
+        let issue = Some(ProjectRecoveryIssue::MissingRoot);
+        let pending = pending_item(ViewAvailability::Available(Vec::new()));
+        let admitted = pending_item(ViewAvailability::Available(vec![SeatId::new()]));
+        let seat_state_unknown = pending_item(ViewAvailability::Unknown);
+        let pending_issue = project_recovery_issue_for_item(&pending, issue);
+        let admitted_issue = project_recovery_issue_for_item(&admitted, issue);
+        let unknown_seat_issue = project_recovery_issue_for_item(&seat_state_unknown, issue);
+
+        assert_eq!(
+            active_work_status_label(&pending, pending_issue, false),
+            "Wake admission paused"
+        );
+        assert_eq!(
+            active_work_status_label(&admitted, admitted_issue, false),
+            "Running"
+        );
+        assert_eq!(
+            active_work_status_label(&admitted, admitted_issue, true),
+            "Recorded as running"
+        );
+        assert_eq!(
+            active_work_status_label(&seat_state_unknown, unknown_seat_issue, false),
+            "Pending"
+        );
+        assert_eq!(active_work_status_label(&pending, None, false), "Pending");
+        assert_eq!(
+            running_seats_label(&ViewAvailability::Available(vec![SeatId::new()]), true),
+            "1 seat recorded as running"
+        );
     }
 }

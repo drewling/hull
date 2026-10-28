@@ -427,6 +427,9 @@ fn project_sidebar_tree(
             .child(sidebar_tree_status("Loading project sections…", theme));
     };
 
+    let status_unconfirmed = home.folder_issue.is_some() || home.recovery_issue.is_some();
+    let sidebar_seats = sidebar_seats_for_unconfirmed_status(seats, status_unconfirmed);
+
     div()
         .w_full()
         .flex()
@@ -437,12 +440,33 @@ fn project_sidebar_tree(
         ))
         .child(seats_sidebar_section(
             home,
-            seats,
+            &sidebar_seats,
             sidebar_width,
             theme,
             selection,
             shell,
         ))
+}
+
+pub(super) fn sidebar_seats_for_unconfirmed_status(
+    seats: &[AppSeat],
+    status_unconfirmed: bool,
+) -> Vec<AppSeat> {
+    seats
+        .iter()
+        .cloned()
+        .map(|mut seat| {
+            if status_unconfirmed {
+                seat.status = AppSeatStatus::Unknown;
+                seat.age.clear();
+                "Live status unconfirmed".clone_into(&mut seat.activity_detail);
+                seat.current_task = seat
+                    .current_task
+                    .map(|task| format!("Recorded task: {task}"));
+            }
+            seat
+        })
+        .collect()
 }
 
 fn needs_you_sidebar_section(
