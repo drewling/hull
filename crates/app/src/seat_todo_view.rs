@@ -1,8 +1,8 @@
 //! Compact presentation of the persisted plan shared by a seat and its project lead.
 
 use gpui::{
-    Context, FocusHandle, MouseButton, Render, ScrollHandle, StatefulInteractiveElement, Task,
-    Window, div, prelude::*, px,
+    Context, MouseButton, Render, ScrollHandle, StatefulInteractiveElement, Task, Window, div,
+    prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
@@ -24,8 +24,6 @@ pub(crate) struct SeatTodoView {
     theme: Theme,
     load_task: Option<Task<()>>,
     load_generation: u64,
-    plan_focus: FocusHandle,
-    refresh_focus: FocusHandle,
     cue_measure_scheduled: bool,
 }
 
@@ -45,8 +43,6 @@ impl SeatTodoView {
             theme: *theme,
             load_task: None,
             load_generation: 0,
-            plan_focus: cx.focus_handle().tab_stop(true),
-            refresh_focus: cx.focus_handle().tab_stop(true),
             cue_measure_scheduled: false,
         };
         view.load(cx);
@@ -130,7 +126,7 @@ impl SeatTodoView {
         };
     }
 
-    fn render_header(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_header(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let (summary, error) = match &self.state {
             TodoPlanLoadState::Loading => ("Loading saved steps…".to_owned(), None),
             TodoPlanLoadState::Failed(error) => (String::new(), Some(error)),
@@ -143,123 +139,87 @@ impl SeatTodoView {
             .min_w_0()
             .items_center()
             .gap(px(spacing::SM))
-            .child(self.render_plan_toggle(window, summary, summary_color, cx))
-            .child(self.render_plan_refresh(window, cx))
+            .child(self.render_plan_toggle(summary, summary_color, cx))
+            .child(self.render_plan_refresh(cx))
     }
 
     fn render_plan_toggle(
         &mut self,
-        window: &Window,
         summary: String,
         summary_color: gpui::Rgba,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Button {
         let expanded = self.expanded;
-        let focus = self.plan_focus.clone();
         let theme = self.theme;
-        div()
+        Button::new("toggle-seat-todo-plan")
             .flex_1()
             .min_w_0()
-            .track_focus(&focus)
-            .tab_stop(true)
             .rounded(px(CONTROL_RADIUS))
             .border_1()
-            .border_color(if focus.is_focused(window) {
-                theme.focus
+            .border_color(gpui::rgba(0x0000_0000))
+            .focus_visible(|style| style.border_color(theme.focus))
+            .secondary()
+            .small()
+            .w_full()
+            .accessibility_label(if expanded {
+                "Collapse work plan"
             } else {
-                gpui::rgba(0x0000_0000)
+                "Expand work plan"
             })
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if is_plain_button_activation(event) {
-                    this.expanded = !this.expanded;
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    cx.notify();
-                }
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.expanded = !this.expanded;
+                cx.notify();
             }))
             .child(
-                Button::new("toggle-seat-todo-plan")
-                    .tab_stop(false)
-                    .secondary()
-                    .small()
+                h_flex()
                     .w_full()
-                    .accessibility_label(if expanded {
-                        "Collapse work plan"
-                    } else {
-                        "Expand work plan"
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.expanded = !this.expanded;
-                        cx.notify();
-                    }))
+                    .min_w_0()
+                    .overflow_hidden()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(spacing::SM))
                     .child(
-                        h_flex()
-                            .w_full()
+                        div()
+                            .flex_none()
+                            .text_size(px(BODY_SIZE))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child("Work plan"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
                             .min_w_0()
-                            .overflow_hidden()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(spacing::SM))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_size(px(BODY_SIZE))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .child("Work plan"),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_ellipsis()
-                                    .text_size(px(META_SIZE))
-                                    .text_color(summary_color)
-                                    .child(summary),
-                            )
-                            .child(
-                                Icon::new(if expanded {
-                                    IconName::ChevronUp
-                                } else {
-                                    IconName::ChevronDown
-                                })
-                                .xsmall()
-                                .flex_none()
-                                .text_color(theme.text_muted),
-                            ),
+                            .text_ellipsis()
+                            .text_size(px(META_SIZE))
+                            .text_color(summary_color)
+                            .child(summary),
+                    )
+                    .child(
+                        Icon::new(if expanded {
+                            IconName::ChevronUp
+                        } else {
+                            IconName::ChevronDown
+                        })
+                        .xsmall()
+                        .flex_none()
+                        .text_color(theme.text_muted),
                     ),
             )
     }
 
-    fn render_plan_refresh(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focus = self.refresh_focus.clone();
+    fn render_plan_refresh(&mut self, cx: &mut Context<Self>) -> Button {
         let theme = self.theme;
-        div()
-            .track_focus(&focus)
-            .tab_stop(true)
+        Button::new("refresh-seat-todo-plan")
             .rounded(px(CONTROL_RADIUS))
             .border_1()
-            .border_color(if focus.is_focused(window) {
-                theme.focus
-            } else {
-                gpui::rgba(0x0000_0000)
-            })
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if is_plain_button_activation(event) {
-                    this.load(cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }))
-            .child(
-                Button::new("refresh-seat-todo-plan")
-                    .tab_stop(false)
-                    .label(todo_plan_refresh_label(&self.state))
-                    .small()
-                    .outline()
-                    .flex_shrink_0()
-                    .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
-            )
+            .border_color(gpui::rgba(0x0000_0000))
+            .focus_visible(|style| style.border_color(theme.focus))
+            .label(todo_plan_refresh_label(&self.state))
+            .small()
+            .outline()
+            .flex_shrink_0()
+            .on_click(cx.listener(|this, _, _, cx| this.load(cx)))
     }
 
     fn render_expanded_plan(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -360,7 +320,7 @@ impl Render for SeatTodoView {
             .bg(self.theme.surface)
             .border_b_1()
             .border_color(self.theme.border);
-        panel = panel.child(self.render_header(window, cx));
+        panel = panel.child(self.render_header(cx));
         if self.expanded {
             panel = panel.child(self.render_expanded_plan(cx));
         }
@@ -501,17 +461,6 @@ fn todo_plan_refresh_label(state: &TodoPlanLoadState) -> &'static str {
     }
 }
 
-fn is_plain_button_activation(event: &gpui::KeyDownEvent) -> bool {
-    let modifiers = event.keystroke.modifiers;
-    !event.is_held
-        && !modifiers.shift
-        && !modifiers.control
-        && !modifiers.alt
-        && !modifiers.platform
-        && !modifiers.function
-        && matches!(event.keystroke.key.as_str(), "enter" | "space")
-}
-
 fn should_show_more_steps(offset: gpui::Pixels, max_offset: gpui::Pixels) -> bool {
     max_offset > px(0.) && offset > -max_offset
 }
@@ -519,6 +468,29 @@ fn should_show_more_steps(offset: gpui::Pixels, max_offset: gpui::Pixels) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{KeyDownEvent, KeyUpEvent, Keystroke, VisualTestContext};
+
+    fn assert_focused_button(window: &mut VisualTestContext, label: &str) {
+        window.update(|window, _| {
+            let control = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|snapshot| snapshot.label() == Some(label))
+                .unwrap_or_else(|| panic!("missing accessible button {label:?}"));
+            assert_eq!(control.role(), Some(gpui::Role::Button));
+            assert_eq!(control.label(), Some(label));
+            assert_eq!(control.focused(), Some(true));
+        });
+    }
+
+    fn activate_button_key(window: &mut VisualTestContext, key: &str) {
+        let keystroke = Keystroke::parse(key).expect("valid keyboard activation key");
+        window.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        window.simulate_event(KeyUpEvent { keystroke });
+    }
 
     #[gpui::test]
     fn old_seat_plan_projection_is_ignored_after_target_switch(test_cx: &mut gpui::TestAppContext) {
@@ -662,16 +634,13 @@ mod tests {
             });
         });
 
-        let stops = window.update(|_, cx| {
-            let view = view.read(cx);
-            vec![
-                ("Work plan", view.plan_focus.clone()),
-                ("Refresh", view.refresh_focus.clone()),
-            ]
-        });
         window.update(|window, cx| window.draw(cx).clear(cx));
-        window.update(|window, cx| stops[0].1.focus(window, cx));
-        crate::focus_test_support::assert_tab_cycle(window, &stops, 0);
+        window.update(|window, cx| window.focus_next(cx));
+        assert_focused_button(window, "Expand work plan");
+        window.simulate_keystrokes("tab");
+        assert_focused_button(window, "Refresh");
+        window.simulate_keystrokes("shift-tab");
+        assert_focused_button(window, "Expand work plan");
 
         window.simulate_keystrokes("cmd-enter");
         window.update(|_, cx| {
@@ -681,19 +650,21 @@ mod tests {
             );
         });
 
-        window.simulate_keystrokes("space");
+        activate_button_key(window, "space");
         window.update(|_, cx| {
             assert!(view.read(cx).expanded, "Space expands the Work plan");
         });
-        window.simulate_keystrokes("enter");
+        assert_focused_button(window, "Collapse work plan");
+        activate_button_key(window, "enter");
         window.update(|_, cx| {
             assert!(!view.read(cx).expanded, "Enter collapses the Work plan");
         });
+        assert_focused_button(window, "Expand work plan");
 
         window.simulate_keystrokes("tab");
-        window.update(|window, _| assert!(stops[1].1.is_focused(window)));
+        assert_focused_button(window, "Refresh");
         let generation_before_refresh = window.update(|_, cx| view.read(cx).load_generation);
-        window.simulate_keystrokes("enter");
+        activate_button_key(window, "enter");
         window.update(|_, cx| {
             assert!(
                 view.read(cx).load_generation > generation_before_refresh,
