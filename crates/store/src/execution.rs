@@ -3,8 +3,9 @@ use super::{
     CommitReceipt, DomainEvent, Generation, OwnerFence, ProjectId, ProjectOperationRef,
     RecoverySnapshot, RunContext, RunId, RunRecord, RunState, Store, StoreError, Timestamp,
     append_event, current_cursor, load_run_context, load_unsettled_effects, next_aggregate_version,
-    parse_attempt_state, parse_id, parse_run_state, payload_hash, replay_receipt, run_state_text,
-    save_receipt, start_attempt_in_transaction, validate_fence, validate_run_owner_fence,
+    parse_attempt_state, parse_id, parse_run_state, payload_hash, pending_queue_item_id,
+    replay_receipt, run_state_text, save_receipt, start_attempt_in_transaction, validate_fence,
+    validate_run_recovery_fence, validate_run_terminal_fence,
     validate_unblocked_pending_obligation,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -57,6 +58,8 @@ impl Store {
                 Timestamp::now(),
             )?;
             validate_unblocked_pending_obligation(&transaction, context.task, context.owner.seat)?;
+            let source_queue_item =
+                pending_queue_item_id(&transaction, context.task, context.owner.seat)?;
             let existing: Option<String> = transaction
                 .query_row(
                     "SELECT context_json FROM runs WHERE id=?1",
@@ -68,7 +71,7 @@ impl Store {
                 return Err(StoreError::InvalidTransition);
             }
             transaction.execute(
-                "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation) VALUES(?1,?2,?3,?4,'running',?5,?6)",
+                "INSERT INTO runs(id,project_id,task_id,context_json,state,owner_seat,owner_generation,source_queue_item_id) VALUES(?1,?2,?3,?4,'running',?5,?6,?7)",
                 params![
                     context.run.to_string(),
                     context.scope.project().to_string(),
@@ -76,6 +79,7 @@ impl Store {
                     serde_json::to_string(&context)?,
                     context.owner.seat.to_string(),
                     i64::try_from(context.owner.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    source_queue_item.to_string(),
                 ],
             )?;
             super::routine::occurrence_started(
@@ -179,6 +183,7 @@ impl Store {
             state,
             fence,
             operation.project(),
+            false,
         )
     }
 
@@ -211,9 +216,13 @@ impl Store {
         }
         self.ensure_run_exists(run)?;
         let _recovery_use = recovery.enter(self, project)?;
-        self.transition_attempt_for_project(command_id, run, attempt, state, fence, project)
+        self.transition_attempt_for_project(command_id, run, attempt, state, fence, project, true)
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "This shared transition helper keeps the authorization mode and durable transition inputs explicit."
+    )]
     fn transition_attempt_for_project(
         &self,
         command_id: CommandId,
@@ -222,6 +231,7 @@ impl Store {
         state: AttemptState,
         fence: OwnerFence,
         project: ProjectId,
+        recovery_authorized: bool,
     ) -> Result<CommitReceipt, StoreError> {
         let payload_hash = payload_hash("transition_attempt", &(run, attempt, state, fence))?;
         self.with_connection(|connection| {
@@ -230,19 +240,35 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            validate_run_owner_fence(&transaction, run, fence)?;
+            let original_run_fence = if recovery_authorized {
+                Some(validate_run_recovery_fence(&transaction, run, fence)?.1)
+            } else {
+                let _ = validate_run_terminal_fence(&transaction, run, fence)?;
+                None
+            };
             let context = load_run_context(&transaction, run)?;
-            let current: Option<String> = transaction
+            let current: Option<(String, String, i64)> = transaction
                 .query_row(
-                    "SELECT state FROM attempts WHERE run_id=?1 AND attempt_id=?2",
+                    "SELECT state,owner_seat,owner_generation FROM attempts WHERE run_id=?1 AND attempt_id=?2",
                     params![run.to_string(), attempt.to_string()],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()?;
             let Some(current) = current else {
                 return Err(StoreError::AttemptNotFound);
             };
-            if parse_attempt_state(&current)? != AttemptState::Running || state == AttemptState::Running {
+            let attempt_fence = OwnerFence::new(
+                parse_id(&current.1)?,
+                Generation::new(
+                    u64::try_from(current.2)
+                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                )
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            );
+            if attempt_fence != original_run_fence.unwrap_or(fence)
+                || parse_attempt_state(&current.0)? != AttemptState::Running
+                || state == AttemptState::Running
+            {
                 return Err(StoreError::InvalidTransition);
             }
             transaction.execute(
@@ -299,7 +325,7 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            validate_run_owner_fence(&transaction, run, fence)?;
+            let (_, handed_off_source) = validate_run_terminal_fence(&transaction, run, fence)?;
             let attempt_row: Option<(String, String, i64)> = transaction
                 .query_row(
                     "SELECT state,owner_seat,owner_generation FROM attempts WHERE run_id=?1 AND attempt_id=?2",
@@ -320,6 +346,16 @@ impl Store {
             if attempt_fence != fence || parse_attempt_state(&attempt_state)? != AttemptState::Running
             {
                 return Err(StoreError::InvalidTransition);
+            }
+            if handed_off_source {
+                let another_running_attempt: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND attempt_id!=?2 AND state='running')",
+                    params![run.to_string(), attempt.to_string()],
+                    |row| row.get(0),
+                )?;
+                if another_running_attempt {
+                    return Err(StoreError::InvalidTransition);
+                }
             }
 
             let context = load_run_context(&transaction, run)?;
@@ -388,7 +424,7 @@ impl Store {
     ) -> Result<CommitReceipt, StoreError> {
         self.ensure_run_exists(run)?;
         let _operation_use = operation.enter_run(self, run)?;
-        self.transition_run_for_project(command_id, run, state, fence, operation.project())
+        self.transition_run_for_project(command_id, run, state, fence, operation.project(), false)
     }
 
     /// Applies a recovery-owned terminal run transition while project admission is closed.
@@ -415,7 +451,7 @@ impl Store {
         }
         self.ensure_run_exists(run)?;
         let _recovery_use = recovery.enter(self, project)?;
-        self.transition_run_for_project(command_id, run, state, fence, project)
+        self.transition_run_for_project(command_id, run, state, fence, project, true)
     }
 
     fn transition_run_for_project(
@@ -425,6 +461,7 @@ impl Store {
         state: RunState,
         fence: OwnerFence,
         project: ProjectId,
+        recovery_authorized: bool,
     ) -> Result<CommitReceipt, StoreError> {
         let payload_hash = payload_hash("transition_run", &(run, state, fence))?;
         self.with_connection(|connection| {
@@ -434,9 +471,24 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            validate_run_owner_fence(&transaction, run, fence)?;
+            let handed_off_source = if recovery_authorized {
+                let _ = validate_run_recovery_fence(&transaction, run, fence)?;
+                false
+            } else {
+                validate_run_terminal_fence(&transaction, run, fence)?.1
+            };
             if state == RunState::Running {
                 return Err(StoreError::InvalidTransition);
+            }
+            if handed_off_source {
+                let has_running_attempt: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
+                    [run.to_string()],
+                    |row| row.get(0),
+                )?;
+                if has_running_attempt {
+                    return Err(StoreError::InvalidTransition);
+                }
             }
             if state == RunState::Interrupted {
                 let has_running_attempt: bool = transaction.query_row(
