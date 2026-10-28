@@ -2,9 +2,9 @@ use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
 use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, MessageId, NextDue, NominalRange,
     NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
-    OccurrenceResolution, OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId, Role,
-    RoutineDefinition, RoutineId, RoutineRevision, SkipReason, SourceRevision, TaskId, Timestamp,
-    WakeId,
+    OccurrenceResolution, OccurrenceTiming, OwnerFence, ProjectId, ProjectRelativePath,
+    QueueItemId, Role, RoutineDefinition, RoutineId, RoutineRevision, RunId, SkipReason,
+    SourceRevision, TaskId, Timestamp, WakeId,
 };
 use hull_store::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CommitReceipt,
@@ -13,8 +13,8 @@ use hull_store::{
     SetRoutinePausedInput,
 };
 use std::{
-    fs::{self, OpenOptions},
-    io::Write,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -453,17 +453,38 @@ impl Runtime {
         project: ProjectId,
         instruction: String,
     ) -> Result<AuthoredRoutineInput, RuntimeError> {
+        self.author_routine_input_with_message_id(project, instruction, MessageId::new())
+            .await
+    }
+
+    pub(crate) async fn author_routine_input_for_tool(
+        &self,
+        project: ProjectId,
+        instruction: String,
+        message_id: MessageId,
+    ) -> Result<AuthoredRoutineInput, RuntimeError> {
+        self.author_routine_input_with_message_id(project, instruction, message_id)
+            .await
+    }
+
+    async fn author_routine_input_with_message_id(
+        &self,
+        project: ProjectId,
+        instruction: String,
+        message_id: MessageId,
+    ) -> Result<AuthoredRoutineInput, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         if instruction.trim().is_empty() {
             return Err(RuntimeError::InvalidWorkExecutionInput);
         }
+        let artifact_id = RoutineId::from_uuid(message_id.as_uuid()).to_string();
         let messages = vec![Message::new(
-            MessageId::new(),
+            message_id,
             Role::User,
             vec![ContentBlock::Text { text: instruction }],
         )];
         let root = self.inner.artifact_root.clone();
-        self.blocking_call(move || write_routine_input(&root, project, messages))
+        self.blocking_call(move || write_routine_input(&root, project, messages, &artifact_id))
             .await
     }
 
@@ -487,6 +508,28 @@ impl Runtime {
         .await?;
         let receipt = self
             .store_call(move |store| store.create_routine(input))
+            .await?;
+        self.inner.routine_scheduler_changed.notify_one();
+        Ok(receipt)
+    }
+
+    pub(crate) async fn create_routine_for_lead(
+        &self,
+        mut input: CreateRoutineInput,
+        run: RunId,
+        fence: OwnerFence,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        input.definition.next_due =
+            crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
+        self.verify_routine_payload(
+            input.definition.scope.project(),
+            input.definition.work.payload.clone(),
+            input.definition.work.source_revision.clone(),
+        )
+        .await?;
+        let receipt = self
+            .store_call(move |store| store.create_routine_for_lead(input, run, fence))
             .await?;
         self.inner.routine_scheduler_changed.notify_one();
         Ok(receipt)
@@ -681,6 +724,7 @@ fn write_routine_input(
     artifact_root: &Path,
     project: ProjectId,
     messages: Vec<Message>,
+    artifact_id: &str,
 ) -> Result<AuthoredRoutineInput, RuntimeError> {
     let input = WorkExecutionInputV1 {
         version: 1,
@@ -721,28 +765,10 @@ fn write_routine_input(
         return Err(RuntimeError::ArtifactWrite);
     }
 
-    let mut artifact_id = None;
-    for _ in 0..4 {
-        let candidate_id = RoutineId::new().to_string();
-        let path = routine_dir.join(format!("{candidate_id}.json"));
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut file) => {
-                if file
-                    .write_all(&bytes)
-                    .and_then(|()| file.sync_all())
-                    .is_err()
-                {
-                    let _ = fs::remove_file(&path);
-                    return Err(RuntimeError::ArtifactWrite);
-                }
-                artifact_id = Some(candidate_id);
-                break;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(_) => return Err(RuntimeError::ArtifactWrite),
-        }
-    }
-    let artifact_id = artifact_id.ok_or(RuntimeError::ArtifactWrite)?;
+    let path = routine_dir.join(format!("{artifact_id}.json"));
+    publish_routine_input(&routine_dir, &path, &bytes, |temporary, bytes| {
+        temporary.write_all(bytes)
+    })?;
     let relative = ProjectRelativePath::new(format!("{project}/routines/{artifact_id}.json"))
         .map_err(|_| RuntimeError::ArtifactWrite)?;
     let content_hash = ContentHash::sha256(&bytes);
@@ -756,6 +782,37 @@ fn write_routine_input(
         payload,
         source_revision,
     })
+}
+
+fn publish_routine_input(
+    directory: &Path,
+    destination: &Path,
+    bytes: &[u8],
+    write_content: impl FnOnce(&mut tempfile::NamedTempFile, &[u8]) -> io::Result<()>,
+) -> Result<(), RuntimeError> {
+    let mut temporary =
+        tempfile::NamedTempFile::new_in(directory).map_err(|_| RuntimeError::ArtifactWrite)?;
+    write_content(&mut temporary, bytes).map_err(|_| RuntimeError::ArtifactWrite)?;
+    temporary
+        .as_file()
+        .sync_all()
+        .map_err(|_| RuntimeError::ArtifactWrite)?;
+
+    match temporary.persist_noclobber(destination) {
+        Ok(_) => Ok(()),
+        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+            let metadata =
+                fs::symlink_metadata(destination).map_err(|_| RuntimeError::ArtifactWrite)?;
+            if metadata.file_type().is_symlink()
+                || !metadata.is_file()
+                || fs::read(destination).map_err(|_| RuntimeError::ArtifactWrite)? != bytes
+            {
+                return Err(RuntimeError::ArtifactWrite);
+            }
+            Ok(())
+        }
+        Err(_) => Err(RuntimeError::ArtifactWrite),
+    }
 }
 
 fn preview_projection(definition: RoutineDefinition) -> RoutineNextRunPreview {
@@ -870,6 +927,7 @@ mod tests {
                     text: instruction.to_owned(),
                 }],
             )],
+            &RoutineId::new().to_string(),
         )
         .unwrap();
 
@@ -895,6 +953,27 @@ mod tests {
                 text: instruction.to_owned(),
             }]
         );
+    }
+
+    #[test]
+    fn interrupted_routine_payload_write_never_publishes_partial_final_artifact() {
+        let root = tempfile::tempdir().unwrap();
+        let destination = root.path().join("routine.json");
+        let complete = br#"{"version":1,"messages":[]}"#;
+
+        let interrupted =
+            publish_routine_input(root.path(), &destination, complete, |temporary, bytes| {
+                temporary.write_all(&bytes[..8])?;
+                Err(std::io::Error::other("simulated interrupted write"))
+            });
+        assert!(interrupted.is_err());
+        assert!(!destination.exists());
+
+        publish_routine_input(root.path(), &destination, complete, |temporary, bytes| {
+            temporary.write_all(bytes)
+        })
+        .unwrap();
+        assert_eq!(fs::read(destination).unwrap(), complete);
     }
 
     #[test]
