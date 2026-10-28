@@ -219,7 +219,9 @@ impl RoutinesView {
                 );
             }
         }
-        if let Some(error) = self.mutation_error {
+        if let Some(notice) = self.revision_conflict {
+            content = content.child(Self::render_revision_conflict_notice(notice, theme, cx));
+        } else if let Some(error) = self.mutation_error {
             content = content.child(error_state(
                 "routine-mutation-retry",
                 error,
@@ -232,6 +234,83 @@ impl RoutinesView {
             content = content.child(loading_state("Saving routine…", theme));
         }
         content.into_any_element()
+    }
+
+    fn render_revision_conflict_notice(
+        notice: super::RevisionConflictNotice,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let (message, color) = match notice.stage {
+            super::RevisionConflictStage::Refreshing => (
+                "This routine changed elsewhere. Refreshing the current version…",
+                theme.text_muted,
+            ),
+            super::RevisionConflictStage::Refreshed => {
+                if notice.edited_routine.is_some() && notice.edit_rebased {
+                    (
+                        "This routine changed elsewhere. Your draft is preserved on the current version. Review it before saving.",
+                        theme.text_muted,
+                    )
+                } else if notice.edited_routine.is_some() {
+                    (
+                        "This routine changed elsewhere. Your draft is preserved, but its current version is not on this page. Locate the current routine before saving.",
+                        theme.status_error,
+                    )
+                } else {
+                    (
+                        "This routine changed elsewhere. The list is up to date. Review its current version before trying again.",
+                        theme.text_muted,
+                    )
+                }
+            }
+            super::RevisionConflictStage::RefreshFailed => (
+                "This routine changed elsewhere, and the list could not be refreshed. Refresh before trying again.",
+                theme.status_error,
+            ),
+        };
+        let mut notice_row = h_flex()
+            .w_full()
+            .items_center()
+            .gap(px(spacing::SM))
+            .child(div().flex_1().text_color(color).child(message));
+        match notice.stage {
+            super::RevisionConflictStage::Refreshing => {}
+            super::RevisionConflictStage::RefreshFailed => {
+                notice_row = notice_row.child(
+                    Button::new("routine-conflict-refresh")
+                        .label("Refresh list")
+                        .small()
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| this.retry_conflict_refresh(cx))),
+                );
+            }
+            super::RevisionConflictStage::Refreshed => {
+                if notice.edited_routine.is_some() {
+                    notice_row = notice_row.child(
+                        Button::new("routine-conflict-review-draft")
+                            .label("Review draft")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.review_conflict_draft(window, cx);
+                            })),
+                    );
+                }
+                notice_row = notice_row.child(
+                    Button::new("routine-conflict-dismiss")
+                        .label(if notice.edited_routine.is_some() {
+                            "Discard draft"
+                        } else {
+                            "Dismiss"
+                        })
+                        .small()
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_conflict_notice(cx))),
+                );
+            }
+        }
+        notice_row.into_any_element()
     }
 
     fn render_editor(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -480,7 +559,11 @@ impl RoutinesView {
                     })
                     .small()
                     .primary()
-                    .disabled(self.mutation_busy || self.selected_target.is_none())
+                    .disabled(
+                        self.mutation_busy
+                            || self.selected_target.is_none()
+                            || self.edit_base_state == super::EditBaseState::Stale,
+                    )
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.begin_save(window, cx);
                     })),
