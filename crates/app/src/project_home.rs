@@ -1,7 +1,8 @@
 //! Data model for the project home screen. Rendering and shell navigation remain shell-owned.
 
 use crate::shell::runtime_data::{
-    ProjectHomeLoadOutcome, ProjectHomeTodo, ProjectLoadError, ProjectSelection,
+    ProjectHomeLoadOutcome, ProjectHomeTodo, ProjectLoadError, ProjectRecoveryIssue,
+    ProjectSelection,
 };
 use hull_core::{
     CostAmount, DecisionSnapshot, PodId, ProjectId, SeatId, SeatView, SeatViewSnapshot,
@@ -133,6 +134,7 @@ pub(crate) struct ProjectHomeModel {
     pub pods: ProjectHomeSection<Vec<PodRecord>>,
     pub mission_tree: ProjectHomeSection<ProjectMissionSnapshot>,
     pub active_work: ProjectHomeSection<ProjectActiveWorkSnapshot>,
+    pub recovery_issue: Option<ProjectRecoveryIssue>,
     pub lead_designation: ProjectHomeSection<ProjectLeadDesignation>,
     pub lead_restore: ProjectLeadRestoreState,
     pub seats: ProjectHomeSection<Vec<ProjectHomeSeat>>,
@@ -211,6 +213,7 @@ impl ProjectHomeModel {
             pods: ProjectHomeSection::Loading,
             mission_tree: ProjectHomeSection::Loading,
             active_work: ProjectHomeSection::Loading,
+            recovery_issue: None,
             lead_designation: ProjectHomeSection::Loading,
             lead_restore: ProjectLeadRestoreState::Idle,
             seats: ProjectHomeSection::Loading,
@@ -346,6 +349,7 @@ impl ProjectHomeModel {
             needs_you,
             todo_plans,
             recently_done,
+            recovery_issue,
             observed_at,
             ..
         } = outcome;
@@ -398,6 +402,9 @@ impl ProjectHomeModel {
             apply_active_work_work,
             apply_active_work_seats,
         );
+        if apply_active_work_work {
+            self.recovery_issue = recovery_issue;
+        }
 
         if apply_lead_designation {
             match lead_designation {
@@ -1115,6 +1122,31 @@ mod tests {
     }
 
     #[test]
+    fn older_active_work_load_cannot_clear_a_current_recovery_issue() {
+        let project = ProjectId::new();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let mut current = home_outcome(
+            selection,
+            snapshot(project, hull_core::EventCursor::new(30), Vec::new()),
+            Ok(Vec::new()),
+        );
+        current.active_work = Ok(empty_active_work(project, hull_core::EventCursor::new(12)));
+        current.recovery_issue = Some(ProjectRecoveryIssue::MissingRoot);
+
+        let mut stale = home_outcome(
+            selection,
+            snapshot(project, hull_core::EventCursor::new(31), Vec::new()),
+            Ok(Vec::new()),
+        );
+        stale.active_work = Ok(empty_active_work(project, hull_core::EventCursor::new(11)));
+
+        let mut home = ProjectHomeModel::new(selection, "Project");
+        assert!(home.apply_event_sections(&current, true));
+        assert!(home.apply_event_sections(&stale, true));
+        assert_eq!(home.recovery_issue, Some(ProjectRecoveryIssue::MissingRoot));
+    }
+
+    #[test]
     fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
         let project = ProjectId::new();
         let selection = ProjectSelection::new(project, hull_core::CommandId::new());
@@ -1391,6 +1423,7 @@ mod tests {
             needs_you: Err(ProjectLoadError::Busy),
             todo_plans,
             recently_done: Err(ProjectLoadError::Busy),
+            recovery_issue: None,
             observed_at: hull_core::Timestamp::now(),
         }
     }

@@ -58,7 +58,8 @@ fn project_home_active_work_rows(
         let scope = active_work_scope_label(item, model);
         let pending = pending_obligations_label(&item.pending_obligations);
         let running = running_seats_label(&item.current_running_seat_ids);
-        let status = active_work_status_label(item);
+        let recovery_issue = project_recovery_issue_for_item(item, model.recovery_issue);
+        let status = active_work_status_label(item, recovery_issue);
         let status_color = if status == "Running" {
             theme.status_running
         } else {
@@ -119,7 +120,16 @@ fn project_home_active_work_rows(
                                 .child(pending)
                                 .child("·")
                                 .child(running),
-                        ),
+                        )
+                        .when_some(recovery_issue, |row, issue| {
+                            row.child(
+                                div()
+                                    .w_full()
+                                    .text_size(px(META_SIZE))
+                                    .text_color(theme.text_muted)
+                                    .child(issue.safe_message()),
+                            )
+                        }),
                 ),
         );
     }
@@ -138,6 +148,23 @@ fn project_home_active_work_rows(
         );
     }
     content
+}
+
+fn project_recovery_issue_for_item(
+    item: &hull_runtime::ProjectActiveWorkItem,
+    recovery_issue: Option<crate::shell::runtime_data::ProjectRecoveryIssue>,
+) -> Option<crate::shell::runtime_data::ProjectRecoveryIssue> {
+    let pending = matches!(
+        &item.pending_obligations,
+        hull_core::ViewAvailability::Available(pending) if pending.count > 0
+    );
+    let no_running_seats = matches!(
+        &item.current_running_seat_ids,
+        hull_core::ViewAvailability::Available(seats) if seats.is_empty()
+    );
+    (pending && no_running_seats)
+        .then_some(recovery_issue)
+        .flatten()
 }
 
 fn active_work_scope_label(
@@ -185,12 +212,18 @@ fn active_work_scope_label(
     }
 }
 
-fn active_work_status_label(item: &hull_runtime::ProjectActiveWorkItem) -> &'static str {
+fn active_work_status_label(
+    item: &hull_runtime::ProjectActiveWorkItem,
+    recovery_issue: Option<crate::shell::runtime_data::ProjectRecoveryIssue>,
+) -> &'static str {
     if matches!(
         &item.current_running_seat_ids,
         hull_core::ViewAvailability::Available(seats) if !seats.is_empty()
     ) {
         return "Running";
+    }
+    if project_recovery_issue_for_item(item, recovery_issue).is_some() {
+        return "Paused";
     }
     if matches!(
         &item.pending_obligations,
@@ -247,5 +280,45 @@ fn running_seats_label(
         hull_core::ViewAvailability::Unknown => "Running seats unknown".to_owned(),
         hull_core::ViewAvailability::Unavailable => "Running seats unavailable".to_owned(),
         hull_core::ViewAvailability::Unsupported => "Running seat status not supported".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell::runtime_data::ProjectRecoveryIssue;
+    use hull_core::{SeatId, TaskId, ViewAvailability};
+
+    fn pending_item(
+        running_seats: ViewAvailability<Vec<SeatId>>,
+    ) -> hull_runtime::ProjectActiveWorkItem {
+        hull_runtime::ProjectActiveWorkItem {
+            task: TaskId::new(),
+            title: "Continue project work".to_owned(),
+            scope: ViewAvailability::Unknown,
+            current_running_seat_ids: running_seats,
+            pending_obligations: ViewAvailability::Available(
+                hull_runtime::PendingWorkObligations {
+                    count: 1,
+                    owner_seat_ids: Vec::new(),
+                },
+            ),
+        }
+    }
+
+    #[test]
+    fn project_recovery_pauses_only_known_pending_work_without_running_seats() {
+        let issue = Some(ProjectRecoveryIssue::MissingRoot);
+        let pending = pending_item(ViewAvailability::Available(Vec::new()));
+        let admitted = pending_item(ViewAvailability::Available(vec![SeatId::new()]));
+        let seat_state_unknown = pending_item(ViewAvailability::Unknown);
+
+        assert_eq!(active_work_status_label(&pending, issue), "Paused");
+        assert_eq!(active_work_status_label(&admitted, issue), "Running");
+        assert_eq!(
+            active_work_status_label(&seat_state_unknown, issue),
+            "Pending"
+        );
+        assert_eq!(active_work_status_label(&pending, None), "Pending");
     }
 }

@@ -18,13 +18,13 @@ pub(crate) enum ProjectRecoveryIssue {
 }
 
 impl ProjectRecoveryIssue {
-    fn safe_message(self) -> &'static str {
+    pub(crate) fn safe_message(self) -> &'static str {
         match self {
             Self::MissingRoot => {
-                "This project has no trusted folder. Add the original folder to resume work."
+                "The original project folder is missing. Restore it to resume work."
             }
             Self::RootUnavailable => {
-                "This project's folder is unavailable. Restore the original folder to resume work."
+                "The original project folder is unavailable. Restore it to resume work."
             }
             Self::ContextUnavailable => {
                 "Project recovery is paused while Hull retries opening this project."
@@ -388,7 +388,7 @@ mod tests {
             panic!("rootless project unexpectedly opened for agent tools");
         };
 
-        assert!(error.contains("no trusted folder"));
+        assert!(error.contains("original project folder is missing"));
         assert_eq!(
             contexts.recovery_issue(secondary_project).await,
             Some(ProjectRecoveryIssue::MissingRoot)

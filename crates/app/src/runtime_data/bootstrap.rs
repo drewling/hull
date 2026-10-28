@@ -44,6 +44,7 @@ use hull_runtime::{
     RuntimeError, SeatMessageDelivery, SeatMessageExecution, open_host_runtime,
 };
 use hull_runtime::{CreateWorkInput, StoreError};
+pub(crate) use project_contexts::ProjectRecoveryIssue;
 use project_contexts::{ProjectRuntimeContext, ProjectRuntimeContexts};
 use std::{
     future::Future,
@@ -996,6 +997,13 @@ impl RuntimeProjectData {
             project,
             project_name: project_name.into(),
         }
+    }
+
+    pub(crate) async fn project_recovery_issue(
+        &self,
+        project: ProjectId,
+    ) -> Option<ProjectRecoveryIssue> {
+        self.project_contexts.recovery_issue(project).await
     }
 
     async fn project_runtime_context(
