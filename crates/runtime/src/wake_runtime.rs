@@ -194,9 +194,7 @@ impl Runtime {
             .obligations
             .iter()
             .filter(|obligation| {
-                obligation.task == task
-                    && obligation.owner == input.wake.target
-                    && obligation.state == QueueItemState::Pending
+                obligation.owner == input.wake.target && obligation.state == QueueItemState::Pending
             })
             .collect();
         if pending_for_target.len() > 1
