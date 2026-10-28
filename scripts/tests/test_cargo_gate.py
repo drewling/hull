@@ -17,6 +17,7 @@ def run_fake_cargo(
     output: Path,
     root: Path,
     overrides: dict[str, str] | None = None,
+    args: tuple[str, ...] = ("check",),
 ) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     for variable in (
@@ -42,7 +43,7 @@ def run_fake_cargo(
         env.update(overrides)
 
     return subprocess.run(
-        [sys.executable, str(CARGO_GATE), str(fake_cargo), "check"],
+        [sys.executable, str(CARGO_GATE), str(fake_cargo), *args],
         check=False,
         capture_output=True,
         text=True,
@@ -129,6 +130,155 @@ class CargoGateTests(unittest.TestCase):
                     else:
                         self.assertEqual(values["workspace_wrapper"], "unset")
                         self.assertEqual(values["legacy_workspace_wrapper"], override)
+
+    def test_clippy_preserves_cargo_options_and_replaces_subcommand(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fake_cargo = root / "cargo"
+            output = root / "arguments.txt"
+            fake_cargo.write_text(
+                "#!/bin/sh\n"
+                'printf "%s\\n" "$@" > "$HULL_GATE_TEST_OUTPUT"\n'
+                'printf "workspace=%s\\n" "${CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER-unset}" >> "$HULL_GATE_TEST_OUTPUT"\n',
+                encoding="utf-8",
+            )
+            fake_cargo.chmod(0o755)
+
+            completed = run_fake_cargo(
+                fake_cargo,
+                output,
+                root,
+                args=("clippy", "-p", "hull-store", "--all-targets", "--", "-D", "warnings"),
+            )
+
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            arguments = output.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(
+                arguments,
+                [
+                    "check",
+                    "-p",
+                    "hull-store",
+                    "--all-targets",
+                    "workspace=unset",
+                ],
+            )
+
+    def test_clippy_lint_args_use_clippy_driver_delimiter(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fake_cargo = root / "cargo"
+            output = root / "arguments.txt"
+            fake_cargo.write_text(
+                "#!/bin/sh\n"
+                'printf "%s\\n" "$@" > "$HULL_GATE_TEST_OUTPUT"\n'
+                'printf "clippy_args=%s\\n" "${CLIPPY_ARGS-unset}" >> "$HULL_GATE_TEST_OUTPUT"\n'
+                'printf "workspace=%s\\n" "${RUSTC_WORKSPACE_WRAPPER-unset}" >> "$HULL_GATE_TEST_OUTPUT"\n',
+                encoding="utf-8",
+            )
+            fake_cargo.chmod(0o755)
+
+            completed = run_fake_cargo(
+                fake_cargo,
+                output,
+                root,
+                args=("clippy", "-p", "hull-store", "--", "-D", "warnings"),
+            )
+
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertEqual(
+                output.read_text(encoding="utf-8").splitlines(),
+                [
+                    "check",
+                    "-p",
+                    "hull-store",
+                    "clippy_args=-D__CLIPPY_HACKERY__warnings__CLIPPY_HACKERY__",
+                    f"workspace={WORKSPACE / 'scripts' / 'clippy-workspace-rustc'}",
+                ],
+            )
+
+    def test_clippy_fix_implies_no_deps(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fake_cargo = root / "cargo"
+            output = root / "arguments.txt"
+            fake_cargo.write_text(
+                "#!/bin/sh\n"
+                'printf "%s\\n" "$@" > "$HULL_GATE_TEST_OUTPUT"\n'
+                'printf "clippy_args=%s\\n" "${CLIPPY_ARGS-unset}" >> "$HULL_GATE_TEST_OUTPUT"\n',
+                encoding="utf-8",
+            )
+            fake_cargo.chmod(0o755)
+
+            completed = run_fake_cargo(
+                fake_cargo,
+                output,
+                root,
+                args=("clippy", "--fix", "-p", "hull-store"),
+            )
+
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertEqual(
+                output.read_text(encoding="utf-8").splitlines(),
+                ["fix", "-p", "hull-store", "clippy_args=--no-deps__CLIPPY_HACKERY__"],
+            )
+
+    def test_clippy_workspace_wrapper_executes_adjacent_driver(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            toolchain = root / "toolchain"
+            toolchain.mkdir()
+            rustc = toolchain / "rustc"
+            rustc.touch()
+            driver = toolchain / "clippy-driver"
+            output = root / "driver-args.txt"
+            driver.write_text(
+                "#!/bin/sh\n"
+                'printf "%s\\n" "$@" > "$HULL_CLIPPY_TEST_OUTPUT"\n',
+                encoding="utf-8",
+            )
+            driver.chmod(0o755)
+            env = os.environ.copy()
+            env["HULL_CLIPPY_TEST_OUTPUT"] = str(output)
+
+            completed = subprocess.run(
+                [str(WORKSPACE / "scripts" / "clippy-workspace-rustc"), str(rustc), "--crate-name", "probe"],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertEqual(
+                output.read_text(encoding="utf-8").splitlines(),
+                [str(rustc), "--crate-name", "probe"],
+            )
+
+    def test_clippy_preserves_explicit_workspace_wrapper(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fake_cargo = root / "cargo"
+            output = root / "arguments.txt"
+            fake_cargo.write_text(
+                "#!/bin/sh\n"
+                'printf "%s\\n" "$@" > "$HULL_GATE_TEST_OUTPUT"\n',
+                encoding="utf-8",
+            )
+            fake_cargo.chmod(0o755)
+
+            completed = run_fake_cargo(
+                fake_cargo,
+                output,
+                root,
+                overrides={"RUSTC_WORKSPACE_WRAPPER": "/explicit/wrapper"},
+                args=("clippy", "-p", "hull-store"),
+            )
+
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertEqual(output.read_text(encoding="utf-8").splitlines(), [
+                "clippy", "-p", "hull-store"
+            ])
 
 
 if __name__ == "__main__":
