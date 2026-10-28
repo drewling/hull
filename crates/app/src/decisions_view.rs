@@ -355,11 +355,14 @@ impl DecisionsView {
                 Ok((ids, names)) => (ids, names),
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        let _ = this.state.finish_load(
+                        let accepted = this.state.finish_load(
                             request,
                             Err(read_error(&error).to_owned()),
                             append,
                         );
+                        if !accepted {
+                            return;
+                        }
                         this.state.inbox_count = crate::decisions::InboxCountState::Failed;
                         cx.notify();
                     });
@@ -385,17 +388,6 @@ impl DecisionsView {
                 Some(data.load_inbox_count(ids.clone()).await)
             };
             let _ = this.update(cx, |this, cx| {
-                if let Some(count) = count {
-                    this.state.set_project_names(project_names);
-                    this.state.set_authorized_projects(ids);
-                    this.state.inbox_count = count.result.map_or(
-                        crate::decisions::InboxCountState::Failed,
-                        crate::decisions::InboxCountState::Ready,
-                    );
-                    this.state.seat_names = seat_names;
-                } else {
-                    this.state.seat_names.extend(seat_names);
-                }
                 let disconnected = matches!(&result.result, Err(ProjectLoadError::ExecutorStopped));
                 let accepted = this.state.finish_load(
                     result.request,
@@ -405,6 +397,19 @@ impl DecisionsView {
                 if !accepted {
                     return;
                 }
+                this.state.apply_load_metadata(
+                    result.request,
+                    (!append).then_some(project_names),
+                    (!append).then_some(ids),
+                    seat_names,
+                    count.map(|count| {
+                        count.result.map_or(
+                            crate::decisions::InboxCountState::Failed,
+                            crate::decisions::InboxCountState::Ready,
+                        )
+                    }),
+                    append,
+                );
                 if let Some(id) = this.pending_decision {
                     if this.state.rows.iter().any(|row| row.request.id == id) {
                         this.pending_decision = None;
