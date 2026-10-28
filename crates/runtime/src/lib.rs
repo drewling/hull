@@ -25,6 +25,7 @@ pub mod host_config;
 pub mod lifecycle;
 mod presence;
 mod project_active_work;
+mod project_active_work_from_snapshot;
 mod project_apply_patch;
 mod project_edit;
 mod project_events;
