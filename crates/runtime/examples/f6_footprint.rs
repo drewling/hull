@@ -316,33 +316,40 @@ async fn main() -> Result<(), Box<dyn Error>> {
     }
 
     println!(
-        "# Split proof: active Runtime facade with local MCP; idle production hull CLI with durable Dormant and Drain. No UI/launcher or external provider."
+        "# Split proof: matched active Runtime+MCP and idle production CLI baselines; active cells use the Runtime facade, idle cells use the production hull CLI. No UI/launcher or external provider."
     );
     println!(
         "seat_count,state,sample,path,proof,startup_ms,coordinator_rss_start_kib,coordinator_rss_end_kib,cpu_percent,window_seconds,tree_rss_start_kib,tree_rss_end_kib,child_rss_start_kib,child_rss_end_kib,process_count_start,process_count_end,pids_start,pids_end,fd_count_start,fd_count_end"
     );
     for sample in 1..=samples {
-        let observation = measure_preliminary_cell(0, "zero-reference", sample).await?;
-        println!(
-            "0,reference,{sample},{path},{proof},{startup:.3},{rss_start},{rss_end},{cpu:.3},{window:.3},{tree_start},{tree_end},{child_start},{child_end},{count_start},{count_end},{pids_start},{pids_end},{fd_start},{fd_end}",
-            path = observation.path,
-            proof = observation.proof,
-            startup = observation.startup_ms,
-            rss_start = observation.process.rss_start_kib,
-            rss_end = observation.process.rss_end_kib,
-            cpu = observation.process.cpu_percent,
-            window = observation.process.elapsed_seconds,
-            tree_start = observation.process.process_tree_rss_start_kib,
-            tree_end = observation.process.process_tree_rss_end_kib,
-            child_start = observation.process.child_rss_start_kib,
-            child_end = observation.process.child_rss_end_kib,
-            count_start = observation.process.process_count_start,
-            count_end = observation.process.process_count_end,
-            pids_start = observation.process.pids_start,
-            pids_end = observation.process.pids_end,
-            fd_start = observation.process.fd_count_start.display(),
-            fd_end = observation.process.fd_count_end.display(),
-        );
+        let active_reference = production::measure_active_cell(0, sample).await?;
+        let idle_reference =
+            production::measure_cli_idle_cell(&hull_bin, 0, sample, idle_after_seconds).await?;
+        for (reference, observation) in [
+            ("active-reference", active_reference),
+            ("idle-reference", idle_reference),
+        ] {
+            println!(
+                "0,{reference},{sample},{path},{proof},{startup:.3},{rss_start},{rss_end},{cpu:.3},{window:.3},{tree_start},{tree_end},{child_start},{child_end},{count_start},{count_end},{pids_start},{pids_end},{fd_start},{fd_end}",
+                path = observation.path,
+                proof = observation.proof,
+                startup = observation.startup_ms,
+                rss_start = observation.process.rss_start_kib,
+                rss_end = observation.process.rss_end_kib,
+                cpu = observation.process.cpu_percent,
+                window = observation.process.elapsed_seconds,
+                tree_start = observation.process.process_tree_rss_start_kib,
+                tree_end = observation.process.process_tree_rss_end_kib,
+                child_start = observation.process.child_rss_start_kib,
+                child_end = observation.process.child_rss_end_kib,
+                count_start = observation.process.process_count_start,
+                count_end = observation.process.process_count_end,
+                pids_start = observation.process.pids_start,
+                pids_end = observation.process.pids_end,
+                fd_start = observation.process.fd_count_start.display(),
+                fd_end = observation.process.fd_count_end.display(),
+            );
+        }
     }
     for seats in [1, 5, 20] {
         for state in ["idle", "active"] {
