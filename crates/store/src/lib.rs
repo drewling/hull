@@ -34,6 +34,7 @@ mod persistence;
 mod project_active_work;
 mod project_lead;
 mod project_lead_work;
+mod project_list_events;
 mod project_mutation;
 mod project_reads;
 mod project_recently_done;
@@ -94,6 +95,7 @@ pub use project_active_work::{
 };
 pub use project_lead::{ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState};
 pub use project_lead_work::CreateProjectLeadWorkInput;
+pub use project_list_events::{MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ProjectListChangePage};
 pub use project_mutation::{
     ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectMutationSnapshotState,
@@ -126,7 +128,7 @@ pub use project_tree::{ProjectMission, ProjectMissionSnapshot, ProjectSlice};
 use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub use project_work::{
     CreateMissionInput, CreateSliceInput, CreateWorkInput, PodRecord, ProjectListItem,
-    ProjectListPage, ProjectRecord, ProjectRoster, QueueItemState, SeatRecord,
+    ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster, QueueItemState, SeatRecord,
     WorkAcceptanceRecord, WorkEvidenceRecord, WorkObligationRecord, WorkSnapshot,
 };
 pub use routine::{

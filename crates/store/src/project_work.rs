@@ -39,6 +39,13 @@ pub struct ProjectListPage {
     pub next_offset: Option<usize>,
 }
 
+/// One bounded project-list page and the durable journal high-water observed with it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectListSnapshot {
+    pub page: ProjectListPage,
+    pub cursor: EventCursor,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatRecord {
     pub id: SeatId,
@@ -271,6 +278,52 @@ impl Store {
         offset: usize,
         limit: usize,
     ) -> Result<ProjectListPage, StoreError> {
+        let (query_limit, query_offset, next_offset) = Self::project_list_bounds(offset, limit)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let page = Self::read_project_list_page(
+                &transaction,
+                query_limit,
+                query_offset,
+                next_offset,
+                limit,
+            )?;
+            transaction.commit()?;
+            Ok(page)
+        })
+    }
+
+    /// Reads a bounded page and the journal high-water from the same SQLite snapshot.
+    ///
+    /// Consumers can subscribe strictly after `cursor` without missing a project-list mutation
+    /// committed between the page read and subscription.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the limit or offset is invalid, or if reading the database fails.
+    pub fn project_list_snapshot(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> Result<ProjectListSnapshot, StoreError> {
+        let (query_limit, query_offset, next_offset) = Self::project_list_bounds(offset, limit)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let page = Self::read_project_list_page(
+                &transaction,
+                query_limit,
+                query_offset,
+                next_offset,
+                limit,
+            )?;
+            let cursor = super::current_cursor(&transaction)?;
+            transaction.commit()?;
+            Ok(ProjectListSnapshot { page, cursor })
+        })
+    }
+    fn project_list_bounds(offset: usize, limit: usize) -> Result<(i64, i64, usize), StoreError> {
         if limit == 0 || limit > super::MAX_PROJECT_LIST_LIMIT {
             return Err(StoreError::LimitExceeded);
         }
@@ -279,53 +332,56 @@ impl Store {
         let query_offset = i64::try_from(offset)
             .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
         let next_offset = offset.checked_add(limit).ok_or(StoreError::LimitExceeded)?;
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let mut statement = transaction.prepare(
-                "SELECT id,name,root,created_at,sort_order,archived_at
-                   FROM projects
-                  ORDER BY (archived_at IS NOT NULL),sort_order,id
-                  LIMIT ?1 OFFSET ?2",
-            )?;
-            let mut rows = statement.query(params![query_limit, query_offset])?;
-            let mut projects = Vec::with_capacity(limit);
-            let mut has_more = false;
-            while let Some(row) = rows.next()? {
-                if projects.len() == limit {
-                    has_more = true;
-                    break;
-                }
-                let id = parse_id(&row.get::<_, String>(0)?)?;
-                let root = row.get::<_, Option<String>>(2)?.map(PathBuf::from);
-                let created_at = row
-                    .get::<_, Option<String>>(3)?
-                    .as_deref()
-                    .map(parse_timestamp)
-                    .transpose()?;
-                let order = u64::try_from(row.get::<_, i64>(4)?)
-                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-                let archived_at = row
-                    .get::<_, Option<String>>(5)?
-                    .as_deref()
-                    .map(parse_timestamp)
-                    .transpose()?;
-                projects.push(ProjectListItem {
-                    id,
-                    name: row.get(1)?,
-                    root,
-                    created_at,
-                    order,
-                    archived_at,
-                });
+        Ok((query_limit, query_offset, next_offset))
+    }
+
+    fn read_project_list_page(
+        transaction: &rusqlite::Transaction<'_>,
+        query_limit: i64,
+        query_offset: i64,
+        next_offset: usize,
+        limit: usize,
+    ) -> Result<ProjectListPage, StoreError> {
+        let mut statement = transaction.prepare(
+            "SELECT id,name,root,created_at,sort_order,archived_at
+           FROM projects
+          ORDER BY (archived_at IS NOT NULL),sort_order,id
+          LIMIT ?1 OFFSET ?2",
+        )?;
+        let mut rows = statement.query(params![query_limit, query_offset])?;
+        let mut projects = Vec::with_capacity(limit);
+        let mut has_more = false;
+        while let Some(row) = rows.next()? {
+            if projects.len() == limit {
+                has_more = true;
+                break;
             }
-            drop(rows);
-            drop(statement);
-            transaction.commit()?;
-            Ok(ProjectListPage {
-                projects,
-                next_offset: has_more.then_some(next_offset),
-            })
+            let id = parse_id(&row.get::<_, String>(0)?)?;
+            let root = row.get::<_, Option<String>>(2)?.map(PathBuf::from);
+            let created_at = row
+                .get::<_, Option<String>>(3)?
+                .as_deref()
+                .map(parse_timestamp)
+                .transpose()?;
+            let order = u64::try_from(row.get::<_, i64>(4)?)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            let archived_at = row
+                .get::<_, Option<String>>(5)?
+                .as_deref()
+                .map(parse_timestamp)
+                .transpose()?;
+            projects.push(ProjectListItem {
+                id,
+                name: row.get(1)?,
+                root,
+                created_at,
+                order,
+                archived_at,
+            });
+        }
+        Ok(ProjectListPage {
+            projects,
+            next_offset: has_more.then_some(next_offset),
         })
     }
 
