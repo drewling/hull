@@ -27,8 +27,13 @@ CARGO_GLOBAL_VALUE_FLAGS = {"--color", "--config", "--manifest-path", "--target"
 
 
 def cargo_subcommand(args: list[str]) -> str | None:
+    index = cargo_subcommand_index(args)
+    return args[index] if index is not None else None
+
+
+def cargo_subcommand_index(args: list[str]) -> int | None:
     skip_next = False
-    for argument in args:
+    for index, argument in enumerate(args):
         if skip_next:
             skip_next = False
             continue
@@ -37,7 +42,7 @@ def cargo_subcommand(args: list[str]) -> str | None:
             continue
         if argument.startswith(("+", "-")):
             continue
-        return argument
+        return index
     return None
 
 
@@ -96,6 +101,67 @@ def standardize_cargo_environment() -> None:
         )
 
 
+def clippy_cargo_command(args: list[str]) -> list[str]:
+    """Run cargo-clippy's check/fix through a worktree-specific driver shim."""
+    command_index = cargo_subcommand_index(args)
+    if command_index is None or args[command_index] != "clippy":
+        return args
+
+    # Preserve explicit caller control and cargo-clippy's informational modes.
+    if any(
+        variable in os.environ
+        for variable in (
+            "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+            "RUSTC_WORKSPACE_WRAPPER",
+        )
+    ):
+        return args
+
+    # Keep explicit Cargo config invocations on native cargo-clippy. The gate
+    # must not reinterpret or drop user-supplied config arguments.
+    if any(option == "--config" or option.startswith("--config=") for option in args):
+        return args
+
+    clippy_options = args[command_index + 1 :]
+    separator = (
+        clippy_options.index("--") if "--" in clippy_options else len(clippy_options)
+    )
+    cargo_options_only = clippy_options[:separator]
+    if any(
+        option in cargo_options_only
+        for option in ("-h", "--help", "-V", "--version", "--explain")
+    ):
+        return args
+
+    cargo_options: list[str] = []
+    clippy_args: list[str] = []
+    cargo_command = "check"
+    after_separator = False
+    for option in clippy_options:
+        if after_separator:
+            clippy_args.append(option)
+        elif option == "--":
+            after_separator = True
+        elif option == "--fix":
+            cargo_command = "fix"
+        elif option == "--no-deps":
+            clippy_args.append(option)
+        else:
+            cargo_options.append(option)
+
+    if cargo_command == "fix" and "--no-deps" not in clippy_args:
+        clippy_args.append("--no-deps")
+
+    # Match cargo-clippy's delimiter format so clippy-driver receives lint args.
+    os.environ["CLIPPY_ARGS"] = "".join(
+        f"{option}__CLIPPY_HACKERY__" for option in clippy_args
+    )
+    os.environ["RUSTC_WORKSPACE_WRAPPER"] = str(
+        workspace_root() / "scripts" / "clippy-workspace-rustc"
+    )
+    return [*args[:command_index], cargo_command, *cargo_options]
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print("usage: cargo-gate <command> [args ...]", file=sys.stderr)
@@ -120,8 +186,9 @@ def main() -> int:
         try:
             is_cargo = Path(sys.argv[1]).name == "cargo"
             if is_cargo:
+                cargo_args = clippy_cargo_command(sys.argv[2:])
                 standardize_cargo_environment()
-                if cargo_subcommand(sys.argv[2:]) in BUILD_SUBCOMMANDS:
+                if cargo_subcommand(cargo_args) in BUILD_SUBCOMMANDS:
                     # Pruning is safe here because this process owns the same
                     # lock for the full Cargo command, so no gated build is active.
                     result = prune_cargo_deps(cargo_target_dir() / "debug" / "deps")
@@ -135,7 +202,7 @@ def main() -> int:
             # Replace the wrapper so the kernel lock lives for the command's
             # entire lifetime, including termination of the wrapper process.
             os.set_inheritable(lock_file.fileno(), True)
-            os.execvp(sys.argv[1], sys.argv[1:])
+            os.execvp(sys.argv[1], [sys.argv[1], *cargo_args] if is_cargo else sys.argv[1:])
         except FileNotFoundError:
             print(f"cargo-gate: command not found: {sys.argv[1]}", file=sys.stderr)
             return 127

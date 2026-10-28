@@ -12,7 +12,7 @@ use std::{path::PathBuf, time::Duration};
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, KeyDownEvent, KeyUpEvent, Keystroke,
     Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
-    Point, Size, Window, point, px, size,
+    Point, ScrollDelta, ScrollWheelEvent, Size, TouchPhase, Window, point, px, size,
 };
 
 /// Time for the first frame and Runtime load before the first step, as `capture.sh` waits.
@@ -36,6 +36,7 @@ enum Step {
     Sleep(Duration),
     Move(Point<Pixels>),
     Click(Point<Pixels>),
+    Scroll(Point<Pixels>, Point<Pixels>),
     /// Mouse down without the up, so a shot can show a row's pressed state.
     Press(Point<Pixels>),
     Release(Point<Pixels>),
@@ -177,6 +178,22 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
             mouse_down(window, *position, cx);
             mouse_up(window, *position, cx);
         }
+        Step::Scroll(position, delta) => {
+            // GPUI routes wheel events to the hitbox under the current cursor, not only the
+            // position carried by ScrollWheelEvent. Move there first so offscreen captures
+            // exercise the same scroll container as a real pointer wheel.
+            dispatch(&Step::Move(*position), window, cx);
+            window.dispatch_event(
+                PlatformInput::ScrollWheel(ScrollWheelEvent {
+                    position: *position,
+                    delta: ScrollDelta::Pixels(*delta),
+                    modifiers: Modifiers::none(),
+                    touch_phase: TouchPhase::Moved,
+                }),
+                cx,
+            );
+            dispatch(&Step::Move(point(px(-1.), px(-1.))), window, cx);
+        }
         Step::Press(position) => mouse_down(window, *position, cx),
         Step::Release(position) => mouse_up(window, *position, cx),
         Step::Sleep(_) | Step::Shot(_) => {}
@@ -273,6 +290,20 @@ fn parse_token(token: &str) -> Result<Step, String> {
     if token == "enterhold" {
         return Ok(Step::EnterHold);
     }
+    if let Some(coords) = token.strip_prefix("scroll:") {
+        let values = coords
+            .split(',')
+            .map(str::parse::<f32>)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| format!("invalid scroll token {token}"))?;
+        if let [x, y, delta_x, delta_y] = values.as_slice() {
+            return Ok(Step::Scroll(
+                point(px(*x), px(*y)),
+                point(px(*delta_x), px(*delta_y)),
+            ));
+        }
+        return Err(format!("invalid scroll token {token}"));
+    }
     let pointer_steps: [(&str, PointerStep); 4] = [
         ("move:", Step::Move),
         ("click:", Step::Click),
@@ -316,10 +347,10 @@ mod tests {
     #[test]
     fn scenario_grammar_matches_the_keys_tool() {
         let steps = parse_scenario(
-            "# comment\ncmd+k down\ntext:fix login bug\nshot palette\nsleep:50 esc cmdshift+v\nclick:10,20\n",
+            "# comment\ncmd+k down\ntext:fix login bug\nshot palette\nsleep:50 esc cmdshift+v\nclick:10,20\nscroll:20,30,0,240\n",
         )
         .unwrap();
-        assert_eq!(steps.len(), 8);
+        assert_eq!(steps.len(), 9);
         assert_eq!(steps[0], Step::Key(Keystroke::parse("cmd-k").unwrap()));
         assert_eq!(steps[2], Step::Text("fix login bug".into()));
         assert_eq!(steps[3], Step::Shot("palette".into()));
@@ -329,6 +360,10 @@ mod tests {
             Step::Key(Keystroke::parse("cmd-shift-v").unwrap())
         );
         assert_eq!(steps[7], Step::Click(point(px(10.), px(20.))));
+        assert_eq!(
+            steps[8],
+            Step::Scroll(point(px(20.), px(30.)), point(px(0.), px(240.)))
+        );
         assert!(parse_scenario("sleep:soon").is_err());
     }
 }

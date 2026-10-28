@@ -101,6 +101,9 @@ fn home_projection_covers_page(
             snapshot.project == project && snapshot.work_cursor >= page_cursor
         })
         && outcome.todo_plans.is_ok()
+        && outcome.recently_done.as_ref().is_ok_and(|snapshot| {
+            snapshot.project == project && snapshot.work_cursor >= page_cursor
+        })
         && outcome
             .needs_you
             .as_ref()
