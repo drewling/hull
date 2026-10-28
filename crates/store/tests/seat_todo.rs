@@ -208,6 +208,54 @@ fn bulk_user_todo_read_preserves_order_defaults_and_project_isolation() {
 }
 
 #[test]
+fn bulk_todo_read_keeps_malformed_revision_error_local() {
+    let fixture = fixture();
+    let valid_seat = SeatId::new();
+    fixture
+        .store
+        .create_seat(
+            CommandId::new(),
+            fixture.project,
+            valid_seat,
+            "Reviewer",
+            "reviewer",
+        )
+        .unwrap();
+    replace(
+        &fixture,
+        CommandId::new(),
+        0,
+        TodoPlanContent {
+            items: vec![item("Malformed row", TodoStatus::InProgress)],
+        },
+    )
+    .unwrap();
+    let connection = rusqlite::Connection::open(&fixture.database).unwrap();
+    connection
+        .execute(
+            "UPDATE seat_todo_plans SET revision='not-an-integer'
+             WHERE project_id=?1 AND seat_id=?2",
+            rusqlite::params![fixture.project.to_string(), fixture.seat.to_string()],
+        )
+        .unwrap();
+
+    let plans = fixture
+        .store
+        .get_seat_todo_plans_for_user(
+            &[fixture.project],
+            fixture.project,
+            &[fixture.seat, valid_seat],
+        )
+        .unwrap();
+
+    assert_eq!(plans.len(), 2);
+    assert!(matches!(plans[0], Err(StoreError::Sqlite(_))));
+    assert_eq!(plans[1].as_ref().unwrap().seat, valid_seat);
+    assert_eq!(plans[1].as_ref().unwrap().revision, 0);
+    assert_eq!(plans[1].as_ref().unwrap().items, Vec::new());
+}
+
+#[test]
 fn seat_todo_plan_survives_reopen_and_exact_retry_returns_current_projection() {
     let fixture = fixture();
     let command = CommandId::new();
