@@ -253,8 +253,10 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
         configured_routes: vec![route_id.clone()],
         route_summaries: vec![ConfiguredRouteSummary {
             id: route_id.clone(),
+            provider_id: "fixture-provider".into(),
             model: "fixture-model".into(),
             provider_name: "OpenAI",
+            oauth_provider: None,
             has_credential_metadata: true,
         }],
     };
@@ -521,8 +523,10 @@ async fn opened_secondary_project_keeps_its_own_lead_and_wake_context() {
         configured_routes: vec![route_id.clone()],
         route_summaries: vec![ConfiguredRouteSummary {
             id: route_id.clone(),
+            provider_id: "fixture-provider".into(),
             model: "fixture-model".into(),
             provider_name: "OpenAI",
+            oauth_provider: None,
             has_credential_metadata: true,
         }],
     };
@@ -549,6 +553,7 @@ async fn opened_secondary_project_keeps_its_own_lead_and_wake_context() {
         "Startup project",
     );
     startup_data.project_contexts = contexts.clone();
+    startup_data.route_settings = route_settings.clone();
     let secondary_data = startup_data.for_project(secondary_project, "Secondary project");
     assert!(
         secondary_data

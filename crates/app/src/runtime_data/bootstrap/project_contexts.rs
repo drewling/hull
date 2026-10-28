@@ -76,6 +76,10 @@ impl ProjectRuntimeContexts {
         }
     }
 
+    pub fn data_dir(&self) -> Option<&std::path::Path> {
+        self.data_dir.as_deref()
+    }
+
     pub async fn ensure(&self, project: ProjectId) -> Result<ProjectRuntimeContext, String> {
         if self.closed.load(Ordering::SeqCst) {
             return Err("The Runtime host is shutting down.".to_owned());
@@ -142,10 +146,6 @@ impl ProjectRuntimeContexts {
 
     pub async fn opened(&self) -> Vec<ProjectRuntimeContext> {
         self.contexts.read().await.values().cloned().collect()
-    }
-
-    pub fn is_startup_project(&self, project: ProjectId) -> bool {
-        self.startup_project == project
     }
 
     pub fn changed(&self) -> &Notify {

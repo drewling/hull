@@ -188,3 +188,59 @@ async fn unconfigured_route_is_rejected_before_provider_dispatch_or_run_creation
     let after = runtime.snapshot(project).await.unwrap().cursor;
     assert_eq!(after, before);
 }
+
+#[tokio::test]
+async fn refreshed_route_source_rejects_generation_before_dispatch_or_run_creation() {
+    let root = tempfile::tempdir().unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ScriptedProvider {
+            calls: Some(provider_calls.clone()),
+        }),
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    let before = runtime.snapshot(project).await.unwrap().cursor;
+    let old_source = SourceRevision::new(
+        ProjectRelativePath::new("routes.toml").unwrap(),
+        ContentHash::sha256(b"old route settings"),
+    );
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
+            route_source: Some(SourceRevision::new(
+                ProjectRelativePath::new("routes.toml").unwrap(),
+                ContentHash::sha256(b"refreshed route settings"),
+            )),
+            configured_routes: vec![RouteId::from("scripted-route")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+
+    let result = runtime
+        .submit(RuntimeCommand::Generate {
+            command_id: CommandId::new(),
+            run: RunId::new(),
+            attempt: AttemptId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            owner: seat,
+            route: RouteId::from("scripted-route"),
+            route_source: old_source,
+            messages: Vec::new(),
+            effort: None,
+            max_output_tokens: Some(16),
+        })
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(RuntimeError::ProviderRouteSettingsChanged)
+    ));
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
+    let after = runtime.snapshot(project).await.unwrap().cursor;
+    assert_eq!(after, before);
+}

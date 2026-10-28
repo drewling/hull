@@ -37,6 +37,7 @@ mod project_operation;
 mod project_search;
 mod project_shell;
 mod project_undo;
+mod provider_connection;
 mod provider_error_class;
 mod provider_stream;
 mod provider_tool_call;
@@ -92,6 +93,10 @@ pub use project_active_work::{
 };
 pub use project_events::ProjectEventSubscription;
 pub use project_undo::{ProjectUndoConflict, ProjectUndoResult};
+pub use provider_connection::{
+    ProviderConnectOutcome, ProviderConnectionError, ProviderConnectionOption,
+    ProviderRecoveryStatus, ProviderRouteSelectionOutcome,
+};
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub(crate) use provider_usage::{merge_usage, usage_counts_overflow};
 pub use routine_scheduler_task::SchedulerClock;
@@ -430,6 +435,8 @@ pub enum RuntimeError {
     UnknownRoute,
     #[error("configured route or adapter does not satisfy required capabilities")]
     UnsupportedCapability,
+    #[error("provider route settings changed before generation admission")]
+    ProviderRouteSettingsChanged,
     #[error("ordered provider route set is empty, duplicated, or exceeds the attempt bound")]
     InvalidRouteSet,
     #[error("provider proposed a tool call, but no matching tool is registered")]
@@ -708,8 +715,7 @@ struct RuntimeInner {
     artifact_root: PathBuf,
     hook_config_paths: Option<hooks::HookConfigPaths>,
     host_project: Mutex<Option<ProjectId>>,
-    routes: HashMap<RouteId, Route>,
-    providers: HashMap<ProviderId, ProviderRegistration>,
+    route_registry: RwLock<RouteRegistry>,
     provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
     tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
     project_host_contexts: RwLock<HashMap<ProjectId, ProjectHostContext>>,
@@ -745,6 +751,43 @@ struct RuntimeInner {
     checkpoint_after_write_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     checkpoint_after_verify_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    wake_after_claim_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct RouteRegistry {
+    pub(crate) routes: HashMap<RouteId, Route>,
+    pub(crate) providers: HashMap<ProviderId, ProviderRegistration>,
+    pub(crate) host_settings: Option<HostProviderRouteSettings>,
+}
+
+impl Runtime {
+    pub(crate) fn route_registry_snapshot(&self) -> Result<RouteRegistry, RuntimeError> {
+        self.inner
+            .route_registry
+            .read()
+            .map(|registry| registry.clone())
+            .map_err(|_| RuntimeError::UnknownRoute)
+    }
+
+    pub(crate) fn route_provider_snapshot(
+        &self,
+        route_id: &RouteId,
+    ) -> Result<(Route, ProviderRegistration), RuntimeError> {
+        let registry = self.route_registry_snapshot()?;
+        let route = registry
+            .routes
+            .get(route_id)
+            .cloned()
+            .ok_or(RuntimeError::UnknownRoute)?;
+        let provider = registry
+            .providers
+            .get(&route.provider)
+            .cloned()
+            .ok_or(RuntimeError::UnknownRoute)?;
+        Ok((route, provider))
+    }
 }
 
 #[derive(Clone)]
