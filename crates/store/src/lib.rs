@@ -28,6 +28,7 @@ mod lifecycle;
 mod migration;
 mod persistence;
 mod project_active_work;
+mod project_lead;
 mod project_mutation;
 mod project_reads;
 mod project_tree;
@@ -77,6 +78,7 @@ pub use project_active_work::{
     MAX_PROJECT_ACTIVE_WORK_ITEMS, PendingWorkObligations, ProjectActiveWorkCandidate,
     ProjectActiveWorkPage,
 };
+pub use project_lead::{ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState};
 pub use project_mutation::{
     ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
     ProjectMutationSnapshot, ProjectMutationSnapshotState,
@@ -126,7 +128,7 @@ use seat_view::{
     current_control_revision, seat_message_hold_reason, timestamp_text,
     validate_expected_generation, validate_project_seat,
 };
-pub use team_composition::{CreatePodInput, SetSeatPodInput};
+pub use team_composition::{CreatePodInput, RenamePodInput, SetSeatPodInput};
 pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
 pub use user_model::{
     AdoptImportedEvidenceInput, CorrectUserModelEvidenceInput, EvidenceEpisodePage,
@@ -138,7 +140,7 @@ pub use user_model::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 29;
+pub const CURRENT_SCHEMA_VERSION: i64 = 30;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -193,6 +195,14 @@ pub enum StoreError {
     InvalidSeatRole,
     #[error("seat does not belong to the requested project")]
     SeatNotFound,
+    #[error("project lead designation is malformed or points outside its project")]
+    InvalidProjectLeadDesignation,
+    #[error("project has no active lead designation")]
+    ProjectLeadUnavailable,
+    #[error("project lead designation changed before the command was applied")]
+    ProjectLeadChanged,
+    #[error("project lead can only be restored after revocation")]
+    ProjectLeadNotRevoked,
     #[error("pod does not belong to the requested project")]
     PodNotFound,
     #[error("pod ID already exists")]
@@ -2111,6 +2121,68 @@ impl Store {
         fence: OwnerFence,
         operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
+        self.record_effect_intent_inner(
+            command_id,
+            run,
+            attempt,
+            effect,
+            call,
+            tool_name,
+            arguments_hash,
+            fence,
+            operation,
+            None,
+        )
+    }
+
+    /// Records a structural team-tool effect only while the run owner is the active project lead.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::ProjectLeadUnavailable`] when the run owner is not the active lead,
+    /// or the underlying effect admission fails.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_project_lead_effect_intent(
+        &self,
+        command_id: CommandId,
+        run: RunId,
+        attempt: AttemptId,
+        effect: EffectId,
+        call: ToolCallId,
+        tool_name: &str,
+        arguments_hash: ContentHash,
+        fence: OwnerFence,
+        operation: &ProjectOperationRef,
+        project: ProjectId,
+    ) -> Result<CommitReceipt, StoreError> {
+        self.record_effect_intent_inner(
+            command_id,
+            run,
+            attempt,
+            effect,
+            call,
+            tool_name,
+            arguments_hash,
+            fence,
+            operation,
+            Some(project),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_effect_intent_inner(
+        &self,
+        command_id: CommandId,
+        run: RunId,
+        attempt: AttemptId,
+        effect: EffectId,
+        call: ToolCallId,
+        tool_name: &str,
+        arguments_hash: ContentHash,
+        fence: OwnerFence,
+        operation: &ProjectOperationRef,
+        required_lead_project: Option<ProjectId>,
+    ) -> Result<CommitReceipt, StoreError> {
         let _operation_use = operation.enter_run(self, run)?;
         let payload_hash = payload_hash(
             "record_effect_intent",
@@ -2132,6 +2204,12 @@ impl Store {
             }
             validate_run_owner_fence(&transaction, run, fence)?;
             let context = load_run_context(&transaction, run)?;
+            if let Some(project) = required_lead_project
+                && (context.scope.project() != project
+                    || !project_lead::lead_matches(&transaction, project, fence.seat)?)
+            {
+                return Err(StoreError::ProjectLeadUnavailable);
+            }
             seat_view::ensure_automatic_admission(
                 &transaction,
                 context.scope.project(),

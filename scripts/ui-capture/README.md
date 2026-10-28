@@ -63,7 +63,7 @@ HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app
 HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/sidebar-tree" light 1280x900 scripts/ui-capture/sidebar-tree-parent.scn -- --data-dir "$SIDEBAR_DATA"
 ```
 
-The base frame shows the actual multi-pod roster and mission tree. The keyboard scenario restores row focus after opening the slice scope before testing Left-to-parent and Enter. The app does not yet provide scoped decision or active-work projections, so scope destinations show only the validated scope name and Needs You count, plus an explicit unavailable-data explanation. Never present project-wide rows as scope-specific. Use a fresh scratch directory for each seed.
+The base frame shows the actual multi-pod roster, mission tree, and Runtime-backed Project Home sections available from the fixture. Active work is shown only when the Runtime has persisted task/scope evidence; unavailable sources remain explicit. The keyboard scenario restores row focus after opening the slice scope before testing Left-to-parent and Enter. Never present project-wide rows as scope-specific. Use a fresh scratch directory for each seed.
 
 For a seat Undo capture, seed disposable projects with completed Runtime mutation snapshots. The conflict fixture leaves one long path changed after the recorded seat write, so a real undo restores the clean file and reports that path without overwriting it:
 
