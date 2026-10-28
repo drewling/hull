@@ -3,6 +3,11 @@ use crate::format::relative_age;
 use gpui_component::FocusableExt;
 use hull_runtime::{ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind};
 
+struct ProjectHomeRecentlyDoneFocus<'a> {
+    rows: &'a [gpui::FocusHandle],
+    detail: &'a gpui::FocusHandle,
+}
+
 pub(super) fn project_home_recently_done(
     model: &ProjectHomeModel,
     theme: &Theme,
@@ -17,11 +22,33 @@ pub(super) fn project_home_recently_done(
         return div().into_any_element();
     }
 
+    let focus_handles = snapshot
+        .items
+        .iter()
+        .map(|item| {
+            let key = format!("project-home-recently-done-{:?}", item.task);
+            window
+                .use_keyed_state(key, cx, |_, cx| cx.focus_handle())
+                .read(cx)
+                .clone()
+        })
+        .collect::<Vec<_>>();
+    let detail_focus = window
+        .use_keyed_state("recently-done-back", cx, |_, cx| cx.focus_handle())
+        .read(cx)
+        .clone();
+
     if let Some(task) = model.opened_recently_done {
-        let Some(item) = snapshot.items.iter().find(|item| item.task == task) else {
+        let Some((index, item)) = snapshot
+            .items
+            .iter()
+            .enumerate()
+            .find(|(_, item)| item.task == task)
+        else {
             return recently_done_missing_item(theme, shell).into_any_element();
         };
-        return recently_done_detail(item, theme, shell).into_any_element();
+        return recently_done_detail(item, &focus_handles[index], &detail_focus, theme, shell)
+            .into_any_element();
     }
     if snapshot.items.is_empty() {
         return div().into_any_element();
@@ -53,19 +80,10 @@ pub(super) fn project_home_recently_done(
                 shell,
             ));
     if !collapsed {
-        let focus_handles = snapshot
-            .items
-            .iter()
-            .enumerate()
-            .map(|(index, _)| {
-                window
-                    .use_keyed_state(("project-home-recently-done", index), cx, |_, cx| {
-                        cx.focus_handle()
-                    })
-                    .read(cx)
-                    .clone()
-            })
-            .collect::<Vec<_>>();
+        let focus = ProjectHomeRecentlyDoneFocus {
+            rows: &focus_handles,
+            detail: &detail_focus,
+        };
         let mut list = div()
             .w_full()
             .flex()
@@ -76,13 +94,7 @@ pub(super) fn project_home_recently_done(
             .overflow_hidden();
         for (index, item) in snapshot.items.iter().enumerate() {
             list = list.child(recently_done_row(
-                item,
-                index,
-                &focus_handles,
-                theme,
-                shell,
-                window,
-                cx,
+                item, index, &focus, theme, shell, window, cx,
             ));
         }
         section = section.child(list);
@@ -151,7 +163,7 @@ fn recently_done_header(
 fn recently_done_row(
     item: &ProjectRecentlyDoneItem,
     index: usize,
-    focus_handles: &[gpui::FocusHandle],
+    focus: &ProjectHomeRecentlyDoneFocus<'_>,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     window: &Window,
@@ -169,17 +181,19 @@ fn recently_done_row(
     let age_seconds = chrono::Utc::now()
         .signed_duration_since(item.accepted_at.as_utc())
         .num_seconds();
-    let accepted_age = format!("Accepted {} ago", relative_age(age_seconds));
+    let accepted_age = accepted_age_label(age_seconds);
     let task = item.task;
-    let focus_handle = focus_handles[index].clone();
+    let focus_handle = focus.rows[index].clone();
     let is_focused = focus_handle.contains_focused(window, cx);
-    let next = focus_handles.get(index.saturating_add(1)).cloned();
+    let next = focus.rows.get(index.saturating_add(1)).cloned();
     let previous = index
         .checked_sub(1)
-        .and_then(|previous| focus_handles.get(previous))
+        .and_then(|previous| focus.rows.get(previous))
         .cloned();
     let weak = shell.clone();
     let weak_click = shell.clone();
+    let detail_focus_key = focus.detail.clone();
+    let detail_focus_click = focus.detail.clone();
     let row = h_flex()
         .id(("project-home-recently-done-row", index))
         .track_focus(&focus_handle)
@@ -211,7 +225,7 @@ fn recently_done_row(
                     window.prevent_default();
                 }
                 "enter" | "space" => {
-                    open_recently_done_item(&weak, task, cx);
+                    open_recently_done_item(&weak, task, &detail_focus_key, window, cx);
                     window.prevent_default();
                 }
                 _ => {}
@@ -233,9 +247,19 @@ fn recently_done_row(
                     &accepted_age,
                     theme,
                 ))
-                .on_click(move |_, _, cx| open_recently_done_item(&weak_click, task, cx)),
+                .on_click(move |_, window, cx| {
+                    open_recently_done_item(&weak_click, task, &detail_focus_click, window, cx);
+                }),
         );
     theme.list_row(row, is_focused)
+}
+
+fn accepted_age_label(elapsed_seconds: i64) -> String {
+    if elapsed_seconds < 60 {
+        "Accepted just now".to_owned()
+    } else {
+        format!("Accepted {} ago", relative_age(elapsed_seconds))
+    }
 }
 
 fn recently_done_row_content(
@@ -279,22 +303,34 @@ fn recently_done_row_content(
 fn open_recently_done_item(
     shell: &gpui::WeakEntity<AppShell>,
     task: hull_core::TaskId,
+    detail_focus: &gpui::FocusHandle,
+    window: &mut Window,
     cx: &mut gpui::App,
 ) {
+    let detail_focus = detail_focus.clone();
     let _ = shell.update(cx, |shell, cx| {
         if let Some(home) = shell.project_home.as_mut() {
             home.opened_recently_done = Some(task);
         }
         cx.notify();
+        cx.on_next_frame(window, move |_, window, cx| {
+            detail_focus.focus(window, cx);
+        });
     });
 }
 
 fn recently_done_detail(
     item: &ProjectRecentlyDoneItem,
+    return_focus: &gpui::FocusHandle,
+    detail_focus: &gpui::FocusHandle,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     let weak = shell.clone();
+    let focus = return_focus.clone();
+    let weak_key = shell.clone();
+    let focus_key = return_focus.clone();
+    let detail_focus = detail_focus.clone();
     let accepted_at = item
         .accepted_at
         .as_utc()
@@ -307,6 +343,13 @@ fn recently_done_detail(
         item.accepted_outcome.clone()
     };
     div()
+        .track_focus(&detail_focus)
+        .on_key_down(move |event, window, cx| {
+            if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                close_recently_done_detail(&weak_key, &focus_key, window, cx);
+                window.prevent_default();
+            }
+        })
         .flex()
         .flex_col()
         .w_full()
@@ -316,13 +359,9 @@ fn recently_done_detail(
                 .label("Back to project")
                 .small()
                 .ghost()
-                .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |shell, cx| {
-                        if let Some(home) = shell.project_home.as_mut() {
-                            home.opened_recently_done = None;
-                        }
-                        cx.notify();
-                    });
+                .tab_stop(true)
+                .on_click(move |_, window, cx| {
+                    close_recently_done_detail(&weak, &focus, window, cx);
                 }),
         )
         .child(
@@ -362,6 +401,24 @@ fn recently_done_detail(
         )
 }
 
+fn close_recently_done_detail(
+    shell: &gpui::WeakEntity<AppShell>,
+    return_focus: &gpui::FocusHandle,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let focus = return_focus.clone();
+    let _ = shell.update(cx, |shell, cx| {
+        if let Some(home) = shell.project_home.as_mut() {
+            home.opened_recently_done = None;
+        }
+        cx.notify();
+        cx.on_next_frame(window, move |_, window, cx| {
+            focus.focus(window, cx);
+        });
+    });
+}
+
 fn recently_done_missing_item(
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
@@ -391,4 +448,174 @@ fn recently_done_missing_item(
                 .text_color(theme.text_muted)
                 .child("This item is no longer in Recently done."),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::accepted_age_label;
+    use crate::project_home::ProjectHomeSection;
+    use gpui::prelude::*;
+
+    struct RecentlyDoneFocusHarness {
+        shell: gpui::Entity<crate::shell::AppShell>,
+        task: hull_core::TaskId,
+        row_focus: Option<gpui::FocusHandle>,
+        detail_focus: Option<gpui::FocusHandle>,
+    }
+
+    impl gpui::Render for RecentlyDoneFocusHarness {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            self.row_focus = Some(
+                window
+                    .use_keyed_state(
+                        format!("project-home-recently-done-{:?}", self.task),
+                        cx,
+                        |_, cx| cx.focus_handle(),
+                    )
+                    .read(cx)
+                    .clone(),
+            );
+            self.detail_focus = Some(
+                window
+                    .use_keyed_state("recently-done-back", cx, |_, cx| cx.focus_handle())
+                    .read(cx)
+                    .clone(),
+            );
+            let shell = self.shell.clone();
+            let weak = shell.downgrade();
+            let theme = crate::theme::Theme::for_appearance(gpui::WindowAppearance::Light, false);
+            let content = shell.update(cx, |shell, cx| {
+                super::project_home_recently_done(
+                    shell
+                        .project_home
+                        .as_ref()
+                        .expect("test Project Home model"),
+                    &theme,
+                    &weak,
+                    window,
+                    cx,
+                )
+            });
+            gpui::div().size_full().child(content)
+        }
+    }
+
+    #[test]
+    fn accepted_age_uses_readable_copy_for_subminute_items() {
+        for seconds in [-1, 0, 59] {
+            assert_eq!(accepted_age_label(seconds), "Accepted just now");
+        }
+        assert_eq!(accepted_age_label(60), "Accepted 1m ago");
+    }
+
+    #[gpui::test]
+    fn enter_opens_recently_done_and_back_restores_row_focus(test_cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+        use hull_core::{CommandId, EventCursor, ProjectId, TaskId, Timestamp};
+        use hull_runtime::{
+            ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind, ProjectRecentlyDoneSnapshot,
+        };
+
+        test_cx.update(gpui_kit::init);
+        let task = TaskId::new();
+        let (harness, window) = test_cx.add_window_view(|window, cx| {
+            let shell = cx.new(|cx| {
+                crate::shell::AppShell::new(
+                    window,
+                    cx,
+                    crate::launch::AppLaunch {
+                        data_dir: None,
+                        fixture: Some(crate::fixtures::fixture_snapshot(
+                            crate::fixtures::AppScreen::NoSeats,
+                        )),
+                        capture_decision: None,
+                        capture_answered: false,
+                        capture_retry_proposal: false,
+                        provider_usage_fixture: None,
+                    },
+                )
+            });
+            shell.update(cx, |shell, _| {
+                let project = ProjectId::new();
+                let selection =
+                    crate::shell::runtime_data::ProjectSelection::new(project, CommandId::new());
+                let mut home = crate::project_home::ProjectHomeModel::new(selection, "Hull");
+                home.recently_done = ProjectHomeSection::Ready(ProjectRecentlyDoneSnapshot {
+                    project,
+                    items: vec![ProjectRecentlyDoneItem {
+                        task,
+                        title: "Accepted work".to_owned(),
+                        outcome_kind: ProjectRecentlyDoneOutcomeKind::Accepted,
+                        accepted_outcome: "Outcome confirmed".to_owned(),
+                        accepted_revision: 1,
+                        accepted_at: Timestamp::now(),
+                    }],
+                    has_more: false,
+                    work_cursor: EventCursor::ZERO,
+                });
+                home.recently_done_expanded = Some(true);
+                shell.project_home = Some(home);
+                shell.destination = super::super::AppDestination::ProjectHome;
+            });
+            RecentlyDoneFocusHarness {
+                shell,
+                task,
+                row_focus: None,
+                detail_focus: None,
+            }
+        });
+
+        let (shell, row_focus, detail_focus) = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let harness = harness.read(cx);
+            let shell = harness.shell.clone();
+            let row_focus = harness
+                .row_focus
+                .clone()
+                .expect("rendered row focus handle");
+            let detail_focus = harness
+                .detail_focus
+                .clone()
+                .expect("rendered detail focus handle");
+            row_focus.focus(window, cx);
+            assert!(row_focus.contains_focused(window, cx));
+            (shell, row_focus, detail_focus)
+        });
+
+        window.simulate_keystrokes("enter");
+        window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                shell
+                    .read(cx)
+                    .project_home
+                    .as_ref()
+                    .unwrap()
+                    .opened_recently_done,
+                Some(task)
+            );
+            assert!(detail_focus.contains_focused(window, cx));
+        });
+
+        window.simulate_keystrokes("enter");
+        window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                shell
+                    .read(cx)
+                    .project_home
+                    .as_ref()
+                    .unwrap()
+                    .opened_recently_done,
+                None
+            );
+            assert!(row_focus.contains_focused(window, cx));
+        });
+    }
 }
