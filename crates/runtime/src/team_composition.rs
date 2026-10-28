@@ -5,6 +5,59 @@ use crate::{
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
+const PROJECT_SEAT_LOOKUP_LIMIT: usize = 500;
+
+pub(super) async fn list_project_seats(
+    runtime: &Runtime,
+    project: ProjectId,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let roster = match runtime
+        .project_roster(project, PROJECT_SEAT_LOOKUP_LIMIT)
+        .await
+    {
+        Ok(roster) if roster.project.id == project => roster,
+        Ok(_) | Err(_) => {
+            return ToolOutcome::Error {
+                code: "project_roster_unavailable".into(),
+                message: "the current project roster is unavailable".into(),
+            };
+        }
+    };
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let seats = roster
+        .seats
+        .into_iter()
+        .filter(|seat| seat.project == project)
+        .map(|seat| {
+            serde_json::json!({
+                "id": seat.id,
+                "name": seat.name,
+                "role": seat.role,
+                "pod_id": seat.pod
+            })
+        })
+        .collect::<Vec<_>>();
+    let result = serde_json::json!({
+        "seats": seats,
+        "truncated": roster.has_more
+    });
+    match serde_json::to_string(&result) {
+        Ok(text) => ToolOutcome::Success {
+            content: vec![ContentBlock::Text { text }],
+        },
+        Err(_) => ToolOutcome::Error {
+            code: "project_roster_unavailable".into(),
+            message: "the current project roster could not be encoded".into(),
+        },
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetSeatPodArguments {

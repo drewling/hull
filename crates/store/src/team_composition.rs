@@ -335,7 +335,7 @@ impl Store {
     }
 }
 
-fn validate_lead_mutation(
+pub(super) fn validate_lead_mutation(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
     actor: Actor,
