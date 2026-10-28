@@ -20,10 +20,14 @@ pub struct ProjectActiveWorkItem {
     pub title: String,
     pub scope: ViewAvailability<hull_core::Scope>,
     /// Seats whose active execution is observed in this Runtime process.
-    /// Unknown means the snapshot could not establish local execution state.
+    /// A non-empty list preserves positive observations even when other seats are unknown.
     pub observed_active_seat_ids: ViewAvailability<Vec<SeatId>>,
+    /// Whether the observed-active seat list is complete for this task.
+    pub observed_active_seat_ids_coverage: ViewAvailability<()>,
     /// Durable run rows associated with this task. These do not prove live execution.
     pub recorded_running_seat_ids: ViewAvailability<Vec<SeatId>>,
+    /// Whether the recorded-run seat list is complete for this task.
+    pub recorded_running_seat_ids_coverage: ViewAvailability<()>,
     /// Independent persisted Pending fact, unaffected by seat snapshot availability.
     pub pending_obligations: ViewAvailability<PendingWorkObligations>,
 }
@@ -126,16 +130,18 @@ fn project_active_work_snapshot_from_seat_source(
         .items
         .into_iter()
         .map(|candidate| {
-            let observed_active_seat_ids =
+            let observed_active =
                 active_seats_for_task(work.project, seat_snapshot, candidate.task);
-            let recorded_running_seat_ids =
+            let recorded_running =
                 recorded_seats_for_task(work.project, seat_snapshot, candidate.task);
             ProjectActiveWorkItem {
                 task: candidate.task,
                 title: candidate.title,
                 scope: candidate.scope,
-                observed_active_seat_ids,
-                recorded_running_seat_ids,
+                observed_active_seat_ids: observed_active.seat_ids,
+                observed_active_seat_ids_coverage: observed_active.coverage,
+                recorded_running_seat_ids: recorded_running.seat_ids,
+                recorded_running_seat_ids_coverage: recorded_running.coverage,
                 pending_obligations: candidate.pending_obligations,
             }
         })
@@ -153,7 +159,7 @@ fn active_seats_for_task(
     project: ProjectId,
     snapshot: SeatSnapshotSource<'_>,
     task: TaskId,
-) -> ViewAvailability<Vec<SeatId>> {
+) -> TaskSeatIds {
     project_seats_for_task(project, snapshot, task, false)
 }
 
@@ -161,8 +167,28 @@ fn recorded_seats_for_task(
     project: ProjectId,
     snapshot: SeatSnapshotSource<'_>,
     task: TaskId,
-) -> ViewAvailability<Vec<SeatId>> {
+) -> TaskSeatIds {
     project_seats_for_task(project, snapshot, task, true)
+}
+
+struct TaskSeatIds {
+    seat_ids: ViewAvailability<Vec<SeatId>>,
+    coverage: ViewAvailability<()>,
+}
+
+impl TaskSeatIds {
+    fn unavailable(availability: ViewAvailability<()>) -> Self {
+        let seat_ids = match &availability {
+            ViewAvailability::Available(()) => ViewAvailability::Available(Vec::new()),
+            ViewAvailability::Unknown => ViewAvailability::Unknown,
+            ViewAvailability::Unavailable => ViewAvailability::Unavailable,
+            ViewAvailability::Unsupported => ViewAvailability::Unsupported,
+        };
+        Self {
+            seat_ids,
+            coverage: availability,
+        }
+    }
 }
 
 fn project_seats_for_task(
@@ -170,23 +196,24 @@ fn project_seats_for_task(
     snapshot: SeatSnapshotSource<'_>,
     task: TaskId,
     recorded: bool,
-) -> ViewAvailability<Vec<SeatId>> {
+) -> TaskSeatIds {
     let snapshot = match snapshot {
         SeatSnapshotSource::Available(snapshot) => snapshot,
-        SeatSnapshotSource::Unknown => return ViewAvailability::Unknown,
-        SeatSnapshotSource::Unavailable => return ViewAvailability::Unavailable,
-        SeatSnapshotSource::Unsupported => return ViewAvailability::Unsupported,
+        SeatSnapshotSource::Unknown => {
+            return TaskSeatIds::unavailable(ViewAvailability::Unknown);
+        }
+        SeatSnapshotSource::Unavailable => {
+            return TaskSeatIds::unavailable(ViewAvailability::Unavailable);
+        }
+        SeatSnapshotSource::Unsupported => {
+            return TaskSeatIds::unavailable(ViewAvailability::Unsupported);
+        }
     };
     if snapshot.project != project {
-        return ViewAvailability::Unknown;
+        return TaskSeatIds::unavailable(ViewAvailability::Unknown);
     }
     if snapshot.availability != ViewAvailability::Available(()) {
-        return match &snapshot.availability {
-            ViewAvailability::Unknown => ViewAvailability::Unknown,
-            ViewAvailability::Unavailable => ViewAvailability::Unavailable,
-            ViewAvailability::Unsupported => ViewAvailability::Unsupported,
-            ViewAvailability::Available(()) => ViewAvailability::Available(Vec::new()),
-        };
+        return TaskSeatIds::unavailable(snapshot.availability.clone());
     }
     let mut active_seats = Vec::new();
     let mut unknown = false;
@@ -230,15 +257,26 @@ fn project_seats_for_task(
             ViewAvailability::Available(None | Some(_)) => {}
         }
     }
-    if unknown {
+    let coverage = if unknown {
         ViewAvailability::Unknown
     } else if unavailable {
         ViewAvailability::Unavailable
     } else if unsupported {
         ViewAvailability::Unsupported
     } else {
+        ViewAvailability::Available(())
+    };
+    let seat_ids = if active_seats.is_empty() {
+        match &coverage {
+            ViewAvailability::Available(()) => ViewAvailability::Available(active_seats),
+            ViewAvailability::Unknown => ViewAvailability::Unknown,
+            ViewAvailability::Unavailable => ViewAvailability::Unavailable,
+            ViewAvailability::Unsupported => ViewAvailability::Unsupported,
+        }
+    } else {
         ViewAvailability::Available(active_seats)
-    }
+    };
+    TaskSeatIds { seat_ids, coverage }
 }
 
 #[cfg(test)]
@@ -335,8 +373,16 @@ mod tests {
             ViewAvailability::Available(vec![seat])
         );
         assert_eq!(
+            item.observed_active_seat_ids_coverage,
+            ViewAvailability::Available(())
+        );
+        assert_eq!(
             item.recorded_running_seat_ids,
             ViewAvailability::Available(vec![seat])
+        );
+        assert_eq!(
+            item.recorded_running_seat_ids_coverage,
+            ViewAvailability::Available(())
         );
         assert_eq!(
             item.pending_obligations,
@@ -388,8 +434,87 @@ mod tests {
 
         assert_eq!(item.observed_active_seat_ids, ViewAvailability::Unknown);
         assert_eq!(
+            item.observed_active_seat_ids_coverage,
+            ViewAvailability::Unknown
+        );
+        assert_eq!(
             item.recorded_running_seat_ids,
             ViewAvailability::Available(vec![seat_id])
+        );
+        assert_eq!(
+            item.recorded_running_seat_ids_coverage,
+            ViewAvailability::Available(())
+        );
+    }
+
+    #[test]
+    fn positive_active_seats_survive_incomplete_task_membership() {
+        let project = ProjectId::new();
+        let task = TaskId::new();
+        let local_seat = SeatId::new();
+        let recorded_seat = SeatId::new();
+        let unknown_seat = SeatId::new();
+        let mut recorded_only = seat_view(
+            project,
+            recorded_seat,
+            ViewAvailability::Available(Some(SeatTaskSummary {
+                id: task,
+                title: "Ship feature".to_owned(),
+            })),
+        );
+        recorded_only.delivery.execution = ExecutionState::Unknown;
+        let mut unknown_association = seat_view(project, unknown_seat, ViewAvailability::Unknown);
+        unknown_association.delivery.execution = ExecutionState::Unknown;
+        let snapshot = SeatViewSnapshot {
+            project,
+            cursor: EventCursor::new(4),
+            observed_at: Timestamp::now(),
+            availability: ViewAvailability::Available(()),
+            seats: vec![
+                seat_view(
+                    project,
+                    local_seat,
+                    ViewAvailability::Available(Some(SeatTaskSummary {
+                        id: task,
+                        title: "Ship feature".to_owned(),
+                    })),
+                ),
+                recorded_only,
+                unknown_association,
+            ],
+        };
+        let page = ProjectActiveWorkPage {
+            project,
+            items: vec![ProjectActiveWorkCandidate {
+                task,
+                title: "Ship feature".to_owned(),
+                scope: ViewAvailability::Unknown,
+                pending_obligations: ViewAvailability::Available(PendingWorkObligations {
+                    count: 1,
+                    owner_seat_ids: vec![local_seat],
+                }),
+            }],
+            has_more: false,
+            work_cursor: EventCursor::new(3),
+        };
+
+        let item = &project_active_work_snapshot_with_seat_view(page, &snapshot).items[0];
+
+        assert_eq!(
+            item.observed_active_seat_ids,
+            ViewAvailability::Available(vec![local_seat])
+        );
+        assert_eq!(
+            item.observed_active_seat_ids_coverage,
+            ViewAvailability::Unknown
+        );
+        assert_eq!(
+            item.recorded_running_seat_ids,
+            ViewAvailability::Available(vec![local_seat, recorded_seat])
+        );
+        assert_eq!(
+            item.recorded_running_seat_ids_coverage,
+            ViewAvailability::Unknown
         );
     }
 
@@ -477,7 +602,7 @@ mod tests {
         };
 
         assert_eq!(
-            active_seats_for_task(project, SeatSnapshotSource::Available(&snapshot), task,),
+            active_seats_for_task(project, SeatSnapshotSource::Available(&snapshot), task).seat_ids,
             ViewAvailability::Unknown
         );
     }
@@ -510,6 +635,10 @@ mod tests {
         assert_eq!(snapshot.seat_snapshot, ViewAvailability::Unavailable);
         assert_eq!(
             snapshot.items[0].observed_active_seat_ids,
+            ViewAvailability::Unavailable
+        );
+        assert_eq!(
+            snapshot.items[0].observed_active_seat_ids_coverage,
             ViewAvailability::Unavailable
         );
         assert_eq!(
@@ -590,6 +719,10 @@ mod tests {
             ViewAvailability::Available(Vec::new())
         );
         assert_eq!(
+            snapshot.items[0].observed_active_seat_ids_coverage,
+            ViewAvailability::Available(())
+        );
+        assert_eq!(
             snapshot.seat_snapshot,
             ViewAvailability::Available(ActiveWorkSeatFreshness {
                 cursor: seat_view.cursor,
@@ -651,6 +784,10 @@ mod tests {
         assert_eq!(snapshot.seat_snapshot, ViewAvailability::Unavailable);
         assert_eq!(
             snapshot.items[0].observed_active_seat_ids,
+            ViewAvailability::Unavailable
+        );
+        assert_eq!(
+            snapshot.items[0].observed_active_seat_ids_coverage,
             ViewAvailability::Unavailable
         );
         runtime
