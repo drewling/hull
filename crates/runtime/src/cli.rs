@@ -139,6 +139,9 @@ pub use args::{parse_args, usage};
 mod headless_keychain;
 mod mission_history;
 mod pipe;
+#[cfg(test)]
+#[path = "cli/pipe_foreground_tests.rs"]
+mod pipe_foreground_tests;
 mod seat_send;
 pub use headless_keychain::{
     HeadlessKeychainGuard, suppress_keychain_prompts, suppress_keychain_prompts_for_command,

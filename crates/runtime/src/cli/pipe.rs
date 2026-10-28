@@ -235,6 +235,17 @@ pub fn render_stream_event(event: &Value) -> Result<String, CliError> {
     serde_json::to_string(event).map_err(json_error)
 }
 
+async fn load_foreground_host_routes(
+    runtime: &Runtime,
+    data_dir: &Path,
+) -> Result<crate::HostProviderRoutes, CliError> {
+    let data_dir = data_dir.to_path_buf();
+    runtime
+        .blocking_call(move || Ok(crate::load_host_provider_routes(&data_dir)))
+        .await?
+        .map_err(|error| CliError(format!("load host provider routes: {error}")))
+}
+
 /// Runs the Runtime headlessly, reconsiders due wakes and lifecycle state, and shuts down cleanly
 /// when interrupted. A zero idle timeout leaves shutdown disabled.
 ///
@@ -246,8 +257,7 @@ pub async fn run_foreground(
     data_dir: &Path,
     idle_after_seconds: Option<u64>,
 ) -> Result<(), CliError> {
-    let host_routes = crate::load_host_provider_routes(data_dir)
-        .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
+    let host_routes = load_foreground_host_routes(runtime, data_dir).await?;
     runtime.reconcile_startup(project, STARTUP_LIMIT).await?;
     runtime.start_routine_scheduler()?;
     let holder = format!("hull-cli-{}", std::process::id());
