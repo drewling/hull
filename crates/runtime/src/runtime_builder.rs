@@ -247,7 +247,6 @@ impl Runtime {
                 store_calls_changed: Notify::new(),
                 active_public_operations: AtomicUsize::new(0),
                 admission_gate: Mutex::new(()),
-                startup_reconciled: AsyncMutex::new(HashSet::new()),
                 terminals: Arc::new(terminal::TerminalRuntime::default()),
                 shell_tasks: Arc::new(shell::ShellTasks::default()),
                 terminal_input_gate: AsyncMutex::new(()),
