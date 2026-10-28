@@ -121,6 +121,20 @@ pub struct WorkObligationRecord {
     pub predecessor: Option<QueueItemId>,
     pub successor: Option<QueueItemId>,
     pub blocked_reason: Option<String>,
+    /// Durable predecessor context, present only on obligations created by contextual handoff.
+    #[serde(default)]
+    pub handoff: Option<WorkHandoffRecord>,
+}
+
+/// Context and immutable chain attribution for a handed-off successor obligation.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkHandoffRecord {
+    pub task: TaskId,
+    pub source: QueueItemId,
+    pub successor: QueueItemId,
+    pub from_owner: SeatId,
+    pub to_owner: SeatId,
+    pub context: hull_core::WorkHandoffContext,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

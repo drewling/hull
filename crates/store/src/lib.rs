@@ -26,6 +26,7 @@ mod events;
 mod execution;
 mod generate_replay;
 mod generation_admission;
+mod handoff_context;
 mod human_control;
 mod lifecycle;
 mod manual_context_compaction;
@@ -135,7 +136,8 @@ use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub use project_work::{
     CreateMissionInput, CreateSliceInput, CreateWorkInput, PodRecord, ProjectListItem,
     ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster, QueueItemState, SeatRecord,
-    WorkAcceptanceRecord, WorkEvidenceRecord, WorkObligationRecord, WorkSnapshot,
+    WorkAcceptanceRecord, WorkEvidenceRecord, WorkHandoffRecord, WorkObligationRecord,
+    WorkSnapshot,
 };
 pub use routine::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
@@ -172,7 +174,7 @@ pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 33;
+pub const CURRENT_SCHEMA_VERSION: i64 = 34;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -217,6 +219,10 @@ pub enum StoreError {
     InvalidProjectName,
     #[error("project root must be an absolute UTF-8 path")]
     InvalidProjectRoot,
+    #[error("handoff context is invalid or exceeds its limits")]
+    InvalidHandoffContext,
+    #[error("selected handoff evidence is not attached to the source obligation")]
+    InvalidHandoffEvidence,
     #[error("portable project definition conflicts with the local project or existing IDs")]
     ProjectDefinitionConflict,
     #[error("portable project definition contains invalid or duplicate graph data")]
