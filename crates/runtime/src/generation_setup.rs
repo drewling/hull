@@ -17,6 +17,7 @@ pub(super) struct RoutePreparationInput<'a> {
     pub(super) route_plan: Option<&'a [(AttemptId, RouteId)]>,
     pub(super) wake_admission: Option<&'a WakeGenerateAdmission>,
     pub(super) tool_dispatch: ToolDispatchMode,
+    pub(super) route_registry: Option<&'a RouteRegistry>,
 }
 
 pub(super) struct PreparedGenerationRoutes {
@@ -43,7 +44,10 @@ impl Runtime {
         self.reconcile_project_startup(input.scope.project(), DEFAULT_STARTUP_RECOVERY_LIMIT)
             .await?;
 
-        let registry = self.route_registry_snapshot()?;
+        let registry = match input.route_registry {
+            Some(registry) => registry.clone(),
+            None => self.route_registry_snapshot()?,
+        };
         if registry
             .host_settings
             .as_ref()

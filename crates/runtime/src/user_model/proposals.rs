@@ -248,6 +248,7 @@ impl Runtime {
             ToolDispatchMode::Disabled,
             Some(pin),
             None,
+            None,
         )
         .await?;
         let text = self
