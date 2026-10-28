@@ -29,11 +29,15 @@ pub(super) async fn run(
     loop {
         let changed = contexts.changed().notified();
         tokio::pin!(changed);
+        let paused_projects = contexts.discover_due_projects().await;
         for context in contexts.opened().await {
             if shutdown_requested(&mut stop) {
                 return;
             }
             let project = context.project;
+            if paused_projects.contains(&project) {
+                continue;
+            }
             let routes = match context.runtime.active_host_provider_route_settings() {
                 Ok(Some(routes)) => routes,
                 Ok(None) => context.route_settings.clone(),
@@ -155,6 +159,7 @@ async fn scan_due_wakes(
                                 | StoreError::HumanControlActive
                                 | StoreError::WakeNotEligible
                                 | StoreError::WorkBlocked
+                                | StoreError::ProjectArchived
                         )
                     ) {
                         tracing::debug!(%project, wake = %wake.id, %error, "wake was not claimed by this host and remains available for a later scan");
