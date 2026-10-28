@@ -246,7 +246,10 @@ pub async fn run_foreground(
     data_dir: &Path,
     idle_after_seconds: Option<u64>,
 ) -> Result<(), CliError> {
-    let host_routes = crate::load_host_provider_routes(data_dir)
+    let data_dir = data_dir.to_path_buf();
+    let host_routes = runtime
+        .blocking_call(move || Ok(crate::load_host_provider_routes(&data_dir)))
+        .await?
         .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
     runtime.reconcile_startup(project, STARTUP_LIMIT).await?;
     runtime.start_routine_scheduler()?;
