@@ -82,7 +82,8 @@ pub use lifecycle::OwnerLease;
 pub(crate) use lifecycle::parse_seat_lifecycle_state;
 pub use manual_context_compaction::{
     AdmitManualContextCheckpointInput, ManualContextCheckpointAdmission,
-    ManualContextCheckpointReceipt, ManualContextCheckpointRequest,
+    ManualContextCheckpointIntent, ManualContextCheckpointReceipt, ManualContextCheckpointRequest,
+    ManualContextCheckpointRequestInput, ManualContextCheckpointSourceSnapshot,
 };
 /// Bounded project-scoped Active-work candidates and their durable read cursor.
 pub use project_active_work::{
