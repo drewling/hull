@@ -238,6 +238,7 @@ impl Render for SeatView {
                 .clone()
                 .or(feedback.inline_notice)
                 .or_else(|| self.composer_error.clone()),
+            notice: self.composer_notice.clone(),
             send_disabled_reason: feedback.disabled_reason,
             progress: None,
             sending: self.composer_sending,

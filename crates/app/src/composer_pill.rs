@@ -121,6 +121,7 @@ pub(crate) struct ComposerPillProps {
     pub seat: String,
     pub model: String,
     pub error: Option<String>,
+    pub notice: Option<String>,
     pub send_disabled_reason: Option<String>,
     pub progress: Option<String>,
     pub sending: bool,
@@ -888,6 +889,15 @@ impl RenderOnce for ComposerPill {
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(status),
+            );
+        }
+
+        if let Some(notice) = self.props.notice {
+            pill = pill.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(notice),
             );
         }
 
