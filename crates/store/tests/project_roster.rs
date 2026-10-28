@@ -288,6 +288,12 @@ fn version_thirty_one_backfills_missing_seat_lifecycle_from_creation_time() {
                 rusqlite::params![project.to_string(), seat.to_string()],
             )
             .unwrap();
+        connection
+            .execute(
+                "ALTER TABLE queue_items DROP COLUMN handoff_context_json",
+                [],
+            )
+            .unwrap();
         connection.pragma_update(None, "user_version", 31).unwrap();
     }
 
