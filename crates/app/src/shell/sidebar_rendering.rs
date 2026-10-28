@@ -542,7 +542,8 @@ pub(super) fn project_navigation_rows(
         })
         .read(cx)
         .clone();
-    let routines_position = traversal.register(routines_focus.clone(), scroll_index);
+    let routines_position =
+        traversal.register(routines_focus.clone(), scroll_index, "project-routines");
     let weak_routines = shell.clone();
     let routines_row = crate::hull_row::HullRow::new("project-routines", theme)
         .track_focus(&routines_focus)
@@ -588,7 +589,8 @@ pub(super) fn project_navigation_rows(
         })
         .read(cx)
         .clone();
-    let user_model_position = traversal.register(user_model_focus.clone(), scroll_index);
+    let user_model_position =
+        traversal.register(user_model_focus.clone(), scroll_index, "project-user-model");
     let weak_user_model = shell.clone();
     let user_model_row = crate::hull_row::HullRow::new("project-user-model", theme)
         .track_focus(&user_model_focus)
@@ -775,7 +777,11 @@ fn needs_you_sidebar_section(
                     )
                     .read(cx)
                     .clone();
-                let position = traversal.register(focus.clone(), row_scroll_index);
+                let position = traversal.register(
+                    focus.clone(),
+                    row_scroll_index,
+                    format!("needs-you:{}", row.decision.request.id),
+                );
                 rows.push(
                     needs_you_sidebar_row(
                         window,
@@ -801,7 +807,11 @@ fn needs_you_sidebar_section(
                     })
                     .read(cx)
                     .clone();
-                let show_all_position = traversal.register(show_all_focus.clone(), show_all_index);
+                let show_all_position = traversal.register(
+                    show_all_focus.clone(),
+                    show_all_index,
+                    "needs-you-show-all",
+                );
                 rows.push(sidebar_keyboard::traversal_wrapper(
                     div()
                         .track_focus(&show_all_focus)
@@ -849,7 +859,6 @@ fn needs_you_sidebar_row(
         )
         .read(cx)
         .clone();
-    let weak_keyboard = shell.clone();
     let parent_focus = (*parent_focus).clone();
     let traversal = traversal.clone();
     let (scroll_handle, _) = scroll;
@@ -887,9 +896,6 @@ fn needs_you_sidebar_row(
                     });
                 }
                 _ => return,
-            }
-            if matches!(event.keystroke.key.as_str(), "up" | "down" | "left") {
-                let _ = weak_keyboard.update(cx, AppShell::clear_keyboard_navigation);
             }
             window.prevent_default();
             cx.stop_propagation();
@@ -1016,7 +1022,11 @@ fn mission_sidebar_section(
                         if scope.mission() == Some(mission.id) && scope.slice().is_none()
                 );
                 let mission_index = scroll_start + rows.len();
-                let mission_position = traversal.register(mission_focus.clone(), mission_index);
+                let mission_position = traversal.register(
+                    mission_focus.clone(),
+                    mission_index,
+                    format!("mission:{}", mission.id),
+                );
                 rows.push(
                     mission_sidebar_row(
                         home.project,
@@ -1053,7 +1063,11 @@ fn mission_sidebar_section(
                                 && scope.slice() == Some(slice.id)
                     );
                     let slice_index = scroll_start + rows.len();
-                    let slice_position = traversal.register(slice_focus.clone(), slice_index);
+                    let slice_position = traversal.register(
+                        slice_focus.clone(),
+                        slice_index,
+                        format!("slice:{}", slice.id),
+                    );
                     rows.push(
                         slice_sidebar_row(
                             home.project,
@@ -1429,7 +1443,11 @@ fn register_sidebar_seat_targets(
             )
             .read(cx)
             .clone();
-        traversal.register(focus, scroll_start + position);
+        traversal.register(
+            focus,
+            scroll_start + position,
+            format!("seat:{fixture_index}"),
+        );
     }
 }
 
