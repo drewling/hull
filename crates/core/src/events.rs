@@ -344,6 +344,11 @@ pub enum DomainEvent {
         run: RunId,
         state: RunState,
     },
+    RunStopRecorded {
+        run: RunId,
+        attempt: AttemptId,
+        reason: RunStopReason,
+    },
     AttemptTransitioned {
         run: RunId,
         attempt: AttemptId,
@@ -458,6 +463,15 @@ pub enum DomainEvent {
     SeatTodoPlanReplaced {
         plan: TodoPlan,
     },
+}
+
+/// Why a Runtime deliberately stopped an otherwise active generation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStopReason {
+    MaxTurns,
+    LoopDetected,
+    Budget,
 }
 
 fn initial_usage_revision() -> u32 {
