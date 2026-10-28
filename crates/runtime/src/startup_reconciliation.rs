@@ -1,8 +1,13 @@
 use super::{OWNER_LEASE_SECONDS, Runtime, RuntimeError, StartupSnapshot, ToolBackend};
 use hull_core::{AttemptState, CommandId, ProjectId, RunState, Timestamp};
-use hull_store::RecoveryStart;
+use hull_store::{RecoveryStart, StoreError};
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::time::Duration;
+
+const RECOVERY_ADMISSION_WAIT_LIMIT: Duration = Duration::from_secs(60);
+const RECOVERY_ADMISSION_RETRY_INITIAL: Duration = Duration::from_millis(10);
+const RECOVERY_ADMISSION_RETRY_MAX: Duration = Duration::from_millis(250);
 
 impl Runtime {
     /// Returns a coherent, bounded Store view used to reconcile Runtime state after startup.
@@ -34,6 +39,11 @@ impl Runtime {
     /// Store handles or other processes, and cannot prove quiescence of external descendants that
     /// outlive Runtime shutdown or a process crash.
     ///
+    /// When another Runtime owns recovery for the same Store coordinator, this waits up to 60
+    /// seconds for that lease to finish. The wait is cancellation-aware and does not cancel the
+    /// recovery owner. If contention remains, this returns [`StoreError::RecoveryInProgress`] so
+    /// the caller can report the active recovery or retry.
+    ///
     /// # Errors
     ///
     /// Returns a Store/worker error, or a recovery-required error when durable state is unresolved.
@@ -56,9 +66,35 @@ impl Runtime {
         max_records: usize,
     ) -> Result<(), RuntimeError> {
         let mut reconciled = self.inner.startup_reconciled.lock().await;
-        let recovery = self
+        let first_attempt = self
             .store_call(move |store| store.begin_project_recovery(project))
-            .await?;
+            .await;
+        let recovery = match first_attempt {
+            Ok(recovery) => recovery,
+            Err(RuntimeError::Store(StoreError::RecoveryInProgress)) => {
+                let deadline = tokio::time::Instant::now() + RECOVERY_ADMISSION_WAIT_LIMIT;
+                let mut retry_delay = RECOVERY_ADMISSION_RETRY_INITIAL;
+                loop {
+                    tokio::time::sleep_until(
+                        deadline.min(tokio::time::Instant::now() + retry_delay),
+                    )
+                    .await;
+                    let attempt =
+                        self.store_call(move |store| store.begin_project_recovery(project));
+                    match tokio::time::timeout_at(deadline, attempt).await {
+                        Err(_) => return Err(StoreError::RecoveryInProgress.into()),
+                        Ok(Ok(recovery)) => break recovery,
+                        Ok(Err(RuntimeError::Store(StoreError::RecoveryInProgress))) => {
+                            retry_delay = retry_delay
+                                .saturating_mul(2)
+                                .min(RECOVERY_ADMISSION_RETRY_MAX);
+                        }
+                        Ok(Err(error)) => return Err(error),
+                    }
+                }
+            }
+            Err(error) => return Err(error),
+        };
         let recovery = match recovery {
             RecoveryStart::AlreadyReady => {
                 reconciled.insert(project);
