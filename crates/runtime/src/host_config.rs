@@ -143,6 +143,10 @@ pub async fn open_host_runtime(
 ) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
     let store_path = data_dir.join("hull.sqlite");
     let fallback_project_root = fallback_project_root.to_path_buf();
+    // A started blocking task cannot be aborted when this future is dropped. Since Runtime has
+    // not been constructed yet, there is no Runtime worker drain tracking this Store open. A
+    // cancelled startup may therefore finish opening/querying in the background. A retry may wait
+    // on the Store's exclusive coordinator lock and, if opening has progressed far enough, SQLite.
     let (store, project_root) = tokio::task::spawn_blocking(move || {
         let store = Store::open(store_path).map_err(OpenHostRuntimeError::Store)?;
         let project_root = match store.project_roster(project, 1) {
@@ -1194,6 +1198,67 @@ mod tests {
             Err(OpenHostRuntimeError::ProjectRoot(_))
         ));
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn host_runtime_preserves_store_coordinator_errors() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path().join("data");
+        let project_root = directory.path().join("project");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&project_root).unwrap();
+        let _store = hull_store::Store::open(data_dir.join("hull.sqlite")).unwrap();
+
+        assert!(matches!(
+            super::open_host_runtime(&data_dir, ProjectId::new(), &project_root).await,
+            Err(OpenHostRuntimeError::Store(
+                hull_store::StoreError::CoordinatorAlreadyRunning
+            ))
+        ));
+    }
+
+    #[tokio::test]
+    async fn host_runtime_uses_fallback_root_when_project_has_no_root() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path().join("data");
+        let project_root = directory.path().join("project");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&project_root).unwrap();
+        let project = ProjectId::new();
+        let runtime = crate::Runtime::new(
+            hull_store::Store::open(data_dir.join("hull.sqlite")).unwrap(),
+            data_dir.join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        runtime
+            .submit(crate::RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Fallback root startup".into(),
+                root: None,
+            })
+            .await
+            .unwrap();
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+
+        let opened = super::open_host_runtime(&data_dir, project, &project_root)
+            .await
+            .unwrap();
+        let configured_root = opened
+            .runtime
+            .inner
+            .hook_config_paths
+            .as_ref()
+            .map(|paths| paths.project_root.as_path());
+
+        assert_eq!(configured_root, Some(project_root.as_path()));
+        opened
+            .runtime
+            .shutdown(crate::ShutdownMode::Drain)
+            .await
+            .unwrap();
     }
 
     #[test]
