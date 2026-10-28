@@ -14,7 +14,7 @@ use gpui_component::{
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::theme::{
     COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM,
-    META_SIZE, SURFACE_RADIUS, Theme, spacing,
+    META_SIZE, RECOVERY_NOTICE_MIN_MESSAGE_WIDTH, SURFACE_RADIUS, Theme, spacing,
 };
 
 const MIN_LINES: usize = 3;
@@ -858,11 +858,7 @@ impl ComposerPill {
             .enumerate()
             .map(|(index, (action, focus))| {
                 let listener = action.listener.clone();
-                let label = if notice.busy {
-                    notice.action_label.as_str()
-                } else {
-                    action.label.as_str()
-                };
+                let label = action.label.as_str();
                 gpui_kit::base::Button::new(format!("{id_prefix}.recovery-action-{index}"))
                     .track_focus(focus)
                     .accessibility_label(label.to_owned())
@@ -878,7 +874,7 @@ impl ComposerPill {
                     .text_size(px(META_SIZE))
                     .text_color(theme.text)
                     .flex_shrink_0()
-                    .focus_visible(|style| style.border_color(theme.focus))
+                    .focus_visible(|style| style.border_2().border_color(theme.focus))
                     .active(|style| style.bg(theme.selected))
                     .styles(|styles| {
                         styles.disabled(|style| {
@@ -905,8 +901,16 @@ impl ComposerPill {
             .px(px(spacing::SM))
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
-            .child(div().min_w_0().flex_1().child(notice.message))
+            .child(
+                div()
+                    .min_w(px(RECOVERY_NOTICE_MIN_MESSAGE_WIDTH))
+                    .flex_1()
+                    .child(notice.message),
+            )
             .children(actions)
+            .when(notice.busy, |row| {
+                row.child(div().flex_shrink_0().child(notice.action_label))
+            })
     }
 
     fn recovery_notice_element(
