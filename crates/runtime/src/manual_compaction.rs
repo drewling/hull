@@ -73,6 +73,8 @@ impl Runtime {
         input: CompactContextInput,
     ) -> Result<ManualContextCheckpointReceipt, RuntimeError> {
         let _runtime_operation = self.begin_public_operation()?;
+        self.reconcile_project_startup(input.project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
+            .await?;
         let operation = self.begin_project_operation(input.project).await?;
         let result = self
             .compact_context_under_operation(input, operation.reference())
