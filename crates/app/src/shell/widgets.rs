@@ -226,7 +226,17 @@ pub(super) fn sidebar(
         .border_color(theme.border);
 
     if narrow {
-        return narrow_sidebar(snapshot, theme, selection, shell, switcher);
+        let status_unconfirmed = selected_project
+            .and_then(|project| project_home.filter(|home| home.project == project))
+            .is_some_and(|home| home.folder_issue.is_some() || home.recovery_issue.is_some());
+        return narrow_sidebar(
+            snapshot,
+            status_unconfirmed,
+            theme,
+            selection,
+            shell,
+            switcher,
+        );
     }
 
     sidebar = sidebar.child(switcher);
@@ -586,6 +596,7 @@ pub(super) fn displayed_inbox_count(
 
 pub(super) fn narrow_sidebar(
     snapshot: &AppSnapshot,
+    status_unconfirmed: bool,
     theme: &Theme,
     selection: &SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
@@ -602,7 +613,16 @@ pub(super) fn narrow_sidebar(
     let statuses = snapshot
         .seats
         .iter()
-        .map(|seat| (seat.status, seat.name.clone()))
+        .map(|seat| {
+            (
+                if status_unconfirmed {
+                    AppSeatStatus::Unknown
+                } else {
+                    seat.status
+                },
+                seat.name.clone(),
+            )
+        })
         .collect::<Vec<_>>();
     let settings_shell = shell.clone();
     div()
@@ -650,7 +670,7 @@ pub(super) fn narrow_sidebar(
                         rail_seat_row(
                             index,
                             status,
-                            name,
+                            &name,
                             selected,
                             rail_focus,
                             shell.clone(),
@@ -682,13 +702,14 @@ pub(super) fn narrow_sidebar(
 pub(super) fn rail_seat_row(
     index: usize,
     status: AppSeatStatus,
-    name: String,
+    name: &str,
     selected: bool,
     keyboard_focused: bool,
     shell: gpui::WeakEntity<AppShell>,
     theme: &Theme,
 ) -> impl IntoElement + 'static {
     let theme = *theme;
+    let seat_label = format!("{name}, {} status", status.label().to_lowercase());
     HullRow::new(("seat-rail", index), &theme)
         .selected(selected || keyboard_focused)
         .focusable()
@@ -696,8 +717,8 @@ pub(super) fn rail_seat_row(
         .flex()
         .items_center()
         .justify_center()
-        .accessibility_label(format!("{name} status"))
-        .tooltip(name)
+        .accessibility_label(seat_label.clone())
+        .tooltip(seat_label)
         .child(
             div()
                 .size_full()
