@@ -11,6 +11,7 @@ pub mod cli;
 mod command_submission;
 pub mod commands;
 mod context_compaction;
+mod delegation;
 pub mod diagnostics;
 mod generation_activation;
 mod generation_admission;
@@ -117,22 +118,23 @@ pub use hull_store::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, AdoptImportedEvidenceInput,
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CommitReceipt,
     CorrectUserModelEvidenceInput, CreateDecisionInput, CreateMissionInput, CreatePodInput,
-    CreateRoutineInput, CreateSliceInput, CreateWorkInput, DecisionHistoryCursor,
-    DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor, DecisionInboxFilter,
-    DecisionInboxPage, DecisionModelProposalReceipt, DecisionNotification,
+    CreateProjectLeadWorkInput, CreateRoutineInput, CreateSliceInput, CreateWorkInput,
+    DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
+    DecisionInboxFilter, DecisionInboxPage, DecisionModelProposalReceipt, DecisionNotification,
     DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
-    DecisionOutboxPage, DeleteRoutineInput, EditRoutineInput, EnsureNativeSeatReceipt, EventPage,
-    EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput,
-    HeldDeliveryPage, ImportedEvidenceSource, ModelSourcePage, ModelSourcePageCursor,
-    PendingWorkObligations, PodRecord, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
-    ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, ProjectListItem,
-    ProjectListPage, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
+    DecisionOutboxPage, DeleteRoutineInput, DueWakePage, EditRoutineInput, EnsureNativeSeatReceipt,
+    EventPage, EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput,
+    HeldDeliveryPage, ImportedEvidenceSource, MAX_DUE_WAKE_PAGE_SIZE, ModelSourcePage,
+    ModelSourcePageCursor, PendingWorkObligations, PodRecord, ProjectActiveWorkCandidate,
+    ProjectActiveWorkPage, ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState,
+    ProjectListItem, ProjectListPage, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
     ProposalTerminalTransition, RecoveryStart, RemoveModelSourceInput, RenamePodInput,
     ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState,
     RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
     RunRoutineNowOutcome, SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store,
-    StoreError, UserModelSnapshot, WakeIntent, WorkSnapshot,
+    StoreError, UserModelSnapshot, WakeFailure, WakeIntent, WorkSnapshot,
 };
+pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use tools::{
     McpRegistrationError, McpServerRegistration, McpTransportConfig, ProcessLimits, RuntimeTool,
     ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration, ToolRegistrationError,
@@ -154,12 +156,9 @@ use hull_providers::{
 use hull_store::GeneratePayloadHashV1;
 #[cfg(test)]
 use hull_store::{HumanControlLease, SeatLifecycleState};
-use hull_store::{
-    SnapshotWithCursor, StartupSnapshot, WakeClaim, WakeFailure, WakeState, WakeStopReason,
-};
+use hull_store::{SnapshotWithCursor, StartupSnapshot, WakeClaim, WakeState, WakeStopReason};
 #[cfg(test)]
 use lifecycle::{IdleDecision, IdlePolicy};
-use lifecycle::{WakeBackoffPolicy, WakeRetryDecision};
 use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;
 #[cfg(test)]
@@ -185,6 +184,8 @@ use tools::ToolBackend;
 
 const STORE_CONCURRENCY: usize = 4;
 const OWNER_LEASE_SECONDS: i64 = 300;
+/// Lease duration used by trusted hosts when dispatching due wake intents.
+pub const WAKE_OWNER_LEASE_SECONDS: i64 = OWNER_LEASE_SECONDS;
 const OWNER_RENEW_INTERVAL_SECONDS: u64 = 60;
 const PROVISIONAL_CAPACITY: usize = 128;
 const DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS: u64 = 10 * 60;
