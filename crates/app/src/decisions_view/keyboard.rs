@@ -1,0 +1,261 @@
+//! Keyboard routing for the native inbox.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum InboxKeyAction {
+    CloseDetail,
+    MoveSelection(isize),
+    Snooze,
+    AcceptSelected,
+    AnswerSelected,
+    RejectSelected,
+    Retry,
+    Unhandled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum InboxTabTarget {
+    Row,
+    Choices,
+    Editor,
+    Unhandled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum InboxFocusStop {
+    Row,
+    Choices,
+    Editor,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum InboxKeyRoute {
+    AnswerManual,
+    AnswerChoice,
+    Action(InboxKeyAction),
+    LocalChoice,
+    Fallback,
+    PassThrough,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum InboxKeyInputState {
+    Plain,
+    Modified,
+    Held,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum InboxChoiceKey {
+    #[default]
+    None,
+    Digit,
+    Local,
+    RowNext,
+    RowPrevious,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct InboxKeyRoutingContext {
+    pub(super) named_action: Option<InboxKeyAction>,
+    pub(super) focus: InboxFocusStop,
+    pub(super) input_state: InboxKeyInputState,
+    pub(super) detail_open: bool,
+    pub(super) answer_action: InboxActionAvailability,
+    pub(super) proposal_action: InboxActionAvailability,
+    pub(super) retry_action: InboxActionAvailability,
+    pub(super) choice_key: InboxChoiceKey,
+}
+
+pub(super) fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute {
+    let InboxKeyRoutingContext {
+        named_action,
+        focus,
+        input_state,
+        detail_open,
+        answer_action,
+        proposal_action,
+        retry_action,
+        choice_key,
+    } = context;
+    if focus == InboxFocusStop::Editor {
+        if named_action == Some(InboxKeyAction::AnswerSelected) {
+            return InboxKeyRoute::AnswerManual;
+        }
+        return InboxKeyRoute::PassThrough;
+    }
+    if input_state == InboxKeyInputState::Held
+        && matches!(
+            named_action,
+            Some(InboxKeyAction::RejectSelected | InboxKeyAction::Retry)
+        )
+    {
+        return InboxKeyRoute::PassThrough;
+    }
+    if input_state == InboxKeyInputState::Plain
+        && detail_open
+        && focus == InboxFocusStop::Row
+        && matches!(
+            choice_key,
+            InboxChoiceKey::RowNext | InboxChoiceKey::RowPrevious
+        )
+    {
+        return InboxKeyRoute::Action(InboxKeyAction::MoveSelection(
+            if choice_key == InboxChoiceKey::RowNext {
+                1
+            } else {
+                -1
+            },
+        ));
+    }
+    if input_state == InboxKeyInputState::Plain
+        && detail_open
+        && ((focus == InboxFocusStop::Choices && choice_key != InboxChoiceKey::None)
+            || (focus == InboxFocusStop::Row && choice_key == InboxChoiceKey::Digit))
+    {
+        return InboxKeyRoute::LocalChoice;
+    }
+    if named_action == Some(InboxKeyAction::AnswerSelected) {
+        return InboxKeyRoute::AnswerChoice;
+    }
+    if named_action == Some(InboxKeyAction::Snooze) {
+        return InboxKeyRoute::Action(InboxKeyAction::Snooze);
+    }
+    if let Some(action @ InboxKeyAction::MoveSelection(_)) = named_action
+        && focus != InboxFocusStop::Choices
+    {
+        return InboxKeyRoute::Action(action);
+    }
+    match named_action {
+        Some(InboxKeyAction::AcceptSelected) => {
+            return if answer_action == InboxActionAvailability::Available {
+                InboxKeyRoute::Action(InboxKeyAction::AcceptSelected)
+            } else {
+                InboxKeyRoute::PassThrough
+            };
+        }
+        Some(InboxKeyAction::RejectSelected) => {
+            return if proposal_action == InboxActionAvailability::Available {
+                InboxKeyRoute::Action(InboxKeyAction::RejectSelected)
+            } else {
+                InboxKeyRoute::PassThrough
+            };
+        }
+        Some(InboxKeyAction::Retry) => {
+            return if retry_action == InboxActionAvailability::Available {
+                InboxKeyRoute::Action(InboxKeyAction::Retry)
+            } else {
+                InboxKeyRoute::PassThrough
+            };
+        }
+        _ => {}
+    }
+    if input_state != InboxKeyInputState::Plain {
+        return InboxKeyRoute::PassThrough;
+    }
+    named_action.map_or(InboxKeyRoute::Fallback, InboxKeyRoute::Action)
+}
+
+pub(super) fn inbox_tab_target(
+    reverse: bool,
+    current: InboxFocusStop,
+    has_choices: bool,
+) -> InboxTabTarget {
+    match (reverse, current, has_choices) {
+        (true, InboxFocusStop::Editor, true) | (false, InboxFocusStop::Row, true) => {
+            InboxTabTarget::Choices
+        }
+        (true, InboxFocusStop::Editor, false) | (true, InboxFocusStop::Choices, _) => {
+            InboxTabTarget::Row
+        }
+        (false, InboxFocusStop::Row, false) | (false, InboxFocusStop::Choices, _) => {
+            InboxTabTarget::Editor
+        }
+        (false, InboxFocusStop::Editor, _) => InboxTabTarget::Row,
+        _ => InboxTabTarget::Unhandled,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum InboxActionAvailability {
+    #[default]
+    Unavailable,
+    Available,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct InboxKeyContext {
+    pub(super) detail_open: bool,
+    pub(super) can_snooze: bool,
+    pub(super) proposal_action: InboxActionAvailability,
+}
+
+pub(super) fn inbox_key_action(key: &str, context: InboxKeyContext) -> InboxKeyAction {
+    match key.to_ascii_lowercase().as_str() {
+        "escape" if context.detail_open => InboxKeyAction::CloseDetail,
+        "j" | "down" => InboxKeyAction::MoveSelection(1),
+        "k" | "up" => InboxKeyAction::MoveSelection(-1),
+        "h" if context.can_snooze => InboxKeyAction::Snooze,
+        "enter" if context.proposal_action == InboxActionAvailability::Available => {
+            InboxKeyAction::AcceptSelected
+        }
+        _ => InboxKeyAction::Unhandled,
+    }
+}
+
+pub(super) fn inbox_choice_key(
+    focus: InboxFocusStop,
+    key: &str,
+    has_answer_choices: bool,
+) -> InboxChoiceKey {
+    match (focus, key) {
+        (_, "1" | "2") if has_answer_choices => InboxChoiceKey::Digit,
+        (InboxFocusStop::Choices, "j" | "k" | "up" | "down" | "enter") if has_answer_choices => {
+            InboxChoiceKey::Local
+        }
+        (InboxFocusStop::Row, "j" | "down") => InboxChoiceKey::RowNext,
+        (InboxFocusStop::Row, "k" | "up") => InboxChoiceKey::RowPrevious,
+        _ => InboxChoiceKey::None,
+    }
+}
+
+pub(super) fn named_inbox_key_action(
+    event: &gpui::KeyDownEvent,
+    keymap: Option<&crate::keymap::KeymapState>,
+) -> Option<InboxKeyAction> {
+    let keymap = keymap?;
+    [
+        (
+            crate::keymap::ActionId::AcceptInbox,
+            InboxKeyAction::AcceptSelected,
+        ),
+        (
+            crate::keymap::ActionId::AnswerInbox,
+            InboxKeyAction::AnswerSelected,
+        ),
+        (
+            crate::keymap::ActionId::NextInbox,
+            InboxKeyAction::MoveSelection(1),
+        ),
+        (
+            crate::keymap::ActionId::PreviousInbox,
+            InboxKeyAction::MoveSelection(-1),
+        ),
+        (crate::keymap::ActionId::SnoozeInbox, InboxKeyAction::Snooze),
+        (
+            crate::keymap::ActionId::RejectInbox,
+            InboxKeyAction::RejectSelected,
+        ),
+        (crate::keymap::ActionId::RetryInbox, InboxKeyAction::Retry),
+    ]
+    .into_iter()
+    .find_map(|(id, action)| crate::keymap::matches_state(event, id, keymap).then_some(action))
+}
+
+pub(super) fn proposal_action_is_available(
+    can_answer: bool,
+    transition_pending: bool,
+    transition_in_flight: bool,
+) -> bool {
+    can_answer && !transition_pending && !transition_in_flight
+}
