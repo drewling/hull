@@ -95,7 +95,8 @@ pub(super) fn sidebar_overlay(
         .border_r_1()
         .border_color(theme.border_strong)
         .when(anchored_to_rail, gpui::Styled::shadow_md)
-        .overflow_y_scrollbar()
+        .when(anchored_to_rail, gpui::Styled::overflow_hidden)
+        .when(!anchored_to_rail, gpui::Styled::overflow_y_scrollbar)
         .id("project-sidebar-flyout-scroll")
         .child(sidebar(
             window,
