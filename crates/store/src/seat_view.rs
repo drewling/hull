@@ -862,7 +862,7 @@ fn project_has_active_human_control(
         .map_err(StoreError::from)
 }
 
-fn ensure_project_active(
+pub(super) fn ensure_project_active(
     transaction: &Transaction<'_>,
     project: ProjectId,
 ) -> Result<(), StoreError> {

@@ -27,6 +27,7 @@ mod loop_stop;
 mod manual_compaction;
 mod presence;
 mod project_active_work;
+mod project_active_work_from_snapshot;
 mod project_apply_patch;
 mod project_edit;
 mod project_events;
@@ -36,6 +37,7 @@ mod project_list_dir;
 mod project_mcp_config;
 mod project_mutation;
 mod project_operation;
+mod project_recently_done;
 mod project_search;
 mod project_shell;
 mod project_undo;
@@ -94,6 +96,7 @@ pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
 };
 pub use project_events::ProjectEventSubscription;
+pub use project_recently_done::ProjectRecentlyDoneSnapshot;
 pub use project_undo::{ProjectUndoConflict, ProjectUndoResult};
 pub use provider_connection::{
     ProviderConnectOutcome, ProviderConnectionError, ProviderConnectionOption,
@@ -139,7 +142,8 @@ pub use hull_store::{
     HeldDeliveryPage, ImportedEvidenceSource, MAX_DUE_WAKE_PAGE_SIZE, ModelSourcePage,
     ModelSourcePageCursor, PendingWorkObligations, PodRecord, ProjectActiveWorkCandidate,
     ProjectActiveWorkPage, ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState,
-    ProjectListItem, ProjectListPage, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
+    ProjectListItem, ProjectListPage, ProjectMissionSnapshot, ProjectRecentlyDoneItem,
+    ProjectRecentlyDoneOutcomeKind, ProjectRecentlyDonePage, ProjectRecord, ProjectRoster,
     ProposalTerminalTransition, RecoveryStart, RemoveModelSourceInput, RenamePodInput,
     ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState,
     RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
