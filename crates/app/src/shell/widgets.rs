@@ -101,7 +101,7 @@ pub(super) fn sidebar_overlay(
             cx,
             width,
             false,
-            anchored_to_rail,
+            false,
             snapshot,
             projects,
             selected_project,
