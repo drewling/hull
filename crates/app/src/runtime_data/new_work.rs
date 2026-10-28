@@ -423,7 +423,7 @@ impl NewWorkComposer {
                 voice_stop: cx.focus_handle(),
                 voice_discard: cx.focus_handle(),
                 send: cx.focus_handle(),
-                recovery_action: cx.focus_handle(),
+                recovery_actions: Vec::new(),
             },
             _editor_subscription: subscription,
             status: ComposerStatus::default(),
