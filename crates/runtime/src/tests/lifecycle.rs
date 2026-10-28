@@ -49,7 +49,8 @@ async fn public_startup_snapshot_human_lease_and_idle_lifecycle_are_coherent() {
         .await
         .unwrap();
 
-    let last_activity = Timestamp::from_utc(now.as_utc() - chrono::Duration::minutes(1));
+    let last_activity = now;
+    let idle_evaluation_time = Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(1));
     let policy = IdlePolicy {
         enabled: true,
         idle_after: chrono::Duration::seconds(10),
@@ -86,7 +87,7 @@ async fn public_startup_snapshot_human_lease_and_idle_lifecycle_are_coherent() {
             seat,
             owner.fence,
             source_revision,
-            now,
+            idle_evaluation_time,
             Some(last_activity),
             policy,
             100,
@@ -183,9 +184,11 @@ async fn reconcile_idle_rejects_a_released_owner_without_mutating_lifecycle() {
         "released owner should fail with StaleFence, got {result:?}"
     );
     let snapshot = runtime.startup_snapshot(project, 100).await.unwrap();
-    assert!(
-        snapshot.seats.is_empty(),
-        "stale fence must not persist idle state"
+    assert_eq!(snapshot.seats.len(), 1, "created seat remains visible");
+    assert_eq!(
+        snapshot.seats[0].state,
+        SeatLifecycleState::Awake,
+        "stale fence must not change the creation-time lifecycle state"
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
