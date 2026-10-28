@@ -10,7 +10,7 @@ use hull_core::{
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput,
-    ProjectOperationPermit, Store, StoreError,
+    ProjectOperationPermit, RecoveryStart, Store, StoreError,
 };
 use tempfile::TempDir;
 
@@ -95,9 +95,16 @@ fn start_run(
     store: &Store,
     project: ProjectId,
     owner: SeatId,
-) -> (TaskId, RunId, AttemptId, OwnerFence, ProjectOperationPermit) {
+) -> (
+    TaskId,
+    QueueItemId,
+    RunId,
+    AttemptId,
+    OwnerFence,
+    ProjectOperationPermit,
+) {
     create_seat(store, project, owner);
-    let (task, _) = create_work(store, project, owner);
+    let (task, source_item) = create_work(store, project, owner);
     let fence = acquire_fence(store, project, owner);
     let run = RunId::new();
     let source = SourceRevision::new(
@@ -135,7 +142,256 @@ fn start_run(
             &operation.as_ref(),
         )
         .unwrap();
-    (task, run, attempt, fence, operation)
+    (task, source_item, run, attempt, fence, operation)
+}
+
+fn route_snapshot() -> AttemptRouteSnapshot {
+    AttemptRouteSnapshot {
+        provider: "test-provider".to_owned(),
+        route: "local-store-test".to_owned(),
+        model: "no-provider-called".to_owned(),
+        source_revision: SourceRevision::new(
+            ProjectRelativePath::new("instructions.md").unwrap(),
+            ContentHash::sha256(b"pinned instructions"),
+        ),
+        credential_ref: None,
+    }
+}
+
+#[test]
+fn admitted_sender_can_finish_after_handoff_without_reclaiming_successor_work() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("terminal-handoff.sqlite3")).unwrap();
+    let project = create_project(&store, "Terminal handoff project");
+    let owner = SeatId::new();
+    let target = SeatId::new();
+    create_seat(&store, project, target);
+    let (task, source, run, attempt, fence, operation) = start_run(&store, project, owner);
+    let successor = QueueItemId::new();
+
+    store
+        .handoff(
+            CommandId::new(),
+            task,
+            source,
+            successor,
+            owner,
+            target,
+            fence,
+        )
+        .unwrap();
+
+    let target_fence = acquire_fence(&store, project, target);
+    assert!(matches!(
+        store.transition_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            AttemptState::Completed,
+            target_fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::WrongOwner)
+    ));
+    assert!(matches!(
+        store.transition_run(
+            CommandId::new(),
+            run,
+            RunState::Completed,
+            fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::InvalidTransition)
+    ));
+
+    assert!(matches!(
+        store.start_attempt(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            route_snapshot(),
+            fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::WrongOwner)
+    ));
+    store
+        .transition_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            AttemptState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    store
+        .transition_run(
+            CommandId::new(),
+            run,
+            RunState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+
+    let snapshot = store.work_snapshot(project, task, 10).unwrap();
+    assert_eq!(snapshot.obligations.len(), 2);
+    assert_eq!(
+        snapshot.obligations[0].state,
+        hull_store::QueueItemState::HandedOff
+    );
+    assert_eq!(snapshot.obligations[1].id, successor);
+    assert_eq!(snapshot.obligations[1].owner, target);
+    assert_eq!(
+        store
+            .pending_wakes(project)
+            .unwrap()
+            .iter()
+            .filter(|wake| { wake.task == task && wake.target == target })
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn admitted_sender_can_cancel_after_handoff_without_cancelling_successor() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("cancel-handoff.sqlite3")).unwrap();
+    let project = create_project(&store, "Cancel handoff project");
+    let owner = SeatId::new();
+    let target = SeatId::new();
+    create_seat(&store, project, target);
+    let (task, source, run, attempt, fence, operation) = start_run(&store, project, owner);
+    let successor = QueueItemId::new();
+    store
+        .handoff(
+            CommandId::new(),
+            task,
+            source,
+            successor,
+            owner,
+            target,
+            fence,
+        )
+        .unwrap();
+
+    let target_fence = acquire_fence(&store, project, target);
+    assert!(matches!(
+        store.cancel_run_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            target_fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::WrongOwner)
+    ));
+
+    store
+        .cancel_run_attempt(CommandId::new(), run, attempt, fence, &operation.as_ref())
+        .unwrap();
+
+    let snapshot = store.work_snapshot(project, task, 10).unwrap();
+    assert_eq!(snapshot.obligations.len(), 2);
+    assert_eq!(
+        snapshot.obligations[0].state,
+        hull_store::QueueItemState::HandedOff
+    );
+    assert_eq!(snapshot.obligations[1].id, successor);
+    assert_eq!(
+        snapshot.obligations[1].state,
+        hull_store::QueueItemState::Pending
+    );
+    assert_eq!(snapshot.obligations[1].owner, target);
+    let events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
+    assert!(events.events.iter().any(|event| matches!(
+        event.event,
+        hull_core::DomainEvent::RunTransitioned { run: event_run, state: RunState::Cancelled }
+            if event_run == run
+    )));
+    assert!(events.events.iter().any(|event| matches!(
+        event.event,
+        hull_core::DomainEvent::AttemptTransitioned { run: event_run, attempt: event_attempt, state: AttemptState::Cancelled }
+            if event_run == run && event_attempt == attempt
+    )));
+}
+
+#[test]
+fn legacy_run_without_source_pin_stays_fail_closed_but_recovery_can_interrupt_it() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("legacy-handoff.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let project = create_project(&store, "Legacy handoff project");
+    let owner = SeatId::new();
+    let target = SeatId::new();
+    create_seat(&store, project, target);
+    let (task, source, run, attempt, fence, operation) = start_run(&store, project, owner);
+    let successor = QueueItemId::new();
+    store
+        .handoff(
+            CommandId::new(),
+            task,
+            source,
+            successor,
+            owner,
+            target,
+            fence,
+        )
+        .unwrap();
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .execute(
+            "UPDATE runs SET source_queue_item_id=NULL WHERE id=?1",
+            [run.to_string()],
+        )
+        .unwrap();
+    assert!(matches!(
+        store.transition_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            AttemptState::Completed,
+            fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::WrongOwner)
+    ));
+    drop(operation);
+    let recovery = match store.begin_project_recovery(project).unwrap() {
+        RecoveryStart::Lease(recovery) => recovery,
+        RecoveryStart::AlreadyReady => panic!("active run must require recovery"),
+    };
+    store
+        .transition_attempt_during_recovery(
+            CommandId::new(),
+            project,
+            run,
+            attempt,
+            AttemptState::Interrupted,
+            fence,
+            &recovery.as_ref(),
+        )
+        .unwrap();
+    store
+        .transition_run_during_recovery(
+            CommandId::new(),
+            project,
+            run,
+            RunState::Interrupted,
+            fence,
+            &recovery.as_ref(),
+        )
+        .unwrap();
+    recovery.finish(&store).unwrap();
+
+    let snapshot = store.work_snapshot(project, task, 10).unwrap();
+    assert_eq!(snapshot.obligations[1].id, successor);
+    assert_eq!(
+        snapshot.obligations[1].state,
+        hull_store::QueueItemState::Pending
+    );
+    assert_eq!(snapshot.obligations[1].owner, target);
 }
 
 fn seed_decision(
@@ -404,7 +660,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
     let work_fence = acquire_fence(&store, authorized, owner);
     let (work_receipt, evidence) = complete_work(&store, work_task, work_item, work_fence, "done");
 
-    let (failed_task, failed_run, failed_attempt, failed_fence, failed_operation) =
+    let (failed_task, _failed_source, failed_run, failed_attempt, failed_fence, failed_operation) =
         start_run(&store, authorized, SeatId::new());
     store
         .transition_attempt(
@@ -427,6 +683,7 @@ fn public_store_briefing_projects_completed_failed_uncertain_and_waiting_facts()
         .unwrap();
     let (
         _interrupted_task,
+        _interrupted_source,
         interrupted_run,
         interrupted_attempt,
         interrupted_fence,
