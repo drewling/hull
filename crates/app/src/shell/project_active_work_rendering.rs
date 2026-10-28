@@ -55,83 +55,7 @@ fn project_home_active_work_rows(
         .rounded(px(SURFACE_RADIUS))
         .overflow_hidden();
     for (index, item) in snapshot.items.iter().enumerate() {
-        let scope = active_work_scope_label(item, model);
-        let pending = pending_obligations_label(&item.pending_obligations);
-        let running = running_seats_label(&item.current_running_seat_ids);
-        let recovery_issue = project_recovery_issue_for_item(item, model.recovery_issue);
-        let status = active_work_status_label(item, recovery_issue);
-        let status_color = if status == "Running" {
-            theme.status_running
-        } else {
-            theme.text_muted
-        };
-        let title = item.title.clone();
-        list = list.child(
-            h_flex()
-                .w_full()
-                .items_start()
-                .gap(px(spacing::SM))
-                .px(px(spacing::MD))
-                .py(px(spacing::SM))
-                .when(index > 0, |row| row.border_t_1().border_color(theme.border))
-                .child(
-                    div()
-                        .mt(px(spacing::XS))
-                        .size(px(spacing::SM))
-                        .rounded(px(SURFACE_RADIUS))
-                        .bg(status_color),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(spacing::XXXS))
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .min_w_0()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(spacing::SM))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(px(BODY_SIZE))
-                                        .child(title),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(META_SIZE))
-                                        .text_color(theme.text_muted)
-                                        .child(status),
-                                ),
-                        )
-                        .child(
-                            h_flex()
-                                .flex_wrap()
-                                .gap(px(spacing::XS))
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text_muted)
-                                .child(scope)
-                                .child("·")
-                                .child(pending)
-                                .child("·")
-                                .child(running),
-                        )
-                        .when_some(recovery_issue, |row, issue| {
-                            row.child(
-                                div()
-                                    .w_full()
-                                    .text_size(px(META_SIZE))
-                                    .text_color(theme.text_muted)
-                                    .child(issue.safe_message()),
-                            )
-                        }),
-                ),
-        );
+        list = list.child(project_home_active_work_row(index, item, model, theme));
     }
     let mut content = div()
         .w_full()
@@ -148,6 +72,90 @@ fn project_home_active_work_rows(
         );
     }
     content
+}
+
+fn project_home_active_work_row(
+    index: usize,
+    item: &hull_runtime::ProjectActiveWorkItem,
+    model: &ProjectHomeModel,
+    theme: &Theme,
+) -> impl IntoElement {
+    let scope = active_work_scope_label(item, model);
+    let pending = pending_obligations_label(&item.pending_obligations);
+    let running = running_seats_label(&item.current_running_seat_ids);
+    let recovery_issue = project_recovery_issue_for_item(item, model.recovery_issue);
+    let status = active_work_status_label(item, recovery_issue);
+    let status_color = if status == "Running" {
+        theme.status_running
+    } else {
+        theme.text_muted
+    };
+    let title = item.title.clone();
+
+    h_flex()
+        .w_full()
+        .items_start()
+        .gap(px(spacing::SM))
+        .px(px(spacing::MD))
+        .py(px(spacing::SM))
+        .when(index > 0, |row| row.border_t_1().border_color(theme.border))
+        .child(
+            div()
+                .mt(px(spacing::XS))
+                .size(px(spacing::SM))
+                .rounded(px(SURFACE_RADIUS))
+                .bg(status_color),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XXXS))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(spacing::SM))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(BODY_SIZE))
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child(status),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap(px(spacing::XS))
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(scope)
+                        .child("·")
+                        .child(pending)
+                        .child("·")
+                        .child(running),
+                )
+                .when_some(recovery_issue, |row, issue| {
+                    row.child(
+                        div()
+                            .w_full()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(issue.safe_message()),
+                    )
+                }),
+        )
 }
 
 fn project_recovery_issue_for_item(
@@ -222,7 +230,7 @@ fn active_work_status_label(
     ) {
         return "Running";
     }
-    if project_recovery_issue_for_item(item, recovery_issue).is_some() {
+    if recovery_issue.is_some() {
         return "Paused";
     }
     if matches!(
@@ -312,11 +320,17 @@ mod tests {
         let pending = pending_item(ViewAvailability::Available(Vec::new()));
         let admitted = pending_item(ViewAvailability::Available(vec![SeatId::new()]));
         let seat_state_unknown = pending_item(ViewAvailability::Unknown);
+        let pending_issue = project_recovery_issue_for_item(&pending, issue);
+        let admitted_issue = project_recovery_issue_for_item(&admitted, issue);
+        let unknown_seat_issue = project_recovery_issue_for_item(&seat_state_unknown, issue);
 
-        assert_eq!(active_work_status_label(&pending, issue), "Paused");
-        assert_eq!(active_work_status_label(&admitted, issue), "Running");
+        assert_eq!(active_work_status_label(&pending, pending_issue), "Paused");
         assert_eq!(
-            active_work_status_label(&seat_state_unknown, issue),
+            active_work_status_label(&admitted, admitted_issue),
+            "Running"
+        );
+        assert_eq!(
+            active_work_status_label(&seat_state_unknown, unknown_seat_issue),
             "Pending"
         );
         assert_eq!(active_work_status_label(&pending, None), "Pending");
