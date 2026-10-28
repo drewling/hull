@@ -338,6 +338,8 @@ pub enum DomainEvent {
         successor: QueueItemId,
         from_owner: SeatId,
         to_owner: SeatId,
+        #[serde(default)]
+        context: Option<crate::WorkHandoffContext>,
     },
     OwnershipGenerationChanged {
         seat: crate::SeatId,

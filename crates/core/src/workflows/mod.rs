@@ -59,6 +59,7 @@ pub mod decision;
 pub mod occurrence;
 pub mod routine;
 pub mod work_execution;
+pub mod work_handoff;
 
 pub use decision::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,
@@ -76,6 +77,10 @@ pub use routine::{
     RoutineDefinition, RoutineError, ValidatedZone,
 };
 pub use work_execution::{WorkExecutionInputPin, WorkExecutionInputV1};
+pub use work_handoff::{
+    MAX_HANDOFF_CONTEXT_BYTES, MAX_HANDOFF_EVIDENCE_REFS, MAX_HANDOFF_FIELD_BYTES,
+    WorkHandoffContext, WorkHandoffContextError,
+};
 
 #[cfg(test)]
 mod tests {

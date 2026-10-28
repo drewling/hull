@@ -1,6 +1,7 @@
 use super::sidebar_rendering::project_list_rows;
 use super::*;
 use gpui::StatefulInteractiveElement;
+use gpui::uniform_list;
 use gpui_component::scroll::ScrollableElement;
 
 #[derive(Clone, Copy)]
@@ -277,7 +278,18 @@ pub(super) fn sidebar(
         .border_color(theme.border);
 
     if narrow {
-        return narrow_sidebar(project_home, theme, selection, shell, switcher);
+        let status_unconfirmed = selected_project
+            .and_then(|project| project_home.filter(|home| home.project == project))
+            .is_some_and(|home| home.folder_issue.is_some() || home.recovery_issue.is_some());
+        return narrow_sidebar(
+            snapshot,
+            status_unconfirmed,
+            project_home,
+            theme,
+            selection,
+            shell,
+            switcher,
+        );
     }
 
     sidebar = sidebar.child(switcher);
@@ -662,6 +674,8 @@ pub(super) fn displayed_inbox_count(
 }
 
 pub(super) fn narrow_sidebar(
+    snapshot: &AppSnapshot,
+    status_unconfirmed: bool,
     project_home: Option<&crate::project_home::ProjectHomeModel>,
     theme: &Theme,
     selection: &SidebarSelection,
@@ -681,6 +695,7 @@ pub(super) fn narrow_sidebar(
         _ => None,
     });
     let settings_shell = shell.clone();
+    let rail_seats = rail_seat_list(snapshot, status_unconfirmed, selection, shell, &theme);
     div()
         .w(px(SIDEBAR_RAIL_WIDTH))
         .h_full()
@@ -718,7 +733,7 @@ pub(super) fn narrow_sidebar(
             shell.clone(),
             AppDestination::UserModel,
         ))
-        .child(div().flex_1())
+        .child(rail_seats)
         .child(
             HullRow::new("rail-settings", &theme)
                 .focusable()
@@ -741,6 +756,111 @@ pub(super) fn narrow_sidebar(
                     });
                 }),
         )
+}
+
+pub(super) fn rail_seat_list(
+    snapshot: &AppSnapshot,
+    status_unconfirmed: bool,
+    selection: &SidebarSelection,
+    shell: &gpui::WeakEntity<AppShell>,
+    theme: &Theme,
+) -> impl IntoElement {
+    let statuses = snapshot
+        .seats
+        .iter()
+        .map(|seat| {
+            (
+                if status_unconfirmed {
+                    AppSeatStatus::Unknown
+                } else {
+                    seat.status
+                },
+                seat.name.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let destination = selection.destination;
+    let rail_index = selection.rail_index;
+    let selected_index = selection.selected_index;
+    let keyboard_navigation_active = selection.keyboard_navigation_active;
+    let theme = *theme;
+    let seat_shell = shell.clone();
+    uniform_list("seat-rail", statuses.len(), move |range, _window, _cx| {
+        range
+            .map(|index| {
+                let (status, name) = statuses[index].clone();
+                let selected =
+                    destination != AppDestination::Inbox && selected_index == Some(index);
+                let keyboard_focused = keyboard_row_is_focused(
+                    keyboard_navigation_active && destination == AppDestination::Seats,
+                    rail_index,
+                    index,
+                );
+                rail_seat_row(
+                    index,
+                    status,
+                    &name,
+                    selected,
+                    keyboard_focused,
+                    seat_shell.clone(),
+                    &theme,
+                )
+                .into_any_element()
+            })
+            .collect::<Vec<_>>()
+    })
+    .flex_1()
+    .w_full()
+}
+
+pub(super) fn rail_seat_row(
+    index: usize,
+    status: AppSeatStatus,
+    name: &str,
+    selected: bool,
+    keyboard_focused: bool,
+    shell: gpui::WeakEntity<AppShell>,
+    theme: &Theme,
+) -> impl IntoElement + 'static {
+    let theme = *theme;
+    let seat_label = format!("{name}, {} status", status.label().to_lowercase());
+    HullRow::new(("seat-rail", index), &theme)
+        .selected(selected || keyboard_focused)
+        .focusable()
+        .size(px(crate::sidebar::RAIL_BUTTON))
+        .flex()
+        .items_center()
+        .justify_center()
+        .accessibility_label(seat_label.clone())
+        .tooltip(seat_label)
+        .child(
+            div()
+                .size_full()
+                .relative()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(status_dot(status, &theme))
+                .when(selected || keyboard_focused, |tile| {
+                    tile.child(
+                        div()
+                            .absolute()
+                            .left(px(0.))
+                            .top(px(12.))
+                            .w(px(2.))
+                            .h(px(16.))
+                            .bg(theme.accent),
+                    )
+                }),
+        )
+        .on_click(move |_, _, cx| {
+            let _ = shell.update(cx, |shell, cx| {
+                shell.selected_index = Some(index);
+                shell.rail_index = index;
+                shell.destination = AppDestination::Seats;
+                cx.notify();
+            });
+        })
 }
 
 fn projects_rail_button(
