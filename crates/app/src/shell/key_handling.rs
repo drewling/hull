@@ -66,6 +66,7 @@ impl AppShell {
             return;
         }
         let can_dismiss_import_notice = normalized_key == "escape"
+            && !event.is_held
             && self.portable_import_notice.is_some()
             && !self.ui.roster.sidebar_overlay
             && self
@@ -531,7 +532,8 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let key = event.keystroke.key.as_str();
+        let normalized_key = event.keystroke.key.to_ascii_lowercase();
+        let key = normalized_key.as_str();
         let wide_mode = window.bounds().size.width >= px(960.);
         match key {
             "up" | "down"

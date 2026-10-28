@@ -26,6 +26,7 @@ use crate::theme::{
 };
 use gpui::{
     AppContext as _, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Styled,
+    px, size,
 };
 
 #[path = "tests/focus_navigation.rs"]
@@ -131,7 +132,7 @@ fn escape_dismisses_import_notice_after_palette_and_sidebar_overlay(
                 cx,
                 crate::launch::AppLaunch {
                     data_dir: None,
-                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    fixture: Some(fixture_snapshot(AppScreen::Populated)),
                     capture_decision: None,
                     capture_answered: false,
                     capture_retry_proposal: false,
@@ -141,6 +142,8 @@ fn escape_dismisses_import_notice_after_palette_and_sidebar_overlay(
         });
         PaletteActivationHarness { shell }
     });
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.run_until_parked();
 
     window.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
@@ -164,9 +167,13 @@ fn escape_dismisses_import_notice_after_palette_and_sidebar_overlay(
     window.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| {
-            shell.ui.roster.sidebar_overlay = true;
-            shell.overlay_focus_handle.focus(window, cx);
+            shell.toggle_sidebar_overlay(window, true, cx)
         });
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(shell.overlay_focus_handle.is_focused(window));
     });
     window.simulate_keystrokes("escape");
     window.update(|_, cx| {

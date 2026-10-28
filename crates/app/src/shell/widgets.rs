@@ -59,35 +59,71 @@ pub(super) fn sidebar_overlay(
     switcher: AnyElement,
     provider_usage: &[crate::provider_usage::ProviderUsage],
 ) -> impl IntoElement {
-    div()
+    let focused_handle = selection
+        .overlay_focus
+        .as_ref()
+        .map(|(_, focus_handle)| focus_handle.clone());
+    let overlay_selection = SidebarSelection {
+        rail_index: selection.rail_index,
+        keyboard_navigation_active: selection.keyboard_navigation_active,
+        selected_index: selection.selected_index,
+        overlay_focus: None,
+        destination: selection.destination,
+    };
+    let sidebar = sidebar(
+        window,
+        cx,
+        SIDEBAR_WIDTH,
+        false,
+        snapshot,
+        projects,
+        selected_project,
+        project_home,
+        project_list_loading,
+        project_list_error,
+        project_list_next_offset,
+        project_command_busy,
+        project_menu,
+        project_notice,
+        inbox_count,
+        theme,
+        &overlay_selection,
+        shell.clone(),
+        provider_usage,
+        switcher,
+    );
+    let mut overlay = div()
         .absolute()
         .top(px(0.))
         .left(px(0.))
         .h_full()
         .border_r_1()
-        .border_color(theme.border_strong)
-        .child(sidebar(
-            window,
-            cx,
-            SIDEBAR_WIDTH,
-            false,
-            snapshot,
-            projects,
-            selected_project,
-            project_home,
-            project_list_loading,
-            project_list_error,
-            project_list_next_offset,
-            project_command_busy,
-            project_menu,
-            project_notice,
-            inbox_count,
-            theme,
-            selection,
-            shell,
-            provider_usage,
-            switcher,
-        ))
+        .border_color(theme.border_strong);
+    if let Some(focus_handle) = focused_handle {
+        let escape_shell = shell.clone();
+        overlay = overlay
+            .track_focus(&focus_handle)
+            .tab_stop(true)
+            .capture_key_down(move |event, window, cx| {
+                if event.keystroke.key.eq_ignore_ascii_case("escape") && !event.is_held {
+                    let handled = escape_shell
+                        .update(cx, |shell, cx| {
+                            if shell.ui.roster.sidebar_overlay {
+                                shell.handle_roster_key_down(event, window, cx);
+                                true
+                            } else {
+                                false
+                            }
+                        })
+                        .unwrap_or(false);
+                    if handled {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }
+            });
+    }
+    overlay.child(sidebar)
 }
 
 pub(super) fn fixture_appearance(system_appearance: WindowAppearance) -> WindowAppearance {

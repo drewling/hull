@@ -52,58 +52,60 @@ mod tests {
     use super::*;
     use hull_core::{ProjectId, SeatId};
 
-    #[tokio::test]
-    async fn folder_import_adapter_distinguishes_success_conflict_and_invalid_input() {
+    #[test]
+    fn folder_import_adapter_distinguishes_success_conflict_and_invalid_input() {
         let root = tempfile::tempdir().expect("temporary data root");
         let executor = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .expect("test executor");
-        let runtime = hull_runtime::Runtime::new(
-            hull_runtime::Store::open(root.path().join("store.sqlite")).expect("test Store"),
-            root.path().join("artifacts"),
-            vec![],
-            vec![],
-        )
-        .expect("test Runtime");
-        let data = RuntimeProjectData::for_test(
-            runtime,
-            executor.handle().clone(),
-            ProjectId::new(),
-            "Current project",
-        );
+        executor.block_on(async {
+            let runtime = hull_runtime::Runtime::new(
+                hull_runtime::Store::open(root.path().join("store.sqlite")).expect("test Store"),
+                root.path().join("artifacts"),
+                vec![],
+                vec![],
+            )
+            .expect("test Runtime");
+            let data = RuntimeProjectData::for_test(
+                runtime,
+                executor.handle().clone(),
+                ProjectId::new(),
+                "Current project",
+            );
 
-        let folder = tempfile::tempdir().expect("portable project folder");
-        let project = ProjectId::new();
-        let lead = SeatId::new();
-        write_definition(folder.path(), project, lead, "Portable project");
-        assert!(matches!(
-            data.import_project_folder(folder.path().to_path_buf())
-                .await,
-            PortableProjectFolderOutcome::Imported(ProjectFolderImport { created: true, .. })
-        ));
-        assert!(matches!(
-            data.import_project_folder(folder.path().to_path_buf())
-                .await,
-            PortableProjectFolderOutcome::Imported(ProjectFolderImport { created: false, .. })
-        ));
+            let folder = tempfile::tempdir().expect("portable project folder");
+            let project = ProjectId::new();
+            let lead = SeatId::new();
+            write_definition(folder.path(), project, lead, "Portable project");
+            assert!(matches!(
+                data.import_project_folder(folder.path().to_path_buf())
+                    .await,
+                PortableProjectFolderOutcome::Imported(ProjectFolderImport { created: true, .. })
+            ));
+            assert!(matches!(
+                data.import_project_folder(folder.path().to_path_buf())
+                    .await,
+                PortableProjectFolderOutcome::Imported(ProjectFolderImport { created: false, .. })
+            ));
 
-        write_definition(folder.path(), project, lead, "Changed project name");
-        assert_eq!(
-            data.import_project_folder(folder.path().to_path_buf())
-                .await,
-            PortableProjectFolderOutcome::Conflict
-        );
+            write_definition(folder.path(), project, lead, "Changed project name");
+            assert_eq!(
+                data.import_project_folder(folder.path().to_path_buf())
+                    .await,
+                PortableProjectFolderOutcome::Conflict
+            );
 
-        let malformed = tempfile::tempdir().expect("malformed folder");
-        std::fs::create_dir_all(malformed.path().join(".hull")).expect("manifest directory");
-        std::fs::write(malformed.path().join(".hull/project.json"), "{")
-            .expect("malformed manifest");
-        assert_eq!(
-            data.import_project_folder(malformed.path().to_path_buf())
-                .await,
-            PortableProjectFolderOutcome::InvalidDefinition
-        );
+            let malformed = tempfile::tempdir().expect("malformed folder");
+            std::fs::create_dir_all(malformed.path().join(".hull")).expect("manifest directory");
+            std::fs::write(malformed.path().join(".hull/project.json"), "{")
+                .expect("malformed manifest");
+            assert_eq!(
+                data.import_project_folder(malformed.path().to_path_buf())
+                    .await,
+                PortableProjectFolderOutcome::InvalidDefinition
+            );
+        });
     }
 
     fn write_definition(root: &std::path::Path, project: ProjectId, lead: SeatId, name: &str) {
