@@ -200,15 +200,17 @@ mod tests {
         let missions = outcome.mission_tree.expect("project missions load");
         assert_eq!(missions.project, data.project());
         assert!(matches!(missions.missions.as_slice(), []));
-        assert_eq!(
-            outcome.seat_view.unwrap().seats,
-            Vec::<hull_core::SeatView>::new()
-        );
+        let seats = outcome.seat_view.unwrap().seats;
+        assert_eq!(seats.len(), 1);
+        assert_eq!(seats[0].display_name, "Lead");
         assert_eq!(
             outcome.needs_you.unwrap().decisions,
             Vec::<hull_core::DecisionSnapshot>::new()
         );
-        assert!(outcome.todo_plans.unwrap().is_empty());
+        let todos = outcome.todo_plans.unwrap();
+        assert_eq!(todos.len(), 1);
+        assert_eq!(todos[0].seat, seats[0].seat);
+        assert!(todos[0].plan.is_ok());
         host.shutdown_and_join();
         let _ = fs::remove_dir_all(root);
     }

@@ -615,18 +615,13 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     assert_eq!(selected.project(), project);
     assert_eq!(selected.project_name(), "Selected workspace");
     let selection = ProjectSelection::new(project, CommandId::new());
-    assert!(
-        block_on_without_tokio(selected.load_project(selection))
-            .result
-            .is_ok()
-    );
-    let designation = block_on_without_tokio(selected.runtime.project_lead_designation(project))
-        .expect("opening a project provisions its default lead");
-    assert_eq!(
-        designation.state,
-        hull_runtime::ProjectLeadState::Designated
-    );
-    assert!(designation.seat.is_some());
+    let loaded = block_on_without_tokio(selected.load_project(selection));
+    let seats = loaded
+        .result
+        .expect("project loads and provisions its lead")
+        .seats;
+    assert_eq!(seats.len(), 1);
+    assert_eq!(seats[0].display_name, "Lead");
 
     drop(selected);
     drop(data);
