@@ -54,19 +54,13 @@ pub(super) fn project_list_rows(
             }),
     );
     if loading && projects.is_empty() {
-        rows = rows.children((0..3).map(|index| {
+        rows = rows.children((0..3).map(|_| {
             div()
-                .h(px(SEAT_ROW_HEIGHT))
+                .h(px(PROJECT_LIST_ROW_HEIGHT))
                 .px(px(16.))
                 .flex()
                 .items_center()
-                .child(
-                    div()
-                        .w(px(if index == 0 { 108. } else { 146. }))
-                        .h(px(10.))
-                        .rounded(px(CONTROL_RADIUS))
-                        .bg(theme.hover),
-                )
+                .child(div().w(px(140.)).h(px(META_SIZE)).bg(theme.hover))
         }));
     } else if error && projects.is_empty() {
         let weak = shell.clone();
@@ -109,12 +103,12 @@ pub(super) fn project_list_rows(
             .selected(selected)
             .group(format!("project-row-group-{index}"))
             .w(px(sidebar_width))
-            .h(px(28.))
+            .h(px(PROJECT_LIST_ROW_HEIGHT))
             .items_center()
             .child(
                 Button::new(("project-row", index))
                     .ghost()
-                    .h(px(28.))
+                    .h(px(PROJECT_LIST_ROW_HEIGHT))
                     .flex_1()
                     .min_w_0()
                     .px(px(crate::sidebar::ROW_PAD_X))
@@ -201,68 +195,7 @@ pub(super) fn project_list_rows(
             ));
         }
         if is_current_project {
-            let weak_routines = shell.clone();
-            rows = rows.child(
-                crate::hull_row::HullRow::new("project-routines", &theme)
-                    .selected(selection.destination == super::AppDestination::Routines)
-                    .h(px(SEAT_ROW_HEIGHT))
-                    .w_full()
-                    .items_center()
-                    .px(px(crate::sidebar::ROW_PAD_X))
-                    .py_0()
-                    .gap_x(px(8.))
-                    .text_size(px(BODY_SIZE))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .gap(px(crate::sidebar::STATUS_GAP))
-                            .child(
-                                div()
-                                    .w(px(crate::sidebar::STATUS_SLOT))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .justify_center()
-                                    .child(Icon::new(IconName::Calendar).size(px(16.))),
-                            )
-                            .child(div().min_w_0().truncate().child("Routines")),
-                    )
-                    .on_click(move |_, window, cx| {
-                        let _ =
-                            weak_routines.update(cx, |shell, cx| shell.open_routines(window, cx));
-                    }),
-            );
-            let weak_user_model = shell.clone();
-            rows = rows.child(
-                crate::hull_row::HullRow::new("project-user-model", &theme)
-                    .selected(selection.destination == super::AppDestination::UserModel)
-                    .h(px(SEAT_ROW_HEIGHT))
-                    .w_full()
-                    .items_center()
-                    .px(px(crate::sidebar::ROW_PAD_X))
-                    .py_0()
-                    .gap_x(px(8.))
-                    .text_size(px(BODY_SIZE))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .gap(px(crate::sidebar::STATUS_GAP))
-                            .child(
-                                div()
-                                    .w(px(crate::sidebar::STATUS_SLOT))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .justify_center()
-                                    .child(Icon::new(IconName::CircleUser).size(px(16.))),
-                            )
-                            .child(div().min_w_0().truncate().child("What Hull has learned")),
-                    )
-                    .on_click(move |_, window, cx| {
-                        let _ = weak_user_model
-                            .update(cx, |shell, cx| shell.open_user_model(window, cx));
-                    }),
-            );
+            rows = rows.child(project_navigation_rows(&theme, shell, selection));
         }
         if menu_is_open {
             let weak = shell.clone();
@@ -404,6 +337,75 @@ pub(super) fn project_list_rows(
         );
     }
     rows
+}
+
+pub(super) fn project_navigation_rows(
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+    selection: &SidebarSelection,
+) -> impl IntoElement {
+    let weak_routines = shell.clone();
+    let routines = crate::hull_row::HullRow::new("project-routines", theme)
+        .selected(selection.destination == super::AppDestination::Routines)
+        .h(px(SEAT_ROW_HEIGHT))
+        .w_full()
+        .items_center()
+        .px(px(crate::sidebar::ROW_PAD_X))
+        .py_0()
+        .gap_x(px(8.))
+        .text_size(px(BODY_SIZE))
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .gap(px(crate::sidebar::STATUS_GAP))
+                .child(
+                    div()
+                        .w(px(crate::sidebar::STATUS_SLOT))
+                        .flex_shrink_0()
+                        .flex()
+                        .justify_center()
+                        .child(Icon::new(IconName::Calendar).size(px(16.))),
+                )
+                .child(div().min_w_0().truncate().child("Routines")),
+        )
+        .on_click(move |_, window, cx| {
+            let _ = weak_routines.update(cx, |shell, cx| shell.open_routines(window, cx));
+        });
+    let weak_user_model = shell.clone();
+    let user_model = crate::hull_row::HullRow::new("project-user-model", theme)
+        .selected(selection.destination == super::AppDestination::UserModel)
+        .h(px(SEAT_ROW_HEIGHT))
+        .w_full()
+        .items_center()
+        .px(px(crate::sidebar::ROW_PAD_X))
+        .py_0()
+        .gap_x(px(8.))
+        .text_size(px(BODY_SIZE))
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .gap(px(crate::sidebar::STATUS_GAP))
+                .child(
+                    div()
+                        .w(px(crate::sidebar::STATUS_SLOT))
+                        .flex_shrink_0()
+                        .flex()
+                        .justify_center()
+                        .child(Icon::new(IconName::CircleUser).size(px(16.))),
+                )
+                .child(div().min_w_0().truncate().child("What Hull has learned")),
+        )
+        .on_click(move |_, window, cx| {
+            let _ = weak_user_model.update(cx, |shell, cx| shell.open_user_model(window, cx));
+        });
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(routines)
+        .child(user_model)
 }
 
 #[allow(clippy::too_many_arguments)]
