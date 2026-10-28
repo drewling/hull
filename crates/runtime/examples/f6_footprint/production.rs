@@ -321,6 +321,7 @@ async fn verify_reopen_and_owner_reacquisition(
             return Err("reopened CLI host changed the durable project identity".into());
         }
         let operation = async {
+            runtime.reconcile_startup(project, super::LIMIT).await?;
             verify_runtime_roster(&runtime, project, seats).await?;
             let snapshot = runtime.startup_snapshot(project, super::LIMIT).await?;
             if snapshot
