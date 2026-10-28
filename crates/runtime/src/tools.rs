@@ -6,6 +6,7 @@ use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) mod delegation;
+pub(crate) mod routine;
 
 /// Boxed future for an immutable Runtime-owned tool implementation.
 pub type ToolFuture<'a> =
@@ -178,6 +179,9 @@ pub(crate) enum ToolBackend {
     ProjectDelegateWork {
         project: ProjectId,
     },
+    ProjectCreateRoutine {
+        project: ProjectId,
+    },
     BoundedProcess {
         project: ProjectId,
         root: PathBuf,
@@ -204,7 +208,8 @@ impl ToolBackend {
             Self::ProjectCreatePod { project }
             | Self::ProjectRenamePod { project }
             | Self::ProjectSetSeatPod { project }
-            | Self::ProjectDelegateWork { project } => Some(*project),
+            | Self::ProjectDelegateWork { project }
+            | Self::ProjectCreateRoutine { project } => Some(*project),
             _ => None,
         }
     }
@@ -240,6 +245,7 @@ impl ToolRegistration {
             | ToolBackend::ProjectRenamePod { project }
             | ToolBackend::ProjectSetSeatPod { project }
             | ToolBackend::ProjectDelegateWork { project }
+            | ToolBackend::ProjectCreateRoutine { project }
             | ToolBackend::BoundedProcess { project, .. }
             | ToolBackend::Mcp { project, .. } => Some(*project),
         }
@@ -558,6 +564,33 @@ impl ToolRegistration {
         }
     }
 
+    /// Registers routine creation, available only to the designated project lead.
+    #[must_use]
+    pub fn project_create_routine(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.create_routine",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "instruction": {"type": "string"},
+                    "target": {"type": "string"},
+                    "schedule_kind": {"type": "string", "enum": ["one_off", "daily", "weekly"]},
+                    "at": {"type": "string"},
+                    "time": {"type": "string"},
+                    "timezone": {"type": "string"},
+                    "weekdays": {"type": "array", "items": {"type": "integer"}}
+                },
+                "required": ["title", "instruction", "target", "schedule_kind"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectCreateRoutine { project },
+            schema,
+        }
+    }
+
     /// Registers a shell that runs commands from the active project's root.
     ///
     /// Calls may set `timeout_seconds` from 1 to 86,400 seconds. The default is 600 seconds.
@@ -814,5 +847,23 @@ mod tests {
                 root: registered_root
             } if *registered_project == project && registered_root == &root
         ));
+    }
+
+    #[test]
+    fn project_create_routine_is_project_scoped_and_requires_schedule_details() {
+        let project = ProjectId::new();
+        let registration = ToolRegistration::project_create_routine(project);
+
+        assert_eq!(registration.schema().name, "project.create_routine");
+        assert_eq!(registration.project_scope(), Some(project));
+        assert_eq!(
+            registration.schema().schema["required"],
+            serde_json::json!(["title", "instruction", "target", "schedule_kind"])
+        );
+        assert_eq!(
+            registration.schema().schema["properties"]["schedule_kind"]["enum"],
+            serde_json::json!(["one_off", "daily", "weekly"])
+        );
+        assert_eq!(registration.schema().schema["additionalProperties"], false);
     }
 }
