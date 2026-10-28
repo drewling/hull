@@ -392,7 +392,7 @@ impl Provider for SkillToolProvider {
             let index = request.messages().iter().any(|message| {
                 message.role() == Role::System
                     && message.content().iter().any(|block| {
-                        matches!(block, ContentBlock::Text { text } if text.contains("review-diff") && !text.contains("PRIVATE_SKILL_BODY"))
+                        matches!(block, ContentBlock::Text { text } if text.contains("review-diff") && text.contains("HOME is not set") && !text.contains("PRIVATE_SKILL_BODY"))
                     })
             });
             self.saw_metadata_only_index.store(index, Ordering::SeqCst);
@@ -2349,7 +2349,6 @@ async fn transcript_path_for_run(
 async fn runtime_exposes_skill_metadata_then_loads_the_body_on_request() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("workspace");
-    let user_root = root.path().join("user");
     let skill_dir = project_root.join(".agents/skills/review-diff");
     fs::create_dir_all(&skill_dir).unwrap();
     fs::write(
@@ -2372,7 +2371,7 @@ async fn runtime_exposes_skill_metadata_then_loads_the_body_on_request() {
             saw_loaded_body: saw_body.clone(),
             loaded_bodies: loaded_bodies.clone(),
         }),
-        vec![ToolRegistration::skill(user_root)],
+        vec![ToolRegistration::skill_with_optional_user_root(None)],
     );
     runtime
         .submit(RuntimeCommand::CreateProject {

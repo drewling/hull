@@ -276,7 +276,11 @@ impl Runtime {
             skill_tool::dispatch(
                 cancellation.clone(),
                 self.blocking_call(move || {
-                    Ok(skill_tool::load(project_root.as_deref(), &user_root, &name))
+                    Ok(skill_tool::load(
+                        project_root.as_deref(),
+                        user_root.as_deref(),
+                        &name,
+                    ))
                 }),
             )
             .await
