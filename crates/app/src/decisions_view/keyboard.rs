@@ -17,6 +17,7 @@ pub(super) enum InboxTabTarget {
     Row,
     Choices,
     Editor,
+    SnoozeUndo,
     Unhandled,
 }
 
@@ -25,6 +26,7 @@ pub(super) enum InboxFocusStop {
     Row,
     Choices,
     Editor,
+    SnoozeUndo,
     Other,
 }
 
@@ -160,20 +162,29 @@ pub(super) fn inbox_tab_target(
     reverse: bool,
     current: InboxFocusStop,
     has_choices: bool,
+    has_snooze_undo: bool,
 ) -> InboxTabTarget {
-    match (reverse, current, has_choices) {
-        (true, InboxFocusStop::Editor, true) | (false, InboxFocusStop::Row, true) => {
-            InboxTabTarget::Choices
-        }
-        (true, InboxFocusStop::Editor, false) | (true, InboxFocusStop::Choices, _) => {
-            InboxTabTarget::Row
-        }
-        (false, InboxFocusStop::Row, false) | (false, InboxFocusStop::Choices, _) => {
-            InboxTabTarget::Editor
-        }
-        (false, InboxFocusStop::Editor, _) => InboxTabTarget::Row,
-        _ => InboxTabTarget::Unhandled,
+    match (reverse, current) {
+        (false, InboxFocusStop::Row) if has_choices => InboxTabTarget::Choices,
+        (false, InboxFocusStop::Row | InboxFocusStop::Choices) => InboxTabTarget::Editor,
+        (false, InboxFocusStop::Editor) if has_snooze_undo => InboxTabTarget::SnoozeUndo,
+        (false, InboxFocusStop::Editor | InboxFocusStop::SnoozeUndo) => InboxTabTarget::Row,
+        (true, InboxFocusStop::Row) if has_snooze_undo => InboxTabTarget::SnoozeUndo,
+        (true, InboxFocusStop::Row) if has_choices => InboxTabTarget::Choices,
+        (true, InboxFocusStop::Row) => InboxTabTarget::Unhandled,
+        (true, InboxFocusStop::Choices) => InboxTabTarget::Row,
+        (true, InboxFocusStop::Editor) if has_choices => InboxTabTarget::Choices,
+        (true, InboxFocusStop::Editor) => InboxTabTarget::Row,
+        (true, InboxFocusStop::SnoozeUndo) => InboxTabTarget::Editor,
+        (_, InboxFocusStop::Other) => InboxTabTarget::Unhandled,
     }
+}
+
+pub(super) fn editor_tab_bindings() -> [gpui::KeyBinding; 2] {
+    [
+        gpui::KeyBinding::new("tab", gpui::NoAction, Some("Inbox > Input")),
+        gpui::KeyBinding::new("shift-tab", gpui::NoAction, Some("Inbox > Input")),
+    ]
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

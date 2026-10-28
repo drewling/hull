@@ -11,6 +11,10 @@ use keyboard::{
     inbox_key_action, inbox_key_route, inbox_tab_target, named_inbox_key_action,
     proposal_action_is_available,
 };
+
+pub(crate) fn inbox_editor_tab_bindings() -> [gpui::KeyBinding; 2] {
+    keyboard::editor_tab_bindings()
+}
 #[cfg(test)]
 use presentation::option_button_label;
 #[cfg(test)]
@@ -88,6 +92,7 @@ pub(crate) struct DecisionsView {
     focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,
     choice_focus_handle: FocusHandle,
+    snooze_undo_focus_handle: FocusHandle,
     confirmation_group_focus: FocusHandle,
     confirmation_cancel_focus: FocusHandle,
     confirmation_confirm_focus: FocusHandle,
@@ -101,6 +106,9 @@ pub(crate) struct DecisionsView {
     window_handle: gpui::AnyWindowHandle,
     inbox_voice: voice::InboxVoice,
     _editor_key_interceptor: Subscription,
+    _snooze_undo_focus_subscription: Option<Subscription>,
+    _snooze_undo_blur_subscription: Option<Subscription>,
+    snooze_undo_focus_subscribed: bool,
     history: Vec<String>,
     history_for: Option<DecisionId>,
     history_task: Option<Task<()>>,
@@ -134,6 +142,7 @@ impl DecisionsView {
         let window_handle = window.window_handle();
         let row_focus_handle = cx.focus_handle().tab_stop(true);
         let choice_focus_handle = cx.focus_handle().tab_stop(true);
+        let snooze_undo_focus_handle = cx.focus_handle();
         let confirmation_group_focus = cx.focus_handle();
         let confirmation_cancel_focus = cx.focus_handle();
         let confirmation_confirm_focus = cx.focus_handle();
@@ -151,8 +160,8 @@ impl DecisionsView {
                 is_held: false,
                 prefer_character_input: false,
             };
-            let is_editor_command = event.keystroke.key.eq_ignore_ascii_case("tab")
-                || named_inbox_key_action(&event, cx.try_global::<crate::keymap::KeymapState>())
+            let is_editor_command =
+                named_inbox_key_action(&event, cx.try_global::<crate::keymap::KeymapState>())
                     == Some(InboxKeyAction::AnswerSelected);
             if !is_editor_command {
                 return;
@@ -175,6 +184,7 @@ impl DecisionsView {
             focus_handle,
             row_focus_handle,
             choice_focus_handle,
+            snooze_undo_focus_handle,
             confirmation_group_focus,
             confirmation_cancel_focus,
             confirmation_confirm_focus,
@@ -188,6 +198,9 @@ impl DecisionsView {
             window_handle,
             inbox_voice: voice::InboxVoice::default(),
             _editor_key_interceptor: editor_key_interceptor,
+            _snooze_undo_focus_subscription: None,
+            _snooze_undo_blur_subscription: None,
+            snooze_undo_focus_subscribed: false,
             history: Vec::new(),
             history_for: None,
             history_task: None,
@@ -512,6 +525,16 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        #[cfg(test)]
+        if event.keystroke.key.eq_ignore_ascii_case("tab") {
+            eprintln!(
+                "inbox tab dispatch forced={forced_focus:?} editor={} choices={} row={} undo={}",
+                self.editor.read(cx).focus_handle(cx).is_focused(window),
+                self.choice_focus_handle.is_focused(window),
+                self.row_focus_handle.is_focused(window),
+                self.snooze_undo_focus_handle.is_focused(window),
+            );
+        }
         if self.handle_confirmation_key(event, window, cx) {
             return true;
         }
@@ -521,16 +544,31 @@ impl DecisionsView {
         let editor_focused = self.editor.read(cx).focus_handle(cx).is_focused(window);
         let choice_focused = self.choice_focus_handle.is_focused(window);
         let row_focused = self.row_focus_handle.is_focused(window);
+        let snooze_undo_focused = self.snooze_undo_focus_handle.is_focused(window);
         let focus = forced_focus.unwrap_or(if editor_focused {
             InboxFocusStop::Editor
         } else if choice_focused {
             InboxFocusStop::Choices
         } else if row_focused {
             InboxFocusStop::Row
+        } else if snooze_undo_focused {
+            InboxFocusStop::SnoozeUndo
         } else {
             InboxFocusStop::Other
         });
         if self.handle_inbox_tab_key(event, focus, window, cx) {
+            return true;
+        }
+        if focus == InboxFocusStop::SnoozeUndo
+            && matches!(key.as_str(), "enter" | "return" | "space")
+            && let Some(id) = self
+                .snoozed_toast
+                .filter(|id| self.notices.toast.is_some() && self.state.snoozed.contains(id))
+        {
+            if !event.is_held {
+                self.undo_snooze(id, window, cx);
+            }
+            window.prevent_default();
             return true;
         }
         let route = inbox_key_route(InboxKeyRoutingContext {
@@ -700,7 +738,7 @@ impl DecisionsView {
     // Follow the standard macOS form-navigation convention: Tab advances and
     // Shift-Tab returns through the selected row, choices, and answer editor.
     fn handle_inbox_tab_key(
-        &self,
+        &mut self,
         event: &gpui::KeyDownEvent,
         current: InboxFocusStop,
         window: &mut Window,
@@ -711,6 +749,7 @@ impl DecisionsView {
         }
         let choice_focused = self.choice_focus_handle.is_focused(window);
         let row_focused = self.row_focus_handle.is_focused(window);
+        let snooze_undo_focused = self.snooze_undo_focus_handle.is_focused(window);
         let has_choices = self.state.selected().is_some_and(|snapshot| {
             !detail::answer_choices(&snapshot.request, &self.state.draft).is_empty()
         });
@@ -718,16 +757,34 @@ impl DecisionsView {
             InboxFocusStop::Choices
         } else if current != InboxFocusStop::Editor && row_focused {
             InboxFocusStop::Row
+        } else if current != InboxFocusStop::Editor && snooze_undo_focused {
+            InboxFocusStop::SnoozeUndo
         } else if current != InboxFocusStop::Editor {
             InboxFocusStop::Other
         } else {
             current
         };
-        let target = inbox_tab_target(event.keystroke.modifiers.shift, current, has_choices);
+        let has_snooze_undo = self.snoozed_toast.is_some() && self.notices.toast.is_some();
+        let target = inbox_tab_target(
+            event.keystroke.modifiers.shift,
+            current,
+            has_choices,
+            has_snooze_undo,
+        );
+        #[cfg(test)]
+        eprintln!(
+            "inbox tab route current={current:?} target={target:?} choices={has_choices} undo={has_snooze_undo}"
+        );
+        if current == InboxFocusStop::SnoozeUndo || target == InboxTabTarget::SnoozeUndo {
+            if let Some(toast) = &mut self.notices.toast {
+                toast.set_focused(target == InboxTabTarget::SnoozeUndo, Instant::now());
+            }
+        }
         match target {
             InboxTabTarget::Row => self.row_focus_handle.focus(window, cx),
             InboxTabTarget::Choices => self.choice_focus_handle.focus(window, cx),
             InboxTabTarget::Editor => self.editor.read(cx).focus_handle(cx).focus(window, cx),
+            InboxTabTarget::SnoozeUndo => self.snooze_undo_focus_handle.focus(window, cx),
             InboxTabTarget::Unhandled => return false,
         }
         window.prevent_default();
