@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::spinner::Spinner;
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable,
+    Disableable, Icon, IconName, Selectable, Sizable,
     button::{Button, ButtonVariants},
     input::{IndentInline, OutdentInline, Textarea, TextareaState},
 };
@@ -106,6 +106,7 @@ fn move_composer_focus(
 
 /// Data and stable IDs for one reusable composer pill instance.
 #[derive(Clone)]
+#[allow(clippy::struct_excessive_bools)] // Independent control visibility and state belong to the parent.
 pub(crate) struct ComposerPillProps {
     pub id_prefix: String,
     pub editor: Entity<TextareaState>,
@@ -114,16 +115,20 @@ pub(crate) struct ComposerPillProps {
     pub empty_send_label: String,
     pub max_width: f32,
     pub show_schedule: bool,
+    pub show_routine: bool,
+    pub routine_selected: bool,
     pub project: String,
     pub seat: String,
     pub model: String,
     pub error: Option<String>,
+    pub notice: Option<String>,
     pub send_disabled_reason: Option<String>,
     pub progress: Option<String>,
     pub sending: bool,
     pub model_picker_enabled: bool,
     pub theme: Theme,
     pub schedule_focus: FocusHandle,
+    pub routine_focus: FocusHandle,
     pub focus_handles: ComposerPillFocusHandles,
     pub focus_mode: ComposerFocusMode,
 }
@@ -136,6 +141,8 @@ pub(crate) struct ComposerPillHandlers {
     pub model: Option<Listener>,
     pub schedule: Option<Listener>,
     pub schedule_key: Option<KeyListener>,
+    pub routine: Option<Listener>,
+    pub routine_key: Option<KeyListener>,
     pub send: Option<Listener>,
     pub retry: Option<Listener>,
     pub voice_record: Option<Listener>,
@@ -314,11 +321,62 @@ impl ComposerPill {
         }
     }
 
+    fn routine_button(
+        id: String,
+        selected: bool,
+        handler: Option<Listener>,
+        key_handler: Option<KeyListener>,
+        focus: &FocusHandle,
+        window: &Window,
+        theme: &Theme,
+    ) -> impl IntoElement {
+        let button = Button::new(id.clone())
+            .accessibility_id(id)
+            .accessibility_label("Routine")
+            .label("Routine")
+            .icon(IconName::Calendar)
+            .small()
+            .rounded(px(CONTROL_RADIUS))
+            .h(px(CONTROL_HEIGHT_SM))
+            .toggled(selected)
+            .selected(selected)
+            .when(selected, |button| button.bg(theme.selected))
+            .tooltip("Send this prompt to the project lead as routine intent")
+            .disabled(handler.is_none())
+            .tab_stop(false)
+            .when_some(handler, |button, handler| {
+                button.on_click(move |event, window, cx| handler(event, window, cx))
+            });
+        div()
+            .track_focus(focus)
+            .tab_stop(true)
+            .focus(|style| {
+                style
+                    .border_1()
+                    .border_color(theme.focus)
+                    .rounded(px(CONTROL_RADIUS))
+            })
+            .on_key_down(move |event, window, cx| {
+                if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    if let Some(handler) = &key_handler {
+                        handler(event, window, cx);
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            })
+            .child(crate::theme::focus_ring(
+                button.into_any_element(),
+                focus,
+                window,
+                theme,
+            ))
+    }
+
     fn schedule_button(
         id: String,
         handler: Option<Listener>,
         key_handler: Option<KeyListener>,
-        shortcut: Option<String>,
         focus: &FocusHandle,
         theme: &Theme,
     ) -> impl IntoElement {
@@ -330,10 +388,7 @@ impl ComposerPill {
             .ghost()
             .rounded_full()
             .focus(|style| style.border_1().border_color(theme.focus))
-            .tooltip(shortcut.map_or_else(
-                || "Create a routine from this work".to_owned(),
-                |shortcut| format!("Create a routine from this work ({shortcut})"),
-            ))
+            .tooltip("Create a routine from this work")
             .disabled(handler.is_none())
             .tab_stop(false)
             .when_some(handler, |button, handler| {
@@ -344,10 +399,11 @@ impl ComposerPill {
             .tab_stop(true)
             .focus(|style| style.border_1().border_color(theme.focus).rounded_full())
             .on_key_down(move |event, window, cx| {
-                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
                     if let Some(handler) = &key_handler {
                         handler(event, window, cx);
                     }
+                    window.prevent_default();
                     cx.stop_propagation();
                 }
             })
@@ -381,7 +437,7 @@ impl ComposerPill {
         window: &Window,
         theme: &Theme,
         presentation: &ComposerPillPresentation,
-        schedule_shortcut: Option<String>,
+        _schedule_shortcut: Option<String>,
     ) -> gpui::AnyElement {
         let id = |suffix: &str| format!("{}.{}", self.props.id_prefix, suffix);
         let model_handler = self
@@ -444,8 +500,18 @@ impl ComposerPill {
                     id("schedule"),
                     self.handlers.schedule.clone(),
                     self.handlers.schedule_key.clone(),
-                    schedule_shortcut,
                     &self.props.schedule_focus,
+                    theme,
+                ))
+            })
+            .when(self.props.show_routine, |this| {
+                this.child(Self::routine_button(
+                    id("routine"),
+                    self.props.routine_selected,
+                    self.handlers.routine.clone(),
+                    self.handlers.routine_key.clone(),
+                    &self.props.routine_focus,
+                    window,
                     theme,
                 ))
             })
@@ -643,6 +709,9 @@ impl ComposerPill {
         if self.props.show_schedule && self.handlers.schedule.is_some() {
             order.push(self.props.schedule_focus.clone());
         }
+        if self.props.show_routine && self.handlers.routine.is_some() {
+            order.push(self.props.routine_focus.clone());
+        }
         if self.handlers.project.is_some() {
             order.push(self.props.focus_handles.project.clone());
         }
@@ -820,6 +889,15 @@ impl RenderOnce for ComposerPill {
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(status),
+            );
+        }
+
+        if let Some(notice) = self.props.notice {
+            pill = pill.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(notice),
             );
         }
 

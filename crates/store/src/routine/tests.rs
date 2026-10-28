@@ -305,6 +305,36 @@ fn persisted_count(store: &Store, table: &str, column: &str, value: &str) -> i64
 }
 
 #[test]
+fn lead_routine_retry_hash_ignores_clock_derived_schedule_projection() {
+    let fixture = fixture();
+    let routine = fixture
+        .store
+        .routine_with_project(fixture.input.routine)
+        .unwrap()
+        .unwrap()
+        .1
+        .definition;
+    let original = CreateRoutineInput {
+        command_id: CommandId::new(),
+        scheduled_at: Timestamp::now(),
+        definition: routine,
+    };
+    let mut retried = original.clone();
+    retried.scheduled_at =
+        Timestamp::from_utc(retried.scheduled_at.as_utc() + chrono::Duration::minutes(1));
+    retried.definition.next_due = None;
+
+    assert_eq!(
+        create_routine_payload_hash(&original, true).unwrap(),
+        create_routine_payload_hash(&retried, true).unwrap()
+    );
+    assert_ne!(
+        create_routine_payload_hash(&original, false).unwrap(),
+        create_routine_payload_hash(&retried, false).unwrap()
+    );
+}
+
+#[test]
 fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen() {
     let fixture = fixture();
     let routine = fixture.input.routine;

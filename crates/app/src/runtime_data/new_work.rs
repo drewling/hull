@@ -10,9 +10,9 @@ mod read;
 mod voice;
 #[cfg(test)]
 use crate::keymap::ActionId;
+pub(crate) use command::available_seat_ids;
 #[cfg(test)]
 use command::work_input;
-pub(crate) use command::{ScheduleTargetError, available_seat_ids, resolve_schedule_target};
 #[cfg(test)]
 use command::{start_owner, work_start_plan};
 use input::matches_start_work_press_enter;
@@ -55,6 +55,7 @@ pub(crate) struct WorkDraft {
     pub ask: String,
     pub seat: Option<SeatId>,
     pub command_instruction: Option<String>,
+    pub routine_intent: bool,
 }
 
 impl WorkDraft {
@@ -92,6 +93,12 @@ pub(crate) struct StartedWork {
     pub run: StartedRun,
 }
 
+pub(crate) struct QueuedRoutineIntent {
+    pub project: ProjectId,
+    pub owner: SeatId,
+    pub project_name: String,
+}
+
 #[derive(Default)]
 struct ComposerStatus {
     projects: Vec<ProjectListItem>,
@@ -103,6 +110,8 @@ struct ComposerStatus {
     error: Option<String>,
     pending: Option<WorkStartPlan>,
     started_work: Option<StartedWork>,
+    queued_routine: Option<QueuedRoutineIntent>,
+    routine_notice: Option<String>,
     submitting: bool,
     seat_ready_for_pending: bool,
     progress: Option<String>,
@@ -130,7 +139,7 @@ pub(crate) struct NewWorkComposer {
     shell: gpui::WeakEntity<AppShell>,
     editor: Entity<TextareaState>,
     window_handle: gpui::AnyWindowHandle,
-    schedule_focus: FocusHandle,
+    routine_focus: FocusHandle,
     focus_handles: ComposerPillFocusHandles,
     _editor_subscription: Subscription,
     status: ComposerStatus,
@@ -171,18 +180,20 @@ impl NewWorkComposer {
                     .clone()
                     .or_else(|| visible_validation.map(str::to_owned))
                     .or_else(|| {
-                        (self.status.roster_authority == RosterAuthority::Authoritative
-                        && available_seats.is_empty()
-                        && !self.status.seats.is_empty())
+                        (!draft.routine_intent
+                            && self.status.roster_authority == RosterAuthority::Authoritative
+                            && available_seats.is_empty()
+                            && !self.status.seats.is_empty())
                     .then(|| {
                         "No idle seat is available for this project. Try again when a seat is free."
                             .to_owned()
                     })
                     })
                     .or_else(|| {
-                        (draft.seat.is_some() && selected_owner.is_none()).then(|| {
-                            "That seat is unavailable. Choose Auto or another seat.".to_owned()
-                        })
+                        (!draft.routine_intent && draft.seat.is_some() && selected_owner.is_none())
+                            .then(|| {
+                                "That seat is unavailable. Choose Auto or another seat.".to_owned()
+                            })
                     })
             })
             .flatten()
@@ -196,10 +207,20 @@ impl NewWorkComposer {
         self.editor.read(cx).focus_handle(cx).focus(window, cx);
     }
 
-    pub(crate) fn restore_schedule_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open = true;
-        let focus = self.schedule_focus.clone();
-        cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
+    pub(crate) fn toggle_routine(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = self.status.selected_project else {
+            self.status.error = Some("Choose a project before selecting routine intent.".into());
+            self.submit_attempted = true;
+            cx.notify();
+            return;
+        };
+        let draft = self.drafts.entry(project).or_insert_with(|| WorkDraft {
+            project: Some(project),
+            ..WorkDraft::default()
+        });
+        draft.routine_intent = !draft.routine_intent;
+        self.status.error = None;
+        self.submit_attempted = false;
         cx.notify();
     }
 
@@ -216,31 +237,30 @@ impl NewWorkComposer {
         let Some(draft) = self.drafts.get(&project) else {
             return Some("Add a short description of the work");
         };
-        draft
-            .validation_reason(self.status.projects_loaded, true)
+        if let Some(reason) = draft.validation_reason(self.status.projects_loaded, true) {
+            return Some(reason);
+        }
+        (!draft.routine_intent && self.status.roster_authority == RosterAuthority::Loading)
+            .then_some("Loading available seats")
             .or_else(|| {
-                (self.status.roster_authority == RosterAuthority::Loading)
-                    .then_some("Loading available seats")
-            })
-            .or_else(|| {
-                (self.status.roster_authority != RosterAuthority::Authoritative)
+                (!draft.routine_intent
+                    && self.status.roster_authority != RosterAuthority::Authoritative)
                     .then_some("Project seats could not be confirmed")
             })
             .or_else(|| {
-                self.data
-                    .default_route_presentation()
-                    .disabled_reason
-                    .as_ref()
+                (!draft.routine_intent)
+                    .then(|| self.data.default_route_presentation().disabled_reason)
+                    .flatten()
                     .map(|_| "Check provider sign-in and route settings")
             })
             .or_else(|| {
                 let available = available_seat_ids(project, &self.status.seats);
-                let explicit_seat_unavailable =
-                    draft.seat.is_some_and(|seat| !available.contains(&seat));
-                explicit_seat_unavailable.then_some("Choose Auto or an available seat")
+                (!draft.routine_intent && draft.seat.is_some_and(|seat| !available.contains(&seat)))
+                    .then_some("Choose Auto or an available seat")
             })
             .or_else(|| {
-                (self.status.roster_authority == RosterAuthority::Authoritative
+                (!draft.routine_intent
+                    && self.status.roster_authority == RosterAuthority::Authoritative
                     && !self.status.seats.is_empty()
                     && available_seat_ids(project, &self.status.seats).is_empty())
                 .then_some("No idle seat is available for this project")
@@ -309,21 +329,36 @@ impl NewWorkComposer {
                     })
             })
             .unwrap_or_else(|| "Model unavailable".to_owned());
-        let send_disabled_reason = if self.status.roster_authority == RosterAuthority::Loading {
-            Some("Available seats are still loading.".to_owned())
-        } else if self.status.roster_authority != RosterAuthority::Authoritative {
-            Some("Project seats could not be confirmed. Retry after reconnecting.".to_owned())
-        } else if let Some(reason) = default_route.disabled_reason.clone() {
-            Some(reason)
-        } else if draft.seat.is_some() && selected_owner.is_none() {
-            Some("That seat is unavailable. Choose Auto or another seat.".to_owned())
-        } else if available_seats.is_empty() && !self.status.seats.is_empty() {
-            Some("No idle seat is available for this project.".to_owned())
-        } else if draft.ask.trim().is_empty() {
-            Some("Write a task to start.".to_owned())
-        } else {
-            None
-        };
+        let send_disabled_reason =
+            if !draft.routine_intent && self.status.roster_authority == RosterAuthority::Loading {
+                Some("Available seats are still loading.".to_owned())
+            } else if !draft.routine_intent
+                && self.status.roster_authority != RosterAuthority::Authoritative
+            {
+                Some("Project seats could not be confirmed. Retry after reconnecting.".to_owned())
+            } else if !draft.routine_intent {
+                default_route.disabled_reason.clone()
+            } else {
+                None
+            };
+        let send_disabled_reason = send_disabled_reason
+            .or_else(|| {
+                (!draft.routine_intent && draft.seat.is_some() && selected_owner.is_none())
+                    .then(|| "That seat is unavailable. Choose Auto or another seat.".to_owned())
+            })
+            .or_else(|| {
+                (!draft.routine_intent
+                    && available_seats.is_empty()
+                    && !self.status.seats.is_empty())
+                .then(|| "No idle seat is available for this project.".to_owned())
+            })
+            .or_else(|| {
+                draft
+                    .ask
+                    .trim()
+                    .is_empty()
+                    .then(|| "Write a task to start.".to_owned())
+            });
         let error =
             self.error_message(&draft, visible_validation, &available_seats, selected_owner);
 
@@ -414,7 +449,7 @@ impl NewWorkComposer {
             shell,
             editor,
             window_handle: window.window_handle(),
-            schedule_focus: cx.focus_handle(),
+            routine_focus: cx.focus_handle(),
             focus_handles: ComposerPillFocusHandles {
                 project: cx.focus_handle(),
                 seat: cx.focus_handle(),
@@ -522,6 +557,14 @@ impl NewWorkComposer {
         self.status.started_work.take()
     }
 
+    pub(crate) fn take_queued_routine(&mut self) -> Option<QueuedRoutineIntent> {
+        self.status.queued_routine.take()
+    }
+
+    pub(crate) fn take_routine_notice(&mut self) -> Option<String> {
+        self.status.routine_notice.take()
+    }
+
     fn render_handlers(cx: &mut Context<Self>) -> ComposerPillHandlers {
         ComposerPillHandlers {
             project: Some(Rc::new(
@@ -529,16 +572,14 @@ impl NewWorkComposer {
             )),
             seat: Some(Rc::new(cx.listener(|this, _, _, cx| this.cycle_seat(cx)))),
             model: None,
-            schedule: Some(Rc::new(
-                cx.listener(|this, _, window, cx| this.schedule(window, cx)),
+            schedule: None,
+            schedule_key: None,
+            routine: Some(Rc::new(
+                cx.listener(|this, _, _, cx| this.toggle_routine(cx)),
             )),
-            schedule_key: Some(Rc::new(cx.listener(
-                |this, event: &gpui::KeyDownEvent, window, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                        this.schedule(window, cx);
-                    }
-                },
-            ))),
+            routine_key: Some(Rc::new(
+                cx.listener(|this, _, _, cx| this.toggle_routine(cx)),
+            )),
             send: Some(Rc::new(cx.listener(|this, _, _, cx| this.begin_submit(cx)))),
             retry: Some(Rc::new(cx.listener(|this, _, _, cx| {
                 if let Some(input) = this.status.pending.clone() {
@@ -596,16 +637,24 @@ impl Render for NewWorkComposer {
             empty_send_label: "Send work unavailable: Write a task to start".to_owned(),
             project: presentation.project_name,
             max_width: COMPOSER_MAX_WIDTH,
-            show_schedule: true,
+            show_schedule: false,
+            show_routine: true,
+            routine_selected: self
+                .status
+                .selected_project
+                .and_then(|project| self.drafts.get(&project))
+                .is_some_and(|draft| draft.routine_intent),
             seat: presentation.seat_label,
             model: presentation.model_label,
             error: presentation.error,
+            notice: None,
             send_disabled_reason: presentation.send_disabled_reason,
             progress: presentation.progress,
             sending: self.status.submitting,
             model_picker_enabled: false,
             theme,
-            schedule_focus: self.schedule_focus.clone(),
+            schedule_focus: self.routine_focus.clone(),
+            routine_focus: self.routine_focus.clone(),
             focus_handles: self.focus_handles.clone(),
             focus_mode: ComposerFocusMode::Modal,
         })
@@ -754,13 +803,13 @@ mod tests {
         let (_root, _executor, data) = close_test_data();
         let (harness, window) = close_test_harness(test_cx, &data);
         window.update(|window, cx| window.draw(cx).clear(cx));
-        let (editor_focus, schedule_focus, project_focus, seat_focus, voice_focus) =
+        let (editor_focus, routine_focus, project_focus, seat_focus, voice_focus) =
             window.update(|_, cx| {
                 let composer = harness.read(cx).composer.clone();
                 let composer = composer.read(cx);
                 (
                     composer.editor.read(cx).focus_handle(cx),
-                    composer.schedule_focus.clone(),
+                    composer.routine_focus.clone(),
                     composer.focus_handles.project.clone(),
                     composer.focus_handles.seat.clone(),
                     composer.focus_handles.voice.clone(),
@@ -770,7 +819,7 @@ mod tests {
         window.simulate_input("hi");
         window.simulate_keystrokes("tab");
         window.update(|window, cx| {
-            assert_eq!(window.focused(cx).as_ref(), Some(&schedule_focus));
+            assert_eq!(window.focused(cx).as_ref(), Some(&routine_focus));
         });
 
         window.simulate_keystrokes("tab");
@@ -817,7 +866,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn tab_on_an_empty_draft_moves_to_schedule_without_inserting_indentation(
+    fn tab_on_an_empty_draft_moves_to_routine_without_inserting_indentation(
         test_cx: &mut gpui::TestAppContext,
     ) {
         test_cx.update(gpui_kit::init);
@@ -825,10 +874,10 @@ mod tests {
         let (_root, _executor, data) = close_test_data();
         let (harness, window) = close_test_harness(test_cx, &data);
         window.update(|window, cx| window.draw(cx).clear(cx));
-        let (editor, schedule_focus) = window.update(|_, cx| {
+        let (editor, routine_focus) = window.update(|_, cx| {
             let composer = harness.read(cx).composer.clone();
             let composer = composer.read(cx);
-            (composer.editor.clone(), composer.schedule_focus.clone())
+            (composer.editor.clone(), composer.routine_focus.clone())
         });
 
         window.simulate_keystrokes("tab");
@@ -838,7 +887,45 @@ mod tests {
                 editor.read(cx).value().is_empty(),
                 "Tab must not indent the draft"
             );
-            assert_eq!(window.focused(cx).as_ref(), Some(&schedule_focus));
+            assert_eq!(window.focused(cx).as_ref(), Some(&routine_focus));
+        });
+    }
+
+    #[gpui::test]
+    fn routine_toggle_space_preserves_the_prompt_and_toggles_mode(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let project = data.project();
+        let (harness, window) = close_test_harness(test_cx, &data);
+
+        window.update(|window, cx| {
+            let composer = harness.read(cx).composer.clone();
+            composer.update(cx, |composer, cx| {
+                composer.status.selected_project = Some(project);
+                composer.status.projects_loaded = true;
+                let draft = composer.drafts.entry(project).or_insert_with(|| WorkDraft {
+                    project: Some(project),
+                    ..WorkDraft::default()
+                });
+                draft.ask = "Review support tickets monthly".to_owned();
+                composer.editor.update(cx, |editor, cx| {
+                    editor.set_value("Review support tickets monthly".to_owned(), window, cx);
+                });
+                composer.focus_editor(window, cx);
+            });
+        });
+
+        window.simulate_keystrokes("tab");
+        window.simulate_keystrokes("space");
+
+        window.update(|_, cx| {
+            let composer = harness.read(cx).composer.read(cx);
+            let draft = composer.drafts.get(&project).expect("project draft exists");
+            assert_eq!(draft.ask, "Review support tickets monthly");
+            assert!(draft.routine_intent);
         });
     }
 
@@ -1054,24 +1141,6 @@ mod tests {
     }
 
     #[test]
-    fn schedule_uses_auto_priority_and_rejects_a_stale_explicit_seat() {
-        let first = SeatId::new();
-        let second = SeatId::new();
-        let eligible = [first, second];
-
-        assert_eq!(resolve_schedule_target(None, &eligible), Ok(first));
-        assert_eq!(resolve_schedule_target(Some(second), &eligible), Ok(second));
-        assert_eq!(
-            resolve_schedule_target(Some(SeatId::new()), &eligible),
-            Err(ScheduleTargetError::Unavailable)
-        );
-        assert_eq!(
-            resolve_schedule_target(None, &[]),
-            Err(ScheduleTargetError::NoAvailableSeat)
-        );
-    }
-
-    #[test]
     fn work_input_preserves_plain_text_and_bounds_title() {
         let ask = format!("{}\nsecond line", "a".repeat(120));
         let draft = WorkDraft {
@@ -1079,6 +1148,7 @@ mod tests {
             ask: ask.clone(),
             seat: None,
             command_instruction: None,
+            ..WorkDraft::default()
         };
         let input = work_input(&draft, SeatId::new()).unwrap();
         assert_eq!(input.outcome, ask);
