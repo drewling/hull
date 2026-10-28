@@ -12,6 +12,10 @@ use crate::{composer_pill::VoiceControlState, shell::runtime_data::bootstrap::Vo
 const MAX_RECORDING: Duration = Duration::from_secs(30);
 const MONITOR_INTERVAL: Duration = Duration::from_millis(250);
 
+async fn wait_for_monitor_interval(executor: &gpui::BackgroundExecutor) {
+    executor.timer(MONITOR_INTERVAL).await;
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) enum VoiceState {
     Idle,
@@ -194,7 +198,7 @@ impl NewWorkComposer {
     ) {
         cx.spawn(async move |this, cx| {
             loop {
-                tokio::time::sleep(MONITOR_INTERVAL).await;
+                wait_for_monitor_interval(cx.background_executor()).await;
                 let continue_monitoring = cx.update_window(window, |_, window, app| {
                     this.update(app, |this, app| {
                         let started = match this.voice_state {
@@ -487,7 +491,12 @@ fn voice_error_message(error: &VoiceTaskError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::voice_draft_restore_text;
+    use super::{voice_draft_restore_text, wait_for_monitor_interval};
+
+    #[gpui::test]
+    async fn voice_monitor_timer_runs_on_the_gpui_executor(test_cx: &mut gpui::TestAppContext) {
+        wait_for_monitor_interval(&test_cx.background_executor).await;
+    }
 
     #[test]
     fn discarding_an_edited_transcript_keeps_all_composer_text() {
