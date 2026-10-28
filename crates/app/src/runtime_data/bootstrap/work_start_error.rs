@@ -75,7 +75,14 @@ impl WorkStartError {
             .spawn(future)
             .await
             .map_err(|error| Self::executor(operation, executor_message, error))?
-            .map_err(|error| Self::runtime(operation, runtime_message, error))
+            .map_err(|error| {
+                let message = if error.is_project_archived() {
+                    "This project is archived. Unarchive it before starting work."
+                } else {
+                    runtime_message
+                };
+                Self::runtime(operation, message, error)
+            })
     }
 
     pub(super) fn report(&self, project: ProjectId) {
