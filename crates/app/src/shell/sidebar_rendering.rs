@@ -655,6 +655,9 @@ fn project_sidebar_tree(
         return vec![sidebar_tree_status("Loading project sections…", theme).into_any_element()];
     };
 
+    let status_unconfirmed = home.folder_issue.is_some() || home.recovery_issue.is_some();
+    let sidebar_seats = sidebar_seats_for_unconfirmed_status(seats, status_unconfirmed);
+
     let mut rows = needs_you_sidebar_section(
         window,
         cx,
@@ -685,7 +688,7 @@ fn project_sidebar_tree(
         window,
         cx,
         home,
-        seats,
+        &sidebar_seats,
         sidebar_width,
         theme,
         selection,
@@ -710,6 +713,27 @@ fn project_sidebar_tree(
         }
     }
     rows
+}
+
+pub(super) fn sidebar_seats_for_unconfirmed_status(
+    seats: &[AppSeat],
+    status_unconfirmed: bool,
+) -> Vec<AppSeat> {
+    seats
+        .iter()
+        .cloned()
+        .map(|mut seat| {
+            if status_unconfirmed {
+                seat.status = AppSeatStatus::Unknown;
+                seat.age.clear();
+                "Live status unconfirmed".clone_into(&mut seat.activity_detail);
+                seat.current_task = seat
+                    .current_task
+                    .map(|task| format!("Recorded task: {task}"));
+            }
+            seat
+        })
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]

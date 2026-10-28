@@ -8,7 +8,27 @@ use super::{
     validate_evidence_obligation, validate_fence, validate_handoff_target_membership,
     validate_work_revision, work_scope, work_snapshot,
 };
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+
+fn validate_handoff_evidence(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+    source: QueueItemId,
+    context: &hull_core::WorkHandoffContext,
+) -> Result<(), StoreError> {
+    for reference in &context.evidence {
+        let encoded = serde_json::to_string(reference)?;
+        let attached: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM work_evidence WHERE task_id=?1 AND item_id=?2 AND json(artifact_json)=json(?3))",
+            params![task.to_string(), source.to_string(), encoded],
+            |row| row.get(0),
+        )?;
+        if !attached {
+            return Err(StoreError::InvalidHandoffEvidence);
+        }
+    }
+    Ok(())
+}
 
 impl Store {
     /// Resolves the project that owns one queue item without changing admission state.
@@ -631,6 +651,85 @@ impl Store {
         }
     }
 
+    /// Performs a contextual handoff while acquiring the Store's normal project-operation permit.
+    ///
+    /// Runtime code that already holds a project operation should use
+    /// [`Store::handoff_with_context_and_permit`] instead.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if context or selected evidence is invalid, the source is not active, the
+    /// owner fence is invalid, or persistence fails.
+    #[allow(clippy::too_many_arguments)]
+    pub fn handoff_with_context(
+        &self,
+        command_id: CommandId,
+        task: TaskId,
+        source: QueueItemId,
+        successor: QueueItemId,
+        from_owner: SeatId,
+        to_owner: SeatId,
+        fence: OwnerFence,
+        context: &hull_core::WorkHandoffContext,
+    ) -> Result<CommitReceipt, StoreError> {
+        context
+            .validate()
+            .map_err(|_| StoreError::InvalidHandoffContext)?;
+        let payload_hash = payload_hash(
+            "handoff",
+            &(
+                task,
+                source,
+                successor,
+                from_owner,
+                to_owner,
+                fence,
+                Some(context),
+            ),
+        )?;
+        let (project, replay) = self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let row: Option<(String, String)> = transaction
+                .query_row(
+                    "SELECT t.project_id,q.task_id FROM queue_items q JOIN tasks t ON t.id=q.task_id WHERE q.id=?1",
+                    [source.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((project_text, task_text)) = row else {
+                return Err(StoreError::QueueItemNotFound);
+            };
+            let project = parse_id::<ProjectId>(&project_text)?;
+            if parse_id::<TaskId>(&task_text)? != task {
+                return Err(StoreError::TaskNotFound);
+            }
+            let replay = replay_receipt(&transaction, command_id, &payload_hash)?;
+            transaction.commit()?;
+            Ok((project, replay))
+        })?;
+        if let Some(receipt) = replay {
+            return Ok(receipt);
+        }
+        let operation = self.begin_project_operation(project)?;
+        let result = self.handoff_inner(
+            command_id,
+            task,
+            source,
+            successor,
+            from_owner,
+            to_owner,
+            fence,
+            Some(context),
+            &operation.as_ref(),
+        );
+        let completion = operation.complete_without_generation(self);
+        match (result, completion) {
+            (Ok(receipt), Ok(())) => Ok(receipt),
+            (Err(error), _) | (Ok(_), Err(error)) => Err(error),
+        }
+    }
+
     /// Performs a handoff as a dependent transition of an already admitted project operation.
     ///
     /// Runtime callers should use this form so the same permit spans the surrounding operation.
@@ -654,6 +753,59 @@ impl Store {
         fence: OwnerFence,
         operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
+        self.handoff_inner(
+            command_id, task, source, successor, from_owner, to_owner, fence, None, operation,
+        )
+    }
+
+    /// Performs a fenced handoff and atomically stores bounded context on its successor.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when context is invalid, selected evidence is not attached to the source,
+    /// the operation or owner fence is invalid, the source is not active, or persistence fails.
+    #[allow(clippy::too_many_arguments)]
+    pub fn handoff_with_context_and_permit(
+        &self,
+        command_id: CommandId,
+        task: TaskId,
+        source: QueueItemId,
+        successor: QueueItemId,
+        from_owner: SeatId,
+        to_owner: SeatId,
+        fence: OwnerFence,
+        context: &hull_core::WorkHandoffContext,
+        operation: &ProjectOperationRef,
+    ) -> Result<CommitReceipt, StoreError> {
+        context
+            .validate()
+            .map_err(|_| StoreError::InvalidHandoffContext)?;
+        self.handoff_inner(
+            command_id,
+            task,
+            source,
+            successor,
+            from_owner,
+            to_owner,
+            fence,
+            Some(context),
+            operation,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn handoff_inner(
+        &self,
+        command_id: CommandId,
+        task: TaskId,
+        source: QueueItemId,
+        successor: QueueItemId,
+        from_owner: SeatId,
+        to_owner: SeatId,
+        fence: OwnerFence,
+        context: Option<&hull_core::WorkHandoffContext>,
+        operation: &ProjectOperationRef,
+    ) -> Result<CommitReceipt, StoreError> {
         if source == successor {
             return Err(StoreError::SelfHandoff);
         }
@@ -664,10 +816,24 @@ impl Store {
             return Err(StoreError::WrongOwner);
         }
         let wake = WakeId::new();
-        let payload_hash = payload_hash(
-            "handoff",
-            &(task, source, successor, from_owner, to_owner, fence),
-        )?;
+        let payload_hash = match context {
+            Some(context) => payload_hash(
+                "handoff",
+                &(
+                    task,
+                    source,
+                    successor,
+                    from_owner,
+                    to_owner,
+                    fence,
+                    Some(context),
+                ),
+            )?,
+            None => payload_hash(
+                "handoff",
+                &(task, source, successor, from_owner, to_owner, fence),
+            )?,
+        };
         let _operation_use = operation.enter(self, operation.project())?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -725,6 +891,9 @@ impl Store {
             if blocked_reason.is_some() {
                 return Err(StoreError::WorkBlocked);
             }
+            if let Some(context) = context {
+                validate_handoff_evidence(&transaction, task, source, context)?;
+            }
             validate_handoff_target_membership(&transaction, project, task, to_owner)?;
             let target_exists: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM projects p JOIN tasks t ON t.project_id=p.id WHERE p.id=?1 AND t.id=?2)",
@@ -738,9 +907,10 @@ impl Store {
                 "UPDATE queue_items SET state='handed_off', successor=?2, version=version+1 WHERE id=?1 AND state='pending'",
                 params![source.to_string(), successor.to_string()],
             )?;
+            let context_json = context.as_ref().map(serde_json::to_string).transpose()?;
             transaction.execute(
-                "INSERT INTO queue_items(id, task_id, owner, state, predecessor) VALUES (?1, ?2, ?3, 'pending', ?4)",
-                params![successor.to_string(), task.to_string(), to_owner.to_string(), source.to_string()],
+                "INSERT INTO queue_items(id, task_id, owner, state, predecessor, handoff_context_json) VALUES (?1, ?2, ?3, 'pending', ?4, ?5)",
+                params![successor.to_string(), task.to_string(), to_owner.to_string(), source.to_string(), context_json],
             )?;
             let scope = task_event_scope(&transaction, task, project)?;
             let first_version = next_aggregate_version(
@@ -769,7 +939,14 @@ impl Store {
                 second_version,
                 command_id,
                 Actor::Seat(from_owner),
-                DomainEvent::QueueItemHandedOff { task, source, successor, from_owner, to_owner },
+                DomainEvent::QueueItemHandedOff {
+                    task,
+                    source,
+                    successor,
+                    from_owner,
+                    to_owner,
+                    context: context.cloned(),
+                },
             )?;
             let last = append_event(
                 &transaction,
