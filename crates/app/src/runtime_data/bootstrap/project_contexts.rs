@@ -197,7 +197,7 @@ impl ProjectRuntimeContexts {
                     archived.remove(&project.id);
                 }
             }
-            paused = archived.clone();
+            paused.clone_from(&archived);
         }
         for project in page.projects {
             if project.archived_at.is_some() {
