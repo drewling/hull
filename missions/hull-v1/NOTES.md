@@ -22,7 +22,6 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - README lists routine catch-up as "not there yet" while the code is on main. Re-check when slice 05 PROGRESS is refreshed. #476, design-designer, not UI.
 - Project shell uses the project cwd and preserves allowlisted host HOME; isolated CLI child HOME propagation is verified. Retain this policy absent a product reason to change it; this is not a sandbox. #521/#569, core-impl-3, not UI.
 - Unattended turn cap still has no app screen or CLI command to set it (docs say so). Landing now persists a note when the final response requests undispatched tools. #525, core-impl-3, not UI.
-- Before-image capture reads an existing file whole before any size cap. Treat an over-cap file as snapshot unavailable when `project_edit` is wired to it. #534, core-impl-3, not UI.
 
 - CLI authentication errors should distinguish missing saved sign-in from expired credentials (Slice 09 Open nits). #569, core-impl-3, not UI.
 - Clarify small-cap Anthropic truncation and thinking-budget diagnostics (Slice 09 Open nits). #569, core-impl-3, not UI.
@@ -41,7 +40,7 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Remove duplicate first-load transcript messages: Loading transcript plus Loading transcript entries (comment 6409682153). #599, ui-impl, UI.
 - Closed by #657: the malformed-keymap state shows one Open keymap file action, in the error banner (offscreen before/after capture in #657). #621, design-designer, UI.
 - Visually verify routine-editor and delete-dialog token changes; #622 checked them by diff only because its capture click did not open the editor. #622, design-designer, UI.
-- Startup-only host_config/project_mcp_config filesystem work still runs inside async APIs; audit direct callers separately from the app's dedicated startup thread. #633, core-impl-3, not UI.
+- Async host configuration audit: the headless foreground and work-create CLI paths now load provider routes through Runtime's shutdown-tracked blocking worker. `open_runtime_inner` still performs data-directory/project-ID filesystem setup on its async caller, and `open_host_runtime` still canonicalizes the project root and loads host routes synchronously; the app calls it from its dedicated startup driver thread. Project MCP loading already uses blocking workers. #633, core-impl-3, remaining startup paths need owner-coordinated follow-up.
 - Adopt shared list stepping in Shortcuts, without treating local text editing as a command binding. #635, ui-impl-2, UI.
 - Adopt shared list rows/stepping/age formatting in What Hull has learned where still hand-rolled. #635, ui-impl, UI.
 - Replace remaining hand-rolled shell focus-cycle/seat-index clamps with the scoped shared navigation helpers. #635, ui-impl-2, UI.

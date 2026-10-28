@@ -1,5 +1,6 @@
 use hull_core::{
-    AttemptState, ContentHash, Generation, OwnerFence, ProjectId, RunContext, RunId, RunState,
+    AttemptState, ContentHash, Generation, OwnerFence, ProjectId, QueueItemId, RunContext, RunId,
+    RunState, SeatId, TaskId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -111,30 +112,217 @@ pub(super) fn validate_run_owner_fence(
     fence: OwnerFence,
 ) -> Result<ProjectId, StoreError> {
     validate_fence(transaction, fence)?;
-    let row: Option<(String, String, String)> = transaction
+    let row: Option<(String, String, String, Option<String>)> = transaction
         .query_row(
-            "SELECT project_id,state,task_id FROM runs WHERE id=?1",
+            "SELECT project_id,state,task_id,source_queue_item_id FROM runs WHERE id=?1",
             [run.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
-    let Some((project, state, task)) = row else {
+    let Some((project, state, task, source_item)) = row else {
         return Err(StoreError::RunNotFound);
     };
     if state != "running" {
         return Err(StoreError::InvalidTransition);
     }
-    let owner: Option<String> = transaction
+    let current_item: Option<(String, String)> = transaction
         .query_row(
-            "SELECT owner FROM queue_items WHERE task_id=?1 AND state='pending'",
-            [task],
-            |row| row.get(0),
+            "SELECT id,owner FROM queue_items WHERE task_id=?1 AND state='pending'",
+            [task.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    if owner.as_deref() != Some(&fence.seat.to_string()) {
+    let current_item = current_item.filter(|(_, owner)| owner == &fence.seat.to_string());
+    let current_item_matches = match source_item {
+        Some(source_item) => current_item
+            .as_ref()
+            .is_some_and(|(id, _)| id == &source_item),
+        None => !task_has_handoff(transaction, parse_id(&task)?)? && current_item.is_some(),
+    };
+    if !current_item_matches {
         return Err(StoreError::WrongOwner);
     }
     parse_id(&project)
+}
+
+pub(super) fn pending_queue_item_id(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+    owner: SeatId,
+) -> Result<QueueItemId, StoreError> {
+    let row: Option<(String, String, Option<String>)> = transaction
+        .query_row(
+            "SELECT id,owner,blocked_reason FROM queue_items WHERE task_id=?1 AND state='pending'",
+            [task.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((id, actual_owner, blocked_reason)) = row else {
+        return Err(StoreError::WrongOwner);
+    };
+    if parse_id::<SeatId>(&actual_owner)? != owner {
+        return Err(StoreError::WrongOwner);
+    }
+    if blocked_reason.is_some() {
+        return Err(StoreError::WorkBlocked);
+    }
+    parse_id(&id)
+}
+
+pub(super) fn validate_run_terminal_fence(
+    transaction: &Transaction<'_>,
+    run: RunId,
+    fence: OwnerFence,
+) -> Result<(ProjectId, bool), StoreError> {
+    validate_fence(transaction, fence)?;
+    let row: Option<(String, String, String, String, i64, Option<String>)> = transaction
+        .query_row(
+            "SELECT project_id,state,task_id,owner_seat,owner_generation,source_queue_item_id FROM runs WHERE id=?1",
+            [run.to_string()],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((project, state, task, owner, generation, source_item)) = row else {
+        return Err(StoreError::RunNotFound);
+    };
+    if state != "running" {
+        return Err(StoreError::InvalidTransition);
+    }
+    let persisted_fence = OwnerFence::new(
+        parse_id(&owner)?,
+        Generation::new(
+            u64::try_from(generation)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+        )
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+    );
+    if persisted_fence != fence {
+        return Err(StoreError::WrongOwner);
+    }
+    let task_id = parse_id::<TaskId>(&task)?;
+    let handed_off_source = match source_item.as_deref() {
+        Some(source_item) => {
+            source_item_was_handed_to_another_owner(transaction, task_id, source_item, fence.seat)?
+        }
+        None => false,
+    };
+    let current_item: Option<(String, String)> = transaction
+        .query_row(
+            "SELECT id,owner FROM queue_items WHERE task_id=?1 AND state='pending'",
+            [task.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    if handed_off_source {
+        return Ok((parse_id(&project)?, true));
+    }
+    let current_item_matches = current_item.as_ref().is_some_and(|(id, owner)| {
+        owner == &fence.seat.to_string()
+            && match source_item.as_deref() {
+                Some(source_item) => id == source_item,
+                None => false,
+            }
+    });
+    let legacy_owner_is_unambiguous = source_item.is_none()
+        && !task_has_handoff(transaction, task_id)?
+        && current_item
+            .as_ref()
+            .is_some_and(|(_, owner)| owner == &fence.seat.to_string());
+    if current_item_matches || legacy_owner_is_unambiguous {
+        return Ok((parse_id(&project)?, false));
+    }
+    Err(StoreError::WrongOwner)
+}
+
+pub(super) fn validate_run_recovery_fence(
+    transaction: &Transaction<'_>,
+    run: RunId,
+    fence: OwnerFence,
+) -> Result<(ProjectId, OwnerFence), StoreError> {
+    validate_fence(transaction, fence)?;
+    let row: Option<(String, String, String, i64)> = transaction
+        .query_row(
+            "SELECT project_id,state,owner_seat,owner_generation FROM runs WHERE id=?1",
+            [run.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    let Some((project, state, owner, generation)) = row else {
+        return Err(StoreError::RunNotFound);
+    };
+    if state != "running" {
+        return Err(StoreError::InvalidTransition);
+    }
+    let persisted_fence = OwnerFence::new(
+        parse_id(&owner)?,
+        Generation::new(
+            u64::try_from(generation)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+        )
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+    );
+    if persisted_fence.seat != fence.seat {
+        return Err(StoreError::WrongOwner);
+    }
+    Ok((parse_id(&project)?, persisted_fence))
+}
+
+fn source_item_was_handed_to_another_owner(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+    source_item: &str,
+    owner: SeatId,
+) -> Result<bool, StoreError> {
+    let source: Option<(String, String, String, Option<String>)> = transaction
+        .query_row(
+            "SELECT task_id,owner,state,successor FROM queue_items WHERE id=?1",
+            [source_item],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    let Some((source_task, source_owner, source_state, successor)) = source else {
+        return Ok(false);
+    };
+    let Some(successor) = successor else {
+        return Ok(false);
+    };
+    let successor_row: Option<(String, String, String)> = transaction
+        .query_row(
+            "SELECT task_id,owner,predecessor FROM queue_items WHERE id=?1",
+            [successor],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((successor_task, successor_owner, predecessor)) = successor_row else {
+        return Ok(false);
+    };
+    if parse_id::<TaskId>(&source_task)? != task
+        || parse_id::<SeatId>(&source_owner)? != owner
+        || source_state != "handed_off"
+        || parse_id::<TaskId>(&successor_task)? != task
+        || parse_id::<SeatId>(&successor_owner)? == owner
+        || predecessor != source_item
+    {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+fn task_has_handoff(transaction: &Transaction<'_>, task: TaskId) -> Result<bool, StoreError> {
+    Ok(transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM queue_items WHERE task_id=?1 AND state='handed_off')",
+        [task.to_string()],
+        |row| row.get(0),
+    )?)
 }
 
 pub(super) fn validate_run_owner_fence_for_attempt_start(
@@ -143,14 +331,14 @@ pub(super) fn validate_run_owner_fence_for_attempt_start(
     fence: OwnerFence,
 ) -> Result<(ProjectId, bool), StoreError> {
     validate_fence(transaction, fence)?;
-    let row: Option<(String, String, String)> = transaction
+    let row: Option<(String, String, String, Option<String>)> = transaction
         .query_row(
-            "SELECT project_id,state,task_id FROM runs WHERE id=?1",
+            "SELECT project_id,state,task_id,source_queue_item_id FROM runs WHERE id=?1",
             [run.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
-    let Some((project, state, task)) = row else {
+    let Some((project, state, task, source_item)) = row else {
         return Err(StoreError::RunNotFound);
     };
     let interrupted = match state.as_str() {
@@ -158,14 +346,21 @@ pub(super) fn validate_run_owner_fence_for_attempt_start(
         "interrupted" => true,
         _ => return Err(StoreError::InvalidTransition),
     };
-    let owner: Option<String> = transaction
+    let current_item: Option<(String, String)> = transaction
         .query_row(
-            "SELECT owner FROM queue_items WHERE task_id=?1 AND state='pending'",
-            [task],
-            |row| row.get(0),
+            "SELECT id,owner FROM queue_items WHERE task_id=?1 AND state='pending'",
+            [task.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    if owner.as_deref() != Some(&fence.seat.to_string()) {
+    let current_item = current_item.filter(|(_, owner)| owner == &fence.seat.to_string());
+    let current_item_matches = match source_item.as_deref() {
+        Some(source_item) => current_item
+            .as_ref()
+            .is_some_and(|(id, _)| id == source_item),
+        None => !task_has_handoff(transaction, parse_id(&task)?)? && current_item.is_some(),
+    };
+    if !current_item_matches {
         return Err(StoreError::WrongOwner);
     }
     Ok((parse_id(&project)?, interrupted))
