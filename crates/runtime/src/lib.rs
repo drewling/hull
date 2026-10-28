@@ -1561,6 +1561,9 @@ impl Runtime {
             }
         }
 
+        // This guard belongs to the user message, not an individual provider route. Keep it
+        // outside the candidate loop so route fallback cannot reset repeated-failure counts.
+        let mut tool_failure_loop = tool_failure_loop::ToolFailureLoop::default();
         for (route_index, (attempt, route, provider)) in candidate_routes.iter().enumerate() {
             let attempt = *attempt;
             let route = route.clone();
@@ -1624,7 +1627,6 @@ impl Runtime {
                 SeatTurnLimit::Unlimited => None,
             };
             let mut turn_loop = turn_loop::TurnLoop::new(turn_limit);
-            let mut tool_failure_loop = tool_failure_loop::ToolFailureLoop::default();
             let mut final_text = String::new();
             let mut tokens = None;
             let mut usage_aggregation_overflowed = false;
