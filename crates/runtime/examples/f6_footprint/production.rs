@@ -151,6 +151,7 @@ pub(super) async fn measure_cli_idle_cell(
     let stdout = File::create(&log_path)?;
     let stderr = stdout.try_clone()?;
     let idle_arg = idle_after_seconds.to_string();
+    let startup_begin = Instant::now();
     let mut child = Command::new(&hull_bin)
         .args(["run", "--idle-after-seconds", &idle_arg])
         .current_dir(&project_root)
@@ -160,7 +161,17 @@ pub(super) async fn measure_cli_idle_cell(
         .stderr(Stdio::from(stderr))
         .spawn()?;
     let pid = child.id();
-    let startup_begin = Instant::now();
+    if let Err(error) = wait_for_cli_start(&mut child, &start_marker).await {
+        let _ = interrupt_child(pid);
+        let _ = wait_child_exit(&mut child, Duration::from_secs(10)).await;
+        return Err(error);
+    }
+    let startup_ms = startup_begin.elapsed().as_secs_f64() * 1_000.0;
+    if seat_count == 0 {
+        // Empty projects satisfy the idle predicate before the host has started.
+        // Wait through the first production coordinator poll before sampling.
+        tokio::time::sleep(Duration::from_secs(6)).await;
+    }
     let dormant_evidence = wait_for_cli_dormancy(&mut child, &data_dir, project, &seats).await;
     let dormant_evidence = match dormant_evidence {
         Ok(evidence) => evidence,
@@ -170,7 +181,6 @@ pub(super) async fn measure_cli_idle_cell(
             return Err(error);
         }
     };
-    let startup_ms = startup_begin.elapsed().as_secs_f64() * 1_000.0;
     let process = super::sample_process_for_root(pid, super::WINDOW).await?;
     interrupt_child(pid)?;
     let status = wait_child_exit(&mut child, Duration::from_secs(30)).await?;
@@ -359,6 +369,27 @@ async fn verify_runtime_roster(
 struct LifecycleEvidence {
     dormant_seats: usize,
     released_owners: usize,
+}
+
+async fn wait_for_cli_start(
+    child: &mut std::process::Child,
+    marker: &Path,
+) -> Result<(), Box<dyn Error>> {
+    tokio::time::timeout(READINESS_TIMEOUT, async {
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return Err(format!("Hull CLI exited before MCP readiness: {status}").into());
+            }
+            if marker.exists() {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .map_err(|_| -> Box<dyn Error> {
+        "timed out waiting for production CLI MCP readiness".into()
+    })?
 }
 
 async fn wait_for_cli_dormancy(
