@@ -84,19 +84,24 @@ pub(super) fn sidebar_overlay(
     } else {
         SIDEBAR_WIDTH
     };
+    let height = (window.bounds().size.height - px(top) - px(8.)).max(px(0.));
     let panel = div()
         .w(px(width))
-        .max_h_full()
-        .overflow_y_scrollbar()
+        .when(anchored_to_rail, |panel| panel.h(height))
+        .when(!anchored_to_rail, |panel| panel.max_h_full())
         .pb(px(8.))
+        .bg(theme.surface)
         .border_r_1()
         .border_color(theme.border_strong)
         .when(anchored_to_rail, gpui::Styled::shadow_md)
+        .overflow_y_scrollbar()
+        .id("project-sidebar-flyout-scroll")
         .child(sidebar(
             window,
             cx,
             width,
             false,
+            anchored_to_rail,
             snapshot,
             projects,
             selected_project,
@@ -116,12 +121,11 @@ pub(super) fn sidebar_overlay(
         ));
 
     if anchored_to_rail {
-        let height = (window.bounds().size.height - px(top) - px(8.)).max(px(0.));
         gpui::deferred(
             gpui::anchored()
                 .anchor(gpui::Anchor::TopLeft)
                 .position(gpui::point(px(SIDEBAR_RAIL_WIDTH), px(top)))
-                .child(panel.h(height)),
+                .child(panel),
         )
         .priority(1)
         .into_any_element()
@@ -244,6 +248,7 @@ pub(super) fn sidebar(
     cx: &mut Context<AppShell>,
     width: f32,
     narrow: bool,
+    content_sized: bool,
     snapshot: &AppSnapshot,
     projects: &[hull_runtime::ProjectListItem],
     selected_project: Option<hull_core::ProjectId>,
@@ -263,7 +268,7 @@ pub(super) fn sidebar(
 ) -> impl IntoElement {
     let mut sidebar = div()
         .w(px(width))
-        .h_full()
+        .when(!content_sized, |sidebar| sidebar.h_full())
         .flex()
         .flex_col()
         .flex_shrink_0()

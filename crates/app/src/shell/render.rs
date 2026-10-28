@@ -276,6 +276,7 @@ impl AppShell {
                 cx,
                 layout.sidebar_width,
                 layout.narrow,
+                false,
                 &self.snapshot,
                 &self.project_items,
                 self.runtime_data.as_ref().map(RuntimeProjectData::project),
