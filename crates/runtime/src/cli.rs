@@ -135,6 +135,7 @@ pub enum CliCommand {
         option: String,
         response: Option<String>,
     },
+    VoiceInstall,
 }
 
 mod args;
@@ -287,6 +288,9 @@ pub async fn execute_with_cancellation(
     cancellation: CancellationToken,
 ) -> Result<Value, CliError> {
     match command {
+        CliCommand::VoiceInstall => Err(CliError(
+            "voice install must run through the standalone CLI entrypoint".into(),
+        )),
         CliCommand::Pipe { .. } => Err(CliError(
             "pipe mode requires the foreground command runner".into(),
         )),
