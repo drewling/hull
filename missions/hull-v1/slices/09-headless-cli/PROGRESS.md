@@ -34,7 +34,7 @@ No slice acceptance gap is currently known. The following non-blocking proof/dia
 
 - With `HOME` pointed away from the saved sign-in, the signed CLI reports only `provider authentication failed`; distinguish missing saved sign-in metadata from an expired credential.
 - Small Anthropic output caps produced truncated/invalid responses in earlier attempts, while the corrected 2048-token Haiku proof completed. Clarify truncation reporting and thinking-budget behavior for small caps.
-- Verify whether the Shell tool receives the intended `HOME` when the CLI child environment overrides it.
+- Verified 2026-10-28 against current `origin/main` `f375d838` (test candidate built from merged worktree HEAD `ba402781aa0376a977c10ec53a6ff401a576b0b2`): an isolated CLI subprocess with `HOME` set to a unique temporary directory invoked the Shell tool to print `$HOME`; the fake provider's second request contained that exact output. Two provider requests, no real credentials. Candidate SHA-256 `890f47c029cef1a467d741a1ae5d90e60a6b2681f66505c15a594163e2a4f287`; isolated data directory `/Users/light/.jcode/scratch/hull-cli-home-e2e-Aj6xoG/data`. This closes the child HOME propagation nit for the tested CLI/Shell path.
 - The successful Luna one-shot did not change the copied or source `provider-auth.json` file metadata. Confirm whether token refresh was unnecessary, stored elsewhere, or should update the scratch copy; do not infer a refresh from the successful reply.
 
 ## Next
