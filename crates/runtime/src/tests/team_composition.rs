@@ -181,9 +181,7 @@ fn tool_response(
             .tools()
             .iter()
             .any(|tool| tool.name == "project.list_seats");
-    let (name, arguments) = if listing_seats {
-        ("project.list_seats", serde_json::json!({}))
-    } else if worker_turn {
+    let (name, arguments) = if listing_seats || worker_turn {
         ("project.list_seats", serde_json::json!({}))
     } else {
         match invocation {

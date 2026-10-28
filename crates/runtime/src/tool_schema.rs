@@ -4,6 +4,7 @@ const SUPPORTED_TOOL_SCHEMA_KEYS: &[&str] = &[
     "required",
     "additionalProperties",
     "enum",
+    "description",
     "items",
     "minLength",
     "maxLength",
@@ -147,6 +148,12 @@ pub(super) fn supported_host_tool_schema(schema: &serde_json::Value) -> bool {
         return false;
     }
     if object
+        .get("description")
+        .is_some_and(|value| !value.is_string())
+    {
+        return false;
+    }
+    if object
         .get("additionalProperties")
         .is_some_and(|value| !value.is_boolean())
     {
@@ -244,4 +251,29 @@ fn string_length_matches(value: &serde_json::Value, schema: &serde_json::Value) 
             .get("maxLength")
             .and_then(serde_json::Value::as_u64)
             .is_none_or(|maximum| character_count <= maximum)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::supported_host_tool_schema;
+
+    #[test]
+    fn host_tool_schema_accepts_string_descriptions_recursively() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string",
+                    "description": "RFC 3339 datetime with an explicit offset."
+                }
+            }
+        });
+        assert!(supported_host_tool_schema(&schema));
+
+        let malformed = serde_json::json!({
+            "type": "object",
+            "description": 42
+        });
+        assert!(!supported_host_tool_schema(&malformed));
+    }
 }

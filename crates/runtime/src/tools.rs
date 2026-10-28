@@ -580,11 +580,28 @@ impl ToolRegistration {
                     "title": {"type": "string"},
                     "instruction": {"type": "string"},
                     "target": {"type": "string"},
-                    "schedule_kind": {"type": "string", "enum": ["one_off", "daily", "weekly"]},
-                    "at": {"type": "string"},
-                    "time": {"type": "string"},
-                    "timezone": {"type": "string"},
-                    "weekdays": {"type": "array", "items": {"type": "integer"}}
+                    "schedule_kind": {
+                        "type": "string",
+                        "enum": ["one_off", "daily", "weekly"],
+                        "description": "Use one_off for a single RFC 3339 datetime, daily for a local time every day, or weekly for a local time on selected weekdays."
+                    },
+                    "at": {
+                        "type": "string",
+                        "description": "Required for one_off: an RFC 3339 datetime with an explicit UTC offset, for example 2026-10-29T09:00:00-05:00."
+                    },
+                    "time": {
+                        "type": "string",
+                        "description": "Required for daily and weekly: local 24-hour time in HH:MM form, for example 09:30."
+                    },
+                    "timezone": {
+                        "type": "string",
+                        "description": "Required for daily and weekly: an IANA time zone such as America/Chicago."
+                    },
+                    "weekdays": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "Required for weekly: distinct weekday numbers, Monday=1 through Sunday=7."
+                    }
                 },
                 "required": ["title", "instruction", "target", "schedule_kind"],
                 "additionalProperties": false
@@ -886,6 +903,18 @@ mod tests {
         assert_eq!(
             registration.schema().schema["properties"]["schedule_kind"]["enum"],
             serde_json::json!(["one_off", "daily", "weekly"])
+        );
+        assert_eq!(
+            registration.schema().schema["properties"]["weekdays"]["description"],
+            "Required for weekly: distinct weekday numbers, Monday=1 through Sunday=7."
+        );
+        assert_eq!(
+            registration.schema().schema["properties"]["time"]["description"],
+            "Required for daily and weekly: local 24-hour time in HH:MM form, for example 09:30."
+        );
+        assert_eq!(
+            registration.schema().schema["properties"]["at"]["description"],
+            "Required for one_off: an RFC 3339 datetime with an explicit UTC offset, for example 2026-10-29T09:00:00-05:00."
         );
         assert_eq!(registration.schema().schema["additionalProperties"], false);
     }
