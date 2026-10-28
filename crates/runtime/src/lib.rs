@@ -147,12 +147,13 @@ pub use hull_store::{
     PendingWorkObligations, PodRecord, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
     ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, ProjectListChangePage,
     ProjectListItem, ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot,
-    ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind, ProjectRecentlyDonePage,
-    ProjectRecord, ProjectRoster, ProposalTerminalTransition, RecoveryStart,
-    RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput,
-    RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
-    RunRoutineNowInput, RunRoutineNowOutcome, SeatRecord, SeatTurnLimit, SetRoutinePausedInput,
-    SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure, WakeIntent, WorkSnapshot,
+    ProjectOperationRef, ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind,
+    ProjectRecentlyDonePage, ProjectRecord, ProjectRoster, ProposalTerminalTransition,
+    RecoveryStart, RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput,
+    RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
+    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatRecord, SeatTurnLimit,
+    SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure,
+    WakeIntent, WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
