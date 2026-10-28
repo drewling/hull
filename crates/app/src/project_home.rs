@@ -7,7 +7,7 @@ use hull_core::{
     CostAmount, DecisionSnapshot, PodId, ProjectId, SeatId, SeatView, SeatViewSnapshot,
     UsageCoverage, ViewAvailability,
 };
-use hull_runtime::ProjectActiveWorkSnapshot;
+use hull_runtime::{ActiveWorkSeatFreshness, ProjectActiveWorkSnapshot};
 use hull_runtime::{PodRecord, ProjectMissionSnapshot, ProjectRecord};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -133,6 +133,7 @@ pub(crate) struct ProjectHomeModel {
     metadata_cursor: Option<hull_core::EventCursor>,
     mission_tree_cursor: Option<hull_core::EventCursor>,
     active_work_cursor: Option<hull_core::EventCursor>,
+    active_work_seat_freshness: Option<ActiveWorkSeatFreshness>,
     todo_plans_cursor: Option<hull_core::EventCursor>,
     needs_you_cursor: Option<hull_core::EventCursor>,
 }
@@ -203,6 +204,7 @@ impl ProjectHomeModel {
             metadata_cursor: None,
             mission_tree_cursor: None,
             active_work_cursor: None,
+            active_work_seat_freshness: None,
             todo_plans_cursor: None,
             needs_you_cursor: None,
         }
@@ -298,11 +300,20 @@ impl ProjectHomeModel {
             Ok(_) => true,
             Err(_) => self.mission_tree_cursor.is_none(),
         };
-        let apply_active_work = match &active_work {
+        let apply_active_work_work = match &active_work {
             Ok(snapshot) if snapshot.project == self.project => {
                 projection_cursor_is_current(snapshot.work_cursor, self.active_work_cursor)
             }
             Ok(_) | Err(_) => self.active_work_cursor.is_none(),
+        };
+        let apply_active_work_seats = match &active_work {
+            Ok(snapshot) if snapshot.project == self.project => {
+                active_work_seat_snapshot_is_current(
+                    &snapshot.seat_snapshot,
+                    self.active_work_seat_freshness,
+                )
+            }
+            Ok(_) | Err(_) => false,
         };
         let mut roster_context =
             self.apply_roster_projection(roster, apply_metadata, metadata_cursor);
@@ -321,16 +332,11 @@ impl ProjectHomeModel {
             };
         }
 
-        if apply_active_work {
-            self.active_work = match active_work {
-                Ok(snapshot) if snapshot.project == self.project => {
-                    self.active_work_cursor = Some(snapshot.work_cursor);
-                    ProjectHomeSection::Ready(snapshot)
-                }
-                Ok(_) => ProjectHomeSection::Failed(ProjectLoadError::Busy),
-                Err(error) => ProjectHomeSection::Failed(error),
-            };
-        }
+        self.apply_active_work_projection(
+            active_work,
+            apply_active_work_work,
+            apply_active_work_seats,
+        );
 
         if apply_todo_plans {
             self.todo_plans = match todo_plans {
@@ -347,6 +353,55 @@ impl ProjectHomeModel {
             snapshot_cursor,
         );
         true
+    }
+
+    fn apply_active_work_projection(
+        &mut self,
+        active_work: Result<ProjectActiveWorkSnapshot, ProjectLoadError>,
+        apply_work: bool,
+        apply_seats: bool,
+    ) {
+        let mut incoming = match active_work {
+            Ok(snapshot) if snapshot.project == self.project => snapshot,
+            Ok(_) if apply_work => {
+                self.active_work = ProjectHomeSection::Failed(ProjectLoadError::Busy);
+                return;
+            }
+            Err(error) if apply_work => {
+                self.active_work = ProjectHomeSection::Failed(error);
+                return;
+            }
+            Ok(_) | Err(_) => return,
+        };
+
+        let current = match &self.active_work {
+            ProjectHomeSection::Ready(snapshot) => Some(snapshot.clone()),
+            ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
+        };
+
+        if apply_work {
+            if apply_seats {
+                self.active_work_seat_freshness =
+                    active_work_seat_freshness(&incoming.seat_snapshot);
+            } else if let Some(current) = current.as_ref() {
+                carry_active_work_seat_facts(&mut incoming, current);
+            } else {
+                for item in &mut incoming.items {
+                    item.current_running_seat_ids = ViewAvailability::Unknown;
+                }
+                if let Some(freshness) = self.active_work_seat_freshness {
+                    incoming.seat_snapshot = ViewAvailability::Available(freshness);
+                }
+            }
+            self.active_work_cursor = Some(incoming.work_cursor);
+            self.active_work = ProjectHomeSection::Ready(incoming);
+        } else if apply_seats {
+            if let Some(mut current) = current {
+                update_active_work_seat_facts(&mut current, &incoming);
+                self.active_work = ProjectHomeSection::Ready(current);
+            }
+            self.active_work_seat_freshness = active_work_seat_freshness(&incoming.seat_snapshot);
+        }
     }
 
     fn apply_roster_projection(
@@ -546,6 +601,63 @@ impl ProjectHomeModel {
                 })
         )
     }
+}
+
+fn active_work_seat_snapshot_is_current(
+    candidate: &ViewAvailability<ActiveWorkSeatFreshness>,
+    latest: Option<ActiveWorkSeatFreshness>,
+) -> bool {
+    match candidate {
+        ViewAvailability::Available(candidate) => {
+            latest.is_none_or(|latest| candidate.cursor >= latest.cursor)
+        }
+        ViewAvailability::Unknown
+        | ViewAvailability::Unavailable
+        | ViewAvailability::Unsupported => latest.is_none(),
+    }
+}
+
+fn active_work_seat_freshness(
+    availability: &ViewAvailability<ActiveWorkSeatFreshness>,
+) -> Option<ActiveWorkSeatFreshness> {
+    match availability {
+        ViewAvailability::Available(freshness) => Some(*freshness),
+        ViewAvailability::Unknown
+        | ViewAvailability::Unavailable
+        | ViewAvailability::Unsupported => None,
+    }
+}
+
+fn carry_active_work_seat_facts(
+    incoming: &mut ProjectActiveWorkSnapshot,
+    current: &ProjectActiveWorkSnapshot,
+) {
+    for item in &mut incoming.items {
+        item.current_running_seat_ids = current
+            .items
+            .iter()
+            .find(|current_item| current_item.task == item.task)
+            .map_or(ViewAvailability::Unknown, |current_item| {
+                current_item.current_running_seat_ids.clone()
+            });
+    }
+    incoming.seat_snapshot = current.seat_snapshot.clone();
+}
+
+fn update_active_work_seat_facts(
+    current: &mut ProjectActiveWorkSnapshot,
+    incoming: &ProjectActiveWorkSnapshot,
+) {
+    for item in &mut current.items {
+        item.current_running_seat_ids = incoming
+            .items
+            .iter()
+            .find(|incoming_item| incoming_item.task == item.task)
+            .map_or(ViewAvailability::Unknown, |incoming_item| {
+                incoming_item.current_running_seat_ids.clone()
+            });
+    }
+    current.seat_snapshot = incoming.seat_snapshot.clone();
 }
 
 #[cfg(test)]
@@ -907,6 +1019,166 @@ mod tests {
     }
 
     #[test]
+    fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
+        let project = ProjectId::new();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let task = hull_core::TaskId::new();
+        let known_running_seat = SeatId::new();
+        let mut newest_work = home_outcome(
+            selection,
+            snapshot(project, hull_core::EventCursor::new(30), Vec::new()),
+            Ok(Vec::new()),
+        );
+        newest_work.active_work = Ok(active_work_with_seats(
+            project,
+            hull_core::EventCursor::new(10),
+            ViewAvailability::Available(hull_runtime::ActiveWorkSeatFreshness {
+                cursor: hull_core::EventCursor::new(40),
+                observed_at: hull_core::Timestamp::now(),
+            }),
+            task,
+            "Current work",
+            vec![known_running_seat],
+        ));
+
+        let mut stale_seats = home_outcome(
+            selection,
+            snapshot(project, hull_core::EventCursor::new(31), Vec::new()),
+            Ok(Vec::new()),
+        );
+        stale_seats.active_work = Ok(active_work_with_seats(
+            project,
+            hull_core::EventCursor::new(11),
+            ViewAvailability::Available(hull_runtime::ActiveWorkSeatFreshness {
+                cursor: hull_core::EventCursor::new(39),
+                observed_at: hull_core::Timestamp::now(),
+            }),
+            task,
+            "Renamed work",
+            Vec::new(),
+        ));
+
+        let mut unavailable_seats = home_outcome(
+            selection,
+            snapshot(project, hull_core::EventCursor::new(32), Vec::new()),
+            Ok(Vec::new()),
+        );
+        unavailable_seats.active_work = Ok(active_work_with_seats(
+            project,
+            hull_core::EventCursor::new(12),
+            ViewAvailability::Unavailable,
+            task,
+            "Newest work title",
+            Vec::new(),
+        ));
+
+        let mut unknown_seats = home_outcome(
+            selection,
+            snapshot(project, hull_core::EventCursor::new(33), Vec::new()),
+            Ok(Vec::new()),
+        );
+        unknown_seats.active_work = Ok(active_work_with_seats(
+            project,
+            hull_core::EventCursor::new(13),
+            ViewAvailability::Unknown,
+            task,
+            "Newest work title",
+            Vec::new(),
+        ));
+
+        let mut home = ProjectHomeModel::new(selection, "Project");
+        assert!(home.apply_event_sections(&newest_work, true));
+        assert!(home.apply_event_sections(&stale_seats, true));
+        assert!(home.apply_event_sections(&unavailable_seats, true));
+        assert!(home.apply_event_sections(&unknown_seats, true));
+
+        let ProjectHomeSection::Ready(active_work) = &home.active_work else {
+            panic!("active work remains available");
+        };
+        assert_eq!(
+            home.active_work_cursor,
+            Some(hull_core::EventCursor::new(13))
+        );
+        assert_eq!(active_work.items[0].title, "Newest work title");
+        assert_eq!(
+            active_work.items[0].current_running_seat_ids,
+            ViewAvailability::Available(vec![known_running_seat])
+        );
+        assert!(matches!(
+            &active_work.seat_snapshot,
+            ViewAvailability::Available(freshness)
+                if freshness.cursor == hull_core::EventCursor::new(40)
+        ));
+        assert_eq!(
+            home.active_work_seat_freshness
+                .map(|freshness| freshness.cursor),
+            Some(hull_core::EventCursor::new(40))
+        );
+    }
+
+    #[test]
+    fn newer_active_work_seat_read_updates_running_facts_without_regressing_work() {
+        let project = ProjectId::new();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let task = hull_core::TaskId::new();
+        let running_seat = SeatId::new();
+        let mut newer_work = home_outcome(
+            selection,
+            snapshot(project, hull_core::EventCursor::new(30), Vec::new()),
+            Ok(Vec::new()),
+        );
+        newer_work.active_work = Ok(active_work_with_seats(
+            project,
+            hull_core::EventCursor::new(12),
+            ViewAvailability::Available(hull_runtime::ActiveWorkSeatFreshness {
+                cursor: hull_core::EventCursor::new(40),
+                observed_at: hull_core::Timestamp::now(),
+            }),
+            task,
+            "Current work title",
+            Vec::new(),
+        ));
+        let mut older_work = home_outcome(
+            selection,
+            snapshot(project, hull_core::EventCursor::new(31), Vec::new()),
+            Ok(Vec::new()),
+        );
+        older_work.active_work = Ok(active_work_with_seats(
+            project,
+            hull_core::EventCursor::new(11),
+            ViewAvailability::Available(hull_runtime::ActiveWorkSeatFreshness {
+                cursor: hull_core::EventCursor::new(41),
+                observed_at: hull_core::Timestamp::now(),
+            }),
+            task,
+            "Stale work title",
+            vec![running_seat],
+        ));
+
+        let mut home = ProjectHomeModel::new(selection, "Project");
+        assert!(home.apply_event_sections(&newer_work, true));
+        assert!(home.apply_event_sections(&older_work, true));
+
+        let ProjectHomeSection::Ready(active_work) = &home.active_work else {
+            panic!("active work remains available");
+        };
+        assert_eq!(
+            home.active_work_cursor,
+            Some(hull_core::EventCursor::new(12))
+        );
+        assert_eq!(active_work.items[0].title, "Current work title");
+        assert_eq!(
+            active_work.items[0].current_running_seat_ids,
+            ViewAvailability::Available(vec![running_seat])
+        );
+        assert!(matches!(
+            &active_work.seat_snapshot,
+            ViewAvailability::Available(freshness)
+                if freshness.cursor == hull_core::EventCursor::new(41)
+        ));
+    }
+
+    #[test]
     fn newer_seat_projection_preserves_roster_context_when_roster_cursor_is_stale() {
         let project = ProjectId::new();
         let selection = ProjectSelection::new(project, hull_core::CommandId::new());
@@ -1035,6 +1307,39 @@ mod tests {
             has_more: false,
             work_cursor,
             seat_snapshot: ViewAvailability::Unknown,
+        }
+    }
+
+    fn active_work_with_seats(
+        project: ProjectId,
+        work_cursor: hull_core::EventCursor,
+        seat_snapshot: ViewAvailability<hull_runtime::ActiveWorkSeatFreshness>,
+        task: hull_core::TaskId,
+        title: &str,
+        running_seats: Vec<SeatId>,
+    ) -> ProjectActiveWorkSnapshot {
+        ProjectActiveWorkSnapshot {
+            project,
+            items: vec![hull_runtime::ProjectActiveWorkItem {
+                task,
+                title: title.to_owned(),
+                scope: ViewAvailability::Unknown,
+                current_running_seat_ids: match &seat_snapshot {
+                    ViewAvailability::Available(_) => ViewAvailability::Available(running_seats),
+                    ViewAvailability::Unknown => ViewAvailability::Unknown,
+                    ViewAvailability::Unavailable => ViewAvailability::Unavailable,
+                    ViewAvailability::Unsupported => ViewAvailability::Unsupported,
+                },
+                pending_obligations: ViewAvailability::Available(
+                    hull_runtime::PendingWorkObligations {
+                        count: 1,
+                        owner_seat_ids: Vec::new(),
+                    },
+                ),
+            }],
+            has_more: false,
+            work_cursor,
+            seat_snapshot,
         }
     }
 }
