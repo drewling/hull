@@ -402,7 +402,7 @@ impl SeatView {
         cx.notify();
     }
 
-    pub(super) fn run_provider_recovery_action(
+    fn run_provider_recovery_action(
         &mut self,
         action: provider_recovery::Action,
         restore_focus: bool,
@@ -453,16 +453,16 @@ impl SeatView {
                 this.provider_recovery_busy = false;
                 let options = data.provider_connection_options().unwrap_or_default();
                 let mut recovery = match result {
-                    provider_recovery::OperationResult::Connected(Ok(outcome)) => {
-                        provider_recovery::connect_outcome(outcome, &options, provider_name)
-                    }
+                    provider_recovery::OperationResult::Connected(Ok(outcome)) => Some(
+                        provider_recovery::connect_outcome(outcome, &options, provider_name),
+                    ),
                     provider_recovery::OperationResult::Selected(Ok(outcome)) => {
-                        provider_recovery::selection_outcome(
+                        Some(provider_recovery::selection_outcome(
                             outcome,
                             &options,
                             provider_name,
                             &data.provider_recovery_status(),
-                        )
+                        ))
                     }
                     provider_recovery::OperationResult::Refreshed(Ok(())) => {
                         provider_recovery::load(&data)
@@ -473,15 +473,13 @@ impl SeatView {
                         Some(provider_recovery::operation_error(error, action.clone()))
                     }
                 };
-                if keep_send_blocked {
-                    if let Some(recovery) = recovery.as_mut() {
-                        recovery.blocks_send = true;
-                    }
+                if keep_send_blocked && let Some(recovery) = recovery.as_mut() {
+                    recovery.blocks_send = true;
                 }
                 this.provider_recovery = recovery;
                 if this.provider_recovery.is_none() {
                     this.provider_recovery =
-                        provider_recovery::success_feedback(action.clone(), provider_name);
+                        Some(provider_recovery::success_feedback(&action, provider_name));
                 }
                 cx.notify();
                 true

@@ -119,45 +119,12 @@ pub(super) fn from_status(
             route_id,
             provider_name,
             ..
-        } => {
-            let actions = options
-                .iter()
-                .filter(|option| &option.route_id == route_id)
-                .map(|option| Action::Connect {
-                    route_id: option.route_id.clone(),
-                    provider_name: option.provider_name,
-                })
-                .collect();
-            let (message, action_label, actions) = if actions.is_empty() {
-                if let Some(error) = options_error {
-                    (
-                        format!("Sign in to {provider_name} to start work. {error}"),
-                        "Refresh settings".to_owned(),
-                        vec![Action::Refresh { provider_name }],
-                    )
-                } else {
-                    (
-                        format!(
-                            "The {provider_name} sign-in profile is no longer available. Refresh provider settings and try again."
-                        ),
-                        "Refresh settings".to_owned(),
-                        vec![Action::Refresh { provider_name }],
-                    )
-                }
-            } else {
-                (
-                    format!("Sign in to {provider_name} to start work."),
-                    "Sign in".to_owned(),
-                    actions,
-                )
-            };
-            Some(Feedback {
-                message,
-                action_label,
-                actions,
-                blocks_send: true,
-            })
-        }
+        } => Some(credentials_missing_feedback(
+            route_id,
+            provider_name,
+            options,
+            options_error,
+        )),
         // Only a known Hull-managed OAuth route can be classified as missing credentials. A
         // configured non-OAuth route may use credentials outside Hull's metadata, so do not block
         // work or diagnose sign-in based on this flag alone.
@@ -196,29 +163,68 @@ pub(super) fn from_status(
     }
 }
 
+fn credentials_missing_feedback(
+    route_id: &RouteId,
+    provider_name: &'static str,
+    options: &[ProviderConnectionOption],
+    options_error: Option<&str>,
+) -> Feedback {
+    let actions = options
+        .iter()
+        .filter(|option| &option.route_id == route_id)
+        .map(|option| Action::Connect {
+            route_id: option.route_id.clone(),
+            provider_name: option.provider_name,
+        })
+        .collect::<Vec<_>>();
+    let (message, action_label, actions) = if actions.is_empty() {
+        let message = options_error.map_or_else(
+            || format!("The {provider_name} sign-in profile is no longer available. Refresh provider settings and try again."),
+            |error| format!("Sign in to {provider_name} to start work. {error}"),
+        );
+        (
+            message,
+            "Refresh settings".to_owned(),
+            vec![Action::Refresh { provider_name }],
+        )
+    } else {
+        (
+            format!("Sign in to {provider_name} to start work."),
+            "Sign in".to_owned(),
+            actions,
+        )
+    };
+    Feedback {
+        message,
+        action_label,
+        actions,
+        blocks_send: true,
+    }
+}
+
 pub(super) fn connect_outcome(
     outcome: ProviderConnectOutcome,
     options: &[ProviderConnectionOption],
     fallback_provider: &'static str,
-) -> Option<Feedback> {
+) -> Feedback {
     match outcome {
         ProviderConnectOutcome::ConfiguredRouteSelected { route_id } => {
             let provider_name = provider_name(&route_id, options).unwrap_or(fallback_provider);
-            Some(Feedback {
+            Feedback {
                 message: format!(
                     "Signed in to {provider_name}. This route is selected for new work."
                 ),
                 action_label: String::new(),
                 actions: Vec::new(),
                 blocks_send: false,
-            })
+            }
         }
         ProviderConnectOutcome::ConnectedButNotSelected {
             connected_route, ..
         } => {
             let provider_name =
                 provider_name(&connected_route, options).unwrap_or(fallback_provider);
-            Some(Feedback {
+            Feedback {
                 message: format!("{provider_name} connected. Your current route is unchanged."),
                 action_label: format!("Use {provider_name}"),
                 actions: vec![Action::UseRoute {
@@ -226,19 +232,19 @@ pub(super) fn connect_outcome(
                     provider_name,
                 }],
                 blocks_send: false,
-            })
+            }
         }
         ProviderConnectOutcome::ConnectedButProfileChanged {
             connected_route, ..
         } => {
             let provider_name =
                 provider_name(&connected_route, options).unwrap_or(fallback_provider);
-            Some(Feedback {
+            Feedback {
                 message: format!("{provider_name} connected, but its route profile changed."),
                 action_label: "Refresh settings".to_owned(),
                 actions: vec![Action::Refresh { provider_name }],
                 blocks_send: true,
-            })
+            }
         }
         ProviderConnectOutcome::ConnectedButRefreshFailed {
             connected_route,
@@ -246,14 +252,14 @@ pub(super) fn connect_outcome(
         } => {
             let provider_name =
                 provider_name(&connected_route, options).unwrap_or(fallback_provider);
-            Some(Feedback {
+            Feedback {
                 message: format!(
                     "{provider_name} connected, but provider settings could not refresh. {reason}"
                 ),
                 action_label: "Refresh settings".to_owned(),
                 actions: vec![Action::Refresh { provider_name }],
                 blocks_send: true,
-            })
+            }
         }
     }
 }
@@ -263,16 +269,16 @@ pub(super) fn selection_outcome(
     options: &[ProviderConnectionOption],
     fallback_provider: &'static str,
     current_status: &ProviderRecoveryStatus,
-) -> Option<Feedback> {
+) -> Feedback {
     match outcome {
         ProviderRouteSelectionOutcome::Selected { route_id } => {
             let provider_name = provider_name(&route_id, options).unwrap_or(fallback_provider);
-            Some(Feedback {
+            Feedback {
                 message: format!("{provider_name} is selected for new work."),
                 action_label: String::new(),
                 actions: Vec::new(),
                 blocks_send: false,
-            })
+            }
         }
         ProviderRouteSelectionOutcome::SelectionChanged {
             requested_route,
@@ -302,14 +308,14 @@ pub(super) fn selection_outcome(
                 (Some(_), Some(selected_provider)) => format!(
                     "{selected_provider} is currently selected. {fallback_provider} was not selected because provider settings changed."
                 ),
-                (Some(route_id), None) => format!(
-                    "Route {route_id} is currently selected. {fallback_provider} was not selected."
+                (Some(_), None) => format!(
+                    "A different provider route is currently selected. {fallback_provider} was not selected."
                 ),
                 (None, _) => format!(
                     "No provider route is currently selected. {fallback_provider} was not selected because provider settings changed."
                 ),
             };
-            Some(Feedback {
+            Feedback {
                 message,
                 action_label: format!("Use {fallback_provider}"),
                 actions: vec![Action::UseRoute {
@@ -317,18 +323,18 @@ pub(super) fn selection_outcome(
                     provider_name: fallback_provider,
                 }],
                 blocks_send: true,
-            })
+            }
         }
         ProviderRouteSelectionOutcome::SavedButRefreshFailed { route_id, reason } => {
             let provider_name = provider_name(&route_id, options).unwrap_or(fallback_provider);
-            Some(Feedback {
+            Feedback {
                 message: format!(
                     "{provider_name} was saved as the default, but active provider settings could not refresh. {reason}"
                 ),
                 action_label: "Refresh settings".to_owned(),
                 actions: vec![Action::Refresh { provider_name }],
                 blocks_send: true,
-            })
+            }
         }
     }
 }
@@ -342,7 +348,7 @@ pub(super) fn operation_error(message: String, action: Action) -> Feedback {
     }
 }
 
-pub(super) fn success_feedback(action: Action, provider_name: &'static str) -> Option<Feedback> {
+pub(super) fn success_feedback(action: &Action, provider_name: &'static str) -> Feedback {
     let message = match action {
         Action::Connect { .. } => {
             format!(
@@ -356,18 +362,15 @@ pub(super) fn success_feedback(action: Action, provider_name: &'static str) -> O
         }
         Action::Refresh { .. } => "Provider settings refreshed.".to_owned(),
     };
-    Some(Feedback {
+    Feedback {
         message,
         action_label: String::new(),
         actions: Vec::new(),
         blocks_send: false,
-    })
+    }
 }
 
-fn provider_name<'a>(
-    route_id: &RouteId,
-    options: &'a [ProviderConnectionOption],
-) -> Option<&'static str> {
+fn provider_name(route_id: &RouteId, options: &[ProviderConnectionOption]) -> Option<&'static str> {
     options
         .iter()
         .find(|option| &option.route_id == route_id)
@@ -377,7 +380,7 @@ fn provider_name<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_runtime::AuthProvider;
+    use hull_runtime::auth::AuthProvider;
 
     fn option(route: &str, provider_name: &'static str) -> ProviderConnectionOption {
         ProviderConnectionOption {
@@ -547,8 +550,7 @@ mod tests {
             },
             &options,
             "Anthropic",
-        )
-        .expect("connection result needs explicit route choice");
+        );
 
         assert_eq!(
             feedback.message,
@@ -580,15 +582,14 @@ mod tests {
             &options,
             "Anthropic",
             &current_status,
-        )
-        .expect("selection race requires explicit recovery");
+        );
 
         assert!(feedback.message.contains("OpenAI is currently selected"));
         assert!(feedback.message.contains("Anthropic was not selected"));
         assert_eq!(feedback.action_label, "Use Anthropic");
         assert!(matches!(
             feedback.actions.as_slice(),
-            [Action::UseRoute { route_id, .. }] if route_id == &requested_route
+            [Action::UseRoute { route_id, .. }] if *route_id == requested_route
         ));
         assert!(feedback.blocks_send);
     }
@@ -603,8 +604,7 @@ mod tests {
             &[],
             "Anthropic",
             &ProviderRecoveryStatus::NoRoute,
-        )
-        .expect("selection race requires honest recovery guidance");
+        );
 
         assert!(
             feedback
@@ -628,8 +628,7 @@ mod tests {
             &ProviderRecoveryStatus::Unavailable {
                 reason: "The active provider settings are unavailable. Refresh settings and try again.",
             },
-        )
-        .expect("saved route with stale runtime needs recovery guidance");
+        );
 
         assert!(
             feedback
@@ -663,7 +662,7 @@ mod tests {
         assert!(!feedback.message.to_lowercase().contains("cancel"));
         assert!(matches!(
             feedback.actions.as_slice(),
-            [Action::Connect { provider_name, .. }] if provider_name == &"OpenAI"
+            [Action::Connect { provider_name, .. }] if *provider_name == "OpenAI"
         ));
         assert!(feedback.blocks_send);
     }
@@ -677,15 +676,14 @@ mod tests {
             },
             &[],
             "Anthropic",
-        )
-        .expect("partial success needs recovery guidance");
+        );
 
         assert!(feedback.message.contains("Anthropic connected"));
         assert!(feedback.message.contains("Provider sign-in completed"));
         assert_eq!(feedback.action_label, "Refresh settings");
         assert!(matches!(
             feedback.actions.as_slice(),
-            [Action::Refresh { provider_name }] if provider_name == &"Anthropic"
+            [Action::Refresh { provider_name }] if *provider_name == "Anthropic"
         ));
         assert!(feedback.blocks_send);
     }

@@ -844,6 +844,23 @@ impl ComposerPill {
             .child(div().min_w_0().flex_1().child(notice.message))
             .when_some(action, gpui::ParentElement::child)
     }
+
+    fn recovery_notice_element(
+        props: &ComposerPillProps,
+        window: &Window,
+        theme: &Theme,
+    ) -> Option<gpui::AnyElement> {
+        props.recovery_notice.clone().map(|notice| {
+            Self::recovery_notice_view(
+                notice,
+                &props.focus_handles.recovery_action,
+                window,
+                theme,
+                &props.id_prefix,
+            )
+            .into_any_element()
+        })
+    }
 }
 
 impl RenderOnce for ComposerPill {
@@ -872,6 +889,7 @@ impl RenderOnce for ComposerPill {
             .and_then(|keymap| keymap::display_state_chord(ActionId::ScheduleWork, keymap));
         let toolbar = self.toolbar(window, &theme, &presentation, schedule_shortcut);
         let focus_order = self.focus_order(&presentation, cx);
+        let recovery_notice = Self::recovery_notice_element(&self.props, window, &theme);
 
         let mut pill = div()
             .id(id("surface"))
@@ -919,16 +937,15 @@ impl RenderOnce for ComposerPill {
             );
         }
 
-        pill = pill.child(toolbar);
-
-        if let Some(error) = Self::error_view(
-            self.props.error,
-            self.handlers.retry,
-            &theme,
-            &self.props.id_prefix,
-        ) {
-            pill = pill.child(error);
-        }
+        pill = pill.child(toolbar).when_some(
+            Self::error_view(
+                self.props.error,
+                self.handlers.retry,
+                &theme,
+                &self.props.id_prefix,
+            ),
+            gpui::ParentElement::child,
+        );
 
         pill = Self::attach_focus_handlers(
             pill,
@@ -939,23 +956,17 @@ impl RenderOnce for ComposerPill {
         if let Some(handler) = self.handlers.key_down {
             pill = pill.on_key_down(move |event, window, cx| handler(event, window, cx));
         }
-        let mut composer = div()
+        let composer = div()
             .w_full()
             .max_w(px(self.props.max_width))
             .mx_auto()
             .flex()
             .flex_col()
             .gap(px(spacing::XS));
-        if let Some(notice) = self.props.recovery_notice {
-            composer = composer.child(Self::recovery_notice_view(
-                notice,
-                &self.props.focus_handles.recovery_action,
-                window,
-                &theme,
-                &self.props.id_prefix,
-            ));
-        }
-        composer.child(pill).into_any_element()
+        composer
+            .when_some(recovery_notice, gpui::ParentElement::child)
+            .child(pill)
+            .into_any_element()
     }
 }
 
