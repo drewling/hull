@@ -1,0 +1,348 @@
+use super::{AppShell, RuntimeProjectData};
+use crate::shell::runtime_data::ProjectLoadError;
+use gpui::Context;
+use hull_core::EventCursor;
+use hull_runtime::ProjectListItem;
+
+const PROJECT_PAGE_SIZE: usize = 500;
+const PROJECT_LIST_RELOAD_ATTEMPTS: usize = 4;
+
+struct ProjectListWindow {
+    projects: Vec<ProjectListItem>,
+    next_offset: Option<usize>,
+}
+
+enum RefreshStart {
+    Started(usize),
+    Wait,
+}
+
+impl AppShell {
+    pub(super) fn start_project_list_event_consumer(
+        &mut self,
+        data: RuntimeProjectData,
+        cursor: EventCursor,
+        cx: &mut Context<Self>,
+    ) {
+        if self.project_list_event_task.is_some() {
+            return;
+        }
+        self.project_list_event_task = Some(cx.spawn(async move |this, cx| {
+            let mut cursor = cursor;
+            'consumer: loop {
+                let Ok(mut subscription) = data.subscribe_project_list_events(cursor) else {
+                    if data.wait_for_project_event_retry().await.is_err() {
+                        break 'consumer;
+                    }
+                    continue 'consumer;
+                };
+                loop {
+                    let Ok((next_subscription, page)) =
+                        data.next_project_list_event_page(subscription).await
+                    else {
+                        if data.wait_for_project_event_retry().await.is_err() {
+                            break 'consumer;
+                        }
+                        break;
+                    };
+                    subscription = next_subscription;
+                    if page.changed_projects.is_empty() {
+                        if !subscription.acknowledge(page.next_cursor) {
+                            break;
+                        }
+                        cursor = page.next_cursor;
+                        continue;
+                    }
+
+                    match refresh_project_list_after_page(&data, &this, cx, page.next_cursor).await
+                    {
+                        RefreshResult::Applied => {
+                            if !subscription.acknowledge(page.next_cursor) {
+                                break;
+                            }
+                            cursor = page.next_cursor;
+                        }
+                        RefreshResult::Retry => {
+                            if data.wait_for_project_event_retry().await.is_err() {
+                                break 'consumer;
+                            }
+                        }
+                        RefreshResult::Stale => break 'consumer,
+                    }
+                }
+            }
+        }));
+    }
+}
+
+enum RefreshResult {
+    Applied,
+    Retry,
+    Stale,
+}
+
+async fn refresh_project_list_after_page(
+    data: &RuntimeProjectData,
+    this: &gpui::WeakEntity<AppShell>,
+    cx: &mut gpui::AsyncApp,
+    required_cursor: EventCursor,
+) -> RefreshResult {
+    let target = loop {
+        match this.update(cx, |shell, _| {
+            if shell.project_list_task.is_none() && !shell.project_list_refreshing {
+                shell.project_list_refreshing = true;
+                shell.project_list_loading = true;
+                shell.inbox_count_epoch = shell.inbox_count_epoch.wrapping_add(1);
+                shell.inbox_count = crate::decisions::InboxCountState::Loading;
+                RefreshStart::Started(shell.project_items.len().max(PROJECT_PAGE_SIZE))
+            } else {
+                RefreshStart::Wait
+            }
+        }) {
+            Ok(RefreshStart::Started(target)) => break target,
+            Err(_) => return RefreshResult::Stale,
+            Ok(RefreshStart::Wait) => {
+                if data.wait_for_project_event_retry().await.is_err() {
+                    return RefreshResult::Stale;
+                }
+            }
+        }
+    };
+
+    let window = load_consistent_project_window(data, target, required_cursor).await;
+    match this.update(cx, |shell, cx| {
+        shell.project_list_refreshing = false;
+        shell.project_list_loading = false;
+        if let Ok(window) = window {
+            shell.project_items = window.projects;
+            shell.project_list_next_offset = window.next_offset;
+            shell.project_list_error = false;
+            if shell.project_list_next_offset.is_none() {
+                shell.refresh_inbox_count(cx);
+            }
+            cx.notify();
+            RefreshResult::Applied
+        } else {
+            shell.project_list_error = true;
+            cx.notify();
+            RefreshResult::Retry
+        }
+    }) {
+        Ok(result) => result,
+        Err(_) => RefreshResult::Stale,
+    }
+}
+
+async fn load_consistent_project_window(
+    data: &RuntimeProjectData,
+    target_count: usize,
+    required_cursor: EventCursor,
+) -> Result<ProjectListWindow, ProjectLoadError> {
+    for _ in 0..PROJECT_LIST_RELOAD_ATTEMPTS {
+        let first = data.load_project_list_snapshot(0, PROJECT_PAGE_SIZE).await;
+        let first = first.result?;
+        if first.cursor < required_cursor {
+            continue;
+        }
+        let first_cursor = first.cursor;
+        let mut last_cursor = first_cursor;
+        let mut projects = first.page.projects;
+        let mut next_offset = first.page.next_offset;
+
+        while projects.len() < target_count {
+            let Some(offset) = next_offset else {
+                break;
+            };
+            let page = data
+                .load_project_list_snapshot(offset, PROJECT_PAGE_SIZE)
+                .await
+                .result?;
+            if page.cursor < required_cursor || offset != projects.len() {
+                break;
+            }
+            last_cursor = page.cursor;
+            projects.extend(page.page.projects);
+            next_offset = page.page.next_offset;
+        }
+        if projects.len() < target_count && next_offset.is_some() {
+            continue;
+        }
+
+        let mut scan_cursor = first_cursor;
+        let mut changed_during_load = false;
+        while scan_cursor < last_cursor {
+            let page = data.project_list_changes_after(scan_cursor).await?;
+            if !page.changed_projects.is_empty() {
+                changed_during_load = true;
+                break;
+            }
+            if page.next_cursor <= scan_cursor {
+                changed_during_load = true;
+                break;
+            }
+            scan_cursor = page.next_cursor;
+        }
+        if !changed_during_load {
+            return Ok(ProjectListWindow {
+                projects,
+                next_offset,
+            });
+        }
+    }
+    Err(ProjectLoadError::Busy)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::AppShell;
+    use super::PROJECT_PAGE_SIZE;
+    use crate::{
+        fixtures::{AppScreen, fixture_snapshot},
+        launch::AppLaunch,
+        shell::{AppDestination, runtime_data::RuntimeProjectData},
+    };
+    use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
+    use hull_core::{CommandId, ProjectId};
+    use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
+    use std::time::{Duration, Instant};
+
+    struct ProjectListHarness {
+        shell: gpui::Entity<AppShell>,
+    }
+
+    impl Render for ProjectListHarness {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            gpui::div().size_full().child(self.shell.clone())
+        }
+    }
+
+    fn seed_paginated_runtime(root: &std::path::Path, selected_project: ProjectId) -> Runtime {
+        let store = Store::open(root.join("hull.sqlite")).expect("test Store opens");
+        store
+            .create_project(CommandId::new(), selected_project, "Selected project")
+            .expect("selected project is persisted");
+        for index in 0..PROJECT_PAGE_SIZE {
+            store
+                .create_project(
+                    CommandId::new(),
+                    ProjectId::new(),
+                    &format!("Other project {index:03}"),
+                )
+                .expect("sidebar pagination fixture project is persisted");
+        }
+        Runtime::new(store, root.join("artifacts"), vec![], vec![]).expect("Runtime starts")
+    }
+
+    fn wait_for_project_rename(
+        executor: &tokio::runtime::Runtime,
+        window: &mut gpui::VisualTestContext,
+        harness: &gpui::Entity<ProjectListHarness>,
+        selected_project: ProjectId,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            executor.block_on(async {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            });
+            window.run_until_parked();
+            let refreshed = window.update(|_, cx| {
+                let shell = harness.read(cx).shell.read(cx);
+                shell.project_items.iter().any(|project| {
+                    project.id == selected_project && project.name == "Renamed elsewhere"
+                })
+            });
+            if refreshed {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "sidebar did not apply the externally renamed project"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn external_project_rename_refreshes_paginated_sidebar_without_changing_selection(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        let root = tempfile::tempdir().expect("test data directory");
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("Runtime executor starts");
+        let selected_project = ProjectId::new();
+        let runtime = seed_paginated_runtime(root.path(), selected_project);
+        let data = RuntimeProjectData::for_test(
+            runtime.clone(),
+            executor.handle().clone(),
+            selected_project,
+            "Selected project",
+        );
+        let initial = executor
+            .block_on(runtime.project_list_snapshot(0, super::PROJECT_PAGE_SIZE))
+            .expect("initial sidebar snapshot loads");
+        let initial_cursor = initial.cursor;
+        let (harness, window) = test_cx.add_window_view(|window, cx| {
+            let shell = cx.new(|cx| {
+                AppShell::new(
+                    window,
+                    cx,
+                    AppLaunch {
+                        data_dir: None,
+                        fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                        capture_decision: None,
+                        capture_answered: false,
+                        capture_retry_proposal: false,
+                        provider_usage_fixture: None,
+                    },
+                )
+            });
+            shell.update(cx, |shell, cx| {
+                shell.runtime_data = Some(data.clone());
+                shell.destination = AppDestination::ProjectHome;
+                shell.project_items = initial.page.projects.clone();
+                shell.project_list_next_offset = initial.page.next_offset;
+                shell.start_project_list_event_consumer(data.clone(), initial_cursor, cx);
+            });
+            ProjectListHarness { shell }
+        });
+
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project: ProjectId::new(),
+                name: "Created elsewhere".to_owned(),
+                root: None,
+            }))
+            .expect("an additional project is persisted after the loaded page");
+        executor
+            .block_on(runtime.submit(RuntimeCommand::RenameProject {
+                command_id: CommandId::new(),
+                project: selected_project,
+                name: "Renamed elsewhere".to_owned(),
+            }))
+            .expect("selected project is renamed outside AppShell");
+
+        wait_for_project_rename(&executor, window, &harness, selected_project);
+
+        window.update(|_, cx| {
+            let shell = harness.read(cx).shell.read(cx);
+            assert_eq!(
+                shell.runtime_data.as_ref().map(RuntimeProjectData::project),
+                Some(selected_project),
+                "refreshing the global sidebar must not change the selected project"
+            );
+            assert!(shell.destination == AppDestination::ProjectHome);
+            assert_eq!(shell.project_items.len(), PROJECT_PAGE_SIZE);
+            assert_eq!(shell.project_list_next_offset, Some(PROJECT_PAGE_SIZE));
+        });
+        executor
+            .block_on(runtime.shutdown(ShutdownMode::Drain))
+            .unwrap();
+    }
+}
