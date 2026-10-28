@@ -234,14 +234,6 @@ impl Runtime {
     }
 
     async fn wait_for_store_calls(&self) {
-        loop {
-            let changed = self.inner.store_calls_changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            if self.inner.in_flight_store_calls.load(Ordering::Acquire) == 0 {
-                break;
-            }
-            changed.await;
-        }
+        self.inner.store_workers.wait_for_idle().await;
     }
 }
