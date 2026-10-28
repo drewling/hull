@@ -8,10 +8,10 @@ use super::{
 use crate::{CommitReceipt, Store, StoreError};
 use hull_core::{
     Actor, AggregateId, AnswerOrigin, AttemptState, DecisionHopState, DecisionQuestionKind,
-    DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent, ModelProposalContent,
-    ModelProposalStatus, ModelScope, RunState, Timestamp,
+    DecisionRevision, DecisionSnapshot, DecisionState, DomainEvent, Generation,
+    ModelProposalContent, ModelProposalStatus, ModelScope, OwnerFence, RunState, Timestamp,
 };
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 impl Store {
     /// Atomically interrupts an active generation, records its typed stop reason, and creates the
@@ -30,7 +30,6 @@ impl Store {
         input: super::StopRunWithDecisionInput,
         operation: &crate::ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
-        self.ensure_run_exists(input.run)?;
         let _operation_use = operation.enter_run(self, input.run)?;
         let hash = crate::payload_hash(
             "stop_run_with_decision",
@@ -93,7 +92,6 @@ impl Store {
             request
                 .validate()
                 .map_err(|_| StoreError::InvalidDecision)?;
-            crate::validate_scope_parents(&transaction, &request.scope)?;
             crate::validate_seat_membership(
                 &transaction,
                 operation.project(),
@@ -134,6 +132,11 @@ impl Store {
             }
 
             let context = crate::load_run_context(&transaction, input.run)?;
+            if request.scope != context.scope {
+                return Err(StoreError::InvalidDecisionState);
+            }
+            crate::validate_scope_parents(&transaction, &request.scope)?;
+
             let changed = transaction.execute(
                 "UPDATE attempts SET state='interrupted' WHERE run_id=?1 AND attempt_id=?2 AND state='running'",
                 rusqlite::params![input.run.to_string(), input.attempt.to_string()],

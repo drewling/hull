@@ -2,8 +2,8 @@ use hull_core::{
     Actor, AttemptId, DecisionAnswer, DecisionBlockerPin, DecisionId, DecisionRequest,
     DecisionRevision, DecisionSnapshot, DecisionState, DecisionUrgency, DomainEvent, EventCursor,
     EventEnvelope, Generation, ModelProposalPin, ModelProposalReplayKey, ModelProposalRevision,
-    ModelProposalStatus, OwnerFence, ProjectId, QueueItemId, SeatId, TaskId, Timestamp,
-    RunId, RunStopReason, UserModelProposal, WakeId,
+    ModelProposalStatus, OwnerFence, ProjectId, QueueItemId, RunId, RunStopReason, SeatId, TaskId,
+    Timestamp, UserModelProposal, WakeId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
