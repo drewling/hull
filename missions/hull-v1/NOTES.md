@@ -18,7 +18,6 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - README `learned.png` shows capture-seed text ("intentionally long capture example", "In review situation N"). The seed text is fixed in #478, so retake the image. #476, design-designer, not UI.
 - README `composer.png` shows a "Model unavailable" chip. Consider a signed-in capture. #476, design-designer, not UI.
 - README lists routine catch-up as "not there yet" while the code is on main. Re-check when slice 05 PROGRESS is refreshed. #476, design-designer, not UI.
-- Seat view: give the Work plan header and Refresh a visible Tab path; the old tab buttons were removed by #599. #514, ui-impl, UI.
 - Project shell passes the host HOME through to commands. Decide whether a seat shell should get a project-scoped HOME, and verify the intended HOME when a CLI child overrides it. #521/#569, core-impl-3, not UI.
 - Unattended turn cap: no app screen or CLI command sets it yet (docs say so), and a landing call that still returns tool calls is ignored without a note to the seat. #525, core-impl-3, not UI.
 - Before-image capture reads an existing file whole before any size cap. Treat an over-cap file as snapshot unavailable when `project_edit` is wired to it. #534, core-impl-3, not UI.
