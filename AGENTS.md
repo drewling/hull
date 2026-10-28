@@ -22,6 +22,8 @@ The team is managed by agents; the only manual team-setting UI control is changi
 
 `rig queue create` persists a work item and sends a destination nudge by default unless `--no-nudge` is used. `rig queue undelivered` lists pending items whose create-path nudge failed. A successful create-time nudge does not prove the work was claimed or read, and does not establish continuous polling. Verify ownership and progress from queue state.
 
+Keep a small ready queue for each role where useful work exists. When a seat claims its last ready item, notify the lead to refill it. Do not wait for a periodic backstop.
+
 ### Worktrees
 
 - One worktree per seat, named for the seat. Never create others (no per-slice, per-task, scratch or /tmp ones).
