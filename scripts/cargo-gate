@@ -41,12 +41,16 @@ def cargo_subcommand(args: list[str]) -> str | None:
     return None
 
 
+def workspace_root() -> Path:
+    return Path(__file__).resolve().parent.parent
+
+
 def cargo_target_dir() -> Path:
     configured = os.environ.get("CARGO_TARGET_DIR")
     if configured:
         return Path(configured).expanduser()
 
-    workspace = Path(__file__).resolve().parent.parent
+    workspace = workspace_root()
     config_path = workspace / ".cargo" / "config.toml"
     try:
         import tomllib
@@ -79,6 +83,17 @@ def standardize_cargo_environment() -> None:
         os.environ[f"CARGO_PROFILE_{profile}_DEBUG"] = "line-tables-only"
         os.environ[f"CARGO_PROFILE_{profile}_SPLIT_DEBUGINFO"] = "unpacked"
         os.environ[f"CARGO_PROFILE_{profile}_INCREMENTAL"] = "false"
+
+    if not any(
+        variable in os.environ
+        for variable in (
+            "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+            "RUSTC_WORKSPACE_WRAPPER",
+        )
+    ):
+        os.environ["CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"] = str(
+            workspace_root() / "scripts" / "dev-rustc"
+        )
 
 
 def main() -> int:
