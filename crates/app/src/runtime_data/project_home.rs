@@ -203,6 +203,8 @@ async fn load_project_home_sources(
         }
         Err(_) => cached_issue,
     };
+    let recovery_issue =
+        recovery_issue.filter(|issue| *issue != ProjectRecoveryIssue::StartupRecoveryPaused);
     let recovery_issue = match recovery_issue {
         Some(_) if project_is_archived(&runtime, project).await == Some(true) => None,
         issue => issue,
