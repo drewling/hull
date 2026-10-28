@@ -237,11 +237,12 @@ mod tests {
         Runtime::new(store, root.join("artifacts"), vec![], vec![]).expect("Runtime starts")
     }
 
-    fn wait_for_project_rename(
+    fn wait_for_project_name(
         executor: &tokio::runtime::Runtime,
         window: &mut gpui::VisualTestContext,
         harness: &gpui::Entity<ProjectListHarness>,
-        selected_project: ProjectId,
+        project_id: ProjectId,
+        expected_name: &str,
     ) {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -251,18 +252,107 @@ mod tests {
             window.run_until_parked();
             let refreshed = window.update(|_, cx| {
                 let shell = harness.read(cx).shell.read(cx);
-                shell.project_items.iter().any(|project| {
-                    project.id == selected_project && project.name == "Renamed elsewhere"
-                })
+                shell
+                    .project_items
+                    .iter()
+                    .any(|project| project.id == project_id && project.name == expected_name)
             });
             if refreshed {
                 return;
             }
             assert!(
                 Instant::now() < deadline,
-                "sidebar did not apply the externally renamed project"
+                "sidebar did not apply the external project-list change"
             );
         }
+    }
+
+    #[gpui::test]
+    fn external_project_creation_refreshes_visible_sidebar_without_changing_selection(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        let root = tempfile::tempdir().expect("test data directory");
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("Runtime executor starts");
+        let selected_project = ProjectId::new();
+        let store = Store::open(root.path().join("hull.sqlite")).expect("test Store opens");
+        store
+            .create_project(CommandId::new(), selected_project, "Selected project")
+            .expect("selected project is persisted");
+        let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![])
+            .expect("Runtime starts");
+        let data = RuntimeProjectData::for_test(
+            runtime.clone(),
+            executor.handle().clone(),
+            selected_project,
+            "Selected project",
+        );
+        let initial = executor
+            .block_on(runtime.project_list_snapshot(0, super::PROJECT_PAGE_SIZE))
+            .expect("initial sidebar snapshot loads");
+        let initial_cursor = initial.cursor;
+        let (harness, window) = test_cx.add_window_view(|window, cx| {
+            let shell = cx.new(|cx| {
+                AppShell::new(
+                    window,
+                    cx,
+                    AppLaunch {
+                        data_dir: None,
+                        fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                        capture_decision: None,
+                        capture_answered: false,
+                        capture_retry_proposal: false,
+                        provider_usage_fixture: None,
+                    },
+                )
+            });
+            shell.update(cx, |shell, cx| {
+                shell.runtime_data = Some(data.clone());
+                shell.destination = AppDestination::ProjectHome;
+                shell.project_items = initial.page.projects.clone();
+                shell.project_list_next_offset = initial.page.next_offset;
+                shell.start_project_list_event_consumer(data.clone(), initial_cursor, cx);
+            });
+            ProjectListHarness { shell }
+        });
+
+        let created_project = ProjectId::new();
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project: created_project,
+                name: "Created elsewhere".to_owned(),
+                root: None,
+            }))
+            .expect("a new project is persisted outside AppShell");
+        wait_for_project_name(
+            &executor,
+            window,
+            &harness,
+            created_project,
+            "Created elsewhere",
+        );
+
+        window.update(|_, cx| {
+            let shell = harness.read(cx).shell.read(cx);
+            assert_eq!(
+                shell.runtime_data.as_ref().map(RuntimeProjectData::project),
+                Some(selected_project),
+                "refreshing the global sidebar must not change the selected project"
+            );
+            assert!(shell.destination == AppDestination::ProjectHome);
+            assert!(shell.project_items.iter().any(|project| {
+                project.id == created_project && project.name == "Created elsewhere"
+            }));
+            assert_eq!(shell.project_items.len(), 2);
+            assert_eq!(shell.project_list_next_offset, None);
+        });
+        executor
+            .block_on(runtime.shutdown(ShutdownMode::Drain))
+            .unwrap();
     }
 
     #[gpui::test]
@@ -328,7 +418,13 @@ mod tests {
             }))
             .expect("selected project is renamed outside AppShell");
 
-        wait_for_project_rename(&executor, window, &harness, selected_project);
+        wait_for_project_name(
+            &executor,
+            window,
+            &harness,
+            selected_project,
+            "Renamed elsewhere",
+        );
 
         window.update(|_, cx| {
             let shell = harness.read(cx).shell.read(cx);
