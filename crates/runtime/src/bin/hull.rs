@@ -143,10 +143,24 @@ async fn run() -> Result<(), (String, bool)> {
 }
 
 async fn install_voice_model(data_dir: &Path, json_output: bool) -> Result<(), (String, bool)> {
-    let installed =
-        hull_runtime::voice_model_install::install_voice_model(&data_dir.join("artifacts"))
-            .await
-            .map_err(|error| (error.to_string(), json_output))?;
+    let cancellation = CancellationToken::new();
+    let artifact_root = data_dir.join("artifacts");
+    let installation = hull_runtime::voice_model_install::install_voice_model(
+        &artifact_root,
+        cancellation.clone(),
+    );
+    tokio::pin!(installation);
+    let result = tokio::select! {
+        result = &mut installation => result,
+        signal = tokio::signal::ctrl_c() => match signal {
+            Ok(()) => {
+                cancellation.cancel();
+                installation.await
+            }
+            Err(_) => installation.await,
+        }
+    };
+    let installed = result.map_err(|error| (error.to_string(), json_output))?;
     let value = json!({
         "model": "parakeet-v3-int8",
         "installed": installed,
