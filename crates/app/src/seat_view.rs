@@ -114,6 +114,7 @@ pub(crate) struct SeatView {
     provider_recovery: Option<provider_recovery::Feedback>,
     provider_recovery_busy: bool,
     provider_recovery_task: Option<Task<()>>,
+    composer_notice: Option<String>,
     theme: Theme,
 }
 
@@ -226,6 +227,7 @@ impl SeatView {
         let editor_subscription = cx.subscribe(&editor, move |view, _, event, cx| match event {
             InputEvent::Change => {
                 view.composer_error = None;
+                view.composer_notice = None;
                 let has_text = !editor_for_events.read(cx).value().trim().is_empty();
                 if has_text
                     && view.control == ControlPresentation::Observing
@@ -282,6 +284,7 @@ impl SeatView {
             provider_recovery,
             provider_recovery_busy: false,
             provider_recovery_task: None,
+            composer_notice: None,
             theme: *theme,
         }
     }
@@ -318,6 +321,7 @@ impl SeatView {
             self.composer_error = None;
             self.provider_recovery_busy = false;
             self.provider_recovery_task = None;
+            self.composer_notice = None;
         }
         self.data = data;
         self.seat = seat;
@@ -754,6 +758,7 @@ impl SeatView {
         }
         self.composer_sending = true;
         self.composer_error = None;
+        self.composer_notice = None;
         let data = self.data.clone();
         let seat = self.seat.clone();
         let target = self.target;
@@ -774,6 +779,19 @@ impl SeatView {
                             });
                         });
                         this.attach_started_run(started, cx);
+                    }
+                    Ok(crate::shell::runtime_data::SeatMessageResult::Compacted) => {
+                        let editor = this.editor.clone();
+                        let window_handle = this.window_handle;
+                        let _ = window_handle.update(cx, |_, window, cx| {
+                            editor.update(cx, |editor, editor_cx| {
+                                editor.set_value(String::new(), window, editor_cx);
+                            });
+                        });
+                        this.composer_notice = Some(
+                            "Context compacted. Future responses will use the saved summary."
+                                .to_owned(),
+                        );
                     }
                     Ok(crate::shell::runtime_data::SeatMessageResult::Held) => {
                         let editor = this.editor.clone();

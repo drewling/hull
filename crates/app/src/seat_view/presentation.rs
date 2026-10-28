@@ -281,6 +281,7 @@ impl Render for SeatView {
                     .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
                     .map(|recovery| recovery.message.clone())
             }),
+            notice: self.composer_notice.clone(),
             progress: None,
             sending: self.composer_sending,
             model_picker_enabled: false,

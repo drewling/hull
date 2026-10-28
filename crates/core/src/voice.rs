@@ -81,7 +81,7 @@ pub enum VoiceTarget {
     },
     DecisionAnswer {
         project: ProjectId,
-        seat: SeatId,
+        seat: Option<SeatId>,
         generation: Option<Generation>,
         target: VoiceTargetId,
         draft_revision: DraftRevision,
@@ -126,7 +126,7 @@ impl VoiceTarget {
     #[must_use]
     pub const fn decision_answer(
         project: ProjectId,
-        seat: SeatId,
+        seat: Option<SeatId>,
         generation: Option<Generation>,
         target: VoiceTargetId,
         draft_revision: DraftRevision,
@@ -174,8 +174,8 @@ impl VoiceTarget {
     #[must_use]
     pub const fn seat(&self) -> Option<SeatId> {
         match self {
-            Self::NewWork { seat, .. } => *seat,
-            Self::Composer { seat, .. } | Self::DecisionAnswer { seat, .. } => Some(*seat),
+            Self::NewWork { seat, .. } | Self::DecisionAnswer { seat, .. } => *seat,
+            Self::Composer { seat, .. } => Some(*seat),
         }
     }
 
@@ -679,7 +679,7 @@ mod tests {
         let decision = DecisionId::new();
         let target = VoiceTarget::decision_answer(
             ProjectId::new(),
-            SeatId::new(),
+            Some(SeatId::new()),
             Some(Generation::FIRST),
             VoiceTargetId::new(),
             DraftRevision::new(4),
@@ -694,6 +694,23 @@ mod tests {
         assert_eq!(target.generation(), Some(Generation::FIRST));
         assert_ne!(session.id(), VoiceSession::new(target).id());
         assert_eq!(session.id().as_uuid().get_version_num(), 7);
+    }
+
+    #[test]
+    fn decision_answer_target_can_pin_a_human_owned_input() {
+        let target = VoiceTarget::decision_answer(
+            ProjectId::new(),
+            None,
+            None,
+            VoiceTargetId::new(),
+            DraftRevision::new(0),
+            DecisionId::new(),
+            DecisionRevision::FIRST,
+        );
+
+        assert_eq!(target.seat(), None);
+        assert_eq!(target.generation(), None);
+        assert!(target.decision().is_some());
     }
 
     #[test]

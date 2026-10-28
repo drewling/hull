@@ -649,6 +649,7 @@ impl Render for NewWorkComposer {
             model: presentation.model_label,
             recovery_notice: None,
             error: presentation.error,
+            notice: None,
             send_disabled_reason: presentation.send_disabled_reason,
             progress: presentation.progress,
             sending: self.status.submitting,
