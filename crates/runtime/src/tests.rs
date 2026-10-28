@@ -3306,9 +3306,9 @@ async fn scheduled_routine_admission_replays_the_same_work_after_advancing_its_d
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
-    reason = "Exercises the Runtime timer, durable scheduled admission, and wake projection together."
+    reason = "Exercises durable routine wake dispatch and its route-refresh interleaving."
 )]
-async fn scheduler_admits_a_due_routine_once_and_advances_its_projection() {
+async fn scheduler_wake_keeps_its_preflight_route_snapshot_across_refresh() {
     use hull_core::{
         MissedRunPolicy, PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineId,
         RoutineRevision,
@@ -3451,6 +3451,28 @@ async fn scheduler_admits_a_due_routine_once_and_advances_its_projection() {
     let wakes = runtime.pending_wakes_due(project, now, 10).await.unwrap();
     assert_eq!(wakes.len(), 1);
     let wake = wakes[0].clone();
+    let route_source = SourceRevision::new(
+        ProjectRelativePath::new("routes/test.toml").unwrap(),
+        ContentHash::sha256(b"scheduled routine test route"),
+    );
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
+            route_source: Some(route_source.clone()),
+            configured_routes: vec![RouteId::from("scripted-route")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    let refreshed_source = SourceRevision::new(
+        ProjectRelativePath::new("routes/test.toml").unwrap(),
+        ContentHash::sha256(b"refreshed route settings"),
+    );
+    let runtime_for_hook = runtime.clone();
+    let hook_refresh_source = refreshed_source.clone();
+    *runtime.inner.wake_after_claim_hook.lock().unwrap() = Some(Box::new(move || {
+        let mut registry = runtime_for_hook.inner.route_registry.write().unwrap();
+        registry.host_settings.as_mut().unwrap().route_source = Some(hook_refresh_source);
+    }));
     let dispatch = runtime
         .dispatch_wake(WakeDispatchInput {
             project,
@@ -3461,16 +3483,26 @@ async fn scheduler_admits_a_due_routine_once_and_advances_its_projection() {
             now,
             expires_at: Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
             route: RouteId::from("scripted-route"),
-            route_source: SourceRevision::new(
-                ProjectRelativePath::new("routes/test.toml").unwrap(),
-                ContentHash::sha256(b"scheduled routine test route"),
-            ),
+            route_source,
             effort: None,
             max_output_tokens: Some(16),
         })
         .await
         .unwrap();
     assert!(matches!(dispatch, WakeDispatchOutcome::Dispatched { wake: id, .. } if id == wake.id));
+    assert_eq!(
+        runtime
+            .active_host_provider_route_settings()
+            .unwrap()
+            .and_then(|settings| settings.route_source),
+        Some(refreshed_source),
+        "the refresh must be visible for future admissions"
+    );
+    let operation = runtime.begin_project_operation(project).await.unwrap();
+    operation
+        .complete_without_generation(&runtime)
+        .await
+        .unwrap();
     let events = runtime
         .events_after(project, EventCursor::ZERO)
         .await

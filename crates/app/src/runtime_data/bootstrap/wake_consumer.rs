@@ -34,7 +34,14 @@ pub(super) async fn run(
                 return;
             }
             let project = context.project;
-            let routes = context.route_settings;
+            let routes = match context.runtime.active_host_provider_route_settings() {
+                Ok(Some(routes)) => routes,
+                Ok(None) => context.route_settings.clone(),
+                Err(error) => {
+                    tracing::warn!(%project, %error, "could not read the active provider route snapshot");
+                    continue;
+                }
+            };
             let (Some(route), Some(route_source)) = (routes.default_route, routes.route_source)
             else {
                 tracing::warn!(%project, "automatic wake delivery is paused because no host route is configured");
