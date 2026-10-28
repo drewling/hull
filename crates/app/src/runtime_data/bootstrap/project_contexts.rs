@@ -34,6 +34,25 @@ impl ProjectRecoveryIssue {
             }
         }
     }
+
+    pub(crate) fn wake_admission_message(self) -> &'static str {
+        match self {
+            Self::StartupRecoveryPaused => {
+                "New scheduled wakes are paused while Hull retries startup recovery."
+            }
+            Self::MissingRoot | Self::RootUnavailable | Self::ContextUnavailable => {
+                "New scheduled wakes are paused while Hull retries opening this project."
+            }
+        }
+    }
+
+    pub(crate) fn observed_folder_label(self) -> Option<&'static str> {
+        match self {
+            Self::MissingRoot => Some("Folder missing"),
+            Self::RootUnavailable => Some("Folder unavailable"),
+            Self::ContextUnavailable | Self::StartupRecoveryPaused => None,
+        }
+    }
 }
 
 #[derive(Clone)]

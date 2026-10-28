@@ -82,9 +82,10 @@ fn project_home_active_work_row(
 ) -> impl IntoElement {
     let scope = active_work_scope_label(item, model);
     let pending = pending_obligations_label(&item.pending_obligations);
-    let running = running_seats_label(&item.current_running_seat_ids);
+    let status_unconfirmed = model.folder_issue.is_some() || model.recovery_issue.is_some();
+    let running = running_seats_label(&item.current_running_seat_ids, status_unconfirmed);
     let recovery_issue = project_recovery_issue_for_item(item, model.recovery_issue);
-    let status = active_work_status_label(item, recovery_issue);
+    let status = active_work_status_label(item, recovery_issue, status_unconfirmed);
     let status_color = if status == "Running" {
         theme.status_running
     } else {
@@ -152,7 +153,7 @@ fn project_home_active_work_row(
                             .w_full()
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
-                            .child(issue.safe_message()),
+                            .child(issue.wake_admission_message()),
                     )
                 }),
         )
@@ -223,15 +224,21 @@ fn active_work_scope_label(
 fn active_work_status_label(
     item: &hull_runtime::ProjectActiveWorkItem,
     recovery_issue: Option<crate::shell::runtime_data::ProjectRecoveryIssue>,
+    status_unconfirmed: bool,
 ) -> &'static str {
-    if matches!(
+    let has_running_seats = matches!(
         &item.current_running_seat_ids,
         hull_core::ViewAvailability::Available(seats) if !seats.is_empty()
-    ) {
-        return "Running";
+    );
+    if has_running_seats {
+        return if status_unconfirmed {
+            "Recorded as running"
+        } else {
+            "Running"
+        };
     }
     if recovery_issue.is_some() {
-        return "Paused";
+        return "Wake admission paused";
     }
     if matches!(
         &item.pending_obligations,
@@ -275,11 +282,20 @@ fn pending_obligations_label(
 
 fn running_seats_label(
     availability: &hull_core::ViewAvailability<Vec<hull_core::SeatId>>,
+    status_unconfirmed: bool,
 ) -> String {
     match availability {
+        hull_core::ViewAvailability::Available(seats) if seats.is_empty() && status_unconfirmed => {
+            "No recorded running seats".to_owned()
+        }
         hull_core::ViewAvailability::Available(seats) if seats.is_empty() => {
             "No running seats".to_owned()
         }
+        hull_core::ViewAvailability::Available(seats) if status_unconfirmed => format!(
+            "{} {} recorded as running",
+            seats.len(),
+            if seats.len() == 1 { "seat" } else { "seats" }
+        ),
         hull_core::ViewAvailability::Available(seats) => format!(
             "{} running {}",
             seats.len(),
@@ -324,15 +340,26 @@ mod tests {
         let admitted_issue = project_recovery_issue_for_item(&admitted, issue);
         let unknown_seat_issue = project_recovery_issue_for_item(&seat_state_unknown, issue);
 
-        assert_eq!(active_work_status_label(&pending, pending_issue), "Paused");
         assert_eq!(
-            active_work_status_label(&admitted, admitted_issue),
+            active_work_status_label(&pending, pending_issue, false),
+            "Wake admission paused"
+        );
+        assert_eq!(
+            active_work_status_label(&admitted, admitted_issue, false),
             "Running"
         );
         assert_eq!(
-            active_work_status_label(&seat_state_unknown, unknown_seat_issue),
+            active_work_status_label(&admitted, admitted_issue, true),
+            "Recorded as running"
+        );
+        assert_eq!(
+            active_work_status_label(&seat_state_unknown, unknown_seat_issue, false),
             "Pending"
         );
-        assert_eq!(active_work_status_label(&pending, None), "Pending");
+        assert_eq!(active_work_status_label(&pending, None, false), "Pending");
+        assert_eq!(
+            running_seats_label(&ViewAvailability::Available(vec![SeatId::new()]), true),
+            "1 seat recorded as running"
+        );
     }
 }

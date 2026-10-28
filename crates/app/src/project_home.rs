@@ -134,6 +134,7 @@ pub(crate) struct ProjectHomeModel {
     pub pods: ProjectHomeSection<Vec<PodRecord>>,
     pub mission_tree: ProjectHomeSection<ProjectMissionSnapshot>,
     pub active_work: ProjectHomeSection<ProjectActiveWorkSnapshot>,
+    pub folder_issue: Option<ProjectRecoveryIssue>,
     pub recovery_issue: Option<ProjectRecoveryIssue>,
     pub lead_designation: ProjectHomeSection<ProjectLeadDesignation>,
     pub lead_restore: ProjectLeadRestoreState,
@@ -213,6 +214,7 @@ impl ProjectHomeModel {
             pods: ProjectHomeSection::Loading,
             mission_tree: ProjectHomeSection::Loading,
             active_work: ProjectHomeSection::Loading,
+            folder_issue: None,
             recovery_issue: None,
             lead_designation: ProjectHomeSection::Loading,
             lead_restore: ProjectLeadRestoreState::Idle,
@@ -349,11 +351,15 @@ impl ProjectHomeModel {
             needs_you,
             todo_plans,
             recently_done,
+            folder_issue,
             recovery_issue,
             observed_at,
             ..
         } = outcome;
         let apply_metadata = home_seat_snapshot_is_current(metadata_cursor, self.metadata_cursor);
+        if apply_metadata {
+            self.folder_issue = folder_issue;
+        }
         let apply_todo_plans =
             home_seat_snapshot_is_current(snapshot_cursor, self.todo_plans_cursor);
         let apply_lead_designation =
@@ -1423,6 +1429,7 @@ mod tests {
             needs_you: Err(ProjectLoadError::Busy),
             todo_plans,
             recently_done: Err(ProjectLoadError::Busy),
+            folder_issue: None,
             recovery_issue: None,
             observed_at: hull_core::Timestamp::now(),
         }

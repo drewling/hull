@@ -22,6 +22,7 @@ pub(crate) struct ProjectHomeLoadOutcome {
     pub needs_you: Result<DecisionInboxPage, ProjectLoadError>,
     pub todo_plans: Result<Vec<ProjectHomeTodo>, ProjectLoadError>,
     pub recently_done: Result<ProjectRecentlyDoneSnapshot, ProjectLoadError>,
+    pub folder_issue: Option<ProjectRecoveryIssue>,
     pub recovery_issue: Option<ProjectRecoveryIssue>,
     pub observed_at: Timestamp,
 }
@@ -189,26 +190,16 @@ async fn load_project_home_sources(
     );
     let roster = roster.map_err(Arc::new);
     let needs_you = needs_you.map_err(Arc::new);
-    let recovery_issue = match &roster {
-        Ok(roster) => {
-            let observed_issue = observed_project_root_issue(roster).await;
-            observed_issue.or_else(|| {
-                cached_issue.filter(|issue| {
-                    !matches!(
-                        issue,
-                        ProjectRecoveryIssue::MissingRoot | ProjectRecoveryIssue::RootUnavailable
-                    )
-                })
-            })
-        }
-        Err(_) => cached_issue,
+    let folder_issue = match &roster {
+        Ok(roster) => observed_project_root_issue(roster).await,
+        Err(_) => None,
     };
-    let recovery_issue =
-        recovery_issue.filter(|issue| *issue != ProjectRecoveryIssue::StartupRecoveryPaused);
-    let recovery_issue = match recovery_issue {
-        Some(_) if project_is_archived(&runtime, project).await == Some(true) => None,
-        issue => issue,
-    };
+    let archived = (folder_issue.is_some() || cached_issue.is_some())
+        && project_is_archived(&runtime, project).await == Some(true);
+    let folder_issue = (!archived).then_some(folder_issue).flatten();
+    // Only Runtime's context/reconciliation state proves wake admission is paused. A filesystem
+    // observation is useful to show, but is not itself evidence that scheduler recovery ran.
+    let recovery_issue = (!archived).then_some(cached_issue).flatten();
     ProjectHomeLoadOutcome {
         selection,
         roster: roster.map_err(ProjectLoadError::Runtime),
@@ -219,6 +210,7 @@ async fn load_project_home_sources(
         needs_you: needs_you.map_err(ProjectLoadError::Runtime),
         todo_plans,
         recently_done,
+        folder_issue,
         recovery_issue,
         observed_at: Timestamp::now(),
     }
@@ -260,6 +252,7 @@ impl ProjectHomeLoadOutcome {
             needs_you: Err(ProjectLoadError::Busy),
             todo_plans: Err(ProjectLoadError::Busy),
             recently_done: Err(ProjectLoadError::Busy),
+            folder_issue: None,
             recovery_issue: None,
             observed_at: Timestamp::now(),
         }
@@ -276,6 +269,7 @@ impl ProjectHomeLoadOutcome {
             needs_you: Err(ProjectLoadError::ExecutorStopped),
             todo_plans: Err(ProjectLoadError::ExecutorStopped),
             recently_done: Err(ProjectLoadError::ExecutorStopped),
+            folder_issue: None,
             recovery_issue: None,
             observed_at: Timestamp::now(),
         }
@@ -292,6 +286,7 @@ impl ProjectHomeLoadOutcome {
             needs_you: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             todo_plans: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             recently_done: Err(ProjectLoadError::TaskFailed(error)),
+            folder_issue: None,
             recovery_issue: None,
             observed_at: Timestamp::now(),
         }
@@ -308,7 +303,7 @@ mod tests {
     use uuid::Uuid;
 
     #[tokio::test]
-    async fn project_home_observes_missing_secondary_root_without_opening_host_context() {
+    async fn project_home_separates_missing_root_observation_from_scheduler_recovery() {
         let temp = tempfile::tempdir().expect("fixture directory is created");
         let data_dir = temp.path().join("data");
         let secondary_root = temp.path().join("secondary-root");
@@ -333,12 +328,21 @@ mod tests {
         let outcome = secondary.load_project_home(selection).await;
 
         assert_eq!(
-            outcome.recovery_issue,
+            outcome.folder_issue,
             Some(super::super::ProjectRecoveryIssue::RootUnavailable)
         );
+        assert_eq!(outcome.recovery_issue, None);
         let opened = data.project_contexts.opened().await;
         assert_eq!(opened.len(), 1);
         assert_eq!(opened[0].project, data.project());
+        assert!(
+            !data
+                .project_contexts
+                .discover_due_projects()
+                .await
+                .contains(&secondary_project),
+            "observing a missing root in Project Home does not claim scheduler admission is paused"
+        );
 
         assert!(
             data.project_contexts
@@ -350,8 +354,29 @@ mod tests {
         let recovered = secondary
             .load_project_home(ProjectSelection::new(secondary_project, CommandId::new()))
             .await;
-        assert_eq!(recovered.recovery_issue, None);
-        assert_eq!(data.project_contexts.opened().await.len(), 1);
+        assert_eq!(
+            recovered.folder_issue, None,
+            "the current folder observation reflects that the original path exists again"
+        );
+        assert_eq!(
+            recovered.recovery_issue,
+            Some(super::super::ProjectRecoveryIssue::RootUnavailable),
+            "an existing folder is not proof that scheduler recovery completed"
+        );
+        assert!(
+            !data
+                .project_contexts
+                .discover_due_projects()
+                .await
+                .contains(&secondary_project),
+            "successful context opening and startup reconciliation clear the scheduler pause"
+        );
+        let reconciled = secondary
+            .load_project_home(ProjectSelection::new(secondary_project, CommandId::new()))
+            .await;
+        assert_eq!(reconciled.recovery_issue, None);
+        assert_eq!(reconciled.folder_issue, None);
+        assert_eq!(data.project_contexts.opened().await.len(), 2);
 
         host.shutdown_and_join();
     }
@@ -389,6 +414,7 @@ mod tests {
         let selection = ProjectSelection::new(secondary_project, CommandId::new());
         let outcome = secondary.load_project_home(selection).await;
 
+        assert_eq!(outcome.folder_issue, None);
         assert_eq!(outcome.recovery_issue, None);
         host.shutdown_and_join();
     }
