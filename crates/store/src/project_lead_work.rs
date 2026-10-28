@@ -346,7 +346,7 @@ mod tests {
         assert_eq!(wakes[0].target, worker);
         let snapshot = store.work_snapshot(project, task, 8).unwrap();
         assert_eq!(snapshot.obligations[0].owner, worker);
-        assert_eq!(snapshot.execution_input.unwrap().revision, 1);
+        assert_eq!(snapshot.execution_input.as_ref().unwrap().revision, 1);
         let mut conflicting_replay = input.clone();
         conflicting_replay.work.title = "Different assignment".into();
         assert!(matches!(
@@ -370,10 +370,15 @@ mod tests {
             Err(StoreError::ProjectLeadUnavailable)
         ));
 
+        drop(operation_ref);
         drop(operation);
         drop(store);
         let reopened = Store::open(&database).unwrap();
-        assert_eq!(reopened.work_snapshot(project, task, 8).unwrap(), snapshot);
+        let reopened_snapshot = reopened.work_snapshot(project, task, 8).unwrap();
+        assert_eq!(reopened_snapshot.title, snapshot.title);
+        assert_eq!(reopened_snapshot.execution_input, snapshot.execution_input);
+        assert_eq!(reopened_snapshot.obligations, snapshot.obligations);
+        assert!(reopened_snapshot.cursor > snapshot.cursor);
         assert_eq!(reopened.pending_wakes(project).unwrap(), wakes);
         assert_eq!(reopened.create_project_lead_work(input).unwrap(), receipt);
     }

@@ -20,7 +20,7 @@ struct DelegateWorkArguments {
     slice: Option<SliceId>,
 }
 
-pub(super) async fn delegate_work(
+pub(crate) async fn delegate_work(
     runtime: &Runtime,
     context: ToolExecutionContext,
     call: &ToolCall,
