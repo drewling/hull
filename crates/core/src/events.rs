@@ -476,7 +476,7 @@ mod journal_scope_tests {
     fn project_scope_keeps_the_legacy_bare_json_shape() {
         let scope = Scope::new(ProjectId::new(), None, None).unwrap();
         let legacy_json = serde_json::to_string(&scope).unwrap();
-        let encoded_scope = serde_json::to_string(&JournalScope::Project(scope.clone())).unwrap();
+        let encoded_scope = serde_json::to_string(&JournalScope::Project(scope)).unwrap();
 
         assert_eq!(encoded_scope, legacy_json);
         assert_eq!(
