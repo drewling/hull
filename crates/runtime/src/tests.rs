@@ -3354,6 +3354,9 @@ async fn scheduler_wake_keeps_its_preflight_route_snapshot_across_refresh() {
         .await
         .unwrap();
     let now = Timestamp::now();
+    let last_activity = Timestamp::now();
+    let idle_evaluation_time =
+        Timestamp::from_utc(last_activity.as_utc() + chrono::Duration::minutes(1));
     let holder = "routine-scheduler-test-target".to_owned();
     let owner = runtime
         .acquire_owner(
@@ -3374,10 +3377,8 @@ async fn scheduler_wake_keeps_its_preflight_route_snapshot_across_refresh() {
                 ProjectRelativePath::new("seat.toml").unwrap(),
                 ContentHash::sha256(b"routine target idle policy"),
             ),
-            now,
-            Some(Timestamp::from_utc(
-                now.as_utc() - chrono::Duration::minutes(1),
-            )),
+            idle_evaluation_time,
+            Some(last_activity),
             crate::lifecycle::IdlePolicy {
                 enabled: true,
                 idle_after: chrono::Duration::seconds(10),
