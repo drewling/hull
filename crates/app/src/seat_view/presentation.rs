@@ -231,6 +231,7 @@ impl Render for SeatView {
             project: self.data.project_name().to_owned(),
             seat: self.seat.display_name.clone(),
             model: self.model_label().unwrap_or("Model unavailable").to_owned(),
+            recovery_notice: None,
             error: self
                 .control_error
                 .clone()
