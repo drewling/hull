@@ -552,8 +552,10 @@ fn project_home_sections(
                 let status_unconfirmed =
                     model.folder_issue.is_some() || model.recovery_issue.is_some();
                 let recorded_run = status == AppSeatStatus::Running && status_unconfirmed;
-                let displayed_status = if recorded_run {
+                if has_task && status_unconfirmed {
                     task = format!("Recorded task: {task}");
+                }
+                let displayed_status = if status_unconfirmed {
                     AppSeatStatus::Unknown
                 } else {
                     status
@@ -599,13 +601,21 @@ fn project_home_sections(
                                 .accessibility_label(format!(
                                     "{}: {}, {role}, {}",
                                     seat.view.display_name,
-                                    if has_task {
+                                    if status_unconfirmed {
+                                        if has_task {
+                                            &task
+                                        } else {
+                                            "Activity not confirmed"
+                                        }
+                                    } else if has_task {
                                         &task
                                     } else {
                                         "Idle or not started"
                                     },
                                     if recorded_run {
                                         "Run state recorded as running; live execution unconfirmed"
+                                    } else if status_unconfirmed {
+                                        "Seat status recorded; live status unconfirmed"
                                     } else {
                                         status.label()
                                     }
