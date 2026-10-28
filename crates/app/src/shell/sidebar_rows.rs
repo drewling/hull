@@ -310,6 +310,7 @@ pub(super) fn seat_row(
     let mut row = crate::hull_row::HullRow::new(("seat-row", index), theme)
         .selected(selected)
         .keyboard_focused(keyboard_focused)
+        .rounded(px(crate::theme::CONTROL_RADIUS))
         .accessibility_label(tooltip_text.clone())
         .tooltip(tooltip_text.clone())
         .h(px(if has_task { 44.0 } else { 28.0 }))

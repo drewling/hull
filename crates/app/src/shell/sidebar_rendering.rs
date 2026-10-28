@@ -53,6 +53,15 @@ pub(super) fn project_list_rows(
                 )
             }),
     );
+    let tree_focus_project = projects
+        .iter()
+        .find(|project| project.archived_at.is_none() && selected_project == Some(project.id))
+        .or_else(|| {
+            projects
+                .iter()
+                .find(|project| project.archived_at.is_none())
+        })
+        .map(|project| project.id);
     if loading && projects.is_empty() {
         rows = rows.children((0..3).map(|_| {
             div()
@@ -99,8 +108,10 @@ pub(super) fn project_list_rows(
         let weak_select = shell.clone();
         let weak_menu = shell.clone();
         let menu_is_open = open_menu == Some(project_id);
-        let row = crate::hull_row::HullRow::new(("project-row-container", index), &theme)
+        let project_overlay_open = selection.project_overlay_open;
+        let mut row = crate::hull_row::HullRow::new(("project-row-container", index), &theme)
             .selected(selected)
+            .rounded(px(CONTROL_RADIUS))
             .group(format!("project-row-group-{index}"))
             .w(px(sidebar_width))
             .h(px(PROJECT_LIST_ROW_HEIGHT))
@@ -108,6 +119,7 @@ pub(super) fn project_list_rows(
             .child(
                 Button::new(("project-row", index))
                     .ghost()
+                    .tab_stop(false)
                     .h(px(PROJECT_LIST_ROW_HEIGHT))
                     .flex_1()
                     .min_w_0()
@@ -146,10 +158,17 @@ pub(super) fn project_list_rows(
                                     .when(!active, |this| this.text_color(theme.text_muted)),
                             ),
                     )
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |_, window, cx| {
                         let _ = weak_select.update(cx, |shell, cx| {
                             if active {
                                 shell.switch_project(project_id, project_name.clone(), cx);
+                                if let Some(trigger_focus) =
+                                    shell.project_overlay_return_focus.take()
+                                {
+                                    shell.project_overlay_open = false;
+                                    trigger_focus.focus(window, cx);
+                                    cx.notify();
+                                }
                             }
                         });
                     }),
@@ -180,8 +199,78 @@ pub(super) fn project_list_rows(
                     });
                 }),
         );
+        let focus = if tree_focus_project == Some(project_id) {
+            selection.project_tree_focus.clone()
+        } else {
+            window
+                .use_keyed_state(
+                    format!("sidebar-project-focus-{project_id}"),
+                    cx,
+                    |_, cx| cx.focus_handle(),
+                )
+                .read(cx)
+                .clone()
+        };
+        row = row.track_focus(&focus).focusable();
+        let row = {
+            let weak_keyboard = shell.clone();
+            let project_name = project.name.clone();
+            let row_focus = focus.clone();
+            div()
+                .w_full()
+                .on_key_down(move |event, window, cx| {
+                    if event.is_held || !row_focus.is_focused(window) {
+                        return;
+                    }
+                    match event.keystroke.key.as_str() {
+                        "up" => window.focus_prev(cx),
+                        "down" => window.focus_next(cx),
+                        "right" if active && project_overlay_open => {
+                            let _ = weak_keyboard.update(cx, |shell, cx| {
+                                if shell.project_tree_expanded {
+                                    window.focus_next(cx);
+                                } else {
+                                    shell.project_tree_expanded = true;
+                                    cx.notify();
+                                }
+                            });
+                        }
+                        "right" => window.focus_next(cx),
+                        "left" => {
+                            if active && project_overlay_open {
+                                let _ = weak_keyboard.update(cx, |shell, cx| {
+                                    if shell.project_tree_expanded {
+                                        shell.project_tree_expanded = false;
+                                        cx.notify();
+                                    }
+                                });
+                            }
+                        }
+                        "enter" | "return" if active => {
+                            let name = project_name.clone();
+                            let _ = weak_keyboard.update(cx, |shell, cx| {
+                                shell.switch_project(project_id, name, cx);
+                                if let Some(trigger_focus) =
+                                    shell.project_overlay_return_focus.take()
+                                {
+                                    shell.project_overlay_open = false;
+                                    trigger_focus.focus(window, cx);
+                                    cx.notify();
+                                }
+                            });
+                        }
+                        _ => return,
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+                .child(row)
+                .into_any_element()
+        };
         rows = rows.child(row);
-        if is_current_project {
+        if is_current_project
+            && (!selection.project_overlay_open || selection.project_tree_expanded)
+        {
             let current_home = project_home.filter(|home| home.project == project_id);
             rows = rows.child(project_sidebar_tree(
                 window,
@@ -194,7 +283,9 @@ pub(super) fn project_list_rows(
                 shell,
             ));
         }
-        if is_current_project {
+        if is_current_project
+            && (!selection.project_overlay_open || selection.project_tree_expanded)
+        {
             rows = rows.child(project_navigation_rows(&theme, shell, selection));
         }
         if menu_is_open {
@@ -431,7 +522,7 @@ fn project_sidebar_tree(
         .w_full()
         .flex()
         .flex_col()
-        .child(needs_you_sidebar_section(home, theme, shell))
+        .child(needs_you_sidebar_section(window, cx, home, theme, shell))
         .child(mission_sidebar_section(
             window, cx, home, theme, selection, shell,
         ))
@@ -446,6 +537,8 @@ fn project_sidebar_tree(
 }
 
 fn needs_you_sidebar_section(
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
     home: &crate::project_home::ProjectHomeModel,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
@@ -468,22 +561,83 @@ fn needs_you_sidebar_section(
                 let decision = row.decision.request.id;
                 let title = row.decision.request.question.clone();
                 let weak = shell.clone();
+                let focus = window
+                    .use_keyed_state(
+                        format!("sidebar-needs-you-focus-{decision}"),
+                        cx,
+                        |_, cx| cx.focus_handle(),
+                    )
+                    .read(cx)
+                    .clone();
+                let weak_keyboard = shell.clone();
                 section = section.child(
-                    Button::new(("sidebar-needs-you", index))
-                        .ghost()
+                    div()
                         .w_full()
-                        .h(px(SEAT_ROW_HEIGHT))
-                        .min_w_0()
-                        .px(px(36.))
-                        .justify_start()
-                        .text_size(px(META_SIZE))
-                        .truncate()
-                        .child(title)
-                        .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |shell, cx| {
-                                shell.open_inbox_decision(decision, window, cx);
-                            });
-                        }),
+                        .on_key_down(move |event, window, cx| {
+                            if event.is_held {
+                                return;
+                            }
+                            match event.keystroke.key.as_str() {
+                                "up" => window.focus_prev(cx),
+                                "down" => window.focus_next(cx),
+                                "left" => window.focus_prev(cx),
+                                "enter" | "return" => {
+                                    let _ = weak_keyboard.update(cx, |shell, cx| {
+                                        shell.open_inbox_decision(decision, window, cx);
+                                        if let Some(trigger_focus) =
+                                            shell.project_overlay_return_focus.take()
+                                        {
+                                            shell.project_overlay_open = false;
+                                            trigger_focus.focus(window, cx);
+                                            cx.notify();
+                                        }
+                                    });
+                                }
+                                _ => return,
+                            }
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        })
+                        .child(
+                            crate::hull_row::HullRow::new(("sidebar-needs-you-row", index), theme)
+                                .track_focus(&focus)
+                                .focusable()
+                                .rounded(px(CONTROL_RADIUS))
+                                .w_full()
+                                .h(px(SEAT_ROW_HEIGHT))
+                                .child(
+                                    Button::new(("sidebar-needs-you", index))
+                                        .ghost()
+                                        .tab_stop(false)
+                                        .w_full()
+                                        .min_w_0()
+                                        .px(px(36.))
+                                        .justify_start()
+                                        .text_size(px(META_SIZE))
+                                        .truncate()
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_left()
+                                                .child(title),
+                                        )
+                                        .on_click(move |_, window, cx| {
+                                            let _ = weak.update(cx, |shell, cx| {
+                                                shell.open_inbox_decision(decision, window, cx);
+                                                if let Some(trigger_focus) =
+                                                    shell.project_overlay_return_focus.take()
+                                                {
+                                                    shell.project_overlay_open = false;
+                                                    trigger_focus.focus(window, cx);
+                                                    cx.notify();
+                                                }
+                                            });
+                                        }),
+                                ),
+                        )
+                        .into_any_element(),
                 );
             }
         }
