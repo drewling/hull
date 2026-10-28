@@ -134,36 +134,43 @@ mod tests {
         }
     }
 
-    fn manual_request(source: &CompletedSource) -> ManualContextCheckpointRequest {
-        let snapshot = source
+    fn manual_request(
+        source: &CompletedSource,
+        operation: &crate::ProjectOperationRef,
+    ) -> ManualContextCheckpointRequest {
+        let now = Timestamp::from_utc(chrono::Utc::now());
+        let captured = source
             .store
-            .context_transcript_snapshot(source.run)
+            .manual_context_checkpoint_source(
+                source.project,
+                source.seat,
+                source.owner,
+                now,
+                operation,
+            )
             .unwrap();
-        let source_event_cursor = source
-            .store
-            .seat_view_snapshot(source.project, 1)
-            .unwrap()
-            .cursor;
-        ManualContextCheckpointRequest {
+        let intent = ManualContextCheckpointIntent {
             command_id: CommandId::new(),
             project: source.project,
             seat: source.seat,
-            owner: source.owner,
-            source_run: source.run,
-            source_attempt: source.attempt,
-            expected_revision: 0,
-            expected_parent: None,
-            source_high_water: snapshot.high_water,
-            source_transcript_fingerprint: snapshot.fingerprint,
-            source_event_cursor,
-            covered_message_count: 1,
-            covered_through: Some(MessageId::new()),
-            source_prefix_hash: ContentHash::sha256(b"covered transcript prefix"),
             stable_request_fingerprint: ContentHash::sha256(b"user summary instruction"),
-            format_version: 1,
-            summary_version: 1,
-            now: Timestamp::from_utc(chrono::Utc::now()),
-        }
+        };
+        ManualContextCheckpointRequest::from_source_snapshot(
+            &captured,
+            ManualContextCheckpointRequestInput {
+                intent,
+                owner: source.owner,
+                expected_revision: 0,
+                expected_parent: None,
+                covered_message_count: 1,
+                covered_through: Some(MessageId::new()),
+                source_prefix_hash: ContentHash::sha256(b"covered transcript prefix"),
+                format_version: 1,
+                summary_version: 1,
+                now,
+            },
+        )
+        .unwrap()
     }
 
     #[test]
@@ -173,11 +180,19 @@ mod tests {
             .store
             .begin_project_operation(source.project)
             .unwrap();
-        let mut request = manual_request(&source);
+        let mut request = manual_request(&source, &operation.as_ref());
+        let intent = request.intent();
         assert_eq!(
             source
                 .store
-                .lookup_manual_context_checkpoint_receipt(&request, &operation.as_ref())
+                .lookup_manual_context_checkpoint_receipt(&intent, &operation.as_ref())
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            source
+                .store
+                .preflight_manual_context_checkpoint(&request, &operation.as_ref())
                 .unwrap(),
             None
         );
@@ -216,19 +231,22 @@ mod tests {
         );
 
         request.owner.generation = Generation::new(99).unwrap();
+        request.source_event_cursor = EventCursor::new(request.source_event_cursor.get() + 1);
         assert_eq!(
             source
                 .store
-                .lookup_manual_context_checkpoint_receipt(&request, &operation.as_ref())
+                .lookup_manual_context_checkpoint_receipt(&intent, &operation.as_ref())
                 .unwrap(),
             Some(receipt.clone()),
-            "same command replays before validating a later owner fence"
+            "stable receipt replays before validating changed source or owner fields"
         );
-        request.stable_request_fingerprint = ContentHash::sha256(b"different user instruction");
+        let mut changed_intent = intent;
+        changed_intent.stable_request_fingerprint =
+            ContentHash::sha256(b"different user instruction");
         assert!(matches!(
             source
                 .store
-                .lookup_manual_context_checkpoint_receipt(&request, &operation.as_ref()),
+                .lookup_manual_context_checkpoint_receipt(&changed_intent, &operation.as_ref()),
             Err(StoreError::CommandPayloadConflict)
         ));
         let events = source
@@ -255,11 +273,11 @@ mod tests {
             .store
             .begin_project_operation(source.project)
             .unwrap();
-        let request = manual_request(&source);
+        let request = manual_request(&source, &operation.as_ref());
         assert_eq!(
             source
                 .store
-                .lookup_manual_context_checkpoint_receipt(&request, &operation.as_ref())
+                .preflight_manual_context_checkpoint(&request, &operation.as_ref())
                 .unwrap(),
             None
         );
@@ -310,17 +328,18 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn completed_intervening_run_invalidates_manual_checkpoint_preflight() {
         let source = completed_source();
         let operation = source
             .store
             .begin_project_operation(source.project)
             .unwrap();
-        let request = manual_request(&source);
+        let mut request = manual_request(&source, &operation.as_ref());
         assert_eq!(
             source
                 .store
-                .lookup_manual_context_checkpoint_receipt(&request, &operation.as_ref())
+                .preflight_manual_context_checkpoint(&request, &operation.as_ref())
                 .unwrap(),
             None
         );
@@ -393,12 +412,29 @@ mod tests {
         assert!(matches!(
             source.store.admit_manual_context_checkpoint(
                 AdmitManualContextCheckpointInput {
-                    request,
+                    request: request.clone(),
                     checkpoint_hash: ContentHash::sha256(b"stale summary"),
                 },
                 &operation.as_ref(),
             ),
             Err(StoreError::RevisionConflict)
+        ));
+
+        // Reproduce the old caller behavior: take the new cursor after the source snapshot.
+        request.source_event_cursor = source
+            .store
+            .seat_view_snapshot(source.project, 1)
+            .unwrap()
+            .cursor;
+        assert!(matches!(
+            source.store.admit_manual_context_checkpoint(
+                AdmitManualContextCheckpointInput {
+                    request,
+                    checkpoint_hash: ContentHash::sha256(b"stale summary"),
+                },
+                &operation.as_ref(),
+            ),
+            Err(StoreError::InvalidTransition)
         ));
     }
 
@@ -409,7 +445,7 @@ mod tests {
             .store
             .begin_project_operation(source.project)
             .unwrap();
-        let request = manual_request(&source);
+        let request = manual_request(&source, &operation.as_ref());
         let receipt = source
             .store
             .admit_manual_context_checkpoint(
@@ -436,9 +472,8 @@ mod tests {
                 "worker",
             )
             .unwrap();
-        let mut foreign_scope = request;
+        let mut foreign_scope = request.intent();
         foreign_scope.seat = other_seat;
-        foreign_scope.owner.seat = other_seat;
         let replay = source
             .store
             .lookup_manual_context_checkpoint_receipt(&foreign_scope, &operation.as_ref());
@@ -449,46 +484,97 @@ mod tests {
         assert_eq!(
             source
                 .store
-                .lookup_manual_context_checkpoint_receipt(
-                    &receipt_request(&receipt, &source),
-                    &operation.as_ref(),
-                )
+                .lookup_manual_context_checkpoint_receipt(&request.intent(), &operation.as_ref())
                 .unwrap(),
             Some(receipt)
         );
     }
-
-    fn receipt_request(
-        receipt: &ManualContextCheckpointReceipt,
-        source: &CompletedSource,
-    ) -> ManualContextCheckpointRequest {
-        let mut request = manual_request(source);
-        request.command_id = receipt.command_id;
-        request.expected_revision = receipt.revision - 1;
-        request.expected_parent = receipt.parent_hash.clone();
-        request.source_high_water = receipt.source_high_water;
-        request.source_transcript_fingerprint = receipt.source_transcript_fingerprint.clone();
-        request.source_event_cursor = receipt.source_event_cursor;
-        request.covered_message_count = receipt.covered_message_count;
-        request.covered_through = receipt.covered_through;
-        request.source_prefix_hash = receipt.source_prefix_hash.clone();
-        request.owner.generation = receipt.owner_generation;
-        request.format_version = receipt.format_version;
-        request.summary_version = receipt.summary_version;
-        request
-    }
 }
 use super::{
-    Actor, AggregateId, AttemptId, CommandId, ContentHash, DomainEvent, EventCursor, Generation,
-    OwnerFence, ProjectId, RunId, Scope, SeatId, Store, StoreError, Timestamp, append_event,
-    next_aggregate_version, parse_id, payload_hash, replay_receipt, save_receipt, validate_fence,
+    Actor, AggregateId, AttemptId, CommandId, ContentHash, ContextTranscriptSnapshot, DomainEvent,
+    EventCursor, Generation, OwnerFence, ProjectId, RunId, Scope, SeatId, Store, StoreError,
+    Timestamp, TranscriptRecord, append_event, next_aggregate_version, parse_id, payload_hash,
+    replay_receipt, save_receipt, validate_fence,
 };
 use hull_core::MessageId;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
+/// Stable identity of a user-requested manual checkpoint, available before source capture.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ManualContextCheckpointIntent {
+    pub command_id: CommandId,
+    pub project: ProjectId,
+    pub seat: SeatId,
+    pub stable_request_fingerprint: ContentHash,
+}
+
+/// One coherent Store snapshot of the selected completed source and project event cursor.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ManualContextCheckpointSourceSnapshot {
+    project: ProjectId,
+    seat: SeatId,
+    source_run: RunId,
+    source_attempt: AttemptId,
+    transcript_records: Vec<TranscriptRecord>,
+    transcript_snapshot: ContextTranscriptSnapshot,
+    event_cursor: EventCursor,
+}
+
+impl ManualContextCheckpointSourceSnapshot {
+    #[must_use]
+    pub fn project(&self) -> ProjectId {
+        self.project
+    }
+
+    #[must_use]
+    pub fn seat(&self) -> SeatId {
+        self.seat
+    }
+
+    #[must_use]
+    pub fn source_run(&self) -> RunId {
+        self.source_run
+    }
+
+    #[must_use]
+    pub fn source_attempt(&self) -> AttemptId {
+        self.source_attempt
+    }
+
+    #[must_use]
+    pub fn transcript_records(&self) -> &[TranscriptRecord] {
+        &self.transcript_records
+    }
+
+    #[must_use]
+    pub fn transcript_snapshot(&self) -> &ContextTranscriptSnapshot {
+        &self.transcript_snapshot
+    }
+
+    #[must_use]
+    pub fn event_cursor(&self) -> EventCursor {
+        self.event_cursor
+    }
+}
+
+/// Values needed to build a request from one Store-captured source snapshot.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ManualContextCheckpointRequestInput {
+    pub intent: ManualContextCheckpointIntent,
+    pub owner: OwnerFence,
+    pub expected_revision: u64,
+    pub expected_parent: Option<ContentHash>,
+    pub covered_message_count: u64,
+    pub covered_through: Option<MessageId>,
+    pub source_prefix_hash: ContentHash,
+    pub format_version: u32,
+    pub summary_version: u32,
+    pub now: Timestamp,
+}
+
 /// Stable request to admit a summary of a completed, same-seat source transcript.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ManualContextCheckpointRequest {
     pub command_id: CommandId,
     pub project: ProjectId,
@@ -509,6 +595,72 @@ pub struct ManualContextCheckpointRequest {
     pub format_version: u32,
     pub summary_version: u32,
     pub now: Timestamp,
+    source_pin: ManualContextCheckpointSourcePin,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ManualContextCheckpointSourcePin {
+    project: ProjectId,
+    seat: SeatId,
+    source_run: RunId,
+    source_attempt: AttemptId,
+    source_high_water: Option<u64>,
+    source_transcript_fingerprint: ContentHash,
+    source_event_cursor: EventCursor,
+}
+
+impl ManualContextCheckpointRequest {
+    /// Builds an admission request whose source fields are pinned to a Store-captured snapshot.
+    ///
+    /// # Errors
+    /// Returns `InvalidTransition` when the intent project or seat does not match the snapshot.
+    pub fn from_source_snapshot(
+        source: &ManualContextCheckpointSourceSnapshot,
+        input: ManualContextCheckpointRequestInput,
+    ) -> Result<Self, StoreError> {
+        if input.intent.project != source.project || input.intent.seat != source.seat {
+            return Err(StoreError::InvalidTransition);
+        }
+        let transcript_snapshot = &source.transcript_snapshot;
+        Ok(Self {
+            command_id: input.intent.command_id,
+            project: input.intent.project,
+            seat: input.intent.seat,
+            owner: input.owner,
+            source_run: source.source_run,
+            source_attempt: source.source_attempt,
+            expected_revision: input.expected_revision,
+            expected_parent: input.expected_parent,
+            source_high_water: transcript_snapshot.high_water,
+            source_transcript_fingerprint: transcript_snapshot.fingerprint.clone(),
+            source_event_cursor: source.event_cursor,
+            covered_message_count: input.covered_message_count,
+            covered_through: input.covered_through,
+            source_prefix_hash: input.source_prefix_hash,
+            stable_request_fingerprint: input.intent.stable_request_fingerprint,
+            format_version: input.format_version,
+            summary_version: input.summary_version,
+            now: input.now,
+            source_pin: ManualContextCheckpointSourcePin {
+                project: source.project,
+                seat: source.seat,
+                source_run: source.source_run,
+                source_attempt: source.source_attempt,
+                source_high_water: transcript_snapshot.high_water,
+                source_transcript_fingerprint: transcript_snapshot.fingerprint.clone(),
+                source_event_cursor: source.event_cursor,
+            },
+        })
+    }
+
+    fn intent(&self) -> ManualContextCheckpointIntent {
+        ManualContextCheckpointIntent {
+            command_id: self.command_id,
+            project: self.project,
+            seat: self.seat,
+            stable_request_fingerprint: self.stable_request_fingerprint.clone(),
+        }
+    }
 }
 
 /// Result-only artifact content supplied after the summary has been written and verified.
@@ -613,12 +765,92 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
 }
 
 impl Store {
-    /// Returns a prior receipt before provider work, or validates the request against current Store state.
+    /// Captures the latest completed run, attempt, transcript, and project cursor coherently.
     ///
     /// # Errors
-    /// Returns an error for invalid project/seat scope, a conflicting command payload, stale owner
-    /// or transcript state, human-control restrictions, or malformed persisted records.
+    /// Returns an error if the seat is unavailable, the owner/control fence is stale, no completed
+    /// source is available, or persisted records cannot be read.
+    pub fn manual_context_checkpoint_source(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        owner: OwnerFence,
+        now: Timestamp,
+        operation: &super::ProjectOperationRef,
+    ) -> Result<ManualContextCheckpointSourceSnapshot, StoreError> {
+        let _operation_use = operation.enter(self, project)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            validate_project_seat(&transaction, project, seat)?;
+            validate_owner_and_no_active_run(&transaction, project, seat, owner, now)?;
+            let latest: Option<(String, String)> = transaction
+                .query_row(
+                    "SELECT r.id,a.attempt_id
+                       FROM runs r
+                       JOIN attempts a ON a.run_id=r.id
+                      WHERE r.project_id=?1 AND r.owner_seat=?2 AND a.owner_seat=?2
+                        AND r.state='completed' AND a.state='completed'
+                      ORDER BY r.rowid DESC,a.rowid DESC LIMIT 1",
+                    params![project.to_string(), seat.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let Some((run_id, attempt_id)) = latest else {
+                return Err(StoreError::RunNotFound);
+            };
+            let source_run = parse_id::<RunId>(&run_id)?;
+            let source_attempt = parse_id::<AttemptId>(&attempt_id)?;
+            let (transcript_records, transcript_snapshot) =
+                super::context_compaction::load_transcript_source(&transaction, source_run)?;
+            let cursor: i64 = transaction.query_row(
+                "SELECT COALESCE(MAX(cursor),0) FROM events WHERE project_id=?1",
+                [project.to_string()],
+                |row| row.get(0),
+            )?;
+            let event_cursor = EventCursor::new(
+                u64::try_from(cursor)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            );
+            transaction.commit()?;
+            Ok(ManualContextCheckpointSourceSnapshot {
+                project,
+                seat,
+                source_run,
+                source_attempt,
+                transcript_records,
+                transcript_snapshot,
+                event_cursor,
+            })
+        })
+    }
+
+    /// Looks up a stable command receipt before source capture or provider work.
+    ///
+    /// # Errors
+    /// Returns an error for invalid project/seat scope, a conflicting command payload, or malformed
+    /// persisted records.
     pub fn lookup_manual_context_checkpoint_receipt(
+        &self,
+        intent: &ManualContextCheckpointIntent,
+        operation: &super::ProjectOperationRef,
+    ) -> Result<Option<ManualContextCheckpointReceipt>, StoreError> {
+        let _operation_use = operation.enter(self, intent.project)?;
+        let hash = intent_hash(intent)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            validate_project_seat(&transaction, intent.project, intent.seat)?;
+            replay_receipt(&transaction, intent.command_id, &hash)
+        })
+    }
+
+    /// Validates a snapshot-bound request before provider work, replaying a concurrent receipt.
+    ///
+    /// # Errors
+    /// Returns an error for invalid scope, a conflicting receipt, a source snapshot mismatch, a
+    /// stale owner or checkpoint lineage, human-control restrictions, or malformed records.
+    pub fn preflight_manual_context_checkpoint(
         &self,
         request: &ManualContextCheckpointRequest,
         operation: &super::ProjectOperationRef,
@@ -633,6 +865,7 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, request.command_id, &hash)? {
                 return Ok(Some(receipt));
             }
+            validate_source_pin(request)?;
             validate_admission(&transaction, request)?;
             Ok(None)
         })
@@ -659,6 +892,7 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, request.command_id, &hash)? {
                 return Ok(receipt);
             }
+            validate_source_pin(request)?;
             validate_admission(&transaction, request)?;
             let current: Option<i64> = transaction.query_row(
                 "SELECT MAX(revision) FROM context_compaction_checkpoints WHERE project_id=?1 AND seat_id=?2",
@@ -759,26 +993,33 @@ fn validate_shape(request: &ManualContextCheckpointRequest) -> Result<(), StoreE
 }
 
 fn request_hash(request: &ManualContextCheckpointRequest) -> Result<ContentHash, StoreError> {
+    intent_hash(&request.intent())
+}
+
+fn intent_hash(intent: &ManualContextCheckpointIntent) -> Result<ContentHash, StoreError> {
     payload_hash(
         "manual_context_checkpoint",
         &(
-            request.project,
-            request.seat,
-            request.source_run,
-            request.source_attempt,
-            request.expected_revision,
-            request.expected_parent.as_ref(),
-            request.source_high_water,
-            &request.source_transcript_fingerprint,
-            request.source_event_cursor,
-            request.covered_message_count,
-            request.covered_through,
-            &request.source_prefix_hash,
-            &request.stable_request_fingerprint,
-            request.format_version,
-            request.summary_version,
+            intent.project,
+            intent.seat,
+            &intent.stable_request_fingerprint,
         ),
     )
+}
+
+fn validate_source_pin(request: &ManualContextCheckpointRequest) -> Result<(), StoreError> {
+    let pin = &request.source_pin;
+    if request.project != pin.project
+        || request.seat != pin.seat
+        || request.source_run != pin.source_run
+        || request.source_attempt != pin.source_attempt
+        || request.source_high_water != pin.source_high_water
+        || request.source_transcript_fingerprint != pin.source_transcript_fingerprint
+        || request.source_event_cursor != pin.source_event_cursor
+    {
+        return Err(StoreError::InvalidTransition);
+    }
+    Ok(())
 }
 
 fn validate_project_seat(
@@ -801,24 +1042,20 @@ fn validate_admission(
     transaction: &Transaction<'_>,
     request: &ManualContextCheckpointRequest,
 ) -> Result<(), StoreError> {
-    validate_fence(transaction, request.owner)?;
-    super::seat_view::ensure_automatic_admission(
+    validate_owner_and_no_active_run(
         transaction,
         request.project,
         request.seat,
+        request.owner,
         request.now,
     )?;
-    let active: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND owner_seat=?2 AND state IN ('running','uncertain'))
-         OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND a.owner_seat=?2 AND a.state='running')",
-        params![request.project.to_string(), request.seat.to_string()], |row| row.get(0))?;
-    if active {
-        return Err(StoreError::InvalidTransition);
-    }
-    let source: Option<(String,String,String,String)> = transaction.query_row(
-        "SELECT r.project_id,r.state,a.owner_seat,a.state FROM runs r JOIN attempts a ON a.run_id=r.id WHERE r.id=?1 AND a.attempt_id=?2",
-        params![request.source_run.to_string(),request.source_attempt.to_string()],
-        |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).optional()?;
+    let source: Option<(String, String, String, String)> = transaction
+        .query_row(
+            "SELECT r.project_id,r.state,a.owner_seat,a.state FROM runs r JOIN attempts a ON a.run_id=r.id WHERE r.id=?1 AND a.attempt_id=?2",
+            params![request.source_run.to_string(), request.source_attempt.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
     let Some((project, run_state, seat, attempt_state)) = source else {
         return Err(StoreError::AttemptNotFound);
     };
@@ -853,7 +1090,9 @@ fn validate_admission(
             SELECT 1 FROM context_compaction_checkpoint_invalidations i WHERE i.project_id=c.project_id AND i.seat_id=c.seat_id AND i.checkpoint_revision=c.revision)
           ORDER BY revision DESC LIMIT 1)
          FROM context_compaction_checkpoints WHERE project_id=?1 AND seat_id=?2",
-        params![request.project.to_string(),request.seat.to_string()], |row| Ok((row.get(0)?,row.get(1)?)))?;
+        params![request.project.to_string(), request.seat.to_string()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
     if u64::try_from(max_revision.unwrap_or(0))
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
         != request.expected_revision
@@ -888,6 +1127,30 @@ fn validate_admission(
         {
             return Err(StoreError::RevisionConflict);
         }
+    }
+    Ok(())
+}
+
+fn validate_owner_and_no_active_run(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    seat: SeatId,
+    owner: OwnerFence,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    if owner.seat != seat {
+        return Err(StoreError::WrongOwner);
+    }
+    validate_fence(transaction, owner)?;
+    super::seat_view::ensure_automatic_admission(transaction, project, seat, now)?;
+    let active: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND owner_seat=?2 AND state IN ('running','uncertain'))
+         OR EXISTS(SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND a.owner_seat=?2 AND a.state='running')",
+        params![project.to_string(), seat.to_string()],
+        |row| row.get(0),
+    )?;
+    if active {
+        return Err(StoreError::InvalidTransition);
     }
     Ok(())
 }
