@@ -13,8 +13,8 @@ use hull_store::{
     SetRoutinePausedInput,
 };
 use std::{
-    fs::{self, OpenOptions},
-    io::Write,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -766,28 +766,9 @@ fn write_routine_input(
     }
 
     let path = routine_dir.join(format!("{artifact_id}.json"));
-    match OpenOptions::new().write(true).create_new(true).open(&path) {
-        Ok(mut file) => {
-            if file
-                .write_all(&bytes)
-                .and_then(|()| file.sync_all())
-                .is_err()
-            {
-                let _ = fs::remove_file(&path);
-                return Err(RuntimeError::ArtifactWrite);
-            }
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            let metadata = fs::symlink_metadata(&path).map_err(|_| RuntimeError::ArtifactWrite)?;
-            if metadata.file_type().is_symlink()
-                || !metadata.is_file()
-                || fs::read(&path).map_err(|_| RuntimeError::ArtifactWrite)? != bytes
-            {
-                return Err(RuntimeError::ArtifactWrite);
-            }
-        }
-        Err(_) => return Err(RuntimeError::ArtifactWrite),
-    }
+    publish_routine_input(&routine_dir, &path, &bytes, |temporary, bytes| {
+        temporary.write_all(bytes)
+    })?;
     let relative = ProjectRelativePath::new(format!("{project}/routines/{artifact_id}.json"))
         .map_err(|_| RuntimeError::ArtifactWrite)?;
     let content_hash = ContentHash::sha256(&bytes);
@@ -801,6 +782,37 @@ fn write_routine_input(
         payload,
         source_revision,
     })
+}
+
+fn publish_routine_input(
+    directory: &Path,
+    destination: &Path,
+    bytes: &[u8],
+    write_content: impl FnOnce(&mut tempfile::NamedTempFile, &[u8]) -> io::Result<()>,
+) -> Result<(), RuntimeError> {
+    let mut temporary =
+        tempfile::NamedTempFile::new_in(directory).map_err(|_| RuntimeError::ArtifactWrite)?;
+    write_content(&mut temporary, bytes).map_err(|_| RuntimeError::ArtifactWrite)?;
+    temporary
+        .as_file()
+        .sync_all()
+        .map_err(|_| RuntimeError::ArtifactWrite)?;
+
+    match temporary.persist_noclobber(destination) {
+        Ok(_) => Ok(()),
+        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+            let metadata =
+                fs::symlink_metadata(destination).map_err(|_| RuntimeError::ArtifactWrite)?;
+            if metadata.file_type().is_symlink()
+                || !metadata.is_file()
+                || fs::read(destination).map_err(|_| RuntimeError::ArtifactWrite)? != bytes
+            {
+                return Err(RuntimeError::ArtifactWrite);
+            }
+            Ok(())
+        }
+        Err(_) => Err(RuntimeError::ArtifactWrite),
+    }
 }
 
 fn preview_projection(definition: RoutineDefinition) -> RoutineNextRunPreview {
@@ -941,6 +953,27 @@ mod tests {
                 text: instruction.to_owned(),
             }]
         );
+    }
+
+    #[test]
+    fn interrupted_routine_payload_write_never_publishes_partial_final_artifact() {
+        let root = tempfile::tempdir().unwrap();
+        let destination = root.path().join("routine.json");
+        let complete = br#"{"version":1,"messages":[]}"#;
+
+        let interrupted =
+            publish_routine_input(root.path(), &destination, complete, |temporary, bytes| {
+                temporary.write_all(&bytes[..8])?;
+                Err(std::io::Error::other("simulated interrupted write"))
+            });
+        assert!(interrupted.is_err());
+        assert!(!destination.exists());
+
+        publish_routine_input(root.path(), &destination, complete, |temporary, bytes| {
+            temporary.write_all(bytes)
+        })
+        .unwrap();
+        assert_eq!(fs::read(destination).unwrap(), complete);
     }
 
     #[test]
