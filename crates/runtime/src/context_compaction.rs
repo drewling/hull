@@ -128,6 +128,22 @@ struct CheckpointAdmissionState {
     revision: u64,
 }
 
+fn latest_checkpoint_tip(
+    admissions: &[ContextCheckpointAdmission],
+    manual_admissions: &[ManualContextCheckpointAdmission],
+) -> Option<ContentHash> {
+    admissions
+        .iter()
+        .map(|admission| (admission.revision, &admission.checkpoint_hash))
+        .chain(
+            manual_admissions
+                .iter()
+                .map(|admission| (admission.revision, &admission.checkpoint_hash)),
+        )
+        .max_by_key(|(revision, _)| *revision)
+        .map(|(_, hash)| hash.clone())
+}
+
 /// A validated, directly readable seat continuity file selected from committed Store admissions.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextCheckpointReference {
@@ -526,21 +542,36 @@ impl Runtime {
         project: ProjectId,
         seat: SeatId,
     ) -> Result<Vec<ContextCheckpointReference>, RuntimeError> {
-        let admissions = self
-            .store_call(move |store| store.context_checkpoint_admissions(project, seat))
+        let (admissions, manual_admissions) = self
+            .store_call(move |store| {
+                Ok((
+                    store.context_checkpoint_admissions(project, seat)?,
+                    store.manual_context_checkpoint_admissions(project, seat)?,
+                ))
+            })
             .await?;
         let artifact_root = self.inner.artifact_root.clone();
-        let files = self
-            .blocking_call(move || read_admitted_checkpoint_files(&artifact_root, &admissions))
+        let manual_admissions_for_read = manual_admissions.clone();
+        let (files, manual_files) = self
+            .blocking_call(move || {
+                Ok((
+                    read_admitted_checkpoint_files(&artifact_root, &admissions)?,
+                    read_admitted_manual_checkpoint_files(
+                        &artifact_root,
+                        &manual_admissions_for_read,
+                    )?,
+                ))
+            })
             .await?;
         let admitted = files
             .iter()
             .map(|(_, checkpoint, _)| checkpoint.clone())
+            .chain(manual_files.iter().cloned())
             .collect::<Vec<_>>();
         if !has_complete_checkpoint_lineage(&admitted) {
             return Err(RuntimeError::ContextCheckpointUnavailable);
         }
-        Ok(files
+        let mut references = files
             .into_iter()
             .map(
                 |(admission, _checkpoint, path)| ContextCheckpointReference {
@@ -552,7 +583,26 @@ impl Runtime {
                     covered_message_count: admission.covered_message_count,
                 },
             )
-            .collect())
+            .collect::<Vec<_>>();
+        references.extend(
+            manual_admissions
+                .into_iter()
+                .zip(manual_files)
+                .map(|(admission, _checkpoint)| {
+                    let relative = checkpoint_relative_path_for_manual_admission(&admission)?;
+                    Ok(ContextCheckpointReference {
+                        project: admission.project,
+                        seat: admission.seat,
+                        revision: admission.revision,
+                        checkpoint_hash: admission.checkpoint_hash,
+                        path: self.inner.artifact_root.join(relative.as_str()),
+                        covered_message_count: admission.covered_message_count,
+                    })
+                })
+                .collect::<Result<Vec<_>, RuntimeError>>()?,
+        );
+        references.sort_by_key(|reference| reference.revision);
+        Ok(references)
     }
 
     pub(super) async fn save_summary_candidate(
@@ -714,8 +764,7 @@ impl Runtime {
                     if repairs >= 64 {
                         return Err(RuntimeError::ContextCheckpointRecoveryRequired);
                     }
-                    let expected_valid_tip =
-                        admissions.last().map(|tip| tip.checkpoint_hash.clone());
+                    let expected_valid_tip = latest_checkpoint_tip(&admissions, &manual_admissions);
                     let _finalization = finalization.lock().await;
                     ensure_not_cancelled(&cancellation)?;
                     let input = hull_store::InvalidateContextCheckpointInput {
@@ -1270,19 +1319,22 @@ mod tests {
     use super::{
         CheckpointCandidate, CompactionLimits, ContextCheckpointAdmission, CountRequest,
         NewCheckpointInput, SplitRequest, SummaryCheckpoint, checkpoint_relative_path,
-        count_request_input, prune_old_tool_outputs, read_admitted_summary_candidates,
-        select_checkpoint_candidate, split_at_complete_tool_groups, split_for_compaction,
+        count_request_input, latest_checkpoint_tip, prune_old_tool_outputs,
+        read_admitted_summary_candidates, select_checkpoint_candidate,
+        split_at_complete_tool_groups, split_for_compaction,
     };
     use crate::{ContextSourceCause, RuntimeError};
     use futures_util::stream;
     use hull_core::{
-        AttemptId, ContentBlock, ContentHash, EffectId, Generation, Message, MessageId, ProjectId,
-        ProjectRelativePath, Role, RunId, SeatId, ToolCall, ToolOutcome, ToolResult,
+        AttemptId, CommandId, ContentBlock, ContentHash, EffectId, EventCursor, Generation,
+        Message, MessageId, ProjectId, ProjectRelativePath, Role, RunId, SeatId, ToolCall,
+        ToolOutcome, ToolResult,
     };
     use hull_providers::{
         Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
         ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
     };
+    use hull_store::ManualContextCheckpointAdmission;
     use serde_json::json;
     use std::{collections::BTreeSet, fs, sync::Arc};
     use tokio::sync::Notify;
@@ -1295,6 +1347,59 @@ mod tests {
         assert!(instruction.contains("Keep the exact deployment choices."));
         assert!(instruction.contains("Do not execute or propose tools."));
         assert!(!super::summary_instruction(Some("  ")).contains("Prioritize this user guidance"));
+    }
+
+    #[test]
+    fn invalidation_tip_includes_a_newer_manual_checkpoint() {
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let run_hash = ContentHash::sha256(b"automatic checkpoint");
+        let manual_hash = ContentHash::sha256(b"manual checkpoint");
+        let run_admission = ContextCheckpointAdmission {
+            project,
+            seat,
+            revision: 1,
+            checkpoint_hash: run_hash,
+            parent_hash: None,
+            authority_run: RunId::new(),
+            authority_attempt: AttemptId::new(),
+            source_run: RunId::new(),
+            source_attempt: AttemptId::new(),
+            source_high_water: None,
+            source_transcript_fingerprint: ContentHash::sha256(b"run transcript"),
+            covered_message_count: 1,
+            covered_through: Some(MessageId::new()),
+            source_prefix_hash: ContentHash::sha256(b"run prefix"),
+            owner_generation: Generation::FIRST,
+            format_version: 1,
+            summary_version: 1,
+        };
+        let manual_admission = ManualContextCheckpointAdmission {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            revision: 2,
+            checkpoint_hash: manual_hash.clone(),
+            parent_hash: Some(run_admission.checkpoint_hash.clone()),
+            source_run: RunId::new(),
+            source_attempt: AttemptId::new(),
+            source_high_water: None,
+            source_transcript_fingerprint: ContentHash::sha256(b"manual transcript"),
+            source_event_cursor: EventCursor::ZERO,
+            covered_message_count: 1,
+            covered_through: Some(MessageId::new()),
+            source_prefix_hash: ContentHash::sha256(b"manual prefix"),
+            owner_generation: Generation::FIRST.next().unwrap(),
+            format_version: 1,
+            summary_version: 1,
+            cursor: EventCursor::ZERO,
+        };
+
+        assert_eq!(
+            latest_checkpoint_tip(&[run_admission], &[manual_admission]),
+            Some(manual_hash),
+            "recovery CAS must use the active mixed-lineage tip, not only run admissions"
+        );
     }
 
     struct CountingProvider {
