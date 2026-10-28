@@ -332,17 +332,16 @@ fn running_seats_label(
         };
     }
 
-    match (observed, observed_coverage) {
-        (hull_core::ViewAvailability::Available(_), hull_core::ViewAvailability::Available(())) => {
-            "No recorded running seats".to_owned()
-        }
-        (_, hull_core::ViewAvailability::Unknown) => "Seat activity unknown".to_owned(),
-        (_, hull_core::ViewAvailability::Unavailable) => "Seat activity unavailable".to_owned(),
-        (_, hull_core::ViewAvailability::Unsupported) => "Seat activity not supported".to_owned(),
-        (hull_core::ViewAvailability::Unknown, _) => "Seat activity unknown".to_owned(),
-        (hull_core::ViewAvailability::Unavailable, _) => "Seat activity unavailable".to_owned(),
-        (hull_core::ViewAvailability::Unsupported, _) => "Seat activity not supported".to_owned(),
-        (hull_core::ViewAvailability::Available(_), _) => "Seat activity unknown".to_owned(),
+    match observed_coverage {
+        hull_core::ViewAvailability::Available(()) => match observed {
+            hull_core::ViewAvailability::Available(_) => "No recorded running seats".to_owned(),
+            hull_core::ViewAvailability::Unknown => "Seat activity unknown".to_owned(),
+            hull_core::ViewAvailability::Unavailable => "Seat activity unavailable".to_owned(),
+            hull_core::ViewAvailability::Unsupported => "Seat activity not supported".to_owned(),
+        },
+        hull_core::ViewAvailability::Unknown => "Seat activity unknown".to_owned(),
+        hull_core::ViewAvailability::Unavailable => "Seat activity unavailable".to_owned(),
+        hull_core::ViewAvailability::Unsupported => "Seat activity not supported".to_owned(),
     }
 }
 
