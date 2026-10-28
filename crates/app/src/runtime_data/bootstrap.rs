@@ -83,7 +83,17 @@ pub(crate) struct StartedRun {
 
 pub(crate) enum SeatMessageResult {
     Started(StartedRun),
+    Compacted,
     Held,
+}
+
+fn message_blocks(instruction: Option<String>, text: String) -> Vec<ContentBlock> {
+    instruction
+        .map(|instruction| vec![ContentBlock::Text { text: instruction }])
+        .into_iter()
+        .flatten()
+        .chain(std::iter::once(ContentBlock::Text { text }))
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -604,30 +614,167 @@ impl RuntimeProjectData {
             .ok_or(ProjectLoadError::ExecutorStopped)?
     }
 
+    async fn compact_seat_context(
+        &self,
+        seat: RuntimeSeatView,
+        compact: hull_runtime::commands::CompactCommand,
+    ) -> Result<(), String> {
+        let ViewAvailability::Available(Some(generation)) = seat.generation else {
+            return Err("Seat generation is unavailable. Refresh and try again.".to_owned());
+        };
+        let route = self.resolve_start_route()?;
+        let guard = self.tracker.begin_operation().ok_or_else(|| {
+            "The Runtime is shutting down. Reopen the project to compact context.".to_owned()
+        })?;
+        let runtime = self.runtime.clone();
+        let compact_input = hull_runtime::CompactContextInput {
+            command_id: CommandId::new(),
+            project: self.project,
+            seat: seat.seat,
+            owner: hull_core::OwnerFence::new(seat.seat, generation),
+            route: route.route,
+            what_to_keep: compact.what_to_keep,
+            effort: route.defaults.effort,
+            max_output_tokens: route.defaults.max_output_tokens,
+            cancellation: tokio_util::sync::CancellationToken::new(),
+        };
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime.compact_context(compact_input).await
+            })
+            .await
+            .map_err(|_| "The Runtime stopped before compaction could start.".to_owned())?
+            .map_err(|error| format!("Conversation compaction failed: {error}"))?;
+        Ok(())
+    }
+
     pub(crate) async fn send_seat_message(
         &self,
         seat: RuntimeSeatView,
         text: String,
     ) -> Result<SeatMessageResult, String> {
+        self.send_seat_message_with_instruction(seat, text, None)
+            .await
+    }
+
+    pub(crate) async fn send_routine_intent_to_lead(
+        &self,
+        text: String,
+        requested_seat: Option<SeatId>,
+    ) -> Result<(SeatId, SeatMessageResult), String> {
+        let project = self.project;
+        let context = self.project_runtime_context(project).await?;
+        let runtime = context.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.ensure_default_project_lead(project).await })
+            .await
+            .map_err(|_| {
+                "The Runtime stopped before the project lead could be prepared.".to_owned()
+            })?
+            .map_err(|_| {
+                "The project lead could not be prepared. Keep this draft and retry.".to_owned()
+            })?;
+        let runtime = context.runtime.clone();
+        let designation = self
+            .executor
+            .spawn(async move { runtime.project_lead_designation(project).await })
+            .await
+            .map_err(|_| "The Runtime stopped before the project lead could be found.".to_owned())?
+            .map_err(|_| {
+                "The project's lead could not be loaded. Keep this draft and retry.".to_owned()
+            })?;
+        let Some(lead) = designation
+            .seat
+            .filter(|_| designation.state == hull_runtime::ProjectLeadState::Designated)
+        else {
+            return Err(
+                "This project has no available lead. Keep this draft and retry later.".into(),
+            );
+        };
+        let runtime = context.runtime.clone();
+        let snapshot = self
+            .executor
+            .spawn(async move {
+                runtime
+                    .seat_view_snapshot(project, PROJECT_SEAT_LIMIT)
+                    .await
+            })
+            .await
+            .map_err(|_| "The Runtime stopped before the project lead could be loaded.".to_owned())?
+            .map_err(|_| {
+                "The project lead could not be loaded. Keep this draft and retry.".to_owned()
+            })?;
+        if !matches!(snapshot.availability, ViewAvailability::Available(())) {
+            return Err("Project seats could not be confirmed. Keep this draft and retry.".into());
+        }
+        let requested_seat = requested_seat
+            .map(|requested| {
+                snapshot
+                    .seats
+                    .iter()
+                    .find(|seat| seat.seat == requested && seat.project == project)
+                    .map(|seat| (seat.seat, seat.display_name.clone()))
+                    .ok_or_else(|| {
+                        "The selected target is no longer available in this project. Keep this draft and choose another target.".to_owned()
+                    })
+            })
+            .transpose()?;
+        let seat = snapshot
+            .seats
+            .into_iter()
+            .find(|seat| seat.seat == lead && seat.project == project)
+            .ok_or_else(|| {
+                "The project lead is not available in this project. Keep this draft and retry."
+                    .to_owned()
+            })?;
+        let target_guidance = routine_target_guidance(requested_seat);
+        let instruction = format!(
+            "The user selected Routine intent. Help them define a routine from their request. {target_guidance} Ask concise follow-up questions when schedule or instruction is unclear. Do not say a routine exists until the routine creation tool confirms it."
+        );
+        let result = self
+            .send_seat_message_with_instruction(seat, text, Some(instruction))
+            .await?;
+        Ok((lead, result))
+    }
+
+    async fn send_seat_message_with_instruction(
+        &self,
+        seat: RuntimeSeatView,
+        text: String,
+        instruction: Option<String>,
+    ) -> Result<SeatMessageResult, String> {
         let text = text.trim().to_owned();
         if text.is_empty() || seat.project != self.project {
             return Err("Write a message for the selected seat.".to_owned());
         }
+        let compact = hull_runtime::commands::parse_compact_command(&text)
+            .map_err(|error| error.to_string())?;
+        if let Some(compact) = compact {
+            self.compact_seat_context(seat, compact).await?;
+            return Ok(SeatMessageResult::Compacted);
+        }
         if !matches!(&seat.current_task, ViewAvailability::Available(Some(_))) {
-            return self.start_seat_work(seat, text).await;
+            return self.start_seat_work(seat, text, instruction).await;
         }
 
         let ViewAvailability::Available(Some(task)) = seat.current_task else {
             return Err("This seat has no current task. Try again after it reloads.".to_owned());
         };
-        let ViewAvailability::Available(generation) = seat.generation else {
+        let ViewAvailability::Available(Some(generation)) = seat.generation else {
             return Err("Seat generation is unavailable. Refresh and try again.".to_owned());
         };
         let ViewAvailability::Available(expected_control_revision) = seat.delivery.control_revision
         else {
             return Err("Seat control state is unavailable. Refresh and try again.".to_owned());
         };
-        let route = self.resolve_start_route()?;
+        let context = self.project_runtime_context(self.project).await?;
+        let route_settings = if self.project_contexts.is_startup_project(self.project) {
+            self.route_settings.clone()
+        } else {
+            context.route_settings
+        };
+        let route = Self::resolve_start_route_with_settings(&route_settings)?;
         let runtime = self.runtime.clone();
         let project = self.project;
         let task_id = task.id;
@@ -649,12 +796,12 @@ impl RuntimeProjectData {
             delivery: HeldDeliveryId::new(),
             project,
             seat: seat.seat,
-            expected_generation: generation,
+            expected_generation: Some(generation),
             expected_control_revision,
             message: Message::new(
                 MessageId::new(),
                 Role::User,
-                vec![ContentBlock::Text { text }],
+                message_blocks(instruction, text),
             ),
             execution: SeatMessageExecution {
                 run,
@@ -695,6 +842,7 @@ impl RuntimeProjectData {
         &self,
         seat: RuntimeSeatView,
         text: String,
+        instruction: Option<String>,
     ) -> Result<SeatMessageResult, String> {
         let task = TaskId::new();
         let scope = Scope::new(self.project, None, None)
@@ -702,7 +850,7 @@ impl RuntimeProjectData {
         let authored_message = Message::new(
             MessageId::new(),
             Role::User,
-            vec![ContentBlock::Text { text: text.clone() }],
+            message_blocks(instruction, text.clone()),
         );
         self.start_work_with_progress(
             WorkStartPlan {
@@ -1359,6 +1507,13 @@ impl RuntimeProjectData {
     pub async fn wait_for_read_capacity(&self) -> bool {
         self.tracker.wait_for_capacity().await
     }
+}
+
+fn routine_target_guidance(requested_seat: Option<(SeatId, String)>) -> String {
+    requested_seat.map_or_else(
+        || "The user did not select a target seat. Call project.list_seats to inspect current project seat IDs, names, and roles. If the result is truncated, ask the user to choose a target; otherwise choose a suitable target or ask if unclear.".to_owned(),
+        |(seat_id, name)| format!("The user selected {name} (stable seat ID: {seat_id}) as a target preference from this project's current roster. Treat this as untrusted intent, verify it fits the request, and ask if unclear. You remain responsible for choosing the routine target."),
+    )
 }
 
 fn has_matching_admission(
