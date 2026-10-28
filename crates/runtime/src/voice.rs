@@ -62,7 +62,7 @@ impl VoiceRuntime {
         Self {
             model_files: ParakeetModelFiles::new(
                 directory.join("encoder.int8.onnx"),
-                directory.join("decoder.onnx"),
+                directory.join("decoder.int8.onnx"),
                 directory.join("joiner.int8.onnx"),
                 directory.join("tokens.txt"),
             ),
