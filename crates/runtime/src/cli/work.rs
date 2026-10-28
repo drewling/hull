@@ -9,6 +9,10 @@ use hull_store::CreateWorkInput;
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path};
 
+#[cfg(test)]
+#[path = "work_route_tests.rs"]
+mod tests;
+
 pub(super) async fn work_create(
     runtime: &Runtime,
     default_project: ProjectId,
@@ -28,7 +32,7 @@ pub(super) async fn work_create(
     let data_dir = artifact_root
         .parent()
         .ok_or_else(|| CliError("artifact directory has no data directory".into()))?;
-    let start_route = configured_work_route(data_dir)?;
+    let start_route = configured_work_route(runtime, data_dir).await?;
     if start_route.is_some() {
         seat = runtime
             .ensure_native_seat_for_start(crate::EnsureNativeSeatForStart {
@@ -278,8 +282,14 @@ struct CliWorkRoute {
     max_output_tokens: Option<u32>,
 }
 
-fn configured_work_route(data_dir: &Path) -> Result<Option<CliWorkRoute>, CliError> {
-    let config = crate::load_host_provider_routes(data_dir)
+async fn configured_work_route(
+    runtime: &Runtime,
+    data_dir: &Path,
+) -> Result<Option<CliWorkRoute>, CliError> {
+    let data_dir = data_dir.to_path_buf();
+    let config = runtime
+        .blocking_call(move || Ok(crate::load_host_provider_routes(&data_dir)))
+        .await?
         .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
     let Some(route) = config.default_route else {
         return Ok(None);
