@@ -635,7 +635,7 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
         )
         .await
         .unwrap();
-    assert!(!archived_wakes.wakes.is_empty());
+    assert_eq!(archived_wakes.wakes.len(), 1);
     let dispatch_now = startup_runtime.scheduler_now().unwrap();
     let archive_race = startup_runtime
         .dispatch_wake(WakeDispatchInput {
