@@ -141,6 +141,7 @@ impl ComposerStartFixture {
             .unwrap();
         let data = RuntimeProjectData {
             runtime: runtime.clone(),
+            project_contexts: project_context_registry(project, runtime.clone()),
             executor: executor.handle().clone(),
             tracker: Arc::new(ReadTracker {
                 reads: std::sync::Mutex::new(Reads {
@@ -213,6 +214,17 @@ impl ComposerStartFixture {
             generate_command: CommandId::new(),
         }
     }
+}
+
+fn project_context_registry(
+    project: ProjectId,
+    runtime: Runtime,
+) -> Arc<super::super::ProjectRuntimeContexts> {
+    Arc::new(super::super::ProjectRuntimeContexts::for_test(
+        project,
+        runtime,
+        HostProviderRouteSettings::default(),
+    ))
 }
 
 struct ThreadWake(thread::Thread);

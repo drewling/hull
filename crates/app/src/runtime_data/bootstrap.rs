@@ -2,6 +2,8 @@
 mod decisions;
 #[path = "new_work.rs"]
 pub(crate) mod new_work;
+#[path = "bootstrap/project_contexts.rs"]
+mod project_contexts;
 #[path = "project_home.rs"]
 mod project_home;
 #[path = "routines.rs"]
@@ -17,6 +19,7 @@ mod transcript;
 pub(crate) mod user_model;
 #[cfg(target_os = "macos")]
 mod voice;
+mod wake_consumer;
 pub(crate) use decisions::{AnswerSubmissionError, InboxCountOutcome, ProposalTransitionError};
 pub(crate) use project_home::{ProjectHomeLoadOutcome, ProjectHomeTodo};
 pub use runtime_host::RuntimeHost;
@@ -33,10 +36,10 @@ use hull_core::{
 use hull_runtime::{
     CommandReceipt, ConfiguredRouteSummary, DeliverSeatMessageInput, HostProviderRouteSettings,
     ProjectEventSubscription, ProjectListPage, ProviderUsageSnapshot, ProvisionalOutput, Runtime,
-    RuntimeCommand, RuntimeError, SeatMessageDelivery, SeatMessageExecution, ShutdownMode,
-    open_host_runtime,
+    RuntimeCommand, RuntimeError, SeatMessageDelivery, SeatMessageExecution, open_host_runtime,
 };
 use hull_runtime::{CreateWorkInput, StoreError};
+use project_contexts::{ProjectRuntimeContext, ProjectRuntimeContexts};
 use std::{
     future::Future,
     path::PathBuf,
@@ -355,6 +358,7 @@ type EventProjectionBarrier = Arc<Mutex<Option<(mpsc::Sender<()>, Arc<Notify>)>>
 #[derive(Clone)]
 pub struct RuntimeProjectData {
     runtime: Runtime,
+    project_contexts: Arc<ProjectRuntimeContexts>,
     executor: Handle,
     tracker: Arc<ReadTracker>,
     #[cfg(test)]
@@ -396,6 +400,11 @@ impl RuntimeProjectData {
         project_name: impl Into<String>,
     ) -> Self {
         Self {
+            project_contexts: Arc::new(ProjectRuntimeContexts::for_test(
+                project,
+                runtime.clone(),
+                HostProviderRouteSettings::default(),
+            )),
             runtime,
             executor,
             route_settings: HostProviderRouteSettings::default(),
@@ -682,7 +691,6 @@ impl RuntimeProjectData {
         seat: RuntimeSeatView,
         text: String,
     ) -> Result<SeatMessageResult, String> {
-        self.resolve_start_route()?;
         let task = TaskId::new();
         let scope = Scope::new(self.project, None, None)
             .map_err(|_| "The project scope could not be prepared for this seat.".to_owned())?;
@@ -807,6 +815,7 @@ impl RuntimeProjectData {
     pub fn for_project(&self, project: ProjectId, project_name: impl Into<String>) -> Self {
         Self {
             runtime: self.runtime.clone(),
+            project_contexts: self.project_contexts.clone(),
             executor: self.executor.clone(),
             tracker: self.tracker.clone(),
             #[cfg(test)]
@@ -823,6 +832,17 @@ impl RuntimeProjectData {
             project,
             project_name: project_name.into(),
         }
+    }
+
+    async fn project_runtime_context(
+        &self,
+        project: ProjectId,
+    ) -> Result<ProjectRuntimeContext, String> {
+        let contexts = self.project_contexts.clone();
+        self.executor
+            .spawn(async move { contexts.ensure(project).await })
+            .await
+            .map_err(|_| "The Runtime stopped before opening the project context.".to_owned())?
     }
 
     pub(crate) async fn latest_project_undo_file_count(
@@ -890,13 +910,23 @@ impl RuntimeProjectData {
                 };
             }
         };
-        let runtime = self.runtime.clone();
+        let base_runtime = self.runtime.clone();
+        let contexts = self.project_contexts.clone();
         let project = selection.project();
         let task = self.executor.spawn(async move {
             let _guard = guard;
-            if let Err(error) = runtime.ensure_default_project_lead(project).await {
-                tracing::warn!(%project, %error, "project lead is unavailable after opening project");
-            }
+            let runtime = match contexts.ensure(project).await {
+                Ok(context) => {
+                    if let Err(error) = context.runtime.ensure_default_project_lead(project).await {
+                        tracing::warn!(%project, %error, "project lead is unavailable after opening project");
+                    }
+                    context.runtime
+                }
+                Err(error) => {
+                    tracing::warn!(%project, %error, "project agent context is unavailable; project remains readable but agent work is paused");
+                    base_runtime
+                }
+            };
             runtime
                 .seat_view_snapshot(project, PROJECT_SEAT_LIMIT)
                 .await
@@ -1004,18 +1034,29 @@ impl RuntimeProjectData {
         {
             return Err("The work request is invalid. Review it and try again.".to_owned());
         }
-        let resolved = self.resolve_start_route()?;
-        let runtime = self.runtime.clone();
         let project = self.project;
+        let context = self.project_runtime_context(project).await?;
+        let route_settings = if self.project_contexts.is_startup_project(project) {
+            self.route_settings.clone()
+        } else {
+            context.route_settings.clone()
+        };
+        let resolved = Self::resolve_start_route_with_settings(&route_settings)?;
+        let runtime = context.runtime;
         let ensure_seat = hull_runtime::EnsureNativeSeatForStart {
             request_id: plan.seat_request_id,
             project,
             candidate_seat: plan.create.owner,
             explicitly_selected_seat: plan.explicit_seat,
         };
+        let runtime_for_seat = runtime.clone();
         let seat = self
             .executor
-            .spawn(async move { runtime.ensure_native_seat_for_start(ensure_seat).await })
+            .spawn(async move {
+                runtime_for_seat
+                    .ensure_native_seat_for_start(ensure_seat)
+                    .await
+            })
             .await
             .map_err(|_| {
                 "The Runtime stopped before checking project seats. Retry the same request."
@@ -1031,8 +1072,9 @@ impl RuntimeProjectData {
         let guard = self.tracker.begin_operation().ok_or_else(|| {
             "The Runtime is shutting down. Reopen the project to retry.".to_owned()
         })?;
-        self.persist_start_work(&dispatch_plan).await?;
+        self.persist_start_work(&runtime, &dispatch_plan).await?;
         self.dispatch_start_run(
+            runtime,
             dispatch_plan,
             resolved.route,
             resolved.route_source,
@@ -1058,18 +1100,32 @@ impl RuntimeProjectData {
     }
 
     fn resolve_start_route(&self) -> Result<ResolvedStartRoute, String> {
-        let summary = self.resolve_default_route()?;
+        Self::resolve_start_route_with_settings(&self.route_settings)
+    }
+
+    fn resolve_start_route_with_settings(
+        settings: &HostProviderRouteSettings,
+    ) -> Result<ResolvedStartRoute, String> {
+        let route = settings
+            .default_route
+            .as_ref()
+            .ok_or_else(|| "No default provider route is configured.".to_owned())?;
+        let summary = settings
+            .route_summaries
+            .iter()
+            .find(|summary| &summary.id == route)
+            .ok_or_else(|| {
+                "The default provider route is not available. Check provider settings.".to_owned()
+            })?;
         if !summary.has_credential_metadata {
             return Err(sign_in_reason(summary.provider_name));
         }
         let route = summary.id.clone();
-        let route_source = self
-            .route_settings
+        let route_source = settings
             .route_source
             .clone()
             .ok_or_else(|| "The provider route source is unavailable.".to_owned())?;
-        let defaults = self
-            .route_settings
+        let defaults = settings
             .request_defaults
             .iter()
             .find(|(configured, _)| *configured == route)
@@ -1082,14 +1138,19 @@ impl RuntimeProjectData {
         })
     }
 
-    async fn persist_start_work(&self, plan: &WorkStartPlan) -> Result<(), String> {
-        let runtime = self.runtime.clone();
+    async fn persist_start_work(
+        &self,
+        runtime: &Runtime,
+        plan: &WorkStartPlan,
+    ) -> Result<(), String> {
         let project = self.project;
         let create = plan.create.clone();
+        let task = plan.create.task;
+        let runtime_for_snapshot = runtime.clone();
         let snapshot = self
             .executor
             .spawn(async move {
-                runtime
+                runtime_for_snapshot
                     .seat_view_snapshot(project, PROJECT_SEAT_LIMIT)
                     .await
             })
@@ -1099,11 +1160,11 @@ impl RuntimeProjectData {
         if !hull_runtime::eligible_seat_ids(&snapshot).contains(&create.owner) {
             return Err("That seat is no longer available. Choose another seat and retry.".into());
         }
-        let runtime = self.runtime.clone();
+        let runtime_for_create = runtime.clone();
         let receipt = self
             .executor
             .spawn(async move {
-                runtime
+                runtime_for_create
                     .submit(RuntimeCommand::CreateWork { input: create })
                     .await
             })
@@ -1116,33 +1177,31 @@ impl RuntimeProjectData {
             return Err("The saved work could not be confirmed. Retry the same request.".into());
         }
 
-        let runtime = self.runtime.clone();
-        let project = self.project;
-        let task = plan.create.task;
+        let runtime_for_work = runtime.clone();
         let work = self
             .executor
-            .spawn(async move { runtime.work_snapshot(project, task, 100).await })
+            .spawn(async move { runtime_for_work.work_snapshot(project, task, 100).await })
             .await
             .map_err(|_| "The saved work could not be prepared for a run.".to_owned())?
             .map_err(|_| "The saved work could not be prepared for a run.".to_owned())?;
         if work.execution_input.is_none() {
-            let runtime = self.runtime.clone();
+            let runtime_for_artifact = runtime.clone();
             let authored_message = plan.authored_message.clone();
             let artifact = self
                 .executor
                 .spawn(async move {
-                    runtime
+                    runtime_for_artifact
                         .write_work_execution_input_artifact(project, task, vec![authored_message])
                         .await
                 })
                 .await
                 .map_err(|_| "The authored request could not be saved for the run.".to_owned())?
                 .map_err(|_| "The authored request could not be saved for the run.".to_owned())?;
-            let runtime = self.runtime.clone();
+            let runtime_for_pin = runtime.clone();
             let pin_command = plan.pin_command;
             self.executor
                 .spawn(async move {
-                    runtime
+                    runtime_for_pin
                         .submit(RuntimeCommand::SetWorkExecutionInput {
                             command_id: pin_command,
                             project,
@@ -1164,15 +1223,15 @@ impl RuntimeProjectData {
 
     async fn dispatch_start_run(
         &self,
+        runtime: Runtime,
         plan: WorkStartPlan,
         route: hull_runtime::RouteId,
         route_source: hull_core::SourceRevision,
         defaults: hull_runtime::ProviderRequestDefaults,
         guard: ReadGuard,
     ) -> Result<StartedRun, String> {
-        let mut admitted = self.runtime.subscribe_run_admitted();
-        let provisional = self.runtime.subscribe_provisional();
-        let runtime = self.runtime.clone();
+        let mut admitted = runtime.subscribe_run_admitted();
+        let provisional = runtime.subscribe_provisional();
         let project = self.project;
         let task = plan.create.task;
         let owner = plan.create.owner;

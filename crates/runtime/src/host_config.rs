@@ -12,7 +12,7 @@ use hull_providers::{
 use hull_store::Store;
 use serde::Deserialize;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -184,10 +184,244 @@ pub async fn open_host_runtime(
     )
     .await
     .map_err(OpenHostRuntimeError::Runtime)?;
+    runtime
+        .set_host_project(project)
+        .map_err(OpenHostRuntimeError::Runtime)?;
     Ok(OpenHostRuntime {
         runtime,
         route_settings,
     })
+}
+
+impl Runtime {
+    fn set_host_project(&self, project: ProjectId) -> Result<(), RuntimeError> {
+        let mut host_project = self
+            .inner
+            .host_project
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        *host_project = Some(project);
+        Ok(())
+    }
+
+    /// Installs project-bound host tools and hooks after verifying the project's canonical Store
+    /// root. Re-registering the same project and root is harmless; a changed root is rejected.
+    ///
+    /// # Errors
+    /// Returns an error when the project has no trusted root, its configuration is invalid, or
+    /// its context cannot be installed without colliding with an existing registration.
+    pub async fn register_host_project_context(
+        &self,
+        data_dir: &Path,
+        project: ProjectId,
+    ) -> Result<(), OpenHostRuntimeError> {
+        let _operation = self
+            .begin_public_operation()
+            .map_err(OpenHostRuntimeError::Runtime)?;
+        let root = self.canonical_project_root(project).await?;
+        let existing_root = self
+            .inner
+            .project_host_contexts
+            .read()
+            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::InvalidToolRegistration))?
+            .get(&project)
+            .map(|existing| existing.root.clone());
+        if let Some(existing_root) = existing_root {
+            if existing_root == root {
+                return Ok(());
+            }
+            return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
+                "project host context is already bound to another root",
+            )));
+        }
+
+        let mut tools = self.project_tools(project, &root, data_dir)?;
+
+        let sessions = self
+            .add_project_mcp_tools(project, &root, &mut tools)
+            .await?;
+
+        let context = super::ProjectHostContext {
+            root: root.clone(),
+            tools,
+            hooks: crate::hooks::HookConfigPaths {
+                user_data_dir: data_dir.to_path_buf(),
+                project_root: root,
+            },
+            mcp_sessions: sessions.clone(),
+        };
+        self.install_project_context(project, context, &sessions)
+            .await
+    }
+
+    async fn canonical_project_root(
+        &self,
+        project: ProjectId,
+    ) -> Result<PathBuf, OpenHostRuntimeError> {
+        let roster = self
+            .project_roster(project, 1)
+            .await
+            .map_err(|error| match error {
+                RuntimeError::Store(error) => OpenHostRuntimeError::Store(error),
+                error => OpenHostRuntimeError::Runtime(error),
+            })?;
+        let stored_root = roster.project.root.ok_or_else(|| {
+            OpenHostRuntimeError::ProjectRoot(std::io::Error::other("project has no trusted root"))
+        })?;
+        let root = fs::canonicalize(stored_root).map_err(OpenHostRuntimeError::ProjectRoot)?;
+        if !root.is_dir() {
+            return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
+                "not a directory",
+            )));
+        }
+        Ok(root)
+    }
+
+    fn project_tools(
+        &self,
+        project: ProjectId,
+        root: &Path,
+        data_dir: &Path,
+    ) -> Result<HashMap<String, ToolRegistration>, OpenHostRuntimeError> {
+        let mut tools = HashMap::new();
+        for registration in host_tool_registrations(project, root, data_dir) {
+            if registration.project_scope() != Some(project) {
+                continue;
+            }
+            let schema = registration.schema();
+            let name = schema.name.clone();
+            let bytes = serde_json::to_vec(&schema.schema).map_err(|_| {
+                OpenHostRuntimeError::Runtime(RuntimeError::InvalidToolRegistration)
+            })?;
+            if name.trim().is_empty()
+                || schema.version == 0
+                || schema.schema_hash != ContentHash::sha256(&bytes)
+                || !schema.schema.is_object()
+                || !super::tool_schema::supported_host_tool_schema(&schema.schema)
+                || tools.insert(name, registration).is_some()
+            {
+                return Err(OpenHostRuntimeError::Runtime(
+                    RuntimeError::InvalidToolRegistration,
+                ));
+            }
+        }
+        if tools
+            .keys()
+            .any(|name| self.inner.tools.contains_key(&(None, name.clone())))
+        {
+            return Err(OpenHostRuntimeError::Runtime(
+                RuntimeError::InvalidToolRegistration,
+            ));
+        }
+        Ok(tools)
+    }
+
+    async fn install_project_context(
+        &self,
+        project: ProjectId,
+        context: super::ProjectHostContext,
+        sessions: &[std::sync::Arc<crate::McpSession>],
+    ) -> Result<(), OpenHostRuntimeError> {
+        let context_root = context.root.clone();
+        let existing_root = {
+            let mut contexts = self.inner.project_host_contexts.write().map_err(|_| {
+                OpenHostRuntimeError::Runtime(RuntimeError::InvalidToolRegistration)
+            })?;
+            if let Some(existing) = contexts.get(&project) {
+                Some(existing.root.clone())
+            } else {
+                contexts.insert(project, context);
+                None
+            }
+        };
+        if let Some(existing_root) = existing_root {
+            let same_root = existing_root == context_root;
+            let _ = crate::close_mcp_sessions(sessions).await;
+            if same_root {
+                return Ok(());
+            }
+            return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
+                "project host context is already bound to another root",
+            )));
+        }
+        Ok(())
+    }
+
+    async fn add_project_mcp_tools(
+        &self,
+        project: ProjectId,
+        root: &Path,
+        tools: &mut HashMap<String, ToolRegistration>,
+    ) -> Result<Vec<std::sync::Arc<crate::McpSession>>, OpenHostRuntimeError> {
+        let servers =
+            load_project_mcp_servers(project, root).map_err(OpenHostRuntimeError::McpConfig)?;
+        let mut sessions = Vec::with_capacity(servers.len());
+        let mut session_keys = HashSet::new();
+        for registration in servers {
+            if !session_keys.insert(registration.key.clone()) {
+                let _ = crate::close_mcp_sessions(&sessions).await;
+                return Err(OpenHostRuntimeError::Runtime(RuntimeError::McpSetup));
+            }
+            let key = registration.key;
+            let connection = match registration.transport {
+                crate::McpTransportConfig::Stdio(server) => {
+                    crate::McpSession::connect_stdio(
+                        key,
+                        server,
+                        tokio_util::sync::CancellationToken::new(),
+                    )
+                    .await
+                }
+                crate::McpTransportConfig::StreamableHttp {
+                    endpoint,
+                    bearer_token,
+                } => {
+                    crate::McpSession::connect_http(
+                        key,
+                        endpoint,
+                        bearer_token,
+                        tokio_util::sync::CancellationToken::new(),
+                    )
+                    .await
+                }
+            };
+            let session = if let Ok(session) = connection {
+                std::sync::Arc::new(session)
+            } else {
+                let _ = crate::close_mcp_sessions(&sessions).await;
+                return Err(OpenHostRuntimeError::Runtime(RuntimeError::McpSetup));
+            };
+            let Ok(schemas) = session.discover_tools().await else {
+                let _ = session.close().await;
+                let _ = crate::close_mcp_sessions(&sessions).await;
+                return Err(OpenHostRuntimeError::Runtime(RuntimeError::McpSetup));
+            };
+            let Ok(catalog_bytes) = serde_json::to_vec(&schemas) else {
+                let _ = session.close().await;
+                let _ = crate::close_mcp_sessions(&sessions).await;
+                return Err(OpenHostRuntimeError::Runtime(
+                    RuntimeError::InvalidToolRegistration,
+                ));
+            };
+            let revision = ContentHash::sha256(&catalog_bytes);
+            for schema in schemas {
+                let registration =
+                    ToolRegistration::mcp(project, session.clone(), revision.clone(), schema);
+                let name = registration.schema().name.clone();
+                if self.inner.tools.contains_key(&(None, name.clone()))
+                    || tools.insert(name, registration).is_some()
+                {
+                    let _ = session.close().await;
+                    let _ = crate::close_mcp_sessions(&sessions).await;
+                    return Err(OpenHostRuntimeError::Runtime(
+                        RuntimeError::InvalidToolRegistration,
+                    ));
+                }
+            }
+            sessions.push(session);
+        }
+        Ok(sessions)
+    }
 }
 
 /// Builds the host-authorized tool set shared by app and CLI Runtime instances.
@@ -233,6 +467,7 @@ fn host_tool_registrations_with_user_root(
     tools.push(ToolRegistration::project_create_pod(project));
     tools.push(ToolRegistration::project_rename_pod(project));
     tools.push(ToolRegistration::project_set_seat_pod(project));
+    tools.push(ToolRegistration::project_delegate_work(project));
     tools
 }
 
