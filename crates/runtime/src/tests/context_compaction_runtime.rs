@@ -1144,6 +1144,8 @@ async fn automatic_checkpoint_can_extend_manual_checkpoint_lineage() {
         .bind_generation(source_run, source_attempt)
         .unwrap();
     operation.complete_generation(&runtime).await.unwrap();
+    drop(operation_ref);
+    drop(operation);
 
     let manual = runtime
         .compact_context(CompactContextInput {
@@ -1172,6 +1174,8 @@ async fn automatic_checkpoint_can_extend_manual_checkpoint_lineage() {
         .complete_without_generation(&runtime)
         .await
         .unwrap();
+    drop(release_operation_ref);
+    drop(release_operation);
 
     let automatic_task = TaskId::new();
     runtime
@@ -1266,7 +1270,7 @@ async fn automatic_checkpoint_can_extend_manual_checkpoint_lineage() {
             source_high_water: transcript_snapshot.high_water,
             source_transcript_fingerprint: transcript_snapshot.fingerprint,
             owner_generation: automatic_lease.fence.generation,
-            source_prefix: &source_history,
+            source_prefix: &source_history[..1],
             parent_checkpoint_hash: Some(manual.checkpoint_hash.clone()),
             model: "test-model".into(),
             summary: Message::new(
@@ -1321,6 +1325,8 @@ async fn automatic_checkpoint_can_extend_manual_checkpoint_lineage() {
         .complete_generation(&runtime)
         .await
         .unwrap();
+    drop(automatic_operation_ref);
+    drop(automatic_operation);
 
     let references = runtime
         .context_checkpoint_references(project, seat)
@@ -1342,10 +1348,86 @@ async fn automatic_checkpoint_can_extend_manual_checkpoint_lineage() {
         serde_json::from_slice(&std::fs::read(&references[1].path).unwrap()).unwrap();
     assert_eq!(
         automatic_child.parent_checkpoint_hash,
-        Some(manual.checkpoint_hash),
+        Some(manual.checkpoint_hash.clone()),
         "automatic compaction must retain its manual parent"
     );
+    assert_eq!(automatic_child.covered_message_count, 1);
+
+    let followup_holder = format!("manual-after-automatic:{automatic_run}");
+    let followup_now = Timestamp::from_utc(chrono::Utc::now());
+    let followup_lease = runtime
+        .acquire_owner(
+            project,
+            seat,
+            followup_holder.clone(),
+            Timestamp::from_utc(
+                followup_now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),
+            ),
+        )
+        .await
+        .unwrap();
+    let followup_input = CompactContextInput {
+        command_id: CommandId::new(),
+        project,
+        seat,
+        owner: followup_lease.fence,
+        route: RouteId::from("scripted-route"),
+        what_to_keep: Some("Preserve the decision and next action".into()),
+        effort: None,
+        max_output_tokens: None,
+        cancellation: CancellationToken::new(),
+    };
+    let followup = runtime
+        .compact_context(followup_input.clone())
+        .await
+        .unwrap();
+    assert_eq!(followup.revision, 3);
+    assert_eq!(followup.source_run, automatic_run);
+    assert_eq!(manual_calls.load(Ordering::SeqCst), 2);
+
+    let release_operation = runtime.begin_project_operation(project).await.unwrap();
+    let release_ref = release_operation.reference();
+    runtime
+        .store_call(move |store| {
+            store.release_owner(followup_lease.fence, &followup_holder, &release_ref)
+        })
+        .await
+        .unwrap();
+    release_operation
+        .complete_without_generation(&runtime)
+        .await
+        .unwrap();
+    drop(release_operation);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+    let reopened = test_runtime_with(
+        root.path(),
+        Arc::new(ManualSummaryProvider {
+            calls: manual_calls.clone(),
+        }),
+    );
+    let replayed_followup = reopened.compact_context(followup_input).await.unwrap();
+    assert_eq!(replayed_followup, followup);
+    assert_eq!(
+        manual_calls.load(Ordering::SeqCst),
+        2,
+        "restart retry replays the durable receipt without summarizing again"
+    );
+    let reopened_references = reopened
+        .context_checkpoint_references(project, seat)
+        .await
+        .unwrap();
+    assert_eq!(reopened_references.len(), 3);
+    let manual_child: context_compaction::SummaryCheckpoint =
+        serde_json::from_slice(&std::fs::read(&reopened_references[2].path).unwrap()).unwrap();
+    assert_eq!(
+        manual_child.parent_checkpoint_hash,
+        Some(automatic_candidate.content_hash.clone()),
+        "manual compaction after automatic compaction must retain its automatic parent"
+    );
+    assert_eq!(manual_child.covered_message_count, 1);
+    assert!(manual_child.owner_generation > automatic_child.owner_generation);
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]

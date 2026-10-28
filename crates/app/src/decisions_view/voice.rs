@@ -298,66 +298,86 @@ impl DecisionsView {
             let result = data.stop_voice_capture(session).await;
             let _ = cx.update_window(window, |_, window, app| {
                 let _ = this.update(app, |this, app| {
-                    let Some(context) = this.inbox_voice.context.clone() else { return };
-                    if !transcription_attempt_is_current(
-                        attempt,
-                        session,
-                        context.attempt,
-                        this.inbox_voice.state,
-                    ) {
-                        return;
-                    }
-                    let decision_pin = context.target.decision();
-                    let current = this.state.can_answer()
-                        && decision_pin.is_some_and(|(id, revision)| this.state.selected().is_some_and(|snapshot| {
-                            snapshot.request.id == id && snapshot.request.revision == revision
-                        }))
-                        && this.editor_decision == decision_pin.map(|(id, _)| id)
-                        && this.inbox_voice.target_id == context.target.target_id()
-                        && this.inbox_voice.revision == context.target.draft_revision();
-                    if !current {
-                        this.inbox_voice.context = None;
-                        this.inbox_voice.state = VoiceState::Failed;
-                        this.state.answer_status = Some("The answer changed during recording. The transcript was not inserted. Record again.".to_owned());
-                        app.notify();
-                        return;
-                    }
-                    match result {
-                        Ok(VoiceUpdate::Draft { target, text, .. }) if target == context.target => {
-                            if let Some((replacement, cursor)) = replace_at_selection(
-                                &context.previous_text,
-                                context.selection,
-                                text.as_str(),
-                            ) {
-                                this.inbox_voice.context = None;
-                                this.inbox_voice.state = VoiceState::Draft;
-                                this.state.draft.clone_from(&replacement);
-                                this.state.answer_status = Some("Transcript added to the editable answer. Review it before answering.".to_owned());
-                                this.editor.update(app, |editor, app| {
-                                    editor.replace_all(replacement, window, app);
-                                    editor.set_selected_range(cursor..cursor, app);
-                                });
-                            } else {
-                                this.inbox_voice.context = None;
-                                this.inbox_voice.state = VoiceState::Failed;
-                                this.state.answer_status = Some("The answer selection changed. The transcript was not inserted.".to_owned());
-                            }
-                        }
-                        Ok(_) => {
-                            this.inbox_voice.context = None;
-                            this.inbox_voice.state = VoiceState::Failed;
-                            this.state.answer_status = Some("No transcript was produced. You can record again.".to_owned());
-                        }
-                        Err(error) => {
-                            this.inbox_voice.context = None;
-                            this.inbox_voice.state = VoiceState::Failed;
-                            this.state.answer_status = Some(voice_error_message(&error));
-                        }
-                    }
-                    app.notify();
+                    this.finish_answer_transcription(attempt, session, result, window, app);
                 });
             });
-        }).detach();
+        })
+        .detach();
+    }
+
+    fn finish_answer_transcription(
+        &mut self,
+        attempt: VoiceTargetId,
+        session: VoiceSessionId,
+        result: Result<VoiceUpdate, crate::shell::runtime_data::VoiceTaskError>,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(context) = self.inbox_voice.context.clone() else {
+            return;
+        };
+        if !transcription_attempt_is_current(
+            attempt,
+            session,
+            context.attempt,
+            self.inbox_voice.state,
+        ) {
+            return;
+        }
+        let decision_pin = context.target.decision();
+        let current = self.state.can_answer()
+            && decision_pin.is_some_and(|(id, revision)| {
+                self.state.selected().is_some_and(|snapshot| {
+                    snapshot.request.id == id && snapshot.request.revision == revision
+                })
+            })
+            && self.editor_decision == decision_pin.map(|(id, _)| id)
+            && self.inbox_voice.target_id == context.target.target_id()
+            && self.inbox_voice.revision == context.target.draft_revision();
+        if !current {
+            self.inbox_voice.context = None;
+            self.inbox_voice.state = VoiceState::Failed;
+            self.state.answer_status = Some("The answer changed during recording. The transcript was not inserted. Record again.".to_owned());
+            cx.notify();
+            return;
+        }
+        match result {
+            Ok(VoiceUpdate::Draft { target, text, .. }) if target == context.target => {
+                if let Some((replacement, cursor)) =
+                    replace_at_selection(&context.previous_text, context.selection, text.as_str())
+                {
+                    self.inbox_voice.context = None;
+                    self.inbox_voice.state = VoiceState::Draft;
+                    self.state.draft.clone_from(&replacement);
+                    self.state.answer_status = Some(
+                        "Transcript added to the editable answer. Review it before answering."
+                            .to_owned(),
+                    );
+                    self.editor.update(cx, |editor, cx| {
+                        editor.replace_all(replacement, window, cx);
+                        editor.set_selected_range(cursor..cursor, cx);
+                    });
+                } else {
+                    self.inbox_voice.context = None;
+                    self.inbox_voice.state = VoiceState::Failed;
+                    self.state.answer_status = Some(
+                        "The answer selection changed. The transcript was not inserted.".to_owned(),
+                    );
+                }
+            }
+            Ok(_) => {
+                self.inbox_voice.context = None;
+                self.inbox_voice.state = VoiceState::Failed;
+                self.state.answer_status =
+                    Some("No transcript was produced. You can record again.".to_owned());
+            }
+            Err(error) => {
+                self.inbox_voice.context = None;
+                self.inbox_voice.state = VoiceState::Failed;
+                self.state.answer_status = Some(voice_error_message(&error));
+            }
+        }
+        cx.notify();
     }
 
     pub(super) fn cancel_answer_recording(&mut self, cx: &mut Context<Self>) {
@@ -483,6 +503,222 @@ mod tests {
         voice_start_attempt_is_current,
     };
     use hull_core::VoiceSessionId;
+
+    #[gpui::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Exercises stale and valid completion through the mounted Inbox lifecycle."
+    )]
+    fn mounted_inbox_rejects_stale_completion_and_inserts_current_transcript(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::shell::runtime_data::RuntimeProjectData;
+        use gpui::AppContext;
+        use hull_core::{
+            CommandId, ProjectId, TranscriptText, VoiceCancellation, VoiceTarget, VoiceUpdate,
+        };
+        use hull_runtime::{Runtime, RuntimeCommand, Store};
+
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+
+        let root = tempfile::tempdir().expect("voice test data directory");
+        let project = ProjectId::new();
+        let runtime = Runtime::new(
+            Store::open(root.path().join("inbox-voice-race.sqlite")).expect("test store"),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .expect("test runtime");
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test executor");
+        executor
+            .block_on(runtime.submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Inbox voice race test".into(),
+                root: Some(root.path().to_owned()),
+            }))
+            .expect("test project");
+        let data = RuntimeProjectData::for_test(
+            runtime,
+            executor.handle().clone(),
+            project,
+            "Inbox voice race test",
+        );
+        let test_driver = test_cx.clone();
+        let (view, window) = test_cx.add_window_view(move |window, cx| {
+            super::super::DecisionsView::new(
+                data,
+                hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                false,
+                window,
+                cx,
+            )
+        });
+
+        let (completion_tx, completion_rx) = tokio::sync::oneshot::channel();
+        let (new_attempt, new_session, new_target) = window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.load_task = None;
+                let (mut snapshot, _) = crate::decisions::tests::fixture();
+                snapshot.request.scope =
+                    hull_core::Scope::new(project, None, None).expect("project scope");
+                let decision = snapshot.request.id;
+                view.state.rows = vec![snapshot.clone()];
+                view.state.authorized_projects = vec![project];
+                view.state.status = crate::decisions::InboxStatus::Ready;
+                view.state.inbox_count = crate::decisions::InboxCountState::Ready(1);
+                assert!(view.state.select(Some(decision)));
+                view.detail_open = true;
+                view.editor_decision = Some(decision);
+
+                let previous_text = "prefix target suffix".to_owned();
+                view.editor.update(cx, |editor, cx| {
+                    editor.set_value(previous_text.clone(), window, cx);
+                    editor.set_selected_range(7..13, cx);
+                });
+                view.state.draft.clone_from(&previous_text);
+                let target_id = hull_core::VoiceTargetId::new();
+                let revision = view.inbox_voice.revision;
+                let target = VoiceTarget::decision_answer(
+                    project,
+                    None,
+                    None,
+                    target_id,
+                    revision,
+                    decision,
+                    snapshot.request.revision,
+                );
+                let old_attempt = hull_core::VoiceTargetId::new();
+                let old_session = VoiceSessionId::new();
+                view.inbox_voice.context = Some(super::VoiceContext {
+                    attempt: old_attempt,
+                    target: target.clone(),
+                    cancellation: VoiceCancellation::new(),
+                    selection: 7..13,
+                    previous_text: previous_text.clone(),
+                });
+                view.inbox_voice.target_id = target_id;
+                view.inbox_voice.revision = revision;
+                view.inbox_voice.state = VoiceState::Transcribing {
+                    session: old_session,
+                };
+
+                let window_handle = view.window_handle;
+                cx.spawn(async move |this, cx| {
+                    let Ok(result) = completion_rx.await else {
+                        return;
+                    };
+                    let _ = cx.update_window(window_handle, |_, window, app| {
+                        let _ = this.update(app, |this, app| {
+                            this.finish_answer_transcription(
+                                old_attempt,
+                                old_session,
+                                result,
+                                window,
+                                app,
+                            );
+                        });
+                    });
+                })
+                .detach();
+
+                view.cancel_answer_recording(cx);
+                let new_attempt = hull_core::VoiceTargetId::new();
+                let new_session = VoiceSessionId::new();
+                view.inbox_voice.context = Some(super::VoiceContext {
+                    attempt: new_attempt,
+                    target: target.clone(),
+                    cancellation: VoiceCancellation::new(),
+                    selection: 7..13,
+                    previous_text,
+                });
+                view.inbox_voice.state = VoiceState::Transcribing {
+                    session: new_session,
+                };
+                (new_attempt, new_session, target)
+            })
+        });
+
+        completion_tx
+            .send(Err(crate::shell::runtime_data::VoiceTaskError::Operation(
+                hull_runtime::VoiceOperationError::Cancelled,
+            )))
+            .expect("delayed completion receiver remains alive");
+        test_driver.run_until_parked();
+
+        let current = window.update(|_, cx| {
+            let view = view.read(cx);
+            (
+                view.inbox_voice
+                    .context
+                    .as_ref()
+                    .map(|context| context.attempt),
+                view.inbox_voice.state,
+                view.state.answer_status.clone(),
+            )
+        });
+        assert_eq!(current.0, Some(new_attempt));
+        assert!(
+            matches!(current.1, VoiceState::Transcribing { session } if session == new_session)
+        );
+        assert_eq!(
+            current.2.as_deref(),
+            Some("Recording cancelled. Your answer draft is unchanged.")
+        );
+
+        let transcript = TranscriptText::new("spoken words", 64).expect("valid transcript");
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.finish_answer_transcription(
+                    new_attempt,
+                    new_session,
+                    Ok(VoiceUpdate::Draft {
+                        session: new_session,
+                        target: new_target,
+                        text: transcript,
+                    }),
+                    window,
+                    cx,
+                );
+            });
+        });
+
+        let inserted = window.update(|_, cx| {
+            let view = view.read(cx);
+            let editor = view.editor.read(cx);
+            (
+                view.state.draft.clone(),
+                editor.value().to_string(),
+                editor.selected_range(),
+                view.inbox_voice.state,
+                view.state.answer_status.clone(),
+                view.answer_task.is_none(),
+                view.confirmation.is_none(),
+            )
+        });
+        assert_eq!(inserted.0, "prefix spoken words suffix");
+        assert_eq!(inserted.1, "prefix spoken words suffix");
+        assert_eq!(inserted.2, 19..19);
+        assert!(matches!(inserted.3, VoiceState::Draft));
+        assert_eq!(
+            inserted.4.as_deref(),
+            Some("Transcript added to the editable answer. Review it before answering.")
+        );
+        assert!(
+            inserted.5,
+            "transcript completion must not submit an answer"
+        );
+        assert!(
+            inserted.6,
+            "transcript completion must not open confirmation"
+        );
+    }
 
     #[test]
     fn delayed_start_after_selection_change_cannot_adopt_the_new_attempt() {
