@@ -117,6 +117,11 @@ def clippy_cargo_command(args: list[str]) -> list[str]:
     ):
         return args
 
+    # A config file may set a workspace wrapper, so leave configured Clippy
+    # commands to Cargo rather than overriding their compiler selection.
+    if any(option == "--config" or option.startswith("--config=") for option in args):
+        return args
+
     clippy_options = args[command_index + 1 :]
     separator = (
         clippy_options.index("--") if "--" in clippy_options else len(clippy_options)
@@ -127,15 +132,6 @@ def clippy_cargo_command(args: list[str]) -> list[str]:
         for option in ("-h", "--help", "-V", "--version", "--explain")
     ):
         return args
-
-    for index, option in enumerate(args):
-        config = None
-        if option == "--config" and index + 1 < len(args):
-            config = args[index + 1]
-        elif option.startswith("--config="):
-            config = option.partition("=")[2]
-        if config and config.partition("=")[0].strip() == "build.rustc-workspace-wrapper":
-            return args
 
     cargo_options: list[str] = []
     clippy_args: list[str] = []
