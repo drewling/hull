@@ -240,11 +240,12 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            if recovery_authorized {
-                validate_run_recovery_fence(&transaction, run, fence)?;
+            let original_run_fence = if recovery_authorized {
+                Some(validate_run_recovery_fence(&transaction, run, fence)?.1)
             } else {
                 let _ = validate_run_terminal_fence(&transaction, run, fence)?;
-            }
+                None
+            };
             let context = load_run_context(&transaction, run)?;
             let current: Option<(String, String, i64)> = transaction
                 .query_row(
@@ -264,7 +265,7 @@ impl Store {
                 )
                 .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             );
-            if attempt_fence != fence
+            if attempt_fence != original_run_fence.unwrap_or(fence)
                 || parse_attempt_state(&current.0)? != AttemptState::Running
                 || state == AttemptState::Running
             {
@@ -471,7 +472,7 @@ impl Store {
                 return Ok(receipt);
             }
             let handed_off_source = if recovery_authorized {
-                validate_run_recovery_fence(&transaction, run, fence)?;
+                let _ = validate_run_recovery_fence(&transaction, run, fence)?;
                 false
             } else {
                 validate_run_terminal_fence(&transaction, run, fence)?.1
