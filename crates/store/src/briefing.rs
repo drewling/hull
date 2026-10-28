@@ -932,7 +932,7 @@ mod tests {
         };
         before
             .execute_batch(
-                "DROP TABLE seat_turn_limits; DROP TABLE routine_occurrences; DROP TABLE routine_revisions; DROP TABLE routines; DROP TABLE work_execution_inputs; DROP TABLE user_model_revisions; DROP TABLE user_model_episodes; DROP TABLE user_model_sources; DROP TABLE user_model_aggregates; DROP TABLE seat_todo_plans; DROP TABLE context_compaction_checkpoints; DROP INDEX seats_by_project_pod; ALTER TABLE seats DROP COLUMN pod_id; DROP INDEX pods_by_project_created; DROP TABLE pods; DROP INDEX projects_by_archive_order; ALTER TABLE projects DROP COLUMN archived_at; ALTER TABLE projects DROP COLUMN sort_order; ALTER TABLE projects DROP COLUMN root; ALTER TABLE work_evidence DROP COLUMN event_cursor; PRAGMA user_version=16;",
+                "DROP TABLE seat_turn_limits; DROP TABLE routine_occurrences; DROP TABLE routine_revisions; DROP TABLE routines; DROP TABLE work_execution_inputs; DROP TABLE user_model_revisions; DROP TABLE user_model_episodes; DROP TABLE user_model_sources; DROP TABLE user_model_aggregates; DROP TABLE seat_todo_plans; DROP TABLE context_compaction_checkpoints; DROP INDEX seats_by_project_pod; ALTER TABLE seats DROP COLUMN pod_id; DROP INDEX pods_by_project_created; DROP TABLE pods; DROP INDEX projects_by_archive_order; ALTER TABLE projects DROP COLUMN archived_at; ALTER TABLE projects DROP COLUMN sort_order; ALTER TABLE projects DROP COLUMN root; ALTER TABLE work_evidence DROP COLUMN event_cursor; ALTER TABLE queue_items DROP COLUMN handoff_context_json; PRAGMA user_version=16;",
             )
             .unwrap();
         drop(before);
