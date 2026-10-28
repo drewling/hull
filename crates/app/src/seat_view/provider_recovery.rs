@@ -101,6 +101,14 @@ pub(super) fn from_status(
                         provider_name: "provider",
                     }],
                 )
+            } else if options.is_empty() {
+                (
+                    "No provider route is configured for this project.".to_owned(),
+                    "Refresh settings".to_owned(),
+                    vec![Action::Refresh {
+                        provider_name: "provider",
+                    }],
+                )
             } else {
                 (
                     "No provider route is configured for this project.".to_owned(),
@@ -409,6 +417,19 @@ mod tests {
                 provider_name: "OpenAI",
             }]
         );
+        assert!(feedback.blocks_send);
+    }
+
+    #[test]
+    fn missing_route_without_profiles_can_refresh_settings() {
+        let feedback = from_status(&ProviderRecoveryStatus::NoRoute, &[], None)
+            .expect("missing route has recovery guidance");
+
+        assert_eq!(feedback.action_label, "Refresh settings");
+        assert!(matches!(
+            feedback.actions.as_slice(),
+            [Action::Refresh { .. }]
+        ));
         assert!(feedback.blocks_send);
     }
 
