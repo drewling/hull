@@ -292,12 +292,18 @@ impl RoutinesView {
                             .label("Review draft")
                             .small()
                             .ghost()
-                            .on_click(cx.listener(|this, _, _, cx| this.review_conflict_draft(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.review_conflict_draft(window, cx);
+                            })),
                     );
                 }
                 notice_row = notice_row.child(
                     Button::new("routine-conflict-dismiss")
-                        .label("Dismiss")
+                        .label(if notice.edited_routine.is_some() {
+                            "Discard draft"
+                        } else {
+                            "Dismiss"
+                        })
                         .small()
                         .ghost()
                         .on_click(cx.listener(|this, _, _, cx| this.dismiss_conflict_notice(cx))),

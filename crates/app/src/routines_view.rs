@@ -116,6 +116,7 @@ pub(crate) struct RoutinesView {
     mutation_busy: bool,
     mutation_error: Option<&'static str>,
     revision_conflict: Option<RevisionConflictNotice>,
+    conflict_draft: Option<ConflictDraft>,
     edit_base_state: EditBaseState,
     editor_open: bool,
     focus_title_after_open: bool,
@@ -158,6 +159,15 @@ struct RevisionConflictNotice {
     stage: RevisionConflictStage,
     edited_routine: Option<RoutineId>,
     edit_rebased: bool,
+}
+
+#[derive(Clone)]
+struct ConflictDraft {
+    editing: RoutineDefinition,
+    selected_target: Option<SeatId>,
+    weekly: Option<bool>,
+    title: String,
+    time: String,
 }
 
 #[derive(Clone)]
@@ -237,6 +247,7 @@ impl RoutinesView {
             mutation_busy: false,
             mutation_error: None,
             revision_conflict: None,
+            conflict_draft: None,
             edit_base_state: EditBaseState::Current,
             editor_open: false,
             focus_title_after_open: false,
@@ -304,10 +315,27 @@ impl RoutinesView {
         if !self.load_last_runs_capture() {
             self.state.error = true;
         }
+        let draft = self.state.rows.first().cloned();
+        if let Some(routine) = draft.as_ref() {
+            self.editing = Some(routine.clone());
+            self.selected_target = Some(routine.target);
+            self.weekly = match &routine.recurrence {
+                Recurrence::Daily { .. } => Some(false),
+                Recurrence::Weekly { .. } => Some(true),
+                Recurrence::OneOff { .. } => None,
+            };
+            self.conflict_draft = Some(ConflictDraft {
+                editing: routine.clone(),
+                selected_target: Some(routine.target),
+                weekly: self.weekly,
+                title: format!("{} (draft)", routine.work.outcome),
+                time: recurrence_time(&routine.recurrence),
+            });
+        }
         self.revision_conflict = Some(RevisionConflictNotice {
             stage: RevisionConflictStage::Refreshed,
-            edited_routine: None,
-            edit_rebased: false,
+            edited_routine: draft.map(|routine| routine.id),
+            edit_rebased: true,
         });
     }
 
@@ -428,6 +456,7 @@ impl RoutinesView {
             self.mutation_busy = false;
             self.mutation_error = None;
             self.revision_conflict = None;
+            self.conflict_draft = None;
             self.edit_base_state = EditBaseState::Current;
             #[cfg(debug_assertions)]
             match self.capture_fixture {
@@ -467,7 +496,28 @@ impl RoutinesView {
         self.reload(cx);
     }
 
-    fn review_conflict_draft(&mut self, cx: &mut Context<Self>) {
+    fn review_conflict_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(draft) = self.conflict_draft.clone() {
+            self.editing = Some(draft.editing);
+            self.selected_target = draft.selected_target;
+            self.weekly = draft.weekly;
+            self.outcome_input.update(cx, |input, cx| {
+                input.set_value(draft.title, window, cx);
+            });
+            self.time_input.update(cx, |input, cx| {
+                input.set_value(draft.time, window, cx);
+            });
+            self.instruction_input
+                .update(cx, |input, cx| input.set_value(String::new(), window, cx));
+            self.edit_base_state = if self
+                .revision_conflict
+                .is_some_and(|notice| !notice.edit_rebased)
+            {
+                EditBaseState::Stale
+            } else {
+                EditBaseState::Current
+            };
+        }
         self.editor_open = true;
         self.focus_title_after_open = true;
         cx.notify();
@@ -475,7 +525,29 @@ impl RoutinesView {
 
     fn dismiss_conflict_notice(&mut self, cx: &mut Context<Self>) {
         self.revision_conflict = None;
+        self.conflict_draft = None;
         cx.notify();
+    }
+
+    fn conflict_draft_snapshot(&self, cx: &Context<Self>) -> Option<ConflictDraft> {
+        self.editing.clone().map(|editing| ConflictDraft {
+            editing,
+            selected_target: self.selected_target,
+            weekly: self.weekly,
+            title: self.outcome_input.read(cx).value().to_string(),
+            time: self.time_input.read(cx).value().to_string(),
+        })
+    }
+
+    fn clear_resolved_conflict_draft(&mut self, edited_routine: Option<RoutineId>) {
+        if edited_routine.is_some_and(|routine| {
+            self.conflict_draft
+                .as_ref()
+                .is_some_and(|draft| draft.editing.id == routine)
+        }) {
+            self.conflict_draft = None;
+            self.revision_conflict = None;
+        }
     }
 
     fn load_more(&mut self, cx: &mut Context<Self>) {
@@ -527,6 +599,14 @@ impl RoutinesView {
                             }
                             let edit_rebased = notice.edited_routine.is_none()
                                 || view.edit_base_state == EditBaseState::Current;
+                            if edit_rebased
+                                && let Some(draft) = view.conflict_draft.as_mut()
+                                && let Some(current) = notice.edited_routine.and_then(|id| {
+                                    view.state.rows.iter().find(|row| row.id == id).cloned()
+                                })
+                            {
+                                draft.editing = current;
+                            }
                             view.revision_conflict = Some(RevisionConflictNotice {
                                 stage: RevisionConflictStage::Refreshed,
                                 edit_rebased,
@@ -707,6 +787,21 @@ impl RoutinesView {
     }
 
     fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(draft) = self.conflict_draft.as_mut()
+            && self
+                .editing
+                .as_ref()
+                .is_some_and(|editing| editing.id == draft.editing.id)
+        {
+            draft.editing = self
+                .editing
+                .clone()
+                .unwrap_or_else(|| draft.editing.clone());
+            draft.selected_target = self.selected_target;
+            draft.weekly = self.weekly;
+            draft.title = self.outcome_input.read(cx).value().to_string();
+            draft.time = self.time_input.read(cx).value().to_string();
+        }
         self.editor_open = false;
         self.editing = None;
         self.edit_base_state = EditBaseState::Current;
@@ -776,6 +871,14 @@ impl RoutinesView {
     }
 
     fn begin_save(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.conflict_draft.as_ref().is_some_and(|draft| {
+            self.editing.as_ref().map(|editing| editing.id) != Some(draft.editing.id)
+        }) {
+            self.editor_error =
+                Some("Review or discard the preserved draft before saving another routine.");
+            cx.notify();
+            return;
+        }
         if self.edit_base_state == EditBaseState::Stale {
             self.editor_error = Some(
                 "The current routine version is not visible yet. Close this draft and locate the current routine before saving.",
@@ -961,10 +1064,13 @@ impl RoutinesView {
             PendingCommand::Edit(input) => Some(input.routine),
             _ => None,
         };
+        let conflict_draft = edited_routine.and_then(|_| self.conflict_draft_snapshot(cx));
         self.pending_command = Some(command.clone());
         self.mutation_busy = true;
         self.mutation_error = None;
-        self.revision_conflict = None;
+        if self.conflict_draft.is_none() {
+            self.revision_conflict = None;
+        }
         self.edit_base_state = EditBaseState::Current;
         let selection = self.selection;
         let data = self.data.clone();
@@ -1023,10 +1129,14 @@ impl RoutinesView {
                 match result {
                     Ok(()) => {
                         view.pending_command = None;
+                        view.clear_resolved_conflict_draft(edited_routine);
                         view.reload(cx);
                     }
                     Err(error) if is_routine_revision_conflict(&error) => {
                         view.pending_command = None;
+                        if let Some(conflict_draft) = conflict_draft.clone() {
+                            view.conflict_draft = Some(conflict_draft);
+                        }
                         view.revision_conflict = Some(RevisionConflictNotice {
                             stage: RevisionConflictStage::Refreshing,
                             edited_routine,
@@ -1283,10 +1393,62 @@ mod tests {
                 false,
             )
         );
-        window.update(|_, cx| {
-            view.update(cx, super::RoutinesView::review_conflict_draft);
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| view.open_editor(None, window, cx));
+        });
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| view.begin_save(window, cx));
         });
         window.update(|window, cx| window.draw(cx).clear(cx));
+        let replaced = window.update(|_, cx| {
+            let view = view.read(cx);
+            (
+                view.editing.is_none(),
+                view.outcome_input.read(cx).value().to_string(),
+                view.conflict_draft.as_ref().map(|draft| draft.editing.id),
+                view.pending_author.is_none(),
+                view.editor_error,
+            )
+        });
+        assert_eq!(
+            replaced,
+            (
+                true,
+                String::new(),
+                Some(routine),
+                true,
+                Some("Review or discard the preserved draft before saving another routine."),
+            )
+        );
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| view.close_editor(window, cx));
+        });
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| view.review_conflict_draft(window, cx));
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let restored = window.update(|_, cx| {
+            let view = view.read(cx);
+            (
+                view.editor_open,
+                view.editing.as_ref().map(|item| item.id),
+                view.editing.as_ref().map(|item| item.work.outcome.clone()),
+                view.outcome_input.read(cx).value().to_string(),
+                view.selected_target,
+                view.edit_base_state,
+            )
+        });
+        assert_eq!(
+            restored,
+            (
+                true,
+                Some(routine),
+                Some("Concurrent update".to_owned()),
+                "My unsaved draft".to_owned(),
+                Some(seat),
+                super::EditBaseState::Current,
+            )
+        );
         assert!(window.update(|_, cx| view.read(cx).editor_open));
     }
 
