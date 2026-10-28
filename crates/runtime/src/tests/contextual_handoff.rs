@@ -204,7 +204,7 @@ async fn worker_can_hand_off_active_work_with_context() {
         handoff.context.next_action,
         "Implement the smallest safe fix."
     );
-    assert!(handoff.context.evidence.is_empty());
+    assert_eq!(handoff.context.evidence, [] as [hull_core::ArtifactRef; 0]);
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert!(matches!(
         tool_result.lock().unwrap().as_ref(),

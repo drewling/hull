@@ -50,7 +50,7 @@ impl Provider for WakeProvider {
 }
 
 struct Harness {
-    _root: tempfile::TempDir,
+    root: tempfile::TempDir,
     runtime: Runtime,
     project: ProjectId,
     task: TaskId,
@@ -217,7 +217,7 @@ async fn harness(with_input: bool, with_evidence: bool) -> Harness {
         .unwrap();
 
     Harness {
-        _root: root,
+        root,
         runtime,
         project,
         task,
@@ -366,11 +366,7 @@ async fn wake_dispatch_uses_authored_input_and_claimed_owner_fence() {
 async fn unavailable_handoff_evidence_leaves_wake_pending_for_retry() {
     let mut h = harness(true, true).await;
     let artifact = h.evidence.as_ref().unwrap();
-    let path = h
-        ._root
-        .path()
-        .join("artifacts")
-        .join(artifact.path.as_str());
+    let path = h.root.path().join("artifacts").join(artifact.path.as_str());
     fs::remove_file(&path).unwrap();
 
     let outcome = h.runtime.dispatch_wake(dispatch_input(&h)).await.unwrap();
@@ -398,10 +394,10 @@ async fn unavailable_handoff_evidence_leaves_wake_pending_for_retry() {
         .await
         .unwrap();
     drop(h.runtime);
-    h.runtime = runtime_for(h._root.path(), h.route.clone(), h.provider.clone());
+    h.runtime = runtime_for(h.root.path(), h.route.clone(), h.provider.clone());
 
     write_artifact(
-        &h._root.path().join("artifacts"),
+        &h.root.path().join("artifacts"),
         artifact,
         b"handoff evidence",
     );
