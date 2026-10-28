@@ -621,6 +621,248 @@ mod tests {
         }
     }
 
+    #[gpui::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Exercises the mounted confirmation through GPUI dispatch and verifies Runtime file effects."
+    )]
+    async fn mounted_undo_confirmation_restores_clean_files_and_preserves_conflicts(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        use super::super::{TranscriptView, UndoPhase};
+        use crate::{seat_view::SeatViewTarget, shell::runtime_data::RuntimeProjectData};
+        use hull_core::{
+            AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash, ProjectId,
+            ProjectRelativePath, RunContext, RunId, RunState, Scope, SeatId, SourceRevision,
+            TaskId, Timestamp,
+        };
+        use hull_runtime::{Runtime, RuntimeCommand, Store};
+        use std::sync::atomic::Ordering;
+
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+
+        let directory = tempfile::tempdir().unwrap();
+        let project_root = directory.path().join("project");
+        std::fs::create_dir_all(&project_root).unwrap();
+        let clean_path = ProjectRelativePath::new("clean.txt").unwrap();
+        let conflict_path = ProjectRelativePath::new("conflict.txt").unwrap();
+        let project = ProjectId::new();
+        let seat_id = SeatId::new();
+        let task_id = TaskId::new();
+        let run_id = RunId::new();
+        let attempt_id = AttemptId::new();
+        let store = Store::open(directory.path().join("undo-runtime.sqlite")).unwrap();
+        let runtime = Runtime::new(
+            store.clone(),
+            directory.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        let runtime_executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime_executor
+            .block_on(runtime.submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Undo GPUI test".into(),
+                root: Some(project_root.clone()),
+            }))
+            .unwrap();
+        runtime_executor
+            .block_on(runtime.submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat: seat_id,
+                name: "Builder".into(),
+                role: "implementer".into(),
+            }))
+            .unwrap();
+        runtime_executor
+            .block_on(runtime.submit(RuntimeCommand::CreateTask {
+                command_id: CommandId::new(),
+                project,
+                task: task_id,
+                title: "Change project files".into(),
+                queue_item: hull_core::QueueItemId::new(),
+                owner: seat_id,
+            }))
+            .unwrap();
+
+        let operation = store.begin_project_operation(project).unwrap();
+        let fence = store
+            .acquire_owner(
+                seat_id,
+                "undo-gpui-test",
+                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+                &operation.as_ref(),
+            )
+            .unwrap()
+            .fence;
+        let source_revision = SourceRevision::new(
+            ProjectRelativePath::new("instructions.md").unwrap(),
+            ContentHash::sha256(b"undo GPUI fixture"),
+        );
+        store
+            .begin_run(
+                CommandId::new(),
+                RunContext::new(
+                    run_id,
+                    task_id,
+                    Scope::new(project, None, None).unwrap(),
+                    fence,
+                    vec![source_revision.clone()],
+                ),
+                &operation.as_ref(),
+            )
+            .unwrap();
+        operation.bind_generation(run_id, attempt_id).unwrap();
+        store
+            .start_attempt(
+                CommandId::new(),
+                run_id,
+                attempt_id,
+                AttemptRouteSnapshot {
+                    provider: "capture-only".into(),
+                    route: "undo-gpui-test".into(),
+                    model: "test-model".into(),
+                    source_revision,
+                    credential_ref: None,
+                },
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+
+        for (path, before, after) in [
+            (
+                &clean_path,
+                b"before clean".as_slice(),
+                b"after clean".as_slice(),
+            ),
+            (
+                &conflict_path,
+                b"before conflict".as_slice(),
+                b"after conflict".as_slice(),
+            ),
+        ] {
+            std::fs::write(project_root.join(path.as_str()), before).unwrap();
+            store
+                .capture_project_mutation_before(
+                    &project_root,
+                    project,
+                    run_id,
+                    seat_id,
+                    1,
+                    path,
+                    fence,
+                )
+                .unwrap();
+            std::fs::write(project_root.join(path.as_str()), after).unwrap();
+            store
+                .complete_project_mutation_snapshot(
+                    project,
+                    run_id,
+                    seat_id,
+                    1,
+                    path,
+                    &ContentHash::sha256(after),
+                    fence,
+                )
+                .unwrap();
+        }
+        std::fs::write(
+            project_root.join(conflict_path.as_str()),
+            b"later human edit",
+        )
+        .unwrap();
+        store
+            .transition_attempt(
+                CommandId::new(),
+                run_id,
+                attempt_id,
+                AttemptState::Completed,
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+        store
+            .transition_run(
+                CommandId::new(),
+                run_id,
+                RunState::Completed,
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+        operation.complete_generation(&store).unwrap();
+
+        let seat = runtime_executor
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap()
+            .seats
+            .into_iter()
+            .find(|seat| seat.seat == seat_id)
+            .unwrap();
+        let data = RuntimeProjectData::for_test(
+            runtime,
+            runtime_executor.handle().clone(),
+            project,
+            "Undo GPUI test",
+        );
+        let target = SeatViewTarget {
+            project,
+            seat: seat_id,
+            epoch: 1,
+        };
+        let (view, window) = test_cx.add_window_view(move |window, cx| {
+            let undo_button_focus = cx.focus_handle().tab_stop(true);
+            TranscriptView::new(data, target, seat, undo_button_focus, window, cx)
+        });
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.undo_generation = view.undo_generation.wrapping_add(1);
+                view.undo_task = None;
+                view.undo_phase = UndoPhase::Confirming;
+                view.undo_file_count = Some(2);
+                view.undo_confirm_focus.focus(window, cx);
+            });
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.simulate_keystrokes("enter");
+        window
+            .condition(&view, |view, _cx| view.undo_phase == UndoPhase::Ready)
+            .await;
+
+        let (phase, dispatches, undo_result) = window.update(|_, cx| {
+            let view = view.read(cx);
+            (
+                view.undo_phase,
+                view.undo_dispatch_count.load(Ordering::SeqCst),
+                view.undo_result.clone(),
+            )
+        });
+        assert_eq!(phase, UndoPhase::Ready);
+        assert_eq!(dispatches, 1);
+        let Some(Ok(result)) = undo_result else {
+            panic!("expected successful Runtime undo result, got {undo_result:?}");
+        };
+        assert_eq!(result.restored_paths, vec![clean_path.clone()]);
+        assert_eq!(result.conflicts.len(), 1);
+        assert_eq!(result.conflicts[0].path, conflict_path);
+        assert_eq!(
+            std::fs::read(project_root.join(clean_path.as_str())).unwrap(),
+            b"before clean"
+        );
+        assert_eq!(
+            std::fs::read(project_root.join(conflict_path.as_str())).unwrap(),
+            b"later human edit"
+        );
+    }
+
     #[test]
     fn undo_conflict_paths_middle_truncate_without_splitting_unicode() {
         assert_eq!(middle_truncate("src/main.rs", 20), "src/main.rs");
