@@ -1,4 +1,7 @@
-use super::{ProjectId, Store, StoreError, StoreInner, parse_attempt_state, parse_run_state};
+use super::{
+    PoisonedStoreMutex, ProjectId, Store, StoreError, StoreInner, parse_attempt_state,
+    parse_run_state,
+};
 use rusqlite::OptionalExtension;
 use std::collections::HashMap;
 use std::sync::{Arc, MutexGuard};
@@ -588,10 +591,9 @@ impl Store {
     }
 
     pub(crate) fn lock_recovery_gate(&self) -> Result<MutexGuard<'_, RecoveryGate>, StoreError> {
-        self.inner
-            .recovery_gate
-            .lock()
-            .map_err(|_| StoreError::Poisoned)
+        self.inner.recovery_gate.lock().map_err(|source| {
+            StoreError::caused(StoreError::Poisoned, PoisonedStoreMutex(source.to_string()))
+        })
     }
 }
 
@@ -1206,7 +1208,9 @@ impl Drop for RecoveryLease {
 }
 
 fn lock_inner_gate(inner: &StoreInner) -> Result<MutexGuard<'_, RecoveryGate>, StoreError> {
-    inner.recovery_gate.lock().map_err(|_| StoreError::Poisoned)
+    inner.recovery_gate.lock().map_err(|source| {
+        StoreError::caused(StoreError::Poisoned, PoisonedStoreMutex(source.to_string()))
+    })
 }
 
 fn abandon_operation(inner: &StoreInner, project: ProjectId, token: u64) {
