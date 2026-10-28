@@ -77,6 +77,7 @@ mod project_lead_recovery;
 mod project_list_events;
 mod project_recently_done_rendering;
 mod seat_control_feedback;
+mod sidebar_keyboard;
 mod sidebar_rendering;
 mod sidebar_rows;
 use crate::routines_view::RoutinesView;
