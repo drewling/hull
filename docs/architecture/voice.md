@@ -22,7 +22,7 @@ pub enum VoiceTarget {
     },
     DecisionAnswer {
         project: ProjectId,
-        seat: SeatId,
+        seat: Option<SeatId>, // None pins the human-owned Inbox input
         generation: Option<Generation>,
         target: VoiceTargetId,
         draft_revision: DraftRevision,
