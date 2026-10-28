@@ -12,6 +12,44 @@ WORKSPACE = Path(__file__).resolve().parents[2]
 CARGO_GATE = WORKSPACE / "scripts" / "cargo-gate"
 
 
+def run_fake_cargo(
+    fake_cargo: Path,
+    output: Path,
+    root: Path,
+    overrides: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    for variable in (
+        "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
+        "RUSTC_WORKSPACE_WRAPPER",
+    ):
+        env.pop(variable, None)
+    env.update(
+        {
+            "CARGO_INCREMENTAL": "1",
+            "CARGO_PROFILE_DEV_DEBUG": "full",
+            "CARGO_PROFILE_TEST_DEBUG": "full",
+            "CARGO_PROFILE_TEST_SPLIT_DEBUGINFO": "packed",
+            "CARGO_PROFILE_DEV_INCREMENTAL": "true",
+            "CARGO_PROFILE_TEST_INCREMENTAL": "true",
+            "CARGO_BUILD_RUSTC_WRAPPER": "",
+            "CARGO_TARGET_DIR": str(root / "target"),
+            "HULL_CARGO_LOCK_PATH": str(root / "cargo.lock"),
+            "HULL_GATE_TEST_OUTPUT": str(output),
+        }
+    )
+    if overrides:
+        env.update(overrides)
+
+    return subprocess.run(
+        [sys.executable, str(CARGO_GATE), str(fake_cargo), "check"],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+
+
 class CargoGateTests(unittest.TestCase):
     def test_cargo_builds_receive_shared_profile_and_incremental_settings(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -27,33 +65,13 @@ class CargoGateTests(unittest.TestCase):
                 '  "dev_incremental=${CARGO_PROFILE_DEV_INCREMENTAL-unset}" \\\n'
                 '  "test_incremental=${CARGO_PROFILE_TEST_INCREMENTAL-unset}" \\\n'
                 '  "split=${CARGO_PROFILE_TEST_SPLIT_DEBUGINFO-unset}" \\\n'
-                '  "wrapper=${CARGO_BUILD_RUSTC_WRAPPER-unset}" > "$HULL_GATE_TEST_OUTPUT"\n',
+                '  "wrapper=${CARGO_BUILD_RUSTC_WRAPPER-unset}" \\\n'
+                '  "workspace_wrapper=${CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER-unset}" \\\n'
+                '  "legacy_workspace_wrapper=${RUSTC_WORKSPACE_WRAPPER-unset}" > "$HULL_GATE_TEST_OUTPUT"\n',
                 encoding="utf-8",
             )
             fake_cargo.chmod(0o755)
-            env = os.environ.copy()
-            env.update(
-                {
-                    "CARGO_INCREMENTAL": "1",
-                    "CARGO_PROFILE_DEV_DEBUG": "full",
-                    "CARGO_PROFILE_TEST_DEBUG": "full",
-                    "CARGO_PROFILE_TEST_SPLIT_DEBUGINFO": "packed",
-                    "CARGO_PROFILE_DEV_INCREMENTAL": "true",
-                    "CARGO_PROFILE_TEST_INCREMENTAL": "true",
-                    "CARGO_BUILD_RUSTC_WRAPPER": "",
-                    "CARGO_TARGET_DIR": str(root / "target"),
-                    "HULL_CARGO_LOCK_PATH": str(root / "cargo.lock"),
-                    "HULL_GATE_TEST_OUTPUT": str(output),
-                }
-            )
-
-            completed = subprocess.run(
-                [sys.executable, str(CARGO_GATE), str(fake_cargo), "check"],
-                check=False,
-                capture_output=True,
-                text=True,
-                env=env,
-            )
+            completed = run_fake_cargo(fake_cargo, output, root)
 
             self.assertEqual(completed.returncode, 0, completed.stderr)
             self.assertEqual(
@@ -66,8 +84,51 @@ class CargoGateTests(unittest.TestCase):
                     "test_incremental=false",
                     "split=unpacked",
                     "wrapper=",
+                    f"workspace_wrapper={WORKSPACE / 'scripts' / 'dev-rustc'}",
+                    "legacy_workspace_wrapper=unset",
                 ],
             )
+
+    def test_explicit_workspace_wrapper_overrides_are_preserved(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fake_cargo = root / "cargo"
+            fake_cargo.write_text(
+                "#!/bin/sh\n"
+                'printf "%s\\n" \\\n'
+                '  "workspace_wrapper=${CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER-unset}" \\\n'
+                '  "legacy_workspace_wrapper=${RUSTC_WORKSPACE_WRAPPER-unset}" > "$HULL_GATE_TEST_OUTPUT"\n',
+                encoding="utf-8",
+            )
+            fake_cargo.chmod(0o755)
+
+            overrides = (
+                ("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "/explicit/cargo-wrapper"),
+                ("RUSTC_WORKSPACE_WRAPPER", "/explicit/legacy-wrapper"),
+                ("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", ""),
+                ("RUSTC_WORKSPACE_WRAPPER", ""),
+            )
+            for index, (variable, override) in enumerate(overrides):
+                with self.subTest(variable=variable, override=override):
+                    output = root / f"{variable}-{index}.txt"
+                    completed = run_fake_cargo(
+                        fake_cargo,
+                        output,
+                        root,
+                        {variable: override},
+                    )
+
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    values = dict(
+                        line.split("=", 1)
+                        for line in output.read_text(encoding="utf-8").splitlines()
+                    )
+                    if variable == "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER":
+                        self.assertEqual(values["workspace_wrapper"], override)
+                        self.assertEqual(values["legacy_workspace_wrapper"], "unset")
+                    else:
+                        self.assertEqual(values["workspace_wrapper"], "unset")
+                        self.assertEqual(values["legacy_workspace_wrapper"], override)
 
 
 if __name__ == "__main__":

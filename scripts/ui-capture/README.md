@@ -65,6 +65,20 @@ HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app
 
 The base frame shows the actual multi-pod roster, mission tree, and Runtime-backed Project Home sections available from the fixture. Active work is shown only when the Runtime has persisted task/scope evidence; unavailable sources remain explicit. The keyboard scenario restores row focus after opening the slice scope before testing Left-to-parent and Enter. Never present project-wide rows as scope-specific. Use a fresh scratch directory for each seed.
 
+For the revoked default-lead recovery state, seed a separate scratch project with the real Runtime lifecycle API, then capture its Project Home in both themes:
+
+```sh
+SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
+LEAD_DATA="$SCRATCH_ROOT/revoked-lead-runtime"
+mkdir -p "$LEAD_DATA"
+scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --revoked-lead-fixture "$LEAD_DATA"
+CARGO_BUILD_RUSTC_WRAPPER= scripts/cargo-gate cargo build --release -p hull-app --features offscreen-capture
+HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/revoked-lead-light" light 1280x900 scripts/ui-capture/workbench.scn -- --data-dir "$LEAD_DATA"
+HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN=/Users/light/.hull-target/release/hull-app scripts/ui-capture/capture.sh "$SCRATCH_ROOT/revoked-lead-dark" dark 1280x900 scripts/ui-capture/workbench.scn -- --data-dir "$LEAD_DATA"
+```
+
+The seed revokes the actual dedicated lead after creating the regular project and team data, so the capture exercises the same persisted Runtime state as a reopened project.
+
 For a seat Undo capture, seed disposable projects with completed Runtime mutation snapshots. The conflict fixture leaves one long path changed after the recorded seat write, so a real undo restores the clean file and reports that path without overwriting it:
 
 ```sh

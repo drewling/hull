@@ -7,6 +7,12 @@ pub struct VoiceSessionId(/* existing opaque UUIDv7 convention */);
 pub struct VoiceTargetId(/* existing opaque UUIDv7 convention */);
 pub struct DraftRevision(/* checked nonnegative u64 */);
 pub enum VoiceTarget {
+    NewWork {
+        project: ProjectId,
+        seat: Option<SeatId>, // None pins Auto mode
+        target: VoiceTargetId,
+        draft_revision: DraftRevision,
+    },
     Composer {
         project: ProjectId,
         seat: SeatId,
@@ -50,7 +56,7 @@ pub enum VoiceUpdate {
 }
 ```
 
-`VoiceTargetId` is an ephemeral app-owned input identity, not a persisted task or authority token. Create one per field incarnation, never recycle it for another composer. Project/seat/generation pins are immutable for a session, including explicit no-occupant None. Decision variant pins the exact request in addition to field content revision. All editor context fields must be checked before insertion, and request authority checked through the ordinary answer path before any later submit. A field that cannot supply this identity/revision does not support automatic insertion yet.
+`VoiceTargetId` is an ephemeral app-owned input identity, not a persisted task or authority token. Create one per field incarnation, never recycle it for another composer. Project, optional seat selection, and generation pins are immutable for a session, including explicit Auto/no-occupant `None`. The New Work target carries the selected project and `draft.seat` value because changing Auto/seat mode does not change the ask text. Decision variant pins the exact request in addition to field content revision. All editor context fields must be checked before insertion, and request authority checked through the ordinary answer path before any later submit. A field that cannot supply this identity/revision does not support automatic insertion yet. New Work insertion is only an editable draft fence, never submission authority.
 
 Core fields use validated constructors and accessors, not unchecked public writes. Actual signatures may use existing decision revision name exported by workflows without creating an alias revision type. Text-bearing values have redacted Debug and no Display or tracing of text. Error variants expose no device/account/path/provider response strings. No Serialize/Deserialize requirement for process-local session updates or PCM. Only add serde to a value with a real persistence/transport consumer.
 
@@ -113,7 +119,7 @@ Error mapping: Unavailable(x) becomes VoiceCapability::Unavailable(x) before sta
 
 Before any download wiring, verify the sherpa-onnx engine and exact Parakeet v3 model artefact licences, redistribution and attribution requirements. Preserve required licence notices once under docs/CONVENTIONS.md. Selection alone is not that verification or consent. Nari source verification remains research-owned.
 
-Capture owner begin/stop/cancel APIs are V2-private and bind VoiceSession to a cancellation handle and bounded update channel. No backend-specific settings enter the shared session identity. Implement the selected Apple native bridge behind this same trait. Record integration findings without silently substituting a cloud backend or dropping the selected path.
+The New Work composer is the first app consumer of the existing macOS CPAL capture and local Transcriber boundary. Capture starts only from the labeled Record action; Stop ends capture and begins local transcription; Cancel discards the session and fences every late result. Voice controls remain draft-only. Other target surfaces remain unsupported until separately wired. Model installation is an explicit later step and is never hidden in capability checks or a recording retry.
 
 Only explicit begin after the user action starts capture. Capability is a side-effect-free cached readiness read and cannot request permission or activate microphone. One active session, second begin returns Busy, no overlap. Stop means stop microphone and transcribe, never submit or inject into a PTY. Cancel terminates capture immediately and invalidates all later results for that session even if engine inference cannot be interrupted. Stop/cancel races must have deterministic terminal ownership and idempotent cancellation, stale IDs cannot affect the current session. Device loss, app deactivation, lost key-up/focus and shutdown are explicit cancellation/failure paths, not continuing recording.
 
@@ -123,9 +129,9 @@ Partial updates replace provisional display only, never accumulate edits. Draft 
 
 ## Bounds and ownership
 
-PCM capture/resampler/model handles remain V2-private except the minimal bounded PcmChunk inference input above. No Core audio persistence, backend-specific settings, service, new crate or database. Bounded PCM duration/bytes, update channel capacity and transcript limit must be frozen by V0 before V2 integration. V1 can define these enums/identity pins now without inventing numeric performance targets or claiming audited backend integration. Updates are coalesced/backpressured, no unbounded text queue. Release capture resources on all terminal paths and discard session PCM. Native microphone/permission/latency/accuracy evidence is mandatory later, not replaced by a fixture count.
+PCM capture/resampler/model handles remain private to Runtime and `crates/voice` except the minimal bounded PcmChunk inference input above. No Core audio persistence, backend-specific settings, service, new crate or database. Bounded PCM duration/bytes, update channel capacity and transcript limit are frozen by the existing V0 contract. The initial New Work integration does not add model download/install behavior or invent numeric performance claims. Updates are coalesced/backpressured, no unbounded text queue. Release capture resources on all terminal paths and discard session PCM. Native microphone/permission/latency/accuracy evidence is mandatory and must not be replaced by fixture counts.
 
-Acceptance mapping: shared identity and exact target pins, redacted typed failures, no raw PCM persistence, no implicit capture/submit, stale-session result rejection. This is a source-only boundary freeze. Native input, engine quality and complete insertion acceptance remain unexercised until V2/V3.
+Acceptance mapping: shared identity and exact target pins, redacted typed failures, no raw PCM persistence, no implicit capture/submit, stale-session result rejection. The New Work path is the first bounded app integration; signed microphone permission, real-device behavior, local model installation, engine quality and measured insertion acceptance remain separate proof obligations.
 
 ## macOS microphone signing check
 
