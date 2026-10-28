@@ -145,18 +145,13 @@ async fn worker_can_hand_off_active_work_with_context() {
         .write_work_execution_input_artifact(project, task, vec![authored_input.clone()])
         .await
         .unwrap();
-    let work_revision = runtime
-        .work_snapshot(project, task, 32)
-        .await
-        .unwrap()
-        .revision;
     runtime
         .submit(RuntimeCommand::SetWorkExecutionInput {
             command_id: CommandId::new(),
             project,
             task,
             actor: Actor::User,
-            expected_revision: work_revision,
+            expected_revision: 0,
             input: input_artifact,
         })
         .await
@@ -241,6 +236,8 @@ async fn worker_can_hand_off_active_work_with_context() {
         provider.clone(),
         vec![ToolRegistration::project_handoff_work(project)],
     );
+    // Reopen the Runtime through its normal startup-recovery path before delivering the wake.
+    runtime.reconcile_startup(project, 100).await.unwrap();
     let now = Timestamp::from_utc(chrono::Utc::now());
     let dispatch = runtime
         .dispatch_wake(WakeDispatchInput {
