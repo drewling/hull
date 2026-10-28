@@ -117,8 +117,8 @@ def clippy_cargo_command(args: list[str]) -> list[str]:
     ):
         return args
 
-    # A config file may set a workspace wrapper, so leave configured Clippy
-    # commands to Cargo rather than overriding their compiler selection.
+    # Keep explicit Cargo config invocations on native cargo-clippy. The gate
+    # must not reinterpret or drop user-supplied config arguments.
     if any(option == "--config" or option.startswith("--config=") for option in args):
         return args
 
