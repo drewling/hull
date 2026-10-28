@@ -24,6 +24,8 @@ The team is managed by agents; the only manual team-setting UI control is changi
 
 Keep a small ready queue for each role where useful work exists. When a seat claims its last ready item, notify the lead to refill it. Do not wait for a periodic backstop.
 
+`rig queue handoff` is for real transfers of work to a successor, including research handed to an implementation owner. Verify the returned successor receipt and check its queue state for a claim. Report pending delivery honestly without creating an approval gate. Use `rig queue create` for unrelated follow-ons, and never invent a successor relationship.
+
 ### Worktrees
 
 - One worktree per seat, named for the seat. Never create others (no per-slice, per-task, scratch or /tmp ones).

@@ -39,8 +39,9 @@ use hull_core::{
 };
 use hull_runtime::{
     CommandReceipt, ConfiguredRouteSummary, DeliverSeatMessageInput, HostProviderRouteSettings,
-    ProjectEventSubscription, ProjectListPage, ProviderUsageSnapshot, ProvisionalOutput, Runtime,
-    RuntimeCommand, RuntimeError, SeatMessageDelivery, SeatMessageExecution, open_host_runtime,
+    ProjectEventSubscription, ProjectListChangePage, ProjectListEventSubscription, ProjectListPage,
+    ProjectListSnapshot, ProviderUsageSnapshot, ProvisionalOutput, Runtime, RuntimeCommand,
+    RuntimeError, SeatMessageDelivery, SeatMessageExecution, open_host_runtime,
 };
 use hull_runtime::{CreateWorkInput, StoreError};
 use project_contexts::{ProjectRuntimeContext, ProjectRuntimeContexts};
@@ -215,6 +216,11 @@ pub struct ProjectLoadOutcome {
 pub struct ProjectListLoadOutcome {
     pub offset: usize,
     pub result: Result<ProjectListPage, ProjectLoadError>,
+}
+
+pub struct ProjectListSnapshotLoadOutcome {
+    pub offset: usize,
+    pub result: Result<ProjectListSnapshot, ProjectLoadError>,
 }
 
 #[allow(
@@ -1126,6 +1132,79 @@ impl RuntimeProjectData {
             .map_err(map_join_error)
             .and_then(|result| result.map_err(ProjectLoadError::from));
         ProjectListLoadOutcome { offset, result }
+    }
+
+    pub async fn load_project_list_snapshot(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> ProjectListSnapshotLoadOutcome {
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            ReadAdmission::Busy => {
+                return ProjectListSnapshotLoadOutcome {
+                    offset,
+                    result: Err(ProjectLoadError::Busy),
+                };
+            }
+            ReadAdmission::Closed => {
+                return ProjectListSnapshotLoadOutcome {
+                    offset,
+                    result: Err(ProjectLoadError::ExecutorStopped),
+                };
+            }
+        };
+        let runtime = self.runtime.clone();
+        let task = self.executor.spawn(async move {
+            let _guard = guard;
+            runtime.project_list_snapshot(offset, limit).await
+        });
+        let result = task
+            .await
+            .map_err(map_join_error)
+            .and_then(|result| result.map_err(ProjectLoadError::from));
+        ProjectListSnapshotLoadOutcome { offset, result }
+    }
+
+    pub(crate) fn subscribe_project_list_events(
+        &self,
+        cursor: EventCursor,
+    ) -> Result<ProjectListEventSubscription, ProjectLoadError> {
+        let _guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
+        self.runtime
+            .subscribe_project_list_events(cursor)
+            .map_err(ProjectLoadError::from)
+    }
+
+    pub(crate) async fn next_project_list_event_page(
+        &self,
+        mut subscription: ProjectListEventSubscription,
+    ) -> Result<(ProjectListEventSubscription, ProjectListChangePage), ProjectLoadError> {
+        self.run_on_executor(async move {
+            let page = subscription
+                .next_page()
+                .await
+                .map_err(ProjectLoadError::from)?;
+            Ok((subscription, page))
+        })
+        .await
+    }
+
+    pub(crate) async fn project_list_changes_after(
+        &self,
+        cursor: EventCursor,
+    ) -> Result<ProjectListChangePage, ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        self.run_on_executor(async move {
+            runtime
+                .project_list_changes_after(cursor)
+                .await
+                .map_err(ProjectLoadError::from)
+        })
+        .await
     }
 
     #[allow(
