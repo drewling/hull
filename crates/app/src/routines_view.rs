@@ -72,6 +72,7 @@ fn routines_capture_fixture() -> Option<RoutinesCaptureFixture> {
         Ok("error") => Some(RoutinesCaptureFixture::LoadError),
         Ok("last-runs") => Some(RoutinesCaptureFixture::LastRuns),
         Ok("prefilled-editor") => Some(RoutinesCaptureFixture::PrefilledEditor),
+        Ok("refreshed-conflict") => Some(RoutinesCaptureFixture::RefreshedConflict),
         _ => None,
     }
 }
@@ -82,6 +83,7 @@ enum RoutinesCaptureFixture {
     LoadError,
     LastRuns,
     PrefilledEditor,
+    RefreshedConflict,
 }
 
 #[cfg(debug_assertions)]
@@ -281,6 +283,9 @@ impl RoutinesView {
                         cx,
                     );
                 }
+                Some(RoutinesCaptureFixture::RefreshedConflict) => {
+                    view.load_refreshed_conflict_capture();
+                }
                 None => view.reload(cx),
             }
             view
@@ -292,6 +297,18 @@ impl RoutinesView {
             view
         };
         view
+    }
+
+    #[cfg(debug_assertions)]
+    fn load_refreshed_conflict_capture(&mut self) {
+        if !self.load_last_runs_capture() {
+            self.state.error = true;
+        }
+        self.revision_conflict = Some(RevisionConflictNotice {
+            stage: RevisionConflictStage::Refreshed,
+            edited_routine: None,
+            edit_rebased: false,
+        });
     }
 
     #[cfg(debug_assertions)]
@@ -421,6 +438,9 @@ impl RoutinesView {
                     }
                 }
                 Some(RoutinesCaptureFixture::PrefilledEditor) => {}
+                Some(RoutinesCaptureFixture::RefreshedConflict) => {
+                    self.load_refreshed_conflict_capture();
+                }
                 None => self.reload(cx),
             }
             #[cfg(not(debug_assertions))]
