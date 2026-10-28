@@ -549,6 +549,10 @@ impl DecisionsView {
         }
         if focus == InboxFocusStop::SnoozeUndo
             && matches!(key.as_str(), "enter" | "return" | "space")
+            && !event.keystroke.modifiers.platform
+            && !event.keystroke.modifiers.control
+            && !event.keystroke.modifiers.alt
+            && !event.keystroke.modifiers.shift
             && let Some(id) = self
                 .snoozed_toast
                 .filter(|id| self.notices.toast.is_some() && self.state.snoozed.contains(id))
