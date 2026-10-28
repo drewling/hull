@@ -266,9 +266,9 @@ mod tests {
         let policy = WakeBackoffPolicy::default();
         let expected_seconds = [5, 10, 20, 40, 80, 160, 300];
         assert_eq!(policy.max_attempts, 8);
-        for (index, seconds) in expected_seconds.into_iter().enumerate() {
+        for (attempt, seconds) in (1_u32..=7).zip(expected_seconds) {
             assert_eq!(
-                decide_wake_retry(now, (index + 1) as u32, true, policy),
+                decide_wake_retry(now, attempt, true, policy),
                 WakeRetryDecision::RetryAt(shift(now, Duration::seconds(seconds)))
             );
         }
