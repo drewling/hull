@@ -85,12 +85,26 @@ pub fn decide_idle(
 }
 
 /// Deterministic exponential backoff configuration for wake delivery failures.
+///
+/// The Runtime default retries transient failures after 5, 10, 20, 40, 80, 160, and 300 seconds.
+/// The eighth recorded failure stops automatic retries while preserving the wake and its failure
+/// history for attention by the host or lead.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WakeBackoffPolicy {
     pub base_delay: Duration,
     pub max_delay: Duration,
     /// Maximum number of delivery attempts, including the attempt that just failed.
     pub max_attempts: u32,
+}
+
+impl Default for WakeBackoffPolicy {
+    fn default() -> Self {
+        Self {
+            base_delay: Duration::seconds(5),
+            max_delay: Duration::minutes(5),
+            max_attempts: 8,
+        }
+    }
 }
 
 /// Result of classifying a failed wake delivery.
@@ -244,6 +258,28 @@ mod tests {
                 IdleDecision::Awake
             );
         }
+    }
+
+    #[test]
+    fn default_wake_backoff_is_bounded_and_stops_after_eight_failures() {
+        let now = now();
+        let policy = WakeBackoffPolicy::default();
+        let expected_seconds = [5, 10, 20, 40, 80, 160, 300];
+        assert_eq!(policy.max_attempts, 8);
+        for (attempt, seconds) in (1_u32..=7).zip(expected_seconds) {
+            assert_eq!(
+                decide_wake_retry(now, attempt, true, policy),
+                WakeRetryDecision::RetryAt(shift(now, Duration::seconds(seconds)))
+            );
+        }
+        assert_eq!(
+            decide_wake_retry(now, 8, true, policy),
+            WakeRetryDecision::Stop
+        );
+        assert_eq!(
+            decide_wake_retry(now, 1, false, policy),
+            WakeRetryDecision::Stop
+        );
     }
 
     #[test]

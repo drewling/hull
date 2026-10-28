@@ -363,20 +363,7 @@ async fn seed(
         Box::pin(seed_proposals(&runtime, project, route_source, &questions)).await?;
     }
     if matches!(fixture, CaptureFixture::RevokedLead) {
-        let designation = runtime.project_lead_designation(project).await?;
-        let designation = if designation.state == ProjectLeadState::Uninitialized {
-            runtime
-                .ensure_default_project_lead(project)
-                .await?
-                .designation
-        } else {
-            designation
-        };
-        let seat = designation
-            .seat
-            .filter(|_| designation.state == ProjectLeadState::Designated)
-            .ok_or("revoked-lead fixture needs an active default lead")?;
-        runtime.revoke_project_lead(project, seat).await?;
+        seed_revoked_lead_fixture(&runtime, project).await?;
     }
     runtime.shutdown(ShutdownMode::Drain).await?;
     Ok(format_seed_summary(root, project, fixture, questions.len()))
@@ -406,6 +393,27 @@ fn format_seed_summary(
             ""
         }
     )
+}
+
+async fn seed_revoked_lead_fixture(
+    runtime: &Runtime,
+    project: ProjectId,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let designation = runtime.project_lead_designation(project).await?;
+    let designation = if designation.state == ProjectLeadState::Uninitialized {
+        runtime
+            .ensure_default_project_lead(project)
+            .await?
+            .designation
+    } else {
+        designation
+    };
+    let seat = designation
+        .seat
+        .filter(|_| designation.state == ProjectLeadState::Designated)
+        .ok_or("revoked-lead fixture needs an active default lead")?;
+    runtime.revoke_project_lead(project, seat).await?;
+    Ok(())
 }
 
 async fn seed_resolve_block_fixture(
