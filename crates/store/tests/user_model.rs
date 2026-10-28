@@ -1318,7 +1318,8 @@ fn schema_seventeen_migrates_user_model_tables_without_changing_journal_high_wat
          DROP INDEX projects_by_archive_order;
          ALTER TABLE projects DROP COLUMN archived_at;
          ALTER TABLE projects DROP COLUMN sort_order;
-         ALTER TABLE projects DROP COLUMN root;",
+         ALTER TABLE projects DROP COLUMN root;
+         ALTER TABLE queue_items DROP COLUMN handoff_context_json;",
         )
         .unwrap();
     connection.pragma_update(None, "user_version", 17).unwrap();

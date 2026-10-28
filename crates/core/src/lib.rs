@@ -76,10 +76,11 @@ pub use workflows::{
     DecisionError, DecisionHopState, DecisionOption, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRevision,
     DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, HoldReason,
-    IANA_TZDATA_REVISION, InvalidWorkflowRevision, MissedRunPolicy, NextDue, NominalRange,
+    IANA_TZDATA_REVISION, InvalidWorkflowRevision, MAX_HANDOFF_CONTEXT_BYTES,
+    MAX_HANDOFF_EVIDENCE_REFS, MAX_HANDOFF_FIELD_BYTES, MissedRunPolicy, NextDue, NominalRange,
     NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition, OccurrenceError,
     OccurrenceFailureReason, OccurrenceKey, OccurrenceResolution, OccurrenceResolutionError,
     OccurrenceTiming, PausedRange, PinnedAction, PinnedProposal, PinnedRoutineWork, Recurrence,
     RoutineDefinition, RoutineError, RoutineRevision, SkipReason, ValidatedZone,
-    WorkExecutionInputPin, WorkExecutionInputV1,
+    WorkExecutionInputPin, WorkExecutionInputV1, WorkHandoffContext, WorkHandoffContextError,
 };
