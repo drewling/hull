@@ -29,7 +29,7 @@ impl RuntimeProjectData {
                 match runtime.import_project_folder(root).await {
                     Ok(Some(import)) => PortableProjectFolderOutcome::Imported(import),
                     Ok(None) => PortableProjectFolderOutcome::NotDefined,
-                    Err(error) => map_import_error(error),
+                    Err(error) => map_import_error(&error),
                 }
             })
             .await
@@ -37,7 +37,7 @@ impl RuntimeProjectData {
     }
 }
 
-fn map_import_error(error: ProjectFolderImportError) -> PortableProjectFolderOutcome {
+fn map_import_error(error: &ProjectFolderImportError) -> PortableProjectFolderOutcome {
     if error.is_conflict() {
         return PortableProjectFolderOutcome::Conflict;
     }
