@@ -15,7 +15,6 @@ pub enum PaletteCommandId {
     TakeControl,
     HandBackControl,
     ShowTranscript,
-    ShowTerminal,
     PauseDelivery,
     ResumeDelivery,
     ReviewHeldMessages,
@@ -295,19 +294,6 @@ fn control_actions(
             "Show transcript".to_owned(),
             "View the selected seat's conversation".to_owned(),
             &["messages", "conversation", "history"],
-            None,
-            if selected_seat.is_some() {
-                runtime_unavailable.to_owned()
-            } else {
-                no_seat.to_owned()
-            },
-        ),
-        PaletteResult::new(
-            PaletteResultId::Command(PaletteCommandId::ShowTerminal),
-            "Actions",
-            "Show terminal".to_owned(),
-            "View the selected seat's terminal".to_owned(),
-            &["shell", "console"],
             None,
             if selected_seat.is_some() {
                 runtime_unavailable.to_owned()

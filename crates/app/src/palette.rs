@@ -518,6 +518,7 @@ mod tests {
         assert!(!results
             .iter()
             .any(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenSelectedSeat)));
+        assert!(!results.iter().any(|item| item.label == "Show terminal"));
 
         assert!(results.iter().all(|item| {
             item.shortcut.is_none()
