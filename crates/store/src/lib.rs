@@ -67,7 +67,7 @@ pub use decision::{
     DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
     DecisionInboxFilter, DecisionInboxPage, DecisionModelProposalReceipt, DecisionNotification,
     DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
-    DecisionOutboxPage, DecisionRecord, ProposalTerminalTransition,
+    DecisionOutboxPage, DecisionRecord, ProposalTerminalTransition, StopRunWithDecisionInput,
     RecordDecisionModelProposalInput, TransitionDecisionModelProposalInput,
 };
 pub(crate) use events::{
