@@ -78,6 +78,12 @@ pub(super) async fn send(
         ));
     }
     if let Some(reason) = held_reason {
+        if route_id.is_some() {
+            return Err(CliError(
+                "cannot hold a seat send with --route; after handback, submit the message again with --route"
+                    .into(),
+            ));
+        }
         let message = message.as_ref().ok_or_else(|| {
             CliError("Cannot persist a compact command as a held message.".into())
         })?;
