@@ -19,6 +19,7 @@ use cpal::{
     FromSample, I24, Sample, SampleFormat, SizedSample, U24,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
+use hull_core::VoiceCancellation;
 use ringbuf::{
     HeapCons, HeapProd, HeapRb,
     traits::{Consumer, Observer, Producer, Split},
@@ -87,6 +88,8 @@ impl fmt::Debug for CapturedAudio {
 /// Failure to open, run, or finish a microphone capture session.
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
 pub enum CaptureError {
+    #[error("microphone startup was cancelled")]
+    Cancelled,
     #[error("no microphone input device is available")]
     NoInputDevice,
     #[error("microphone access is not authorized")]
@@ -132,6 +135,32 @@ impl CaptureSession {
     /// format is unsupported, the selected limit is invalid or too large, or the stream cannot
     /// be started.
     pub fn start(options: CaptureOptions) -> Result<Self, CaptureError> {
+        Self::start_with_admission(options, || Ok(()))
+    }
+
+    /// Opens and starts the default input device only if this operation wins the cancellation
+    /// token's startup-admission race immediately before the stream starts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CaptureError::Cancelled`] when cancellation wins startup admission, or another
+    /// typed capture error when the device or stream cannot be started.
+    pub fn start_cancellable(
+        options: CaptureOptions,
+        cancellation: VoiceCancellation,
+    ) -> Result<Self, CaptureError> {
+        Self::start_with_admission(options, move || {
+            cancellation
+                .try_admit_capture_start()
+                .then_some(())
+                .ok_or(CaptureError::Cancelled)
+        })
+    }
+
+    fn start_with_admission(
+        options: CaptureOptions,
+        admission: impl FnOnce() -> Result<(), CaptureError> + Send + 'static,
+    ) -> Result<Self, CaptureError> {
         if options.max_duration.is_zero() {
             return Err(CaptureError::InvalidLimit);
         }
@@ -172,24 +201,30 @@ impl CaptureSession {
             Arc::clone(&limit_reached),
             error_callback,
         )?;
-        Self::with_stream(
+        Self::with_stream_admission(
             stream,
             consumer,
             sample_rate_hz,
             options.max_duration,
             limit_reached,
             failed,
+            admission,
         )
     }
 
-    fn with_stream<S: CaptureStreamControl>(
+    fn with_stream_admission<S, A>(
         stream: S,
         consumer: HeapCons<f32>,
         sample_rate_hz: u32,
         max_duration: Duration,
         limit_reached: Arc<AtomicBool>,
         failed: Arc<AtomicBool>,
-    ) -> Result<Self, CaptureError> {
+        admission: A,
+    ) -> Result<Self, CaptureError>
+    where
+        S: CaptureStreamControl,
+        A: FnOnce() -> Result<(), CaptureError> + Send + 'static,
+    {
         validate_capture_duration(sample_rate_hz, TRANSCRIBER_SAMPLE_RATE_HZ, max_duration)?;
         let stop_requested = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop_requested);
@@ -202,7 +237,7 @@ impl CaptureSession {
             .name("hull-microphone-capture".to_owned())
             .spawn(move || {
                 let _finished = SetAtomicOnDrop(worker_finished);
-                let start_result = stream.start();
+                let start_result = admission().and_then(|()| stream.start());
                 if ready_sender.send(start_result).is_err() {
                     drop(stream);
                     return Err(CaptureError::Failed);
@@ -537,13 +572,14 @@ impl CaptureError {
 mod tests {
     use std::{
         sync::{
-            Arc,
+            Arc, Barrier,
             atomic::{AtomicBool, Ordering},
         },
         thread,
         time::{Duration, Instant},
     };
 
+    use hull_core::VoiceCancellation;
     use ringbuf::{HeapRb, traits::Split};
 
     use super::{
@@ -610,7 +646,7 @@ mod tests {
         let limit_reached = Arc::new(AtomicBool::new(false));
         let failed = Arc::new(AtomicBool::new(false));
         let state = Arc::new(FakeStreamState::default());
-        let session = CaptureSession::with_stream(
+        let session = CaptureSession::with_stream_admission(
             FakeStream {
                 state: Arc::clone(&state),
                 start_error: None,
@@ -620,6 +656,7 @@ mod tests {
             max_duration,
             Arc::clone(&limit_reached),
             Arc::clone(&failed),
+            || Ok(()),
         )
         .expect("fake stream should start");
         (session, producer, limit_reached, failed, state)
@@ -678,7 +715,7 @@ mod tests {
 
         let (_producer, consumer) = HeapRb::<f32>::new(1).split();
         let state = Arc::new(FakeStreamState::default());
-        let error = CaptureSession::with_stream(
+        let error = CaptureSession::with_stream_admission(
             FakeStream {
                 state: Arc::clone(&state),
                 start_error: None,
@@ -688,6 +725,7 @@ mod tests {
             max_duration,
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
+            || Ok(()),
         )
         .expect_err("duration must hold at both the device and transcriber rates");
 
@@ -758,6 +796,94 @@ mod tests {
     }
 
     #[test]
+    fn cancellation_winning_at_stream_start_admission_never_starts_input() {
+        let cancellation = VoiceCancellation::new();
+        let admission_barrier = Arc::new(Barrier::new(2));
+        let continue_barrier = Arc::new(Barrier::new(2));
+        let state = Arc::new(FakeStreamState::default());
+        let worker_state = Arc::clone(&state);
+        let worker_cancellation = cancellation.clone();
+        let worker_barrier = Arc::clone(&admission_barrier);
+        let worker_continue_barrier = Arc::clone(&continue_barrier);
+        let startup = thread::spawn(move || {
+            let (_producer, consumer) = HeapRb::<f32>::new(4).split();
+            CaptureSession::with_stream_admission(
+                FakeStream {
+                    state: worker_state,
+                    start_error: None,
+                },
+                consumer,
+                16_000,
+                Duration::from_secs(1),
+                Arc::new(AtomicBool::new(false)),
+                Arc::new(AtomicBool::new(false)),
+                move || {
+                    worker_barrier.wait();
+                    worker_continue_barrier.wait();
+                    worker_cancellation
+                        .try_admit_capture_start()
+                        .then_some(())
+                        .ok_or(CaptureError::Cancelled)
+                },
+            )
+        });
+
+        admission_barrier.wait();
+        cancellation.cancel();
+        continue_barrier.wait();
+        let result = startup.join().expect("startup thread should finish");
+
+        assert_eq!(result.err(), Some(CaptureError::Cancelled));
+        assert!(!state.started.load(Ordering::Acquire));
+        assert!(state.dropped.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn cancellation_after_start_admission_drops_the_started_stream() {
+        let cancellation = VoiceCancellation::new();
+        let admitted_barrier = Arc::new(Barrier::new(2));
+        let continue_barrier = Arc::new(Barrier::new(2));
+        let state = Arc::new(FakeStreamState::default());
+        let worker_state = Arc::clone(&state);
+        let worker_cancellation = cancellation.clone();
+        let worker_admitted_barrier = Arc::clone(&admitted_barrier);
+        let worker_continue_barrier = Arc::clone(&continue_barrier);
+        let startup = thread::spawn(move || {
+            let (_producer, consumer) = HeapRb::<f32>::new(4).split();
+            CaptureSession::with_stream_admission(
+                FakeStream {
+                    state: worker_state,
+                    start_error: None,
+                },
+                consumer,
+                16_000,
+                Duration::from_secs(1),
+                Arc::new(AtomicBool::new(false)),
+                Arc::new(AtomicBool::new(false)),
+                move || {
+                    let admitted = worker_cancellation.try_admit_capture_start();
+                    worker_admitted_barrier.wait();
+                    worker_continue_barrier.wait();
+                    admitted.then_some(()).ok_or(CaptureError::Cancelled)
+                },
+            )
+        });
+
+        admitted_barrier.wait();
+        cancellation.cancel();
+        continue_barrier.wait();
+        let session = startup
+            .join()
+            .expect("startup thread should finish")
+            .expect("startup admission won before cancellation");
+
+        assert!(cancellation.is_cancelled());
+        assert!(state.started.load(Ordering::Acquire));
+        session.cancel();
+        assert!(state.dropped.load(Ordering::Acquire));
+    }
+
+    #[test]
     fn stream_error_stops_and_drops_the_stream() {
         let (session, _, _, failed, state) = fake_session(4);
         failed.store(true, Ordering::Release);
@@ -774,7 +900,7 @@ mod tests {
     fn stream_start_error_drops_the_stream_without_returning_a_session() {
         let (_producer, consumer) = HeapRb::<f32>::new(4).split();
         let state = Arc::new(FakeStreamState::default());
-        let error = CaptureSession::with_stream(
+        let error = CaptureSession::with_stream_admission(
             FakeStream {
                 state: Arc::clone(&state),
                 start_error: Some(CaptureError::PermissionDenied),
@@ -784,6 +910,7 @@ mod tests {
             Duration::from_secs(1),
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
+            || Ok(()),
         )
         .expect_err("failed stream startup must not return a session");
 

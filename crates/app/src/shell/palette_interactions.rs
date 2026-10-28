@@ -252,15 +252,6 @@ impl AppShell {
                     );
                 }
             }
-            PaletteResultId::Command(PaletteCommandId::PreviewSampleVoiceDraft) => {
-                self.close_palette(window, cx);
-                self.open_new_work(window, cx);
-                if let Some(composer) = &self.new_work {
-                    composer.update(cx, |composer, cx| {
-                        composer.preview_sample_voice_from_palette(window, cx);
-                    });
-                }
-            }
             PaletteResultId::Command(PaletteCommandId::NextSeatNeedingYou) => {
                 self.select_next_seat_needing_you(keyboard_navigation);
                 self.close_palette(window, cx);
