@@ -999,13 +999,6 @@ impl RuntimeProjectData {
         }
     }
 
-    pub(crate) async fn project_recovery_issue(
-        &self,
-        project: ProjectId,
-    ) -> Option<ProjectRecoveryIssue> {
-        self.project_contexts.recovery_issue(project).await
-    }
-
     async fn project_runtime_context(
         &self,
         project: ProjectId,
