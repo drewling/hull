@@ -141,15 +141,22 @@ pub async fn open_host_runtime(
     project: ProjectId,
     fallback_project_root: &Path,
 ) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
-    let store = Store::open(data_dir.join("hull.sqlite")).map_err(OpenHostRuntimeError::Store)?;
-    let project_root = match store.project_roster(project, 1) {
-        Ok(roster) => roster
-            .project
-            .root
-            .unwrap_or_else(|| fallback_project_root.to_path_buf()),
-        Err(hull_store::StoreError::ProjectNotFound) => fallback_project_root.to_path_buf(),
-        Err(error) => return Err(OpenHostRuntimeError::Store(error)),
-    };
+    let store_path = data_dir.join("hull.sqlite");
+    let fallback_project_root = fallback_project_root.to_path_buf();
+    let (store, project_root) = tokio::task::spawn_blocking(move || {
+        let store = Store::open(store_path).map_err(OpenHostRuntimeError::Store)?;
+        let project_root = match store.project_roster(project, 1) {
+            Ok(roster) => roster
+                .project
+                .root
+                .unwrap_or_else(|| fallback_project_root.clone()),
+            Err(hull_store::StoreError::ProjectNotFound) => fallback_project_root,
+            Err(error) => return Err(OpenHostRuntimeError::Store(error)),
+        };
+        Ok((store, project_root))
+    })
+    .await
+    .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
     let project_root = fs::canonicalize(project_root).map_err(OpenHostRuntimeError::ProjectRoot)?;
     if !project_root.is_dir() {
         return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
