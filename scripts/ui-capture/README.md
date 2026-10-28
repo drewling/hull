@@ -33,7 +33,7 @@ Use `--capture-fixture` only for an intentional visual fixture. The data directo
 
 `--capture-usage-fixture 80|95` is capture-only and requires `--capture-fixture`. It renders a clearly named `Fixture` provider at the warning or error threshold to verify the ring treatment. These illustrative values are not Runtime data, are never enabled in ordinary launches, and are not stored in the app's data directory.
 
-For a Runtime-backed Recently done capture, seed a fresh scratch project with accepted work and capture the page in both themes plus a narrow scroll pass. The fixture creates six accepted items so the bounded section honestly displays `5+`; its outcomes are authored descriptions, not generated result text:
+For a Runtime-backed Recently done capture, seed a fresh scratch project with accepted work and capture the page in both themes plus a narrow scroll pass. The fixture creates six accepted items so the bounded section honestly displays `Latest 5`; its outcomes are authored descriptions, not generated result text:
 
 ```sh
 SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
