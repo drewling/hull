@@ -108,25 +108,30 @@ fn main() {
             }
             let bounds = Bounds::centered(None, window_size, cx);
             let window_launch = launch.clone();
-            let window = cx
-                .open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(bounds)),
-                        titlebar: Some(TitlebarOptions {
-                            title: Some("Hull".into()),
-                            appears_transparent: true,
-                            traffic_light_position: Some(point(
-                                px(TITLEBAR_LIGHT_POSITION),
-                                px(TITLEBAR_LIGHT_POSITION),
-                            )),
-                        }),
-                        window_min_size: Some(size(px(760.), px(480.))),
-                        show,
-                        ..Default::default()
-                    },
-                    move |window, cx| cx.new(|cx| AppShell::new(window, cx, window_launch)),
-                )
-                .expect("open Hull window");
+            let window = match cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Hull".into()),
+                        appears_transparent: true,
+                        traffic_light_position: Some(point(
+                            px(TITLEBAR_LIGHT_POSITION),
+                            px(TITLEBAR_LIGHT_POSITION),
+                        )),
+                    }),
+                    window_min_size: Some(size(px(760.), px(480.))),
+                    show,
+                    ..Default::default()
+                },
+                move |window, cx| cx.new(|cx| AppShell::new(window, cx, window_launch)),
+            ) {
+                Ok(window) => window,
+                Err(error) => {
+                    tracing::error!(%error, "failed to open Hull window");
+                    cx.quit();
+                    return;
+                }
+            };
             #[cfg(feature = "offscreen-capture")]
             if let Some(offscreen) = offscreen.take() {
                 offscreen.run(window.into(), cx);
@@ -137,7 +142,7 @@ fn main() {
 
 fn show_about(_: &ShowAbout, cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(420.), px(220.)), cx);
-    cx.open_window(
+    if let Err(error) = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -151,8 +156,9 @@ fn show_about(_: &ShowAbout, cx: &mut App) {
             let appearance = theme::effective_appearance(window.appearance());
             cx.new(|_| AboutWindow::new(appearance))
         },
-    )
-    .expect("open About Hull window");
+    ) {
+        tracing::error!(%error, "failed to open About Hull window");
+    }
 }
 
 fn quit(_: &Quit, cx: &mut App) {
