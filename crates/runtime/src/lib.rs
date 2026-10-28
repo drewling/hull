@@ -545,6 +545,16 @@ pub enum RuntimeError {
     InvalidSeatMessage,
 }
 
+impl RuntimeError {
+    /// Returns whether this error means the target project is archived.
+    ///
+    /// This lets callers present a recovery action without depending on Store internals.
+    #[must_use]
+    pub fn is_project_archived(&self) -> bool {
+        matches!(self, Self::Store(StoreError::ProjectArchived))
+    }
+}
+
 enum GenerateOutcome {
     Submitted(CommandReceipt),
     Held {

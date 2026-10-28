@@ -425,6 +425,59 @@ fn new_work_start_keeps_runtime_cause_until_ui_presentation() {
 }
 
 #[test]
+fn archive_after_project_selection_shows_unarchive_recovery_instead_of_retry() {
+    use std::error::Error;
+
+    let fixture = ComposerStartFixture::new();
+    let projects = fixture
+        .executor
+        .block_on(fixture.data.load_projects(0, 10))
+        .result
+        .expect("the active project is available in the New Work picker")
+        .projects;
+    assert!(
+        projects
+            .iter()
+            .any(|project| { project.id == fixture.project && project.archived_at.is_none() })
+    );
+    fixture
+        .executor
+        .block_on(fixture.runtime.submit(RuntimeCommand::ArchiveProject {
+            command_id: CommandId::new(),
+            project: fixture.project,
+            archived: true,
+        }))
+        .expect("project can be archived after New Work selected it");
+
+    let Err(error) = fixture.executor.block_on(
+        fixture
+            .data
+            .start_work(fixture.plan("Say only: Started reply")),
+    ) else {
+        panic!("archived projects must reject new work");
+    };
+
+    assert_eq!(
+        error.to_string(),
+        "This project is archived. Unarchive it before starting work."
+    );
+    let runtime_error = error
+        .source()
+        .and_then(|source| source.downcast_ref::<hull_runtime::RuntimeError>())
+        .expect("the typed Runtime cause remains available");
+    assert!(runtime_error.is_project_archived());
+
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .expect("fixture Runtime shuts down cleanly");
+    drop(fixture.data);
+    drop(fixture.runtime);
+    drop(fixture.executor);
+    fs::remove_dir_all(fixture.root).expect("fixture directory is removed");
+}
+
+#[test]
 fn unavailable_model_update_is_project_only_and_creates_no_task() {
     let mut fixture = ComposerStartFixture::new();
     let model = UserModelId::new();
