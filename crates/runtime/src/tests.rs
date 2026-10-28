@@ -16,6 +16,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize},
     },
+    time::Duration,
 };
 use tokio::sync::Notify;
 
@@ -1261,6 +1262,102 @@ async fn two_runtimes_concurrent_startup_checks_preserve_live_project_admission(
     drop(first_operation);
     first.shutdown(ShutdownMode::Drain).await.unwrap();
     second.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn runtime_startup_waits_for_shared_recovery_and_is_cancellable() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let unrelated_project = ProjectId::new();
+    let store_path = root.path().join("store.sqlite");
+    let initial_store = Store::open(&store_path).unwrap();
+    initial_store
+        .create_project(CommandId::new(), project, "Concurrent recovery")
+        .unwrap();
+    initial_store
+        .create_project(CommandId::new(), unrelated_project, "Independent recovery")
+        .unwrap();
+    drop(initial_store);
+
+    let store = Store::open(&store_path).unwrap();
+    let recovery = match store.begin_project_recovery(project).unwrap() {
+        hull_store::RecoveryStart::Lease(recovery) => recovery,
+        hull_store::RecoveryStart::AlreadyReady => {
+            panic!("a reopened project must acquire its first recovery lease")
+        }
+    };
+    let first_runtime = Runtime::new(
+        store.clone(),
+        root.path().join("first-artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let second_runtime = Runtime::new(
+        store.clone(),
+        root.path().join("second-artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+
+    let first_reconciliation_runtime = first_runtime.clone();
+    let mut first_reconciliation = tokio::spawn(async move {
+        first_reconciliation_runtime
+            .reconcile_startup(project, 32)
+            .await
+    });
+    // The explicit lease keeps the condition under test true throughout this short observation.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(25), &mut first_reconciliation)
+            .await
+            .is_err(),
+        "a competing Runtime should wait instead of surfacing a transient recovery error"
+    );
+
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        first_runtime.reconcile_startup(unrelated_project, 32),
+    )
+    .await
+    .expect("recovery contention for one project must not block another project")
+    .unwrap();
+
+    assert!(matches!(
+        first_runtime
+            .begin_project_recovery_with_wait_limit(ProjectId::new(), Duration::from_millis(50))
+            .await,
+        Err(RuntimeError::Store(hull_store::StoreError::ProjectNotFound))
+    ));
+    assert!(matches!(
+        second_runtime
+            .begin_project_recovery_with_wait_limit(project, Duration::from_millis(50))
+            .await,
+        Err(RuntimeError::Store(
+            hull_store::StoreError::RecoveryInProgress
+        ))
+    ));
+
+    first_reconciliation.abort();
+    assert!(first_reconciliation.await.unwrap_err().is_cancelled());
+
+    let second_reconciliation_runtime = second_runtime.clone();
+    let mut second_reconciliation = tokio::spawn(async move {
+        second_reconciliation_runtime
+            .reconcile_startup(project, 32)
+            .await
+    });
+    assert!(
+        tokio::time::timeout(Duration::from_millis(25), &mut second_reconciliation)
+            .await
+            .is_err(),
+        "a second Runtime should also wait while the recovery lease is held"
+    );
+
+    recovery.finish(&store).unwrap();
+    second_reconciliation.await.unwrap().unwrap();
+    first_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    second_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
