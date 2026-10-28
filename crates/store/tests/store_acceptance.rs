@@ -3,8 +3,8 @@ use hull_core::{
     SeatControlOutcome, SeatControlReason, SeatId, Timestamp,
 };
 use hull_store::{
-    AcquireSeatControlInput, CommitReceipt, HumanControlLease, OwnerLease, RecoveryStart,
-    ReleaseSeatControlInput, RequestSeatControlInput, Store, StoreError,
+    AcquireSeatControlInput, CommitReceipt, HumanControlLease, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE,
+    OwnerLease, RecoveryStart, ReleaseSeatControlInput, RequestSeatControlInput, Store, StoreError,
 };
 use tempfile::TempDir;
 
@@ -888,6 +888,95 @@ fn seat_control_handback_needs_a_live_ready_project_permit() {
         .unwrap();
     assert_eq!(released.outcome, SeatControlOutcome::Released);
     operation.complete_without_generation(&store).unwrap();
+}
+
+#[test]
+fn project_list_snapshot_and_change_pages_cover_cross_project_updates() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let first = ProjectId::new();
+    let second = ProjectId::new();
+    let created_first = store
+        .create_project(CommandId::new(), first, "First")
+        .unwrap();
+    store
+        .create_project(CommandId::new(), second, "Second")
+        .unwrap();
+    let baseline = store.project_list_snapshot(0, 10).unwrap();
+    assert_eq!(baseline.page.projects.len(), 2);
+    assert!(baseline.cursor >= created_first.last_cursor.unwrap());
+
+    let third = ProjectId::new();
+    store
+        .create_project(CommandId::new(), third, "Third")
+        .unwrap();
+    store
+        .create_seat(
+            CommandId::new(),
+            first,
+            SeatId::new(),
+            "Builder",
+            "implementer",
+        )
+        .unwrap();
+    store
+        .rename_project(CommandId::new(), second, "Renamed")
+        .unwrap();
+    store
+        .set_project_archived(CommandId::new(), first, true)
+        .unwrap();
+    store
+        .reorder_project(CommandId::new(), second, None)
+        .unwrap();
+
+    let first_page = store
+        .project_list_changes_after(baseline.cursor, 2)
+        .unwrap();
+    assert_eq!(first_page.changed_projects, vec![third]);
+    assert_eq!(
+        store
+            .project_list_changes_after(baseline.cursor, 2)
+            .unwrap(),
+        first_page
+    );
+    let second_page = store
+        .project_list_changes_after(first_page.next_cursor, 2)
+        .unwrap();
+    assert_eq!(second_page.changed_projects, vec![second, first]);
+    let final_page = store
+        .project_list_changes_after(second_page.next_cursor, 2)
+        .unwrap();
+    assert_eq!(final_page.changed_projects, vec![second]);
+
+    let current = store.project_list_snapshot(0, 10).unwrap();
+    assert!(current.cursor >= final_page.next_cursor);
+    assert_eq!(current.page.projects[0].id, third);
+    assert_eq!(current.page.projects[1].id, second);
+    assert_eq!(current.page.projects[1].name, "Renamed");
+    assert_eq!(current.page.projects[1].archived_at, None);
+    assert_eq!(current.page.projects[2].id, first);
+    assert!(current.page.projects[2].archived_at.is_some());
+}
+
+#[test]
+fn project_list_change_pages_reject_invalid_bounds_and_cursors() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    assert!(
+        store
+            .project_list_changes_after(EventCursor::ZERO, 0)
+            .is_err()
+    );
+    assert!(
+        store
+            .project_list_changes_after(EventCursor::ZERO, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE + 1)
+            .is_err()
+    );
+    assert!(
+        store
+            .project_list_changes_after(EventCursor::new(i64::MAX as u64 + 1), 1)
+            .is_err()
+    );
 }
 
 #[path = "away.rs"]
