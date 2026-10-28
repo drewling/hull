@@ -93,11 +93,22 @@ fn resolve_primary_route(
         .ok_or(RuntimeError::UnknownRoute)?;
     let has_tools = input.tool_dispatch == ToolDispatchMode::Enabled
         && route.available_capabilities.contains(Capability::ToolCalls)
-        && runtime
+        && (runtime
             .inner
             .tools
             .keys()
-            .any(|(project, _)| project.is_none() || *project == Some(input.scope.project()));
+            .any(|(project, _)| project.is_none() || *project == Some(input.scope.project()))
+            || runtime.inner.tools.values().any(|registration| {
+                matches!(
+                    registration.backend,
+                    crate::tools::ToolBackend::Skill { .. }
+                )
+            })
+            || runtime
+                .inner
+                .project_host_contexts
+                .read()
+                .is_ok_and(|contexts| contexts.contains_key(&input.scope.project())));
     if !route
         .available_capabilities
         .supports(&route.required_capabilities)
