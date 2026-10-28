@@ -240,8 +240,7 @@ impl ProjectHomeModel {
             Ok(snapshot) if snapshot.project == self.project => {
                 projection_cursor_is_current(snapshot.work_cursor, self.recently_done_cursor)
             }
-            Ok(_) => self.recently_done_cursor.is_none(),
-            Err(_) => self.recently_done_cursor.is_none(),
+            Ok(_) | Err(_) => self.recently_done_cursor.is_none(),
         };
         if !may_apply {
             return false;

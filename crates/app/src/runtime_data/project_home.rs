@@ -235,7 +235,7 @@ impl ProjectHomeLoadOutcome {
             lead_designation: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             needs_you: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             todo_plans: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
-            recently_done: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
+            recently_done: Err(ProjectLoadError::TaskFailed(error)),
             observed_at: Timestamp::now(),
         }
     }
@@ -270,7 +270,7 @@ mod tests {
             .recently_done
             .expect("Recently done projection loads");
         assert_eq!(recently_done.project, data.project());
-        assert!(recently_done.items.is_empty());
+        assert_eq!(recently_done.items.len(), 0);
         assert!(!recently_done.has_more);
         let missions = outcome.mission_tree.expect("project missions load");
         assert_eq!(missions.project, data.project());
