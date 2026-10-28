@@ -366,8 +366,19 @@ impl Provider for OpenAiAdapter {
                 super::shared::send_cancellable(request, &cancellation).await?
             };
             let response =
-                super::shared::checked_response(response, &cancellation, |_, error, _| error)
-                    .await?;
+                super::shared::checked_response(response, &cancellation, |status, error, _| {
+                    // Distinguish an upstream 401/403 from a local OAuth session failure without
+                    // changing the authentication failure kind or retaining provider response data.
+                    match error {
+                        ProviderError::Authentication => ProviderError::HttpResponse {
+                            status,
+                            error_type: "authentication_error",
+                            source: Box::new(ProviderError::Authentication),
+                        },
+                        other => other,
+                    }
+                })
+                .await?;
             let rate_limits = if siwc {
                 crate::rate_limit::openai_windows(response.headers(), SystemTime::now())
             } else {
