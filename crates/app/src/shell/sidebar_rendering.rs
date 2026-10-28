@@ -108,6 +108,24 @@ pub(super) fn project_list_rows(
                 .clone(),
         )
     });
+    let first_tree_focus = first_needs_you_focus.or_else(|| {
+        let home = project_home?;
+        let crate::project_home::ProjectHomeSection::Ready(mission_tree) = &home.mission_tree
+        else {
+            return None;
+        };
+        let mission = mission_tree.missions.first()?;
+        Some(
+            window
+                .use_keyed_state(
+                    format!("sidebar-mission-focus-{}", mission.id),
+                    cx,
+                    |_, cx| cx.focus_handle(),
+                )
+                .read(cx)
+                .clone(),
+        )
+    });
     if loading && projects.is_empty() {
         rows = rows.children((0..3).map(|_| {
             div()
@@ -266,7 +284,7 @@ pub(super) fn project_list_rows(
         };
         let rail_focus = selection.project_rail_focus.clone();
         let row_scroll_handle = scroll_handle.clone();
-        let first_needs_you_focus = first_needs_you_focus.clone();
+        let first_tree_focus = first_tree_focus.clone();
         row = row.track_focus(&focus).focusable();
         let row = {
             let weak_keyboard = shell.clone();
@@ -277,6 +295,10 @@ pub(super) fn project_list_rows(
                 .on_key_down(move |event, window, cx| {
                     if event.is_held || !row_focus.is_focused(window) {
                         return;
+                    }
+                    if project_overlay_open && matches!(event.keystroke.key.as_str(), "up" | "down")
+                    {
+                        let _ = weak_keyboard.update(cx, AppShell::clear_keyboard_navigation);
                     }
                     match event.keystroke.key.as_str() {
                         "up" if active && project_overlay_open => {
@@ -289,10 +311,13 @@ pub(super) fn project_list_rows(
                         }
                         "down" => {
                             if active && project_overlay_open {
-                                if let Some(next_focus) = &first_needs_you_focus {
+                                if let Some(next_focus) = &first_tree_focus {
                                     next_focus.focus(window, cx);
                                     row_scroll_handle.scroll_to_item(tree_scroll_start + 1);
                                 } else {
+                                    window.focus_next(cx);
+                                    // The project's trailing actions button is a separate
+                                    // Tab stop, but arrow traversal moves through tree rows.
                                     window.focus_next(cx);
                                     row_scroll_handle.scroll_to_item(row_scroll_index + 1);
                                 }
@@ -369,6 +394,7 @@ pub(super) fn project_list_rows(
                 project_navigation_rows(&theme, shell, selection),
                 &scroll_handle,
                 navigation_scroll_index,
+                shell,
             ));
             scroll_index += tree_rows.len();
             rows = rows.children(tree_rows);
@@ -610,19 +636,34 @@ fn project_sidebar_tree(
         shell,
         scroll_handle,
         tree_scroll_start,
+        &selection.project_tree_focus,
     );
-    let mission_index = tree_scroll_start + rows.len();
-    rows.push(scroll_focus_section(
-        mission_sidebar_section(window, cx, home, theme, selection, shell),
+    let mission_start = tree_scroll_start + rows.len();
+    rows.extend(mission_sidebar_section(
+        window,
+        cx,
+        home,
+        theme,
+        selection,
+        shell,
         scroll_handle,
-        mission_index,
+        mission_start,
+        &selection.project_tree_focus,
     ));
-    let seats_index = tree_scroll_start + rows.len();
-    rows.push(scroll_focus_section(
-        seats_sidebar_section(home, seats, sidebar_width, theme, selection, shell),
-        scroll_handle,
-        seats_index,
-    ));
+    let seat_rows = seats_sidebar_section(
+        window,
+        cx,
+        home,
+        seats,
+        sidebar_width,
+        theme,
+        selection,
+        shell,
+    );
+    for seat_row in seat_rows {
+        let seat_index = tree_scroll_start + rows.len();
+        rows.push(scroll_focus_row(seat_row, scroll_handle, seat_index, shell));
+    }
     rows
 }
 
@@ -630,8 +671,10 @@ fn scroll_focus_section(
     section: impl IntoElement,
     scroll_handle: &gpui::ScrollHandle,
     scroll_index: usize,
+    shell: &gpui::WeakEntity<AppShell>,
 ) -> AnyElement {
     let scroll_handle = scroll_handle.clone();
+    let weak_shell = shell.clone();
     div()
         .w_full()
         .on_key_down(move |event, window, cx| {
@@ -643,6 +686,7 @@ fn scroll_focus_section(
                 "down" => window.focus_next(cx),
                 _ => return,
             }
+            let _ = weak_shell.update(cx, AppShell::clear_keyboard_navigation);
             scroll_handle.scroll_to_item(scroll_index);
             window.prevent_default();
             cx.stop_propagation();
@@ -651,6 +695,41 @@ fn scroll_focus_section(
         .into_any_element()
 }
 
+fn scroll_focus_row(
+    row: impl IntoElement,
+    scroll_handle: &gpui::ScrollHandle,
+    scroll_index: usize,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> AnyElement {
+    let scroll_handle = scroll_handle.clone();
+    let weak_shell = shell.clone();
+    div()
+        .w_full()
+        .on_key_down(move |event, window, cx| {
+            if event.is_held {
+                return;
+            }
+            let target_index = match event.keystroke.key.as_str() {
+                "up" | "left" => {
+                    window.focus_prev(cx);
+                    scroll_index.saturating_sub(1)
+                }
+                "down" => {
+                    window.focus_next(cx);
+                    scroll_index + 1
+                }
+                _ => return,
+            };
+            let _ = weak_shell.update(cx, AppShell::clear_keyboard_navigation);
+            scroll_handle.scroll_to_item(target_index);
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .child(row)
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
 fn needs_you_sidebar_section(
     window: &mut Window,
     cx: &mut Context<AppShell>,
@@ -659,6 +738,7 @@ fn needs_you_sidebar_section(
     shell: &gpui::WeakEntity<AppShell>,
     scroll_handle: &gpui::ScrollHandle,
     scroll_index: usize,
+    parent_focus: &gpui::FocusHandle,
 ) -> Vec<AnyElement> {
     use crate::project_home::ProjectHomeSection;
 
@@ -687,12 +767,14 @@ fn needs_you_sidebar_section(
                         theme,
                         shell,
                         (scroll_handle, row_scroll_index),
+                        parent_focus,
                     )
                     .into_any_element(),
                 );
             }
             if needs_you.rows.len() > 5 || needs_you.next.is_some() {
-                rows.push(
+                let show_all_index = scroll_index + rows.len();
+                rows.push(scroll_focus_row(
                     needs_you_show_all_button(
                         needs_you.rows.len(),
                         needs_you.next.is_some(),
@@ -700,13 +782,17 @@ fn needs_you_sidebar_section(
                         shell,
                     )
                     .into_any_element(),
-                );
+                    scroll_handle,
+                    show_all_index,
+                    shell,
+                ));
             }
         }
     }
     rows
 }
 
+#[allow(clippy::too_many_arguments)]
 fn needs_you_sidebar_row(
     window: &mut Window,
     cx: &mut Context<AppShell>,
@@ -715,6 +801,7 @@ fn needs_you_sidebar_row(
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     scroll: (&gpui::ScrollHandle, usize),
+    parent_focus: &gpui::FocusHandle,
 ) -> impl IntoElement {
     let decision = row.decision.request.id;
     let title = row.decision.request.question.clone();
@@ -728,6 +815,7 @@ fn needs_you_sidebar_row(
         .read(cx)
         .clone();
     let weak_keyboard = shell.clone();
+    let parent_focus = (*parent_focus).clone();
     let (scroll_handle, scroll_index) = scroll;
     let scroll_handle = scroll_handle.clone();
     div()
@@ -737,7 +825,17 @@ fn needs_you_sidebar_row(
                 return;
             }
             match event.keystroke.key.as_str() {
-                "up" | "left" => {
+                "up" => {
+                    let target_index = if index == 0 {
+                        parent_focus.focus(window, cx);
+                        scroll_index.saturating_sub(2)
+                    } else {
+                        window.focus_prev(cx);
+                        scroll_index.saturating_sub(1)
+                    };
+                    scroll_handle.scroll_to_item(target_index);
+                }
+                "left" => {
                     window.focus_prev(cx);
                     scroll_handle.scroll_to_item(scroll_index.saturating_sub(1));
                 }
@@ -756,6 +854,9 @@ fn needs_you_sidebar_row(
                     });
                 }
                 _ => return,
+            }
+            if matches!(event.keystroke.key.as_str(), "up" | "down") {
+                let _ = weak_keyboard.update(cx, AppShell::clear_keyboard_navigation);
             }
             window.prevent_default();
             cx.stop_propagation();
@@ -830,6 +931,7 @@ fn needs_you_show_all_button(
         })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn mission_sidebar_section(
     window: &mut Window,
     cx: &mut Context<AppShell>,
@@ -837,23 +939,30 @@ fn mission_sidebar_section(
     theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
+    scroll_handle: &gpui::ScrollHandle,
+    scroll_start: usize,
+    parent_focus: &gpui::FocusHandle,
+) -> Vec<AnyElement> {
     use crate::project_home::ProjectHomeSection;
 
-    let mut section = div().w_full().flex().flex_col();
+    let mut rows = Vec::new();
     match &home.mission_tree {
         ProjectHomeSection::Loading => {
-            section = section.child(sidebar_tree_status("Loading missions…", theme));
+            rows.push(sidebar_tree_status("Loading missions…", theme).into_any_element());
         }
         ProjectHomeSection::Failed(_) => {
-            section = section.child(sidebar_tree_status("Missions unavailable", theme));
+            rows.push(sidebar_tree_status("Missions unavailable", theme).into_any_element());
         }
         ProjectHomeSection::Ready(snapshot) if !snapshot.missions.is_empty() => {
-            section = section.child(sidebar_tree_group_heading(
-                "Missions",
-                Some(snapshot.missions.len()),
-                theme,
-            ));
+            let needs_you_has_rows = matches!(
+                &home.needs_you,
+                ProjectHomeSection::Ready(needs_you) if !needs_you.rows.is_empty()
+            );
+            let mut first_focusable_mission = !needs_you_has_rows;
+            rows.push(
+                sidebar_tree_group_heading("Missions", Some(snapshot.missions.len()), theme)
+                    .into_any_element(),
+            );
             for mission in &snapshot.missions {
                 let mission_element_id = format!("sidebar-mission-focus-{}", mission.id);
                 let mission_focus = window
@@ -875,18 +984,27 @@ fn mission_sidebar_section(
                     super::AppDestination::ProjectScope(scope)
                         if scope.mission() == Some(mission.id) && scope.slice().is_none()
                 );
-                section = section.child(mission_sidebar_row(
-                    home.project,
-                    mission.id,
-                    &mission.name,
-                    mission.needs_you_count,
-                    !mission.slices.is_empty(),
-                    mission_selected,
-                    &mission_focus,
-                    first_slice_focus,
-                    theme,
-                    shell,
-                ));
+                let mission_index = scroll_start + rows.len();
+                rows.push(
+                    mission_sidebar_row(
+                        home.project,
+                        mission.id,
+                        &mission.name,
+                        mission.needs_you_count,
+                        !mission.slices.is_empty(),
+                        mission_selected,
+                        &mission_focus,
+                        first_slice_focus,
+                        theme,
+                        shell,
+                        scroll_handle,
+                        mission_index,
+                        first_focusable_mission,
+                        parent_focus,
+                    )
+                    .into_any_element(),
+                );
+                first_focusable_mission = false;
                 for slice in &mission.slices {
                     let slice_focus = window
                         .use_keyed_state(
@@ -902,24 +1020,30 @@ fn mission_sidebar_section(
                             if scope.mission() == Some(mission.id)
                                 && scope.slice() == Some(slice.id)
                     );
-                    section = section.child(slice_sidebar_row(
-                        home.project,
-                        mission.id,
-                        slice.id,
-                        &slice.name,
-                        slice.needs_you_count,
-                        slice_selected,
-                        &slice_focus,
-                        mission_focus.clone(),
-                        theme,
-                        shell,
-                    ));
+                    let slice_index = scroll_start + rows.len();
+                    rows.push(
+                        slice_sidebar_row(
+                            home.project,
+                            mission.id,
+                            slice.id,
+                            &slice.name,
+                            slice.needs_you_count,
+                            slice_selected,
+                            &slice_focus,
+                            mission_focus.clone(),
+                            theme,
+                            shell,
+                            scroll_handle,
+                            slice_index,
+                        )
+                        .into_any_element(),
+                    );
                 }
             }
         }
         ProjectHomeSection::Ready(_) => {}
     }
-    section
+    rows
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -934,10 +1058,16 @@ fn mission_sidebar_row(
     first_slice_focus: Option<gpui::FocusHandle>,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    scroll_handle: &gpui::ScrollHandle,
+    scroll_index: usize,
+    first_focusable: bool,
+    parent_focus: &gpui::FocusHandle,
 ) -> impl IntoElement {
     let scope = hull_core::Scope::new(project, Some(mission), None).ok();
     let weak = shell.clone();
     let weak_keyboard = shell.clone();
+    let row_scroll_handle = scroll_handle.clone();
+    let project_parent_focus = (*parent_focus).clone();
     let button_focus = (*focus).clone();
     let button = Button::new(format!("sidebar-mission-{mission}"))
         .ghost()
@@ -972,13 +1102,26 @@ fn mission_sidebar_row(
         .track_focus(focus)
         .tab_stop(true)
         .w_full()
+        .focus_visible(|style| style.shadow(vec![crate::hull_row::keyboard_focus_ring(theme)]))
         .on_key_down(move |event, window, cx| {
             if event.is_held {
                 return;
             }
             match event.keystroke.key.as_str() {
-                "up" => window.focus_prev(cx),
-                "down" => window.focus_next(cx),
+                "up" => {
+                    let target_index = if first_focusable {
+                        project_parent_focus.focus(window, cx);
+                        scroll_index.saturating_sub(2)
+                    } else {
+                        window.focus_prev(cx);
+                        scroll_index.saturating_sub(1)
+                    };
+                    row_scroll_handle.scroll_to_item(target_index);
+                }
+                "down" => {
+                    window.focus_next(cx);
+                    row_scroll_handle.scroll_to_item(scroll_index + 1);
+                }
                 "right" if has_slices => {
                     if let Some(first_slice_focus) = &first_slice_focus {
                         first_slice_focus.focus(window, cx);
@@ -991,6 +1134,9 @@ fn mission_sidebar_row(
                     }
                 }
                 _ => return,
+            }
+            if matches!(event.keystroke.key.as_str(), "up" | "down") {
+                let _ = weak_keyboard.update(cx, AppShell::clear_keyboard_navigation);
             }
             window.prevent_default();
             cx.stop_propagation();
@@ -1010,10 +1156,13 @@ fn slice_sidebar_row(
     parent_focus: gpui::FocusHandle,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    scroll_handle: &gpui::ScrollHandle,
+    scroll_index: usize,
 ) -> impl IntoElement {
     let scope = hull_core::Scope::new(project, Some(mission), Some(slice)).ok();
     let weak = shell.clone();
     let weak_keyboard = shell.clone();
+    let row_scroll_handle = scroll_handle.clone();
     let button_focus = (*focus).clone();
     let button = Button::new(format!("sidebar-slice-{slice}"))
         .ghost()
@@ -1048,13 +1197,20 @@ fn slice_sidebar_row(
         .track_focus(focus)
         .tab_stop(true)
         .w_full()
+        .focus_visible(|style| style.shadow(vec![crate::hull_row::keyboard_focus_ring(theme)]))
         .on_key_down(move |event, window, cx| {
             if event.is_held {
                 return;
             }
             match event.keystroke.key.as_str() {
-                "up" => window.focus_prev(cx),
-                "down" => window.focus_next(cx),
+                "up" => {
+                    window.focus_prev(cx);
+                    row_scroll_handle.scroll_to_item(scroll_index.saturating_sub(1));
+                }
+                "down" => {
+                    window.focus_next(cx);
+                    row_scroll_handle.scroll_to_item(scroll_index + 1);
+                }
                 "left" => parent_focus.focus(window, cx),
                 "enter" | "return" => {
                     if let Ok(scope) = hull_core::Scope::new(project, Some(mission), Some(slice)) {
@@ -1064,31 +1220,39 @@ fn slice_sidebar_row(
                 }
                 _ => return,
             }
+            if matches!(event.keystroke.key.as_str(), "up" | "down") {
+                let _ = weak_keyboard.update(cx, AppShell::clear_keyboard_navigation);
+            }
             window.prevent_default();
             cx.stop_propagation();
         })
         .child(button)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn seats_sidebar_section(
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
     home: &crate::project_home::ProjectHomeModel,
     seats: &[AppSeat],
     sidebar_width: f32,
     theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
+) -> Vec<AnyElement> {
     use crate::project_home::ProjectHomeSection;
 
-    let mut section = div().w_full().flex().flex_col();
+    let mut rows = Vec::new();
     match (&home.pods, &home.seats) {
         (ProjectHomeSection::Loading, _) | (_, ProjectHomeSection::Loading) => {
-            section = section.child(sidebar_tree_status("Loading seats…", theme));
+            rows.push(sidebar_tree_status("Loading seats…", theme).into_any_element());
         }
         (ProjectHomeSection::Failed(_), ProjectHomeSection::Ready(_)) => {
-            section = section.child(sidebar_tree_group_heading("Seats", None, theme));
+            rows.push(sidebar_tree_group_heading("Seats", None, theme).into_any_element());
             let flat_seats = seats.iter().cloned().enumerate().collect::<Vec<_>>();
-            section = section.child(sidebar_seat_roster(
+            rows.extend(sidebar_seat_roster(
+                window,
+                cx,
                 &flat_seats,
                 sidebar_width,
                 theme,
@@ -1097,7 +1261,7 @@ fn seats_sidebar_section(
             ));
         }
         (_, ProjectHomeSection::Failed(_)) => {
-            section = section.child(sidebar_tree_status("Seats unavailable", theme));
+            rows.push(sidebar_tree_status("Seats unavailable", theme).into_any_element());
         }
         (ProjectHomeSection::Ready(pods), ProjectHomeSection::Ready(project_seats)) => {
             if pods.len() > 1 {
@@ -1116,8 +1280,12 @@ fn seats_sidebar_section(
                     if grouped.is_empty() {
                         continue;
                     }
-                    section = section.child(sidebar_tree_group_heading(&pod.name, None, theme));
-                    section = section.child(sidebar_seat_roster(
+                    rows.push(
+                        sidebar_tree_group_heading(&pod.name, None, theme).into_any_element(),
+                    );
+                    rows.extend(sidebar_seat_roster(
+                        window,
+                        cx,
                         &grouped,
                         sidebar_width,
                         theme,
@@ -1137,8 +1305,12 @@ fn seats_sidebar_section(
                     })
                     .collect::<Vec<_>>();
                 if !ungrouped.is_empty() {
-                    section = section.child(sidebar_tree_group_heading("Ungrouped", None, theme));
-                    section = section.child(sidebar_seat_roster(
+                    rows.push(
+                        sidebar_tree_group_heading("Ungrouped", None, theme).into_any_element(),
+                    );
+                    rows.extend(sidebar_seat_roster(
+                        window,
+                        cx,
                         &ungrouped,
                         sidebar_width,
                         theme,
@@ -1147,9 +1319,11 @@ fn seats_sidebar_section(
                     ));
                 }
             } else if !seats.is_empty() {
-                section = section.child(sidebar_tree_group_heading("Seats", None, theme));
+                rows.push(sidebar_tree_group_heading("Seats", None, theme).into_any_element());
                 let flat_seats = seats.iter().cloned().enumerate().collect::<Vec<_>>();
-                section = section.child(sidebar_seat_roster(
+                rows.extend(sidebar_seat_roster(
+                    window,
+                    cx,
                     &flat_seats,
                     sidebar_width,
                     theme,
@@ -1159,7 +1333,7 @@ fn seats_sidebar_section(
             }
         }
     }
-    section
+    rows
 }
 
 fn sidebar_tree_group_heading(
