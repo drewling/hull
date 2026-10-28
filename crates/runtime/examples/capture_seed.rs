@@ -23,8 +23,8 @@ use hull_providers::{
 };
 use hull_runtime::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, DecisionReadContext,
-    GenerateDecisionProposalInput, ProviderRegistration, RewriteUserModelInput, Runtime,
-    RuntimeCommand, SetSeatPodInput, ShutdownMode, TransitionDecisionProposalInput,
+    GenerateDecisionProposalInput, ProjectLeadState, ProviderRegistration, RewriteUserModelInput,
+    Runtime, RuntimeCommand, SetSeatPodInput, ShutdownMode, TransitionDecisionProposalInput,
     WorkExecutionInputV1,
 };
 use hull_store::{
@@ -64,6 +64,7 @@ enum CaptureFixture {
     Approve,
     ResolveBlock,
     Sidebar,
+    RevokedLead,
 }
 
 struct CaptureProvider(AtomicUsize);
@@ -263,6 +264,10 @@ fn parse_args(
             CaptureFixture::Sidebar,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
+        Some("--revoked-lead-fixture") => (
+            CaptureFixture::RevokedLead,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some(value) if value.starts_with('-') => return Err(()),
         Some(_) | None => (CaptureFixture::Standard, PathBuf::from(first)),
     };
@@ -274,7 +279,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture|--resolve-block-fixture|--sidebar-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture|--resolve-block-fixture|--sidebar-fixture|--revoked-lead-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -283,7 +288,10 @@ async fn seed(
     fixture: CaptureFixture,
 ) -> Result<String, Box<dyn std::error::Error>> {
     let proposal_fixture = matches!(fixture, CaptureFixture::Proposal { .. });
-    let sidebar_fixture = matches!(fixture, CaptureFixture::Sidebar);
+    let sidebar_fixture = matches!(
+        fixture,
+        CaptureFixture::Sidebar | CaptureFixture::RevokedLead
+    );
     let todo_fixture = matches!(fixture, CaptureFixture::Todo { .. }) || sidebar_fixture;
     let todo_stress_fixture = matches!(fixture, CaptureFixture::Todo { stress: true });
     let single_option_fixture = matches!(
@@ -354,8 +362,22 @@ async fn seed(
     if proposal_fixture {
         Box::pin(seed_proposals(&runtime, project, route_source, &questions)).await?;
     }
+    if matches!(fixture, CaptureFixture::RevokedLead) {
+        seed_revoked_lead_fixture(&runtime, project).await?;
+    }
     runtime.shutdown(ShutdownMode::Drain).await?;
-    Ok(format!(
+    Ok(format_seed_summary(root, project, fixture, questions.len()))
+}
+
+fn format_seed_summary(
+    root: &std::path::Path,
+    project: ProjectId,
+    fixture: CaptureFixture,
+    question_count: usize,
+) -> String {
+    let proposal_fixture = matches!(fixture, CaptureFixture::Proposal { .. });
+    let resolve_block_fixture = matches!(fixture, CaptureFixture::ResolveBlock);
+    format!(
         "seeded {} with project {project}, {} seats, {} transcript messages, {} open questions{}",
         root.display(),
         SEATS.len(),
@@ -364,13 +386,34 @@ async fn seed(
         } else {
             TRANSCRIPT.len()
         },
-        questions.len(),
+        question_count,
         if proposal_fixture {
             " and Store-admitted proposal capture data"
         } else {
             ""
         }
-    ))
+    )
+}
+
+async fn seed_revoked_lead_fixture(
+    runtime: &Runtime,
+    project: ProjectId,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let designation = runtime.project_lead_designation(project).await?;
+    let designation = if designation.state == ProjectLeadState::Uninitialized {
+        runtime
+            .ensure_default_project_lead(project)
+            .await?
+            .designation
+    } else {
+        designation
+    };
+    let seat = designation
+        .seat
+        .filter(|_| designation.state == ProjectLeadState::Designated)
+        .ok_or("revoked-lead fixture needs an active default lead")?;
+    runtime.revoke_project_lead(project, seat).await?;
+    Ok(())
 }
 
 async fn seed_resolve_block_fixture(

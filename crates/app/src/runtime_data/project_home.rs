@@ -5,7 +5,7 @@ use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
 use hull_core::{ProjectId, SeatViewSnapshot, Timestamp, TodoPlan, ViewAvailability};
 use hull_runtime::ProjectRoster;
 use hull_runtime::{DecisionInboxFilter, DecisionInboxPage, DecisionReadContext, Runtime};
-use hull_runtime::{ProjectActiveWorkSnapshot, ProjectMissionSnapshot};
+use hull_runtime::{ProjectActiveWorkSnapshot, ProjectLeadDesignation, ProjectMissionSnapshot};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -15,6 +15,7 @@ pub(crate) struct ProjectHomeLoadOutcome {
     pub seat_view: Result<SeatViewSnapshot, ProjectLoadError>,
     pub mission_tree: Result<ProjectMissionSnapshot, ProjectLoadError>,
     pub active_work: Result<ProjectActiveWorkSnapshot, ProjectLoadError>,
+    pub lead_designation: Result<ProjectLeadDesignation, ProjectLoadError>,
     pub needs_you: Result<DecisionInboxPage, ProjectLoadError>,
     pub todo_plans: Result<Vec<ProjectHomeTodo>, ProjectLoadError>,
     pub observed_at: Timestamp,
@@ -50,6 +51,46 @@ impl RuntimeProjectData {
             ProjectHomeLoadOutcome::task_failed(selection, std::sync::Arc::new(error))
         })
     }
+
+    pub async fn restore_default_project_lead(
+        &self,
+    ) -> Result<hull_runtime::ProjectLeadProvision, ProjectLoadError> {
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime
+                    .restore_default_project_lead(project)
+                    .await
+                    .map_err(ProjectLoadError::from)
+            })
+            .await
+            .map_err(super::map_join_error)?
+    }
+
+    #[cfg(test)]
+    async fn revoke_default_project_lead_for_test(
+        &self,
+        seat: hull_core::SeatId,
+    ) -> Result<(), ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        self.executor
+            .spawn(async move {
+                runtime
+                    .revoke_project_lead(project, seat)
+                    .await
+                    .map(|_| ())
+                    .map_err(ProjectLoadError::from)
+            })
+            .await
+            .map_err(super::map_join_error)?
+    }
 }
 
 async fn load_project_home_sources(
@@ -73,6 +114,7 @@ async fn load_project_home_sources(
             .await
     };
     let active_work = runtime.project_active_work_snapshot(project);
+    let lead_designation = runtime.project_lead_designation(project);
     let todo_plans = async {
         match &seat_view {
             Ok(snapshot) if snapshot.availability == ViewAvailability::Available(()) => {
@@ -84,8 +126,14 @@ async fn load_project_home_sources(
             Err(error) => Err(ProjectLoadError::Runtime(Arc::clone(error))),
         }
     };
-    let (roster, mission_tree, active_work, needs_you, todo_plans) =
-        tokio::join!(roster, mission_tree, active_work, needs_you, todo_plans);
+    let (roster, mission_tree, active_work, lead_designation, needs_you, todo_plans) = tokio::join!(
+        roster,
+        mission_tree,
+        active_work,
+        lead_designation,
+        needs_you,
+        todo_plans
+    );
     let roster = roster.map_err(Arc::new);
     let needs_you = needs_you.map_err(Arc::new);
     ProjectHomeLoadOutcome {
@@ -94,6 +142,7 @@ async fn load_project_home_sources(
         seat_view: seat_view.map_err(ProjectLoadError::Runtime),
         mission_tree: mission_tree.map_err(ProjectLoadError::from),
         active_work: active_work.map_err(ProjectLoadError::from),
+        lead_designation: lead_designation.map_err(ProjectLoadError::from),
         needs_you: needs_you.map_err(ProjectLoadError::Runtime),
         todo_plans,
         observed_at: Timestamp::now(),
@@ -149,6 +198,7 @@ impl ProjectHomeLoadOutcome {
             seat_view: Err(ProjectLoadError::Busy),
             mission_tree: Err(ProjectLoadError::Busy),
             active_work: Err(ProjectLoadError::Busy),
+            lead_designation: Err(ProjectLoadError::Busy),
             needs_you: Err(ProjectLoadError::Busy),
             todo_plans: Err(ProjectLoadError::Busy),
             observed_at: Timestamp::now(),
@@ -162,6 +212,7 @@ impl ProjectHomeLoadOutcome {
             seat_view: Err(ProjectLoadError::ExecutorStopped),
             mission_tree: Err(ProjectLoadError::ExecutorStopped),
             active_work: Err(ProjectLoadError::ExecutorStopped),
+            lead_designation: Err(ProjectLoadError::ExecutorStopped),
             needs_you: Err(ProjectLoadError::ExecutorStopped),
             todo_plans: Err(ProjectLoadError::ExecutorStopped),
             observed_at: Timestamp::now(),
@@ -175,6 +226,7 @@ impl ProjectHomeLoadOutcome {
             seat_view: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             mission_tree: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             active_work: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
+            lead_designation: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             needs_you: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             todo_plans: Err(ProjectLoadError::TaskFailed(error)),
             observed_at: Timestamp::now(),
@@ -213,6 +265,8 @@ mod tests {
         let seats = outcome.seat_view.unwrap().seats;
         assert_eq!(seats.len(), 1);
         assert_eq!(seats[0].display_name, "Lead");
+        let original_lead = seats[0].seat;
+        assert_eq!(outcome.lead_designation.unwrap().seat, Some(original_lead));
         assert_eq!(
             outcome.needs_you.unwrap().decisions,
             Vec::<hull_core::DecisionSnapshot>::new()
@@ -221,6 +275,27 @@ mod tests {
         assert_eq!(todos.len(), 1);
         assert_eq!(todos[0].seat, seats[0].seat);
         assert!(todos[0].plan.is_ok());
+
+        block_on_without_tokio(data.revoke_default_project_lead_for_test(original_lead))
+            .expect("lead revocation succeeds");
+        let revoked = block_on_without_tokio(data.load_project_home(selection));
+        assert_eq!(
+            revoked.lead_designation.unwrap().state,
+            hull_runtime::ProjectLeadState::Revoked
+        );
+
+        let provision = block_on_without_tokio(data.restore_default_project_lead())
+            .expect("revoked lead is restored");
+        let restored_lead = provision
+            .designation
+            .seat
+            .expect("restoration designates a fresh lead");
+        assert_ne!(restored_lead, original_lead);
+        let restored = block_on_without_tokio(data.load_project_home(selection));
+        assert_eq!(restored.lead_designation.unwrap().seat, Some(restored_lead));
+        let retained_seats = restored.seat_view.unwrap().seats;
+        assert!(retained_seats.iter().any(|seat| seat.seat == original_lead));
+        assert!(retained_seats.iter().any(|seat| seat.seat == restored_lead));
         host.shutdown_and_join();
         let _ = fs::remove_dir_all(root);
     }

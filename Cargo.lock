@@ -3599,6 +3599,7 @@ dependencies = [
 name = "hull-runtime"
 version = "0.1.0"
 dependencies = [
+ "bzip2 0.6.1",
  "chrono",
  "futures-util",
  "globset",
@@ -3623,6 +3624,7 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "sha2 0.11.1",
+ "tar",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

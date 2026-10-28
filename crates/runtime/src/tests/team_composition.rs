@@ -127,31 +127,51 @@ fn tool_response(
     request: &ProviderRequest,
 ) -> Result<ProviderStream, ProviderError> {
     let pod_ids = created_pod_ids(request);
-    let (name, arguments) = match invocation {
-        0 => (
-            "project.create_pod",
-            serde_json::json!({"name": "Builders"}),
-        ),
-        1 => (
-            "project.rename_pod",
-            serde_json::json!({"pod": pod_ids[0], "name": "Platform"}),
-        ),
-        2 => (
-            "project.create_pod",
-            serde_json::json!({"name": "Reviewers"}),
-        ),
-        3 => (
-            "project.set_seat_pod",
-            serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[0]}),
-        ),
-        4 => (
-            "project.set_seat_pod",
-            serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[1]}),
-        ),
-        _ => (
-            "project.set_seat_pod",
-            serde_json::json!({"seat": seat.to_string(), "pod": null}),
-        ),
+    let worker_turn = invocation == 0
+        && !request
+            .tools()
+            .iter()
+            .any(|tool| tool.name == "project.delegate_work");
+    let (name, arguments) = if worker_turn {
+        (
+            "project.delegate_work",
+            serde_json::json!({
+                "title": "Unauthorized assignment",
+                "outcome": "A worker result",
+                "done_condition": "A result is returned",
+                "instruction": "Please inspect this project",
+                "owner": seat.to_string(),
+                "mission": null,
+                "slice": null
+            }),
+        )
+    } else {
+        match invocation {
+            0 => (
+                "project.create_pod",
+                serde_json::json!({"name": "Builders"}),
+            ),
+            1 => (
+                "project.rename_pod",
+                serde_json::json!({"pod": pod_ids[0], "name": "Platform"}),
+            ),
+            2 => (
+                "project.create_pod",
+                serde_json::json!({"name": "Reviewers"}),
+            ),
+            3 => (
+                "project.set_seat_pod",
+                serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[0]}),
+            ),
+            4 => (
+                "project.set_seat_pod",
+                serde_json::json!({"seat": seat.to_string(), "pod": pod_ids[1]}),
+            ),
+            _ => (
+                "project.set_seat_pod",
+                serde_json::json!({"seat": seat.to_string(), "pod": null}),
+            ),
+        }
     };
     let provider_call_id = ProviderCallId::new(format!("team-call-{invocation}"))
         .map_err(|_| ProviderError::Transient)?;
@@ -185,6 +205,7 @@ fn team_tools(project: ProjectId) -> Vec<ToolRegistration> {
         ToolRegistration::project_create_pod(project),
         ToolRegistration::project_rename_pod(project),
         ToolRegistration::project_set_seat_pod(project),
+        ToolRegistration::project_delegate_work(project),
     ]
 }
 
