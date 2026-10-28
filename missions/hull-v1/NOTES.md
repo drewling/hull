@@ -20,8 +20,8 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - README `learned.png` shows capture-seed text ("intentionally long capture example", "In review situation N"). The seed text is fixed in #478, so retake the image. #476, design-designer, not UI.
 - README `composer.png` shows a "Model unavailable" chip. Consider a signed-in capture. #476, design-designer, not UI.
 - README lists routine catch-up as "not there yet" while the code is on main. Re-check when slice 05 PROGRESS is refreshed. #476, design-designer, not UI.
-- Project shell passes the host HOME through to commands. Decide whether a seat shell should get a project-scoped HOME, and verify the intended HOME when a CLI child overrides it. #521/#569, core-impl-3, not UI.
-- Unattended turn cap: no app screen or CLI command sets it yet (docs say so), and a landing call that still returns tool calls is ignored without a note to the seat. #525, core-impl-3, not UI.
+- Project shell uses the project cwd and preserves allowlisted host HOME; isolated CLI child HOME propagation is verified. Retain this policy absent a product reason to change it; this is not a sandbox. #521/#569, core-impl-3, not UI.
+- Unattended turn cap still has no app screen or CLI command to set it (docs say so). Landing now persists a note when the final response requests undispatched tools. #525, core-impl-3, not UI.
 
 - CLI authentication errors should distinguish missing saved sign-in from expired credentials (Slice 09 Open nits). #569, core-impl-3, not UI.
 - Clarify small-cap Anthropic truncation and thinking-budget diagnostics (Slice 09 Open nits). #569, core-impl-3, not UI.
