@@ -4,6 +4,7 @@ mod keyboard;
 pub(crate) mod presentation;
 mod proposal;
 mod proposal_actions;
+mod voice;
 use keyboard::{
     InboxActionAvailability, InboxChoiceKey, InboxFocusStop, InboxKeyAction, InboxKeyContext,
     InboxKeyInputState, InboxKeyRoute, InboxKeyRoutingContext, InboxTabTarget, inbox_choice_key,
@@ -97,6 +98,8 @@ pub(crate) struct DecisionsView {
     data: RuntimeProjectData,
     editor: Entity<TextareaState>,
     editor_decision: Option<DecisionId>,
+    window_handle: gpui::AnyWindowHandle,
+    inbox_voice: voice::InboxVoice,
     _editor_key_interceptor: Subscription,
     history: Vec<String>,
     history_for: Option<DecisionId>,
@@ -128,6 +131,7 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus_handle = cx.focus_handle();
+        let window_handle = window.window_handle();
         let row_focus_handle = cx.focus_handle().tab_stop(true);
         let choice_focus_handle = cx.focus_handle().tab_stop(true);
         let confirmation_group_focus = cx.focus_handle();
@@ -162,32 +166,11 @@ impl DecisionsView {
         let subscription = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.state.draft = editor.read(cx).value().to_string();
+                this.invalidate_answer_voice(cx);
                 cx.notify();
             }
         });
-        let clock = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(100))
-                    .await;
-                if this
-                    .update(cx, |this, cx| {
-                        let now = Instant::now();
-                        if this.notices.toast.is_some() || this.state.status == InboxStatus::Loading
-                        {
-                            this.notices.tick(now);
-                            if this.notices.toast.is_none() {
-                                this.snoozed_toast = None;
-                            }
-                            cx.notify();
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
+        let clock = Self::start_clock(cx);
         let mut view = Self {
             focus_handle,
             row_focus_handle,
@@ -202,6 +185,8 @@ impl DecisionsView {
             data,
             editor,
             editor_decision: None,
+            window_handle,
+            inbox_voice: voice::InboxVoice::default(),
             _editor_key_interceptor: editor_key_interceptor,
             history: Vec::new(),
             history_for: None,
@@ -229,6 +214,32 @@ impl DecisionsView {
         view.reload(false, cx);
         cx.on_next_frame(window, Self::focus);
         view
+    }
+
+    fn start_clock(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                if this
+                    .update(cx, |this, cx| {
+                        let now = Instant::now();
+                        if this.notices.toast.is_some() || this.state.status == InboxStatus::Loading
+                        {
+                            this.notices.tick(now);
+                            if this.notices.toast.is_none() {
+                                this.snoozed_toast = None;
+                            }
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
     }
 
     pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -726,6 +737,8 @@ impl DecisionsView {
 
     fn select(&mut self, id: DecisionId, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.select(Some(id)) {
+            self.cancel_answer_recording(cx);
+            self.inbox_voice = voice::InboxVoice::default();
             self.choice_selection = Some((id, 0));
             self.detail_open = true;
             self.editor_decision = Some(id);
@@ -770,6 +783,8 @@ impl DecisionsView {
         self.pending_decision = Some(id);
         if self.state.rows.iter().any(|row| row.request.id == id) {
             self.pending_decision = None;
+            self.cancel_answer_recording(cx);
+            self.inbox_voice = voice::InboxVoice::default();
             self.state.select(Some(id));
             self.detail_open = true;
             self.editor_decision = None;
