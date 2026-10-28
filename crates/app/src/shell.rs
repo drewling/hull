@@ -72,6 +72,7 @@ mod project_events;
 mod project_home_age;
 mod project_home_rendering;
 mod project_lead_recovery;
+mod project_recently_done_rendering;
 mod seat_control_feedback;
 mod sidebar_rendering;
 mod sidebar_rows;
