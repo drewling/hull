@@ -62,6 +62,22 @@ pub(super) fn project_list_rows(
                 .find(|project| project.archived_at.is_none())
         })
         .map(|project| project.id);
+    let first_needs_you_focus = project_home.and_then(|home| {
+        let crate::project_home::ProjectHomeSection::Ready(needs_you) = &home.needs_you else {
+            return None;
+        };
+        let row = needs_you.rows.first()?;
+        Some(
+            window
+                .use_keyed_state(
+                    format!("sidebar-needs-you-focus-{}", row.decision.request.id),
+                    cx,
+                    |_, cx| cx.focus_handle(),
+                )
+                .read(cx)
+                .clone(),
+        )
+    });
     if loading && projects.is_empty() {
         rows = rows.children((0..3).map(|_| {
             div()
@@ -212,6 +228,7 @@ pub(super) fn project_list_rows(
                 .clone()
         };
         let rail_focus = selection.project_rail_focus.clone();
+        let first_needs_you_focus = first_needs_you_focus.clone();
         row = row.track_focus(&focus).focusable();
         let row = {
             let weak_keyboard = shell.clone();
@@ -225,7 +242,17 @@ pub(super) fn project_list_rows(
                     }
                     match event.keystroke.key.as_str() {
                         "up" => window.focus_prev(cx),
-                        "down" => window.focus_next(cx),
+                        "down" => {
+                            if active && project_overlay_open {
+                                if let Some(next_focus) = &first_needs_you_focus {
+                                    next_focus.focus(window, cx);
+                                } else {
+                                    window.focus_next(cx);
+                                }
+                            } else {
+                                window.focus_next(cx);
+                            }
+                        }
                         "right" => {
                             if active && project_overlay_open {
                                 let _ = weak_keyboard.update(cx, |shell, cx| {
