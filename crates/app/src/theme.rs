@@ -274,6 +274,7 @@ pub const ROUTINE_NEXT_RUN_WIDTH: f32 = 156.0;
 
 /// Text typed into the composer. One step above `BODY_SIZE` so drafts read as input.
 pub const COMPOSER_INPUT_SIZE: f32 = 14.0;
+pub const RECOVERY_NOTICE_MIN_MESSAGE_WIDTH: f32 = 240.0;
 /// Every button and input. Matches gpui-component `Size::Medium`.
 pub const CONTROL_HEIGHT: f32 = 28.0;
 /// Compact chips and pickers inside a toolbar or row.
