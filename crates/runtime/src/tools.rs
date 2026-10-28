@@ -179,6 +179,9 @@ pub(crate) enum ToolBackend {
     ProjectDelegateWork {
         project: ProjectId,
     },
+    ProjectListSeats {
+        project: ProjectId,
+    },
     ProjectCreateRoutine {
         project: ProjectId,
     },
@@ -209,6 +212,7 @@ impl ToolBackend {
             | Self::ProjectRenamePod { project }
             | Self::ProjectSetSeatPod { project }
             | Self::ProjectDelegateWork { project }
+            | Self::ProjectListSeats { project }
             | Self::ProjectCreateRoutine { project } => Some(*project),
             _ => None,
         }
@@ -245,6 +249,7 @@ impl ToolRegistration {
             | ToolBackend::ProjectRenamePod { project }
             | ToolBackend::ProjectSetSeatPod { project }
             | ToolBackend::ProjectDelegateWork { project }
+            | ToolBackend::ProjectListSeats { project }
             | ToolBackend::ProjectCreateRoutine { project }
             | ToolBackend::BoundedProcess { project, .. }
             | ToolBackend::Mcp { project, .. } => Some(*project),
@@ -591,6 +596,24 @@ impl ToolRegistration {
         }
     }
 
+    /// Registers a read-only, project-scoped seat roster for the designated project lead.
+    #[must_use]
+    pub fn project_list_seats(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.list_seats",
+            serde_json::json!({
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectListSeats { project },
+            schema,
+        }
+    }
+
     /// Registers a shell that runs commands from the active project's root.
     ///
     /// Calls may set `timeout_seconds` from 1 to 86,400 seconds. The default is 600 seconds.
@@ -865,5 +888,20 @@ mod tests {
             serde_json::json!(["one_off", "daily", "weekly"])
         );
         assert_eq!(registration.schema().schema["additionalProperties"], false);
+    }
+
+    #[test]
+    fn project_list_seats_is_project_scoped_and_lead_only() {
+        let project = ProjectId::new();
+        let registration = ToolRegistration::project_list_seats(project);
+
+        assert_eq!(registration.schema().name, "project.list_seats");
+        assert_eq!(registration.project_scope(), Some(project));
+        assert_eq!(registration.backend.requires_project_lead(), Some(project));
+        assert_eq!(registration.schema().schema["additionalProperties"], false);
+        assert_eq!(
+            registration.schema().schema["properties"],
+            serde_json::json!({})
+        );
     }
 }

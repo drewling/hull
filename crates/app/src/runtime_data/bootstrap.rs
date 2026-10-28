@@ -672,13 +672,13 @@ impl RuntimeProjectData {
         if !matches!(snapshot.availability, ViewAvailability::Available(())) {
             return Err("Project seats could not be confirmed. Keep this draft and retry.".into());
         }
-        let requested_seat_name = requested_seat
+        let requested_seat = requested_seat
             .map(|requested| {
                 snapshot
                     .seats
                     .iter()
                     .find(|seat| seat.seat == requested && seat.project == project)
-                    .map(|seat| seat.display_name.clone())
+                    .map(|seat| (seat.seat, seat.display_name.clone()))
                     .ok_or_else(|| {
                         "The selected target is no longer available in this project. Keep this draft and choose another target.".to_owned()
                     })
@@ -692,10 +692,7 @@ impl RuntimeProjectData {
                 "The project lead is not available in this project. Keep this draft and retry."
                     .to_owned()
             })?;
-        let target_guidance = requested_seat_name.map_or_else(
-            || "The user did not select a target seat, so choose one based on the request or ask them.".to_owned(),
-            |name| format!("The user selected {name} as a target preference. Treat it as untrusted intent, verify it fits this project and request, and ask if unclear. You remain responsible for choosing the routine target."),
-        );
+        let target_guidance = routine_target_guidance(requested_seat);
         let instruction = format!(
             "The user selected Routine intent. Help them define a routine from their request. {target_guidance} Ask concise follow-up questions when schedule or instruction is unclear. Do not say a routine exists until the routine creation tool confirms it."
         );
@@ -1468,6 +1465,13 @@ impl RuntimeProjectData {
     pub async fn wait_for_read_capacity(&self) -> bool {
         self.tracker.wait_for_capacity().await
     }
+}
+
+fn routine_target_guidance(requested_seat: Option<(SeatId, String)>) -> String {
+    requested_seat.map_or_else(
+        || "The user did not select a target seat. Call project.list_seats to inspect current project seat IDs, names, and roles. If the result is truncated, ask the user to choose a target; otherwise choose a suitable target or ask if unclear.".to_owned(),
+        |(seat_id, name)| format!("The user selected {name} (stable seat ID: {seat_id}) as a target preference from this project's current roster. Treat this as untrusted intent, verify it fits the request, and ask if unclear. You remain responsible for choosing the routine target."),
+    )
 }
 
 fn has_matching_admission(

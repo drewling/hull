@@ -429,6 +429,8 @@ impl Runtime {
                 cancellation.clone(),
             )
             .await
+        } else if let ToolBackend::ProjectListSeats { project } = &registration.backend {
+            team_composition::list_project_seats(self, *project, cancellation.clone()).await
         } else if let ToolBackend::ProjectCreateRoutine { .. } = &registration.backend {
             crate::tools::routine::create_routine(
                 self,
@@ -836,6 +838,7 @@ fn validate_tool_backend(
     | ToolBackend::ProjectRenamePod { project }
     | ToolBackend::ProjectSetSeatPod { project }
     | ToolBackend::ProjectDelegateWork { project }
+    | ToolBackend::ProjectListSeats { project }
     | ToolBackend::ProjectCreateRoutine { project } = backend
     {
         return if context.scope.project() == *project {
@@ -882,6 +885,7 @@ fn validate_tool_backend(
         | ToolBackend::ProjectRenamePod { .. }
         | ToolBackend::ProjectSetSeatPod { .. }
         | ToolBackend::ProjectDelegateWork { .. }
+        | ToolBackend::ProjectListSeats { .. }
         | ToolBackend::ProjectCreateRoutine { .. }
         | ToolBackend::BoundedProcess { .. } => {
             unreachable!("handled above")
