@@ -28,11 +28,29 @@ pub(super) enum FailureAction {
 pub(super) struct ToolFailureLoop {
     failures: HashMap<FailureIdentity, u8>,
     blocked_calls: HashSet<CallIdentity>,
+    blocked_calls_shown_to_provider: HashSet<CallIdentity>,
+    blocked_calls_pending_feedback: HashSet<CallIdentity>,
 }
 
 impl ToolFailureLoop {
     pub(super) fn is_blocked(&self, call: &ToolCall) -> bool {
         Self::call_identity(call).is_some_and(|identity| self.blocked_calls.contains(&identity))
+    }
+
+    pub(super) fn was_blocked_after_provider_feedback(&self, call: &ToolCall) -> bool {
+        Self::call_identity(call)
+            .is_some_and(|identity| self.blocked_calls_shown_to_provider.contains(&identity))
+    }
+
+    pub(super) fn record_blocked_feedback(&mut self, call: &ToolCall) {
+        if let Some(identity) = Self::call_identity(call) {
+            self.blocked_calls_pending_feedback.insert(identity);
+        }
+    }
+
+    pub(super) fn finish_tool_round(&mut self) {
+        self.blocked_calls_shown_to_provider
+            .extend(self.blocked_calls_pending_feedback.drain());
     }
 
     /// Records definitive error outcomes for the current user message.
@@ -146,5 +164,26 @@ mod tests {
         );
         assert_eq!(guard.observe(&call, &error), FailureAction::None);
         assert_eq!(guard.observe(&call, &error), FailureAction::Warn);
+    }
+
+    #[test]
+    fn blocked_call_stops_only_after_its_result_was_returned_in_a_prior_round() {
+        let mut guard = ToolFailureLoop::default();
+        let (call, error) = failed_call(serde_json::json!({"path":"src/lib.rs"}), "write_failed");
+        for _ in 0..5 {
+            guard.observe(&call, &error);
+        }
+        assert!(guard.is_blocked(&call));
+        assert!(!guard.was_blocked_after_provider_feedback(&call));
+
+        guard.record_blocked_feedback(&call);
+        assert!(!guard.was_blocked_after_provider_feedback(&call));
+        guard.finish_tool_round();
+        assert!(guard.was_blocked_after_provider_feedback(&call));
+
+        let (changed_args, _) =
+            failed_call(serde_json::json!({"path":"src/main.rs"}), "write_failed");
+        assert!(!guard.is_blocked(&changed_args));
+        assert!(!guard.was_blocked_after_provider_feedback(&changed_args));
     }
 }
