@@ -298,7 +298,7 @@ fn missing_route_credentials_reject_start_before_creating_a_seat() {
     );
     assert!(matches!(
         result,
-        Err(message) if message == "Sign in to OpenAI to start work."
+        Err(error) if error.to_string() == "Sign in to OpenAI to start work."
     ));
 
     let snapshot = fixture
@@ -315,6 +315,40 @@ fn missing_route_credentials_reject_start_before_creating_a_seat() {
     drop(fixture.runtime);
     drop(fixture.executor);
     fs::remove_dir_all(fixture.root).unwrap();
+}
+
+#[test]
+fn new_work_start_keeps_runtime_cause_until_ui_presentation() {
+    use std::error::Error;
+
+    let fixture = ComposerStartFixture::new();
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .expect("fixture Runtime shuts down before the start attempt");
+
+    let Err(error) = fixture.executor.block_on(
+        fixture
+            .data
+            .start_work(fixture.plan("Say only: Started reply")),
+    ) else {
+        panic!("a stopped Runtime cannot start New Work");
+    };
+
+    assert_eq!(
+        error.to_string(),
+        "A seat could not be prepared for this work. Retry the same request."
+    );
+    assert!(matches!(
+        error
+            .source()
+            .and_then(|source| source.downcast_ref::<hull_runtime::RuntimeError>()),
+        Some(hull_runtime::RuntimeError::ShuttingDown)
+    ));
+    drop(fixture.data);
+    drop(fixture.runtime);
+    drop(fixture.executor);
+    fs::remove_dir_all(fixture.root).expect("fixture directory is removed");
 }
 
 #[test]
@@ -506,7 +540,7 @@ fn start_selects_its_auto_created_seat_after_roster_refresh() {
         let competing_start = fixture.data.start_work(competing_plan).await;
         assert!(matches!(
             competing_start,
-            Err(message) if message.contains("A seat could not be prepared")
+            Err(error) if error.to_string().contains("A seat could not be prepared")
         ));
         let active = fixture
             .runtime
