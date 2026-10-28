@@ -21,38 +21,61 @@ pub(super) fn project_list_rows(
     sidebar_width: f32,
     selection: &SidebarSelection,
 ) -> impl IntoElement {
+    let scroll_handle = window
+        .use_keyed_state("project-sidebar-list-scroll", cx, |_, _| {
+            gpui::ScrollHandle::new()
+        })
+        .read(cx)
+        .clone();
     let theme = *theme;
-    let mut rows = div().w_full().flex().flex_col().child(
-        h_flex()
-            .group("projects-header")
-            .w_full()
-            .h(px(24.))
-            .mt(px(8.))
-            .px(px(crate::sidebar::GROUP_PAD_X))
-            .flex()
-            .items_center()
-            .justify_between()
-            .text_size(px(11.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme.text_faint)
-            .child("PROJECTS")
-            .when(!loading, |this| {
-                let weak = shell.clone();
-                this.child(
-                    Button::new("new-project")
-                        .icon(IconName::Plus)
-                        .small()
-                        .ghost()
-                        .opacity(0.)
-                        .group_hover("projects-header", |style| style.opacity(1.))
-                        .focus(|style| style.opacity(1.))
-                        .disabled(command_busy)
-                        .on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, AppShell::create_project_from_picker);
-                        }),
-                )
-            }),
-    );
+    let mut rows = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scrollbar()
+        .track_scroll(&scroll_handle)
+        .child(
+            h_flex()
+                .group("projects-header")
+                .w_full()
+                .h(px(24.))
+                .mt(px(8.))
+                .px(px(crate::sidebar::GROUP_PAD_X))
+                .flex()
+                .items_center()
+                .justify_between()
+                .text_size(px(11.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text_faint)
+                .child("PROJECTS")
+                .when(!loading, |this| {
+                    let weak = shell.clone();
+                    let project_focus = selection.project_tree_focus.clone();
+                    this.child(
+                        Button::new("new-project")
+                            .icon(IconName::Plus)
+                            .small()
+                            .ghost()
+                            .opacity(0.)
+                            .group_hover("projects-header", |style| style.opacity(1.))
+                            .focus(|style| style.opacity(1.))
+                            .disabled(command_busy)
+                            .on_key_down(move |event, window, cx| {
+                                if event.is_held || event.keystroke.key != "down" {
+                                    return;
+                                }
+                                project_focus.focus(window, cx);
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            })
+                            .on_click(move |_, _, cx| {
+                                let _ = weak.update(cx, AppShell::create_project_from_picker);
+                            }),
+                    )
+                }),
+        );
     let tree_focus_project = projects
         .iter()
         .find(|project| project.archived_at.is_none() && selected_project == Some(project.id))
@@ -110,7 +133,14 @@ pub(super) fn project_list_rows(
     } else if projects.is_empty() && !loading && !error {
         rows = rows.child(projects_status("No projects yet", &theme));
     }
+    let mut scroll_index = 1;
     for (index, project) in projects.iter().enumerate() {
+        let row_scroll_index = scroll_index;
+        let is_current_project =
+            project.archived_at.is_none() && selected_project == Some(project.id);
+        let tree_visible = is_current_project
+            && (!selection.project_overlay_open || selection.project_tree_expanded);
+        let tree_scroll_start = row_scroll_index + 1;
         let project_id = project.id;
         let project_name = project.name.clone();
         let active = project.archived_at.is_none();
@@ -228,6 +258,7 @@ pub(super) fn project_list_rows(
                 .clone()
         };
         let rail_focus = selection.project_rail_focus.clone();
+        let scroll_handle = scroll_handle.clone();
         let first_needs_you_focus = first_needs_you_focus.clone();
         row = row.track_focus(&focus).focusable();
         let row = {
@@ -241,16 +272,26 @@ pub(super) fn project_list_rows(
                         return;
                     }
                     match event.keystroke.key.as_str() {
-                        "up" => window.focus_prev(cx),
+                        "up" if active && project_overlay_open => {
+                            window.focus_prev(cx);
+                            scroll_handle.scroll_to_item(row_scroll_index.saturating_sub(1));
+                        }
+                        "up" => {
+                            window.focus_prev(cx);
+                            scroll_handle.scroll_to_item(row_scroll_index.saturating_sub(1));
+                        }
                         "down" => {
                             if active && project_overlay_open {
                                 if let Some(next_focus) = &first_needs_you_focus {
                                     next_focus.focus(window, cx);
+                                    scroll_handle.scroll_to_item(tree_scroll_start + 1);
                                 } else {
                                     window.focus_next(cx);
+                                    scroll_handle.scroll_to_item(row_scroll_index + 1);
                                 }
                             } else {
                                 window.focus_next(cx);
+                                scroll_handle.scroll_to_item(row_scroll_index + 1);
                             }
                         }
                         "right" => {
@@ -301,11 +342,10 @@ pub(super) fn project_list_rows(
                 .into_any_element()
         };
         rows = rows.child(row);
-        if is_current_project
-            && (!selection.project_overlay_open || selection.project_tree_expanded)
-        {
+        scroll_index += 1;
+        if tree_visible {
             let current_home = project_home.filter(|home| home.project == project_id);
-            rows = rows.child(project_sidebar_tree(
+            let mut tree_rows = project_sidebar_tree(
                 window,
                 cx,
                 current_home,
@@ -314,14 +354,20 @@ pub(super) fn project_list_rows(
                 &theme,
                 selection,
                 shell,
+                &scroll_handle,
+                tree_scroll_start,
+            );
+            let navigation_scroll_index = tree_scroll_start + tree_rows.len();
+            tree_rows.push(scroll_focus_section(
+                project_navigation_rows(&theme, shell, selection),
+                &scroll_handle,
+                navigation_scroll_index,
             ));
-        }
-        if is_current_project
-            && (!selection.project_overlay_open || selection.project_tree_expanded)
-        {
-            rows = rows.child(project_navigation_rows(&theme, shell, selection));
+            scroll_index += tree_rows.len();
+            rows = rows.children(tree_rows);
         }
         if menu_is_open {
+            scroll_index += 1;
             let weak = shell.clone();
             let rename = Button::new(format!("rename-project-{index}"))
                 .label("Rename")
@@ -542,31 +588,60 @@ fn project_sidebar_tree(
     theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
+    scroll_handle: &gpui::ScrollHandle,
+    tree_scroll_start: usize,
+) -> Vec<AnyElement> {
     let Some(home) = home else {
-        return div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(sidebar_tree_status("Loading project sections…", theme));
+        return vec![sidebar_tree_status("Loading project sections…", theme).into_any_element()];
     };
 
+    let mut rows = needs_you_sidebar_section(
+        window,
+        cx,
+        home,
+        theme,
+        shell,
+        scroll_handle,
+        tree_scroll_start,
+    );
+    let mission_index = tree_scroll_start + rows.len();
+    rows.push(scroll_focus_section(
+        mission_sidebar_section(window, cx, home, theme, selection, shell),
+        scroll_handle,
+        mission_index,
+    ));
+    let seats_index = tree_scroll_start + rows.len();
+    rows.push(scroll_focus_section(
+        seats_sidebar_section(home, seats, sidebar_width, theme, selection, shell),
+        scroll_handle,
+        seats_index,
+    ));
+    rows
+}
+
+fn scroll_focus_section(
+    section: impl IntoElement,
+    scroll_handle: &gpui::ScrollHandle,
+    scroll_index: usize,
+) -> AnyElement {
+    let scroll_handle = scroll_handle.clone();
     div()
         .w_full()
-        .flex()
-        .flex_col()
-        .child(needs_you_sidebar_section(window, cx, home, theme, shell))
-        .child(mission_sidebar_section(
-            window, cx, home, theme, selection, shell,
-        ))
-        .child(seats_sidebar_section(
-            home,
-            seats,
-            sidebar_width,
-            theme,
-            selection,
-            shell,
-        ))
+        .on_key_down(move |event, window, cx| {
+            if event.is_held {
+                return;
+            }
+            match event.keystroke.key.as_str() {
+                "up" | "left" => window.focus_prev(cx),
+                "down" => window.focus_next(cx),
+                _ => return,
+            }
+            scroll_handle.scroll_to_item(scroll_index);
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .child(section)
+        .into_any_element()
 }
 
 fn needs_you_sidebar_section(
@@ -575,36 +650,55 @@ fn needs_you_sidebar_section(
     home: &crate::project_home::ProjectHomeModel,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
+    scroll_handle: &gpui::ScrollHandle,
+    scroll_index: usize,
+) -> Vec<AnyElement> {
     use crate::project_home::ProjectHomeSection;
 
-    let mut section = div().w_full().flex().flex_col();
+    let mut rows = Vec::new();
     match &home.needs_you {
         ProjectHomeSection::Loading => {
-            section = section.child(sidebar_tree_status("Loading Needs you…", theme));
+            rows.push(sidebar_tree_status("Loading Needs you…", theme).into_any_element());
         }
         ProjectHomeSection::Failed(_) => {
-            section = section.child(sidebar_tree_status("Needs you unavailable", theme));
+            rows.push(sidebar_tree_status("Needs you unavailable", theme).into_any_element());
         }
         ProjectHomeSection::Ready(needs_you) if needs_you.rows.is_empty() => {}
         ProjectHomeSection::Ready(needs_you) => {
             let exact_count = needs_you.next.is_none().then_some(needs_you.rows.len());
-            section = section.child(sidebar_tree_group_heading("Needs you", exact_count, theme));
+            rows.push(
+                sidebar_tree_group_heading("Needs you", exact_count, theme).into_any_element(),
+            );
             for (index, row) in needs_you.rows.iter().take(5).enumerate() {
-                section =
-                    section.child(needs_you_sidebar_row(window, cx, index, row, theme, shell));
+                let row_scroll_index = scroll_index + rows.len();
+                rows.push(
+                    needs_you_sidebar_row(
+                        window,
+                        cx,
+                        index,
+                        row,
+                        theme,
+                        shell,
+                        scroll_handle,
+                        row_scroll_index,
+                    )
+                    .into_any_element(),
+                );
             }
             if needs_you.rows.len() > 5 || needs_you.next.is_some() {
-                section = section.child(needs_you_show_all_button(
-                    needs_you.rows.len(),
-                    needs_you.next.is_some(),
-                    theme,
-                    shell,
-                ));
+                rows.push(
+                    needs_you_show_all_button(
+                        needs_you.rows.len(),
+                        needs_you.next.is_some(),
+                        theme,
+                        shell,
+                    )
+                    .into_any_element(),
+                );
             }
         }
     }
-    section
+    rows
 }
 
 fn needs_you_sidebar_row(
@@ -614,6 +708,8 @@ fn needs_you_sidebar_row(
     row: &crate::project_home::NeedsYouRow,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    scroll_handle: &gpui::ScrollHandle,
+    scroll_index: usize,
 ) -> impl IntoElement {
     let decision = row.decision.request.id;
     let title = row.decision.request.question.clone();
@@ -627,6 +723,7 @@ fn needs_you_sidebar_row(
         .read(cx)
         .clone();
     let weak_keyboard = shell.clone();
+    let scroll_handle = scroll_handle.clone();
     div()
         .w_full()
         .on_key_down(move |event, window, cx| {
@@ -634,8 +731,14 @@ fn needs_you_sidebar_row(
                 return;
             }
             match event.keystroke.key.as_str() {
-                "up" | "left" => window.focus_prev(cx),
-                "down" => window.focus_next(cx),
+                "up" | "left" => {
+                    window.focus_prev(cx);
+                    scroll_handle.scroll_to_item(scroll_index.saturating_sub(1));
+                }
+                "down" => {
+                    window.focus_next(cx);
+                    scroll_handle.scroll_to_item(scroll_index + 1);
+                }
                 "enter" | "return" => {
                     let _ = weak_keyboard.update(cx, |shell, cx| {
                         shell.open_inbox_decision(decision, window, cx);
