@@ -2,6 +2,8 @@ use gpui::{KeyDownEvent, KeybindingKeystroke, Keystroke};
 use gpui_component::kbd::Kbd;
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
+gpui::actions!(hull_keymap, [OpenSettings]);
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum ActionId {
     OpenCommandPalette,
