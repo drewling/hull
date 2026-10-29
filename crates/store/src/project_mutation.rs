@@ -1,5 +1,6 @@
 use hull_core::{ContentHash, OwnerFence, ProjectId, ProjectRelativePath, RunId, SeatId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Read;
 
@@ -337,6 +338,10 @@ impl Store {
         clippy::too_many_arguments,
         reason = "The capture boundary receives distinct project, run, actor, path, and fence values needed for authorization and snapshot identity."
     )]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Filesystem observation and the atomic round-retention transaction together decide whether this exact before-image is safely undoable."
+    )]
     pub fn capture_project_mutation_before(
         &self,
         project_root: impl AsRef<std::path::Path>,
@@ -351,18 +356,29 @@ impl Store {
         let root = staged_write::canonical_project_root(project_root.as_ref())?;
         let root_identity = root.to_string_lossy().into_owned();
         let target = staged_write::checked_target_path(&root, path, false)?;
-        let (before_exists, before_bytes) = match fs::symlink_metadata(&target) {
-            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
-                return Err(StoreError::InvalidStagedWritePath);
-            }
-            Ok(metadata) if metadata.len() > MAX_BEFORE_IMAGE_BYTES_PER_FILE => {
-                return Err(StoreError::ProjectMutationFileTooLarge);
-            }
-            Ok(_) => (true, Some(read_before_image(&target)?)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (false, None),
-            Err(error) => return Err(error.into()),
-        };
-        let observed_hash = before_bytes.as_deref().map(ContentHash::sha256);
+        let (before_exists, before_bytes, observed_hash, before_image_too_large) =
+            match fs::symlink_metadata(&target) {
+                Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+                    return Err(StoreError::InvalidStagedWritePath);
+                }
+                Ok(metadata) if metadata.len() > MAX_BEFORE_IMAGE_BYTES_PER_FILE => {
+                    (true, None, Some(hash_file(&target)?), true)
+                }
+                Ok(_) => match read_before_image(&target) {
+                    Ok(bytes) => {
+                        let hash = ContentHash::sha256(&bytes);
+                        (true, Some(bytes), Some(hash), false)
+                    }
+                    Err(StoreError::ProjectMutationFileTooLarge) => {
+                        (true, None, Some(hash_file(&target)?), true)
+                    }
+                    Err(error) => return Err(error),
+                },
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    (false, None, None, false)
+                }
+                Err(error) => return Err(error.into()),
+            };
         let round = checked_round(tool_round)?;
         let (newly_captured, snapshot_available) = self.with_connection(|connection| {
             let transaction =
@@ -409,37 +425,60 @@ impl Store {
                 }
             };
 
-            let existing_path: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM project_mutation_snapshots
-                                WHERE round_id=?1 AND path=?2)",
-                params![round_id, path.as_str()],
-                |row| row.get(0),
-            )?;
-            if existing_path {
-                transaction.commit()?;
-                return Ok((false, true));
-            }
-            transaction.execute(
-                "INSERT INTO project_mutation_snapshots
-                     (round_id,path,before_exists,before_bytes,before_hash)
-                 VALUES(?1,?2,?3,?4,?5)",
-                params![
-                    round_id,
-                    path.as_str(),
-                    before_exists,
-                    before_bytes,
-                    observed_hash.as_ref().map(ContentHash::as_str),
-                ],
-            )?;
+            let result = if before_image_too_large {
+                let existing_path: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM project_mutation_snapshots
+                                    WHERE round_id=?1 AND path=?2)",
+                    params![round_id, path.as_str()],
+                    |row| row.get(0),
+                )?;
+                if existing_path {
+                    (false, true)
+                } else {
+                    transaction.execute(
+                        "DELETE FROM project_mutation_snapshots WHERE round_id=?1",
+                        [round_id],
+                    )?;
+                    transaction.execute(
+                        "UPDATE project_mutation_rounds SET state='unavailable' WHERE id=?1",
+                        [round_id],
+                    )?;
+                    (false, false)
+                }
+            } else {
+                let existing_path: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM project_mutation_snapshots
+                                    WHERE round_id=?1 AND path=?2)",
+                    params![round_id, path.as_str()],
+                    |row| row.get(0),
+                )?;
+                if existing_path {
+                    transaction.commit()?;
+                    return Ok((false, true));
+                }
+                transaction.execute(
+                    "INSERT INTO project_mutation_snapshots
+                         (round_id,path,before_exists,before_bytes,before_hash)
+                     VALUES(?1,?2,?3,?4,?5)",
+                    params![
+                        round_id,
+                        path.as_str(),
+                        before_exists,
+                        before_bytes,
+                        observed_hash.as_ref().map(ContentHash::as_str),
+                    ],
+                )?;
 
-            prune_old_mutation_snapshots(&transaction, seat, round_id)?;
-            let state: String = transaction.query_row(
-                "SELECT state FROM project_mutation_rounds WHERE id=?1",
-                [round_id],
-                |row| row.get(0),
-            )?;
+                prune_old_mutation_snapshots(&transaction, seat, round_id)?;
+                let state: String = transaction.query_row(
+                    "SELECT state FROM project_mutation_rounds WHERE id=?1",
+                    [round_id],
+                    |row| row.get(0),
+                )?;
+                (true, state == "available")
+            };
             transaction.commit()?;
-            Ok((true, state == "available"))
+            Ok(result)
         })?;
         Ok(ProjectMutationCapture {
             observed_hash,
@@ -592,6 +631,27 @@ impl Store {
             Ok(())
         })
     }
+}
+
+fn hash_file(path: &std::path::Path) -> Result<ContentHash, StoreError> {
+    const HEX: &[u8] = b"0123456789abcdef";
+
+    let mut file = fs::File::open(path)?;
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0_u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        digest.update(&buffer[..read]);
+    }
+    let mut hex = String::with_capacity(64);
+    for byte in digest.finalize() {
+        hex.push(char::from(HEX[usize::from(byte >> 4)]));
+        hex.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    ContentHash::new(hex).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
 fn read_before_image(path: &std::path::Path) -> Result<Vec<u8>, StoreError> {

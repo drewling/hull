@@ -8,6 +8,7 @@ use super::{
     save_receipt, validate_fence, validate_run_owner, validate_unblocked_pending_obligation,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -115,9 +116,7 @@ pub(super) fn hash_file_if_present(path: &Path) -> Result<Option<ContentHash>, S
         }
         Ok(_) => {
             let mut file = File::open(path)?;
-            let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes)?;
-            Ok(Some(ContentHash::sha256(&bytes)))
+            Ok(Some(hash_reader(&mut file)?))
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
@@ -168,20 +167,78 @@ pub(super) fn preserve_original(
         return Ok(&backup_hash == expected_hash);
     }
     let directory = stage_directory(root, false)?;
-    let mut source = File::open(target)?;
-    let mut bytes = Vec::new();
-    source.read_to_end(&mut bytes)?;
-    if ContentHash::sha256(&bytes) != *expected_hash {
-        return Ok(false);
+    let mut created_backup = false;
+    let copy_result = (|| {
+        let mut source = File::open(target)?;
+        let mut destination = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&backup)?;
+        created_backup = true;
+        let hash = copy_and_hash(&mut source, &mut destination)?;
+        destination.sync_all()?;
+        Ok(hash)
+    })();
+    match copy_result {
+        Ok(hash) if hash == *expected_hash => {}
+        Ok(_) => {
+            fs::remove_file(&backup)?;
+            return Ok(false);
+        }
+        Err(error) => {
+            if created_backup {
+                match fs::remove_file(&backup) {
+                    Ok(()) => {}
+                    Err(cleanup) if cleanup.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(cleanup) => return Err(cleanup.into()),
+                }
+            }
+            return Err(error);
+        }
     }
-    let mut destination = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(backup)?;
-    destination.write_all(&bytes)?;
-    destination.sync_all()?;
     File::open(directory)?.sync_all()?;
     Ok(true)
+}
+
+fn hash_reader(reader: &mut impl Read) -> Result<ContentHash, StoreError> {
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0_u8; 64 * 1024];
+    loop {
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        digest.update(&buffer[..read]);
+    }
+    content_hash(digest.finalize())
+}
+
+fn copy_and_hash(
+    reader: &mut impl Read,
+    writer: &mut impl Write,
+) -> Result<ContentHash, StoreError> {
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0_u8; 64 * 1024];
+    loop {
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        writer.write_all(&buffer[..read])?;
+        digest.update(&buffer[..read]);
+    }
+    content_hash(digest.finalize())
+}
+
+fn content_hash(digest: impl AsRef<[u8]>) -> Result<ContentHash, StoreError> {
+    const HEX: &[u8] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(64);
+    for byte in digest.as_ref() {
+        encoded.push(char::from(HEX[usize::from(*byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(*byte & 0x0f)]));
+    }
+    ContentHash::new(encoded)
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
 pub(super) fn staged_write_record(
