@@ -25,10 +25,15 @@ impl MissingOAuthProfile {
         request: &ProviderRequest,
         cancellation: &CancellationToken,
     ) -> ProviderError {
-        let route = request.route();
         if cancellation.is_cancelled() {
             ProviderError::Cancelled
-        } else if route.id != self.route.id
+        } else {
+            self.route_failure(request.route())
+        }
+    }
+
+    fn route_failure(&self, route: &Route) -> ProviderError {
+        if route.id != self.route.id
             || route.provider != self.route.provider
             || route.credential != self.route.credential
             || route.model != self.route.model
@@ -44,6 +49,10 @@ impl MissingOAuthProfile {
 impl Provider for MissingOAuthProfile {
     fn capabilities(&self, route: &Route) -> CapabilityAvailability {
         self.adapter.capabilities(route)
+    }
+
+    fn preflight_route(&self, route: &Route) -> Result<(), ProviderError> {
+        Err(self.route_failure(route))
     }
 
     fn oauth_rate_limit_window_kinds(

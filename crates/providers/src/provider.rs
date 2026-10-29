@@ -513,6 +513,14 @@ impl fmt::Debug for ProviderError {
 pub trait Provider: Send + Sync {
     fn capabilities(&self, route: &Route) -> CapabilityAvailability;
 
+    /// Validates route-local readiness without sending a provider request or reading credentials.
+    /// Runtime calls this before admitting a run so deterministic local configuration failures do
+    /// not leave a run whose provider outcome appears ambiguous. Implementations should only
+    /// return errors when they can prove that no request has been sent.
+    fn preflight_route(&self, _route: &Route) -> Result<(), ProviderError> {
+        Ok(())
+    }
+
     /// Window kinds this OAuth route can report. `None` means the route is not OAuth-backed.
     fn oauth_rate_limit_window_kinds(&self, _route: &Route) -> Option<Vec<RateLimitWindowKind>> {
         None
