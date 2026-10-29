@@ -837,10 +837,10 @@ impl TranscriptView {
         }
         if self.blocks.is_empty() {
             if self.run_waiting() {
-                return self.render_run_waiting(theme);
+                return Self::render_run_waiting(theme);
             }
             if self.tool_activity_active() {
-                return self.render_tool_waiting(theme);
+                return Self::render_tool_waiting(theme);
             }
             if self.page_load_state.is_loading() && self.provisional_text.is_empty() {
                 return div()
@@ -899,7 +899,7 @@ impl TranscriptView {
         div()
     }
 
-    fn render_run_waiting(&self, theme: &Theme) -> gpui::Div {
+    fn render_run_waiting(theme: &Theme) -> gpui::Div {
         div()
             .flex_1()
             .flex()
@@ -921,7 +921,7 @@ impl TranscriptView {
             )
     }
 
-    fn render_tool_waiting(&self, theme: &Theme) -> gpui::Div {
+    fn render_tool_waiting(theme: &Theme) -> gpui::Div {
         div()
             .flex_1()
             .flex()
