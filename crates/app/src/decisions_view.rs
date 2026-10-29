@@ -61,6 +61,7 @@ const INBOX_TAB_ORDER: [&str; 4] = ["Waiting on you", "Elsewhere", "Answered", "
 
 pub(crate) struct InboxCountInvalidated {
     pub snoozed_count: usize,
+    pub snoozed_decisions: std::collections::HashSet<DecisionId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,6 +125,40 @@ pub(crate) struct DecisionsView {
 impl gpui::EventEmitter<InboxCountInvalidated> for DecisionsView {}
 
 impl DecisionsView {
+    pub(crate) fn restore_session_snoozes(
+        &mut self,
+        snoozed: std::collections::HashSet<DecisionId>,
+        undo_decision: Option<DecisionId>,
+    ) {
+        self.state.snoozed = snoozed;
+        self.snoozed_toast = undo_decision.filter(|decision| self.state.snoozed.contains(decision));
+        if self.snoozed_toast.is_some() {
+            self.notices.confirm_action(
+                "Snoozed for this session. It returns on restart.",
+                Instant::now(),
+            );
+        }
+    }
+
+    pub(crate) fn snooze_from_project_home(
+        &mut self,
+        decision: DecisionId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.snoozed.insert(decision) {
+            self.snoozed_toast = Some(decision);
+            self.notices.confirm_action(
+                "Snoozed for this session. It returns on restart.",
+                Instant::now(),
+            );
+            cx.emit(InboxCountInvalidated {
+                snoozed_count: self.state.snoozed.len(),
+                snoozed_decisions: self.state.snoozed.clone(),
+            });
+            cx.notify();
+        }
+    }
+
     pub(crate) fn new(
         data: RuntimeProjectData,
         initial_filter: DecisionInboxFilter,
@@ -533,18 +568,25 @@ impl DecisionsView {
             );
             cx.emit(InboxCountInvalidated {
                 snoozed_count: self.state.snoozed.len(),
+                snoozed_decisions: self.state.snoozed.clone(),
             });
             cx.notify();
         }
     }
 
-    fn undo_snooze(&mut self, id: DecisionId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn undo_snooze(
+        &mut self,
+        id: DecisionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.state.undo_snooze(id) {
             self.snoozed_toast = None;
             self.notices.toast = None;
             self.select(id, window, cx);
             cx.emit(InboxCountInvalidated {
                 snoozed_count: self.state.snoozed.len(),
+                snoozed_decisions: self.state.snoozed.clone(),
             });
             cx.notify();
         }
@@ -1086,6 +1128,7 @@ impl DecisionsView {
                             .confirm_action("Answer recorded", Instant::now());
                         cx.emit(InboxCountInvalidated {
                             snoozed_count: this.state.snoozed.len(),
+                            snoozed_decisions: this.state.snoozed.clone(),
                         });
                         this.reload(false, cx);
                     }

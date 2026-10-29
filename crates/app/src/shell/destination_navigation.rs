@@ -114,19 +114,37 @@ impl AppShell {
             };
             let capture_retry_proposal = self.capture_retry_proposal;
             let inbox = cx.new(|cx| {
-                crate::decisions_view::DecisionsView::new(
+                let mut view = crate::decisions_view::DecisionsView::new(
                     data,
                     filter,
                     capture_retry_proposal,
                     window,
                     cx,
-                )
+                );
+                view.restore_session_snoozes(
+                    self.session_snoozed_decisions.clone(),
+                    self.session_snooze_undo,
+                );
+                view
             });
             self.inbox_subscription = Some(cx.subscribe(
                 &inbox,
                 |shell, _inbox, event: &crate::decisions_view::InboxCountInvalidated, cx| {
                     shell.inbox_snoozed_count = event.snoozed_count;
+                    shell
+                        .session_snoozed_decisions
+                        .clone_from(&event.snoozed_decisions);
+                    if shell
+                        .session_snooze_undo
+                        .is_some_and(|decision| !event.snoozed_decisions.contains(&decision))
+                    {
+                        shell.session_snooze_undo = None;
+                    }
+                    if let Some(home) = shell.project_home.as_mut() {
+                        home.snoozed.clone_from(&shell.session_snoozed_decisions);
+                    }
                     shell.refresh_inbox_count(cx);
+                    cx.notify();
                 },
             ));
             self.inbox = Some(inbox);

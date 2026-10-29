@@ -12,6 +12,7 @@ use gpui_component::{
     popover::Popover, tooltip::Tooltip,
 };
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::time::Duration;
 use std::{rc::Rc, sync::Arc};
 
@@ -151,6 +152,8 @@ pub struct AppShell {
     project_picker_task: Option<Task<()>>,
     inbox_count: crate::decisions::InboxCountState,
     inbox_snoozed_count: usize,
+    session_snoozed_decisions: HashSet<hull_core::DecisionId>,
+    session_snooze_undo: Option<hull_core::DecisionId>,
     inbox_count_task: Option<Task<()>>,
     inbox_count_epoch: u64,
     project_command_task: Option<Task<()>>,
@@ -309,6 +312,8 @@ impl AppShell {
             project_picker_task: None,
             inbox_count: crate::decisions::InboxCountState::Loading,
             inbox_snoozed_count: 0,
+            session_snoozed_decisions: HashSet::new(),
+            session_snooze_undo: None,
             inbox_count_task: None,
             inbox_count_epoch: 0,
             project_command_task: None,

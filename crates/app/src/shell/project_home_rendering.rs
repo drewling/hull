@@ -386,11 +386,7 @@ fn project_home_sections(
         _ => None,
     };
     if let Some(needs_you) = needs_you {
-        let visible_rows = needs_you
-            .rows
-            .iter()
-            .filter(|row| !model.snoozed.contains(&row.decision.request.id))
-            .collect::<Vec<_>>();
+        let visible_rows = model.visible_needs_you_rows().unwrap_or_default();
         if visible_rows.is_empty() {
             sections = sections.child(
                 div()
@@ -505,8 +501,19 @@ fn project_home_sections(
                                 .focus(|style| style.opacity(1.))
                                 .on_click(move |_, _, cx| {
                                     let _ = weak_snooze.update(cx, |shell, cx| {
+                                        shell.session_snoozed_decisions.insert(decision_id);
+                                        shell.session_snooze_undo = Some(decision_id);
+                                        shell.inbox_snoozed_count =
+                                            shell.session_snoozed_decisions.len();
                                         if let Some(home) = shell.project_home.as_mut() {
-                                            home.snoozed.insert(decision_id);
+                                            home.snoozed
+                                                .clone_from(&shell.session_snoozed_decisions);
+                                        }
+                                        shell.refresh_inbox_count(cx);
+                                        if let Some(inbox) = shell.inbox.clone() {
+                                            inbox.update(cx, |inbox, cx| {
+                                                inbox.snooze_from_project_home(decision_id, cx);
+                                            });
                                         }
                                         cx.notify();
                                     });
@@ -528,11 +535,12 @@ fn project_home_sections(
                         }),
                 );
             }
-            sections = sections.child(project_home_section(
-                format!("Needs you · {}", visible_rows.len()),
-                rows,
-                theme,
-            ));
+            let heading = if needs_you.next.is_none() {
+                format!("Needs you · {}", visible_rows.len())
+            } else {
+                "Needs you".to_owned()
+            };
+            sections = sections.child(project_home_section(heading, rows, theme));
         }
     }
     match &model.needs_you {
