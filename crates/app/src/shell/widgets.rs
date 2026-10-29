@@ -859,7 +859,8 @@ pub(super) fn rail_seat_row(
     let theme = *theme;
     let seat_label = format!("{name}, {} status", status.label().to_lowercase());
     HullRow::new(("seat-rail", index), &theme)
-        .selected(selected || keyboard_focused)
+        .selected(selected)
+        .keyboard_focused(keyboard_focused)
         .focusable()
         .size(px(crate::sidebar::RAIL_BUTTON))
         .flex()
