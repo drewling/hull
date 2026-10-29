@@ -191,7 +191,10 @@ impl UserModelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let current = if self.list_focus.contains_focused(window, cx) {
+        let current = if self.list_focus.is_focused(window) {
+            // Child actions inside the beliefs list keep native Tab order so the evidence
+            // disclosure button is reachable in both directions. The list itself remains a
+            // composite stop in the page-level focus cycle.
             Some(UserModelTabStop::Beliefs)
         } else if self.import_focus.contains_focused(window, cx) {
             Some(UserModelTabStop::Import)

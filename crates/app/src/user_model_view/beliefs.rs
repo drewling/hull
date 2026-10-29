@@ -19,11 +19,12 @@ use hull_core::{
 use super::UserModelView;
 use super::interaction::{
     BeliefRowId, belief_element_id, choice_count_label, correction_form_belongs_to_belief,
-    dimension_name, primary_evidence_for_row,
+    dimension_name, primary_evidence_for_row, toggle_belief_evidence_visibility,
 };
 use crate::shell::runtime_data::user_model::UserModelBundle;
 use crate::theme::{
-    BODY_SIZE, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, SURFACE_RADIUS, Theme, spacing,
+    BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, SURFACE_RADIUS, Theme,
+    spacing,
 };
 
 /// Dimensions in the order the page lists them.
@@ -427,19 +428,31 @@ impl UserModelView {
                     ),
             );
         }
-        if total > EVIDENCE_PREVIEW && !show_all {
+        if total > EVIDENCE_PREVIEW {
             let weak = cx.entity().downgrade();
             let row_id = row_id.clone();
+            let label = if show_all {
+                "Show fewer".to_owned()
+            } else {
+                format!("Show all {total}")
+            };
             expansion = expansion.child(
                 h_flex().w_full().justify_start().child(
                     Button::new(belief_element_id("belief-show-all", dimension, index))
-                        .label(format!("Show all {total}"))
+                        .label(label.clone())
+                        .accessibility_label(label)
+                        .toggled(show_all)
+                        .tab_stop(true)
                         .small()
-                        .text()
-                        .text_color(theme.text_muted)
+                        .ghost()
+                        .h(px(CONTROL_HEIGHT_SM))
+                        .px(px(spacing::SM))
                         .on_click(move |_, _, cx| {
                             let _ = weak.update(cx, |view, cx| {
-                                view.show_all_evidence = Some(row_id.clone());
+                                view.show_all_evidence = toggle_belief_evidence_visibility(
+                                    view.show_all_evidence.as_ref(),
+                                    &row_id,
+                                );
                                 cx.notify();
                             });
                         }),
