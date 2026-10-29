@@ -141,6 +141,15 @@ impl Runtime {
             },
         };
 
+        let mut observation = SeatModelCredentialObservation {
+            selection_revision: selection.revision,
+            effective_target: target.clone(),
+            is_pending,
+            route: route.as_ref().map(SeatModelCredentialRoute::from),
+            route_source: route_source.clone(),
+            observed_at_unix_seconds: observed_at,
+            status,
+        };
         let latest_selection = self
             .store_call(move |store| store.seat_model_selection(project, seat))
             .await?;
@@ -150,15 +159,8 @@ impl Runtime {
                 .unwrap_or_else(|| latest_selection.current.clone())
                 != target
         {
-            return Ok(SeatModelCredentialObservation {
-                selection_revision: selection.revision,
-                effective_target: target,
-                is_pending,
-                route: route.as_ref().map(SeatModelCredentialRoute::from),
-                route_source,
-                observed_at_unix_seconds: observed_at,
-                status: SeatModelCredentialStatus::StaleSelection,
-            });
+            observation.status = SeatModelCredentialStatus::StaleSelection;
+            return Ok(observation);
         }
 
         let latest_registry = self.route_registry_snapshot()?;
@@ -182,26 +184,10 @@ impl Runtime {
             || latest_route != route
             || initial_route_status != latest_route_status
         {
-            return Ok(SeatModelCredentialObservation {
-                selection_revision: selection.revision,
-                effective_target: target,
-                is_pending,
-                route: route.as_ref().map(SeatModelCredentialRoute::from),
-                route_source,
-                observed_at_unix_seconds: observed_at,
-                status: SeatModelCredentialStatus::StaleRouteConfiguration,
-            });
+            observation.status = SeatModelCredentialStatus::StaleRouteConfiguration;
         }
 
-        Ok(SeatModelCredentialObservation {
-            selection_revision: selection.revision,
-            effective_target: target,
-            is_pending,
-            route: route.as_ref().map(SeatModelCredentialRoute::from),
-            route_source,
-            observed_at_unix_seconds: observed_at,
-            status,
-        })
+        Ok(observation)
     }
 }
 
