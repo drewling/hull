@@ -14,7 +14,7 @@ pub(super) struct ProcessRunConfig {
     pub(super) executable: PathBuf,
     pub(super) fixed_args: Vec<String>,
     pub(super) stdin_data: Option<String>,
-    pub(super) timeout: std::time::Duration,
+    pub(super) timeout: Option<std::time::Duration>,
     pub(super) environment: Vec<(OsString, OsString)>,
     pub(super) max_input_bytes: usize,
     pub(super) max_output_bytes: usize,
@@ -102,7 +102,18 @@ pub(super) async fn run_bounded_process_with_output(
             };
         }
         let input = stdin_data.unwrap_or_default();
-        let deadline = tokio::time::Instant::now() + timeout;
+        let deadline = match timeout {
+            Some(timeout) => match tokio::time::Instant::now().checked_add(timeout) {
+                Some(deadline) => Some(deadline),
+                None => {
+                    return ToolOutcome::Error {
+                        code: "invalid_process_timeout".into(),
+                        message: "process timeout exceeds the supported timer range".into(),
+                    };
+                }
+            },
+            None => None,
+        };
         let mut command = TokioCommand::new(executable);
         command
             .args(fixed_args)
@@ -167,7 +178,7 @@ pub(super) async fn run_bounded_process_with_output(
         let result = tokio::select! {
             status = child.wait() => ProcessWait::Exited(status),
             () = cancellation.cancelled() => ProcessWait::Cancelled,
-            () = tokio::time::sleep_until(deadline) => ProcessWait::TimedOut,
+            () = wait_for_deadline(deadline) => ProcessWait::TimedOut,
         };
         let status = match result {
             ProcessWait::Exited(status) => status.ok(),
@@ -205,7 +216,19 @@ pub(super) async fn run_bounded_process_with_output(
                 if !process_group_exists(process_group) {
                     break;
                 }
-                if tokio::time::Instant::now() >= deadline {
+                if cancellation.is_cancelled() {
+                    let cleanup_complete = terminate_process_group(&mut child, process_group).await;
+                    if let Some(output) = task_output.as_ref() {
+                        output.set_cleanup_complete(cleanup_complete);
+                    }
+                    stdin_task.abort();
+                    stdout_task.abort();
+                    stderr_task.abort();
+                    return ToolOutcome::Unknown {
+                        reason: "process was cancelled while descendants were stopping; reconciliation is required".into(),
+                    };
+                }
+                if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
                     let cleanup_complete = terminate_process_group(&mut child, process_group).await;
                     if let Some(output) = task_output.as_ref() {
                         output.set_cleanup_complete(cleanup_complete);
@@ -218,7 +241,8 @@ pub(super) async fn run_bounded_process_with_output(
                     };
                 }
                 tokio::select! {
-                    () = tokio::time::sleep_until(deadline) => {}
+                    () = cancellation.cancelled() => {}
+                    () = wait_for_deadline(deadline) => {}
                     () = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
                 }
             }
@@ -226,11 +250,17 @@ pub(super) async fn run_bounded_process_with_output(
         if let Some(output) = task_output.as_ref() {
             output.set_cleanup_complete(!process_group_exists(process_group));
         }
-        let drained = tokio::time::timeout_at(deadline, async {
-            tokio::join!(&mut stdin_task, &mut stdout_task, &mut stderr_task)
-        })
-        .await;
-        let Ok((_, Ok(Ok((stdout, stdout_overflow))), Ok(Ok((stderr, stderr_overflow))))) = drained
+        let drained = {
+            let drain = async { tokio::join!(&mut stdin_task, &mut stdout_task, &mut stderr_task) };
+            tokio::pin!(drain);
+            tokio::select! {
+                result = &mut drain => Some(result),
+                () = cancellation.cancelled() => None,
+                () = wait_for_deadline(deadline) => None,
+            }
+        };
+        let Some((_, Ok(Ok((stdout, stdout_overflow))), Ok(Ok((stderr, stderr_overflow))))) =
+            drained
         else {
             let cleanup_complete = terminate_process_group(&mut child, process_group).await;
             if let Some(output) = task_output.as_ref() {
@@ -240,8 +270,11 @@ pub(super) async fn run_bounded_process_with_output(
             stdout_task.abort();
             stderr_task.abort();
             return ToolOutcome::Unknown {
-                reason: "process pipe drain exceeded the deadline; reconciliation is required"
-                    .into(),
+                reason: if cancellation.is_cancelled() {
+                    "process pipe drain was cancelled; reconciliation is required".into()
+                } else {
+                    "process pipe drain exceeded the deadline; reconciliation is required".into()
+                },
             };
         };
         if stdout_overflow || stderr_overflow {
@@ -285,6 +318,14 @@ pub(super) async fn run_bounded_process_with_output(
                 reason: "process exit status is unavailable; reconciliation is required".into(),
             },
         }
+    }
+}
+
+#[cfg(unix)]
+async fn wait_for_deadline(deadline: Option<tokio::time::Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
     }
 }
 
