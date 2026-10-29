@@ -100,7 +100,7 @@ impl Runtime {
                 .await;
             return Ok(None);
         }
-        let input = StagedProjectWriteInput {
+        let mut input = StagedProjectWriteInput {
             project,
             root,
             mutation: context.clone(),
