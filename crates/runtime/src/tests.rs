@@ -826,6 +826,12 @@ struct EchoTool {
     calls: Arc<AtomicUsize>,
 }
 
+struct HeldEchoTool {
+    schema: ToolSchema,
+    started: Arc<Notify>,
+    release: Arc<Notify>,
+}
+
 struct CancelledTool {
     schema: ToolSchema,
 }
@@ -849,6 +855,31 @@ impl RuntimeTool for EchoTool {
         Box::pin(async move {
             Ok(ToolOutcome::Success {
                 content: vec![ContentBlock::Text { text: value }],
+            })
+        })
+    }
+}
+
+impl RuntimeTool for HeldEchoTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn invoke(
+        &self,
+        _context: ToolExecutionContext,
+        _call: ToolCall,
+        _cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        let started = self.started.clone();
+        let release = self.release.clone();
+        Box::pin(async move {
+            started.notify_one();
+            release.notified().await;
+            Ok(ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: "completed".into(),
+                }],
             })
         })
     }
@@ -2258,6 +2289,112 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn tool_activity_is_pending_until_authorized_dispatch_and_finishes_with_run() {
+    let root = tempfile::tempdir().unwrap();
+    let provider_calls = Arc::new(AtomicUsize::new(0));
+    let tool_started = Arc::new(Notify::new());
+    let release_tool = Arc::new(Notify::new());
+    let saw_tool_result = Arc::new(AtomicBool::new(false));
+    let schema_value = serde_json::json!({
+        "type": "object",
+        "properties": {"text": {"type": "string"}},
+        "required": ["text"],
+        "additionalProperties": false
+    });
+    let tool = ToolRegistration::new(Arc::new(HeldEchoTool {
+        schema: ToolSchema {
+            name: "echo".into(),
+            version: 1,
+            schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
+            schema: schema_value,
+        },
+        started: tool_started.clone(),
+        release: release_tool.clone(),
+    }));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(ToolLoopProvider {
+            calls: provider_calls,
+            saw_tool_result,
+        }),
+        vec![tool],
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    let command_id = CommandId::new();
+    let message_id = MessageId::new();
+    let scope = Scope::new(project, None, None).unwrap();
+    create_project_and_task(&runtime, project, seat, task).await;
+    let mut activity = runtime
+        .prepare_tool_activity(run, attempt)
+        .expect("prepare activity watch before generation");
+    assert_eq!(activity.snapshot().phase, ToolActivityPhase::Pending);
+
+    let generation = {
+        let runtime = runtime.clone();
+        tokio::spawn(async move {
+            runtime
+                .submit(generate_command(
+                    command_id,
+                    run,
+                    attempt,
+                    task,
+                    scope,
+                    seat,
+                    message_id,
+                    "run the tool",
+                    Some(64),
+                ))
+                .await
+        })
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(2), tool_started.notified())
+        .await
+        .expect("authorized tool invocation started");
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while activity.snapshot().phase != ToolActivityPhase::Active {
+            activity
+                .receiver_mut()
+                .changed()
+                .await
+                .expect("activity producer remains live");
+        }
+    })
+    .await
+    .expect("active tool state published");
+    assert_eq!(activity.snapshot().active_call_count, 1);
+
+    runtime
+        .submit(generate_command(
+            command_id,
+            run,
+            attempt,
+            task,
+            scope,
+            seat,
+            message_id,
+            "run the tool",
+            Some(64),
+        ))
+        .await
+        .expect("concurrent exact replay returns the admitted receipt");
+    assert_eq!(activity.snapshot().phase, ToolActivityPhase::Active);
+    assert_eq!(activity.snapshot().active_call_count, 1);
+
+    release_tool.notify_one();
+    generation
+        .await
+        .expect("generation task completes")
+        .expect("generation succeeds");
+    assert_eq!(activity.snapshot().phase, ToolActivityPhase::Finished);
+    assert_eq!(activity.snapshot().active_call_count, 0);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]

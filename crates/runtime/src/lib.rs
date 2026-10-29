@@ -66,6 +66,7 @@ mod store_workers;
 mod team_composition;
 pub mod terminal;
 mod todo;
+mod tool_activity;
 mod tool_dispatch;
 mod tool_failure_loop;
 mod tool_schema;
@@ -126,6 +127,7 @@ pub use terminal::{
     StartTerminalInput, StopTerminalInput, TerminalCursor, TerminalInputOutcome,
     TerminalOutputChunk, TerminalOutputPage, TerminalSessionInfo, TerminalSize,
 };
+pub use tool_activity::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription};
 pub use user_model::{
     BehaviorIngestionProgress, BehaviorPair, ConversationMessage, GenerateDecisionProposalInput,
     ImportAdoptionSelection, ImportCandidate, ImportCandidateState, ImportParseError,
@@ -595,6 +597,7 @@ struct RuntimeInner {
     user_model_rewrites: Mutex<HashSet<(UserModelId, ProjectId)>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
     admitted: broadcast::Sender<RunAdmitted>,
+    tool_activity: Arc<tool_activity::ToolActivityRegistry>,
     shutting_down: AtomicBool,
     changed: tokio::sync::Notify,
     routine_scheduler_changed: Arc<tokio::sync::Notify>,
@@ -638,6 +641,26 @@ pub(crate) struct RouteRegistry {
 }
 
 impl Runtime {
+    /// Prepares an authoritative, redacted activity watch before a generation is submitted.
+    ///
+    /// The subscription begins Pending. It reports Active only while an authorized tool
+    /// invocation is awaited, updates its attempt when route fallback changes attempts, and
+    /// reaches Finished when the run generation exits. Dropping the subscription unregisters
+    /// it. A duplicate live subscription for the same run is rejected.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::ToolActivityAlreadyObserved`] if this run already has an activity observer.
+    pub fn prepare_tool_activity(
+        &self,
+        run: RunId,
+        attempt: AttemptId,
+    ) -> Result<ToolActivitySubscription, RuntimeError> {
+        self.inner
+            .tool_activity
+            .prepare(run, attempt)
+            .ok_or(RuntimeError::ToolActivityAlreadyObserved)
+    }
+
     pub(crate) fn route_registry_snapshot(&self) -> Result<RouteRegistry, RuntimeError> {
         self.inner
             .route_registry
@@ -940,6 +963,7 @@ impl Runtime {
             generation_activation::ActivationResult::Started(activation) => *activation,
         };
         let generation_activation::GenerationActivation {
+            _tool_activity,
             run,
             attempt,
             scope,
@@ -2011,6 +2035,7 @@ impl Runtime {
                         .await
                     {
                         Ok(_) => {
+                            self.inner.tool_activity.set_attempt(run, next_attempt_id);
                             let next_active = ActiveRun {
                                 cancellation: cancellation.clone(),
                                 fence: lease.fence,
