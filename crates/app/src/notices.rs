@@ -26,9 +26,12 @@ impl ActionToast {
         }
         self.last_tick = now.max(self.last_tick);
     }
-    pub fn set_interaction(&mut self, hovered: bool, focused: bool, now: Instant) {
+    pub fn set_hovered(&mut self, hovered: bool, now: Instant) {
         self.tick(now);
         self.hovered = hovered;
+    }
+    pub fn set_focused(&mut self, focused: bool, now: Instant) {
+        self.tick(now);
         self.focused = focused;
     }
 }
@@ -67,19 +70,23 @@ mod tests {
         n.toast
             .as_mut()
             .unwrap()
-            .set_interaction(true, false, now + Duration::from_secs(1));
+            .set_hovered(true, now + Duration::from_secs(1));
         n.tick(now + Duration::from_secs(10));
         assert!(n.toast.is_some());
         n.toast
             .as_mut()
             .unwrap()
-            .set_interaction(false, true, now + Duration::from_secs(10));
+            .set_focused(true, now + Duration::from_secs(10));
+        n.toast
+            .as_mut()
+            .unwrap()
+            .set_hovered(false, now + Duration::from_secs(10));
         n.tick(now + Duration::from_secs(20));
         assert!(n.toast.is_some());
         n.toast
             .as_mut()
             .unwrap()
-            .set_interaction(false, false, now + Duration::from_secs(20));
+            .set_focused(false, now + Duration::from_secs(20));
         n.tick(now + Duration::from_secs(22));
         assert!(n.toast.is_some());
         n.tick(now + Duration::from_secs(23));
