@@ -333,8 +333,7 @@ mod tests {
         );
         assert_eq!(outcome.recovery_issue, None);
         let opened = data.project_contexts.opened().await;
-        assert_eq!(opened.len(), 1);
-        assert_eq!(opened[0].project, data.project());
+        assert!(opened.is_empty(), "host startup installs no project context");
         assert!(
             !data
                 .project_contexts
@@ -376,7 +375,9 @@ mod tests {
             .await;
         assert_eq!(reconciled.recovery_issue, None);
         assert_eq!(reconciled.folder_issue, None);
-        assert_eq!(data.project_contexts.opened().await.len(), 2);
+        let opened = data.project_contexts.opened().await;
+        assert_eq!(opened.len(), 1);
+        assert_eq!(opened[0].project, secondary_project);
 
         host.shutdown_and_join();
     }
