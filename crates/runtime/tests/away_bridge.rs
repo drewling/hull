@@ -1,4 +1,4 @@
-use hull_core::{Actor, AwayIntervalId, CommandId, PresenceMode, ProjectId, SeatId};
+use hull_core::{Actor, AwayIntervalId, CommandId, DecisionId, PresenceMode, ProjectId, SeatId};
 use hull_runtime::{DecisionReadContext, Runtime, RuntimeCommand, SetPresenceInput, ShutdownMode};
 use hull_store::Store;
 use tempfile::TempDir;
@@ -66,6 +66,46 @@ async fn runtime_presence_and_briefing_facade_uses_local_user_scope() {
     assert_eq!(returned.mode, PresenceMode::Present);
     assert_eq!(returned.active_interval, None);
     assert_eq!(returned.revision, policy.revision.next().unwrap());
+
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn get_decision_returns_none_for_missing_or_unauthorized_items() {
+    let directory = TempDir::new().unwrap();
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("hull.sqlite3")).unwrap(),
+        directory.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let project = ProjectId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Decision lookup fixture".into(),
+            root: Some(std::env::temp_dir()),
+        })
+        .await
+        .unwrap();
+
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    assert_eq!(
+        runtime
+            .get_decision(&context, project, DecisionId::new())
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        runtime
+            .get_decision(&context, ProjectId::new(), DecisionId::new())
+            .await
+            .unwrap(),
+        None
+    );
 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

@@ -263,6 +263,14 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let selected = self
+            .state
+            .selected()
+            .filter(|snapshot| changed_decisions.contains(&snapshot.request.id))
+            .map(|snapshot| snapshot.clone());
+        if let Some(snapshot) = selected {
+            self.reconcile_decision(snapshot, cx);
+        }
         let confirmation = self.confirmation.take();
         let changed_confirmation = confirmation
             .as_ref()
@@ -335,6 +343,11 @@ impl DecisionsView {
     }
 
     fn reload(&mut self, append: bool, cx: &mut Context<Self>) {
+        if let Some(snapshot) = self.state.selected().cloned()
+            && self.state.needs_reconciliation(snapshot.request.id)
+        {
+            self.reconcile_decision(snapshot, cx);
+        }
         self.confirmation = None;
         let cursor = if append {
             self.state.next.clone()
@@ -433,6 +446,32 @@ impl DecisionsView {
             });
         }));
         cx.notify();
+    }
+
+    fn reconcile_decision(
+        &mut self,
+        snapshot: hull_core::DecisionSnapshot,
+        cx: &mut Context<Self>,
+    ) {
+        let decision = snapshot.request.id;
+        let project = snapshot.request.scope.project();
+        let projects = self.state.authorized_projects.clone();
+        let data = self.data.clone();
+        let Some(request) = self.state.begin_reconciliation(decision) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = data
+                .load_decision_snapshot(projects, project, decision)
+                .await
+                .map_err(|error| read_error(&error).to_owned());
+            let _ = this.update(cx, |this, cx| {
+                if this.state.finish_reconciliation(decision, request, result) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn snooze_selected(&mut self, cx: &mut Context<Self>) {

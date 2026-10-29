@@ -2,7 +2,8 @@
 use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
 use crate::decisions::AnswerRejection;
 use hull_core::{
-    CommandId, DecisionId, EvidenceEpisode, EvidenceEpisodeId, ModelScope, ProjectId, UserModelId,
+    CommandId, DecisionId, DecisionSnapshot, EvidenceEpisode, EvidenceEpisodeId, ModelScope,
+    ProjectId, UserModelId,
 };
 use hull_runtime::{
     AnswerDecisionInput, CommitReceipt, DecisionHistoryCursor, DecisionHistoryPage,
@@ -211,6 +212,30 @@ impl RuntimeProjectData {
             .and_then(|r| r.map_err(ProjectLoadError::from));
         InboxLoadOutcome { request, result }
     }
+
+    pub async fn load_decision_snapshot(
+        &self,
+        projects: Vec<ProjectId>,
+        project: ProjectId,
+        decision: DecisionId,
+    ) -> Result<Option<DecisionSnapshot>, ProjectLoadError> {
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
+            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
+        };
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                let context = DecisionReadContext::for_local_user(projects)?;
+                runtime.get_decision(&context, project, decision).await
+            })
+            .await
+            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)
+    }
+
     pub async fn load_decision_history(
         &self,
         projects: Vec<ProjectId>,
