@@ -1189,6 +1189,7 @@ impl Runtime {
                     .collect::<Vec<_>>();
             conversation.extend(projected_transcript.iter().cloned());
             let mut transcript_sequence = prior_transcript_sequence;
+            let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
             let configured_limit = if seat_message.is_some() {
                 SeatTurnLimit::Unlimited
             } else {
@@ -1421,6 +1422,10 @@ impl Runtime {
                             }
                             let mut summary_source = source_prefix.clone();
                             context_compaction::prune_old_tool_outputs(&mut summary_source);
+                            let what_to_keep = compaction_hooks.prepare(
+                                self, &context, attempt, &source_prefix,
+                                &mut transcript_sequence, cancellation.clone(), operation_ref.clone(),
+                            ).await?;
                             let summary_result = self
                                 .summarize_history_prefix(context_compaction::SummaryRequest {
                                     run,
@@ -1430,7 +1435,7 @@ impl Runtime {
                                     older: summary_source,
                                     limits: compaction_limits,
                                     effort,
-                                    what_to_keep: None,
+                                    what_to_keep,
                                     cancellation: cancellation.clone(),
                                 })
                                 .await;
