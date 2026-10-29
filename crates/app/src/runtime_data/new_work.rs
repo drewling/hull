@@ -687,7 +687,8 @@ impl Render for NewWorkComposer {
             model_menu_status: model_picker
                 .error
                 .clone()
-                .or_else(|| model_picker.status.clone()),
+                .or_else(|| model_picker.status.clone())
+                .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice: None,
             error: model_picker.error.clone().or(presentation.error),
             notice: model_picker.notice(),
@@ -849,7 +850,7 @@ mod tests {
         let (_root, _executor, data) = close_test_data();
         let (harness, window) = close_test_harness(test_cx, &data);
         window.update(|window, cx| window.draw(cx).clear(cx));
-        let (editor_focus, routine_focus, project_focus, seat_focus, voice_focus) =
+        let (editor_focus, routine_focus, project_focus, seat_focus, model_focus, voice_focus) =
             window.update(|_, cx| {
                 let composer = harness.read(cx).composer.clone();
                 let composer = composer.read(cx);
@@ -858,6 +859,7 @@ mod tests {
                     composer.routine_focus.clone(),
                     composer.focus_handles.project.clone(),
                     composer.focus_handles.seat.clone(),
+                    composer.focus_handles.model.clone(),
                     composer.focus_handles.voice.clone(),
                 )
             });
@@ -876,6 +878,11 @@ mod tests {
         window.simulate_keystrokes("tab");
         window.update(|window, cx| {
             assert_eq!(window.focused(cx).as_ref(), Some(&seat_focus));
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&model_focus));
         });
 
         window.simulate_keystrokes("tab");
