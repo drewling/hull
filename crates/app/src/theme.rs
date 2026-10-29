@@ -238,6 +238,7 @@ pub const SIDEBAR_WIDTH: f32 = crate::sidebar::WIDTH;
 pub const SIDEBAR_RAIL_WIDTH: f32 = crate::sidebar::RAIL_WIDTH;
 pub const SEAT_ROW_HEIGHT: f32 = crate::sidebar::ROW_HEIGHT;
 pub const PROJECT_LIST_ROW_HEIGHT: f32 = 28.0;
+pub const SIDEBAR_NAV_ICON_SIZE: f32 = 14.0;
 pub const SIDEBAR_HEADER_HEIGHT: f32 = 28.0;
 pub const SIDEBAR_HEADER_INSET_X: f32 = 12.0;
 // The button's text side bearing contributes 1 px to the measured visual gap.
@@ -293,6 +294,8 @@ pub const TRANSCRIPT_STATUS_ROW_HEIGHT: f32 = 36.0;
 pub const WAITING_MARK_HERO_SIZE: f32 = 48.0;
 /// The seat chat column (seat-view spec: centred, max 720).
 pub const CHAT_COLUMN_MAX_WIDTH: f32 = 720.0;
+/// Multiline host-chat input line height, paired with `COMPOSER_INPUT_SIZE`.
+pub const HULL_CHAT_COMPOSER_LINE_HEIGHT: f32 = 20.0;
 /// The composer pill.
 pub const COMPOSER_MAX_WIDTH: f32 = 640.0;
 /// The command palette search field.
