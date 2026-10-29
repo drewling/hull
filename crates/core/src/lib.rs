@@ -46,7 +46,7 @@ pub use paths::{
 pub use scope::{Scope, ScopeError, TaskContext};
 pub use seat_model::{
     InvalidSeatModelRoute, MAX_SEAT_MODEL_ROUTE_ID_BYTES, SeatModelRoute, SeatModelSelection,
-    SeatModelSelectionOutcome,
+    SeatModelSelectionOutcome, SeatModelTarget,
 };
 pub use seat_view::{
     AttentionReason, DeliveryGuardState, DeliveryPolicy, ExecutionState, HeldDeliveryDisposition,

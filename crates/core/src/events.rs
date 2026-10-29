@@ -253,8 +253,8 @@ pub enum DomainEvent {
     SeatModelSelectionChanged {
         seat: SeatId,
         revision: u64,
-        current: Option<crate::SeatModelRoute>,
-        pending: Option<crate::SeatModelRoute>,
+        current: crate::SeatModelTarget,
+        pending: Option<crate::SeatModelTarget>,
         outcome: crate::SeatModelSelectionOutcome,
     },
     SeatDeliveryPolicyChanged {

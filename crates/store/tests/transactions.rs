@@ -1435,6 +1435,39 @@ fn wake_claim_is_project_scoped_idempotent_and_blocks_a_second_live_claim() {
         Err(StoreError::WakeAlreadyClaimed)
     ));
     assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
+
+    drop(store);
+    let store = open_store(&directory);
+    assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
+    assert!(matches!(
+        super::test_claim_wake(
+            &store,
+            CommandId::new(),
+            project,
+            wake,
+            "restarted-active-holder",
+            now,
+            expiry,
+        ),
+        Err(StoreError::WakeAlreadyClaimed)
+    ));
+
+    let retry_now = Timestamp::from_utc(expiry.as_utc() + chrono::Duration::seconds(1));
+    let retry_expiry = Timestamp::from_utc(retry_now.as_utc() + chrono::Duration::seconds(60));
+    let reclaimed = super::test_claim_wake(
+        &store,
+        CommandId::new(),
+        project,
+        wake,
+        "restarted-target-holder",
+        retry_now,
+        retry_expiry,
+    )
+    .unwrap();
+    assert!(!reclaimed.newly_claimed);
+    assert_eq!(reclaimed.lease.fence.seat, target_owner);
+    assert_eq!(reclaimed.lease.fence.generation.get(), 2);
+    assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
 }
 
 #[test]

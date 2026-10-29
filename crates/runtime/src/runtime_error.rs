@@ -47,6 +47,8 @@ pub enum RuntimeError {
     UnsupportedCapability,
     #[error("provider route settings changed before generation admission")]
     ProviderRouteSettingsChanged,
+    #[error("the saved seat model route is unavailable or no longer matches host configuration")]
+    SeatModelRouteUnavailable,
     #[error("ordered provider route set is empty, duplicated, or exceeds the attempt bound")]
     InvalidRouteSet,
     #[error("provider proposed a tool call, but no matching tool is registered")]

@@ -29,6 +29,15 @@ impl SeatModelRoute {
     }
 }
 
+/// A seat's saved route intent. `HostDefault` follows the host's default route at each fresh
+/// admission; `Explicit` remains pinned to the host configuration revision that selected it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "route", rename_all = "snake_case")]
+pub enum SeatModelTarget {
+    HostDefault,
+    Explicit(SeatModelRoute),
+}
+
 /// Maximum UTF-8 byte length of a persisted configured route identifier.
 pub const MAX_SEAT_MODEL_ROUTE_ID_BYTES: usize = 128;
 
@@ -54,15 +63,15 @@ pub enum SeatModelSelectionOutcome {
     Failed,
 }
 
-/// Persisted per-seat model selection. `current` is the saved selection, not proof that the
-/// provider is presently configured or reachable. `pending` becomes current only at a safe turn
-/// boundary or atomically with a fresh admission.
+/// Persisted per-seat model selection. `current` is saved intent, not proof that the provider is
+/// presently configured or reachable. `pending` becomes current only at a safe turn boundary or
+/// atomically with a fresh admission. An absent legacy current value means `HostDefault`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatModelSelection {
     pub project: ProjectId,
     pub seat: SeatId,
     pub revision: u64,
-    pub current: Option<SeatModelRoute>,
-    pub pending: Option<SeatModelRoute>,
+    pub current: SeatModelTarget,
+    pub pending: Option<SeatModelTarget>,
     pub outcome: Option<SeatModelSelectionOutcome>,
 }

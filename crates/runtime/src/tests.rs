@@ -42,6 +42,8 @@ mod project_file_tools;
 mod project_write_invalid_root;
 #[path = "tests/repeated_tool_failure.rs"]
 mod repeated_tool_failure;
+#[path = "tests/seat_model.rs"]
+mod seat_model;
 #[path = "tests/skill_tool_fallback_root.rs"]
 mod skill_tool_fallback_root;
 #[path = "tests/startup_replacement_generation.rs"]
@@ -222,6 +224,10 @@ async fn user_seat_message_is_artifact_backed_and_held_replay_never_dispatches()
 
 struct ScriptedProvider {
     calls: Option<Arc<AtomicUsize>>,
+}
+
+struct WakeSettingsCaptureProvider {
+    observed: Arc<Mutex<Vec<(String, Option<u32>, Option<hull_providers::ProviderEffort>)>>>,
 }
 
 struct RetryHistoryProvider {
@@ -881,6 +887,32 @@ impl Provider for ScriptedProvider {
                 })),
                 Ok(ProviderEvent::Completed),
             ])) as ProviderStream)
+        })
+    }
+}
+
+impl Provider for WakeSettingsCaptureProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming].into_iter().collect()
+    }
+
+    fn stream(
+        &self,
+        request: hull_providers::ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<hull_providers::ProviderStream, ProviderError>> {
+        let observed = self.observed.clone();
+        Box::pin(async move {
+            observed.lock().unwrap().push((
+                request.route().id.as_str().to_owned(),
+                request.max_output_tokens(),
+                request.effort(),
+            ));
+            let events = stream::iter(vec![
+                Ok(ProviderEvent::TextDelta("settings captured".to_owned())),
+                Ok(ProviderEvent::Completed),
+            ]);
+            Ok(Box::pin(events) as hull_providers::ProviderStream)
         })
     }
 }
@@ -3579,8 +3611,8 @@ async fn scheduler_wake_keeps_its_preflight_route_snapshot_across_refresh() {
             holder: "routine-scheduler-test".into(),
             now,
             expires_at: Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
-            route: RouteId::from("scripted-route"),
-            route_source,
+            route: Some(RouteId::from("scripted-route")),
+            route_source: Some(route_source),
             effort: None,
             max_output_tokens: Some(16),
         })
@@ -3629,6 +3661,210 @@ async fn scheduler_wake_keeps_its_preflight_route_snapshot_across_refresh() {
         admitted,
         "scheduler durably admitted the one-off occurrence"
     );
+}
+
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This regression races persisted seat selection between wake preflight and transactional admission, then proves safe retry."
+)]
+async fn scheduler_wake_rejects_selection_changed_after_claim_and_retries() {
+    use hull_core::{
+        MissedRunPolicy, PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineId,
+        RoutineRevision, SeatModelRoute, SeatModelTarget,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(WakeSettingsCaptureProvider {
+            observed: observed.clone(),
+        }),
+    );
+    let route_b_id = RouteId::from("scripted-route-b");
+    let mut route_b = runtime
+        .inner
+        .route_registry
+        .read()
+        .unwrap()
+        .routes
+        .get(&RouteId::from("scripted-route"))
+        .unwrap()
+        .clone();
+    route_b.id = route_b_id.clone();
+    route_b.model = "test-model-b".to_owned();
+    runtime
+        .inner
+        .route_registry
+        .write()
+        .unwrap()
+        .routes
+        .insert(route_b_id.clone(), route_b);
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "selection-race".into(),
+            root: Some(std::env::temp_dir()),
+        })
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+
+    let now = Timestamp::now();
+    let authored = runtime
+        .author_routine_input(project, "Reply with hi.".into())
+        .await
+        .unwrap();
+    let routine = RoutineId::new();
+    runtime
+        .create_routine(CreateRoutineInput {
+            command_id: CommandId::new(),
+            scheduled_at: now,
+            definition: RoutineDefinition {
+                id: routine,
+                revision: RoutineRevision::FIRST,
+                scope: Scope::new(project, None, None).unwrap(),
+                target: seat,
+                work: PinnedRoutineWork {
+                    outcome: "Reply with hi".into(),
+                    done_condition: "A short reply is recorded".into(),
+                    payload: authored.payload,
+                    source_revision: authored.source_revision,
+                },
+                recurrence: Recurrence::OneOff {
+                    at: Timestamp::from_utc(now.as_utc() - chrono::Duration::seconds(1)),
+                },
+                enabled: true,
+                missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                paused_ranges: Vec::new(),
+                next_due: None,
+            },
+        })
+        .await
+        .unwrap();
+    let frozen = runtime
+        .prepare_scheduled_occurrence(project, routine, now)
+        .await
+        .unwrap()
+        .expect("the one-off routine is due");
+    let occurrence = runtime
+        .admit_scheduled_occurrence(project, frozen)
+        .await
+        .unwrap()
+        .occurrence;
+    let wake_id = occurrence.wake.unwrap();
+    let wake = runtime
+        .pending_wakes_due(project, now, 8)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|wake| wake.id == wake_id)
+        .unwrap();
+    let original_source = SourceRevision::new(
+        ProjectRelativePath::new("routes/test.toml").unwrap(),
+        ContentHash::sha256(b"selection race route v1"),
+    );
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
+            route_source: Some(original_source.clone()),
+            configured_routes: vec![RouteId::from("scripted-route"), route_b_id.clone()],
+            request_defaults: vec![
+                (
+                    RouteId::from("scripted-route"),
+                    ProviderRequestDefaults {
+                        effort: Some(hull_providers::ProviderEffort::Low),
+                        max_output_tokens: Some(111),
+                    },
+                ),
+                (
+                    route_b_id.clone(),
+                    ProviderRequestDefaults {
+                        effort: Some(hull_providers::ProviderEffort::High),
+                        max_output_tokens: Some(222),
+                    },
+                ),
+            ],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+
+    let runtime_for_hook = runtime.clone();
+    let raced_target = SeatModelTarget::Explicit(
+        SeatModelRoute::new(route_b_id.as_str(), original_source.clone()).unwrap(),
+    );
+    let hook_target = raced_target.clone();
+    *runtime.inner.wake_after_claim_hook.lock().unwrap() = Some(Box::new(move |operation, _| {
+        Box::pin(async move {
+            runtime_for_hook
+                .store_call(move |store| {
+                    store.request_seat_model_change(
+                        CommandId::new(),
+                        project,
+                        seat,
+                        0,
+                        hook_target,
+                        &operation,
+                    )
+                })
+                .await
+                .unwrap();
+        })
+    }));
+
+    let dispatch = runtime
+        .dispatch_wake(WakeDispatchInput {
+            project,
+            wake: wake.clone(),
+            claim_command_id: CommandId::new(),
+            generate_command_id: CommandId::new(),
+            holder: "selection-race-wake".into(),
+            now,
+            expires_at: Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1)),
+            route: Some(RouteId::from("scripted-route")),
+            route_source: Some(SourceRevision::new(
+                ProjectRelativePath::new("routes/test.toml").unwrap(),
+                ContentHash::sha256(b"ignored wake route"),
+            )),
+            effort: None,
+            max_output_tokens: None,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        dispatch,
+        WakeDispatchOutcome::Dispatched { wake: id, .. } if id == wake.id
+    ));
+    assert_eq!(
+        observed.lock().unwrap().as_slice(),
+        &[(
+            route_b_id.as_str().to_owned(),
+            Some(222),
+            Some(hull_providers::ProviderEffort::High),
+        )]
+    );
+    let selected = runtime.seat_model_selection(project, seat).await.unwrap();
+    assert_eq!(selected.selection.revision, 1);
+    assert_eq!(selected.selection.current, raced_target);
+    let completed = runtime.startup_snapshot(project, 100).await.unwrap();
+    assert_eq!(completed.runs.len(), 1);
+    assert_eq!(completed.runs[0].context.owner.seat, seat);
+    assert_eq!(completed.attempts.len(), 1);
+    assert_eq!(completed.attempts[0].route.route, route_b_id.as_str());
+    assert_eq!(completed.attempts[0].route.source_revision, original_source);
+    assert!(
+        runtime
+            .pending_wakes_due(project, Timestamp::now(), 8)
+            .await
+            .unwrap()
+            .iter()
+            .all(|candidate| candidate.id != wake.id)
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[cfg(unix)]
