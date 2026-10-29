@@ -6,6 +6,7 @@ const SUPPORTED_TOOL_SCHEMA_KEYS: &[&str] = &[
     "enum",
     "description",
     "items",
+    "maxItems",
     "minLength",
     "maxLength",
     "oneOf",
@@ -140,6 +141,11 @@ pub(super) fn supported_host_tool_schema(schema: &serde_json::Value) -> bool {
     {
         return false;
     }
+    if let Some(maximum) = object.get("maxItems")
+        && maximum.as_u64().is_none()
+    {
+        return false;
+    }
     if let (Some(minimum), Some(maximum)) = (
         object.get("minLength").and_then(serde_json::Value::as_u64),
         object.get("maxLength").and_then(serde_json::Value::as_u64),
@@ -203,14 +209,7 @@ fn value_matches_schema(value: &serde_json::Value, schema: &serde_json::Value) -
     match schema.get("type").and_then(serde_json::Value::as_str) {
         Some("string") => string_length_matches(value, schema),
         Some("object") => tool_arguments_match(schema, value),
-        Some("array") => schema
-            .get("items")
-            .and_then(|item_schema| value.as_array().map(|items| (item_schema, items)))
-            .is_some_and(|(item_schema, items)| {
-                items
-                    .iter()
-                    .all(|item| value_matches_schema(item, item_schema))
-            }),
+        Some("array") => array_items_match(value, schema),
         _ if schema
             .get("type")
             .and_then(serde_json::Value::as_array)
@@ -222,20 +221,31 @@ fn value_matches_schema(value: &serde_json::Value, schema: &serde_json::Value) -
             } else if value.is_object() && kinds.iter().any(|kind| kind == "object") {
                 tool_arguments_match(schema, value)
             } else if value.is_array() && kinds.iter().any(|kind| kind == "array") {
-                schema
-                    .get("items")
-                    .and_then(|item_schema| value.as_array().map(|items| (item_schema, items)))
-                    .is_some_and(|(item_schema, items)| {
-                        items
-                            .iter()
-                            .all(|item| value_matches_schema(item, item_schema))
-                    })
+                array_items_match(value, schema)
             } else {
                 true
             }
         }
         _ => true,
     }
+}
+
+fn array_items_match(value: &serde_json::Value, schema: &serde_json::Value) -> bool {
+    let Some(items) = value.as_array() else {
+        return false;
+    };
+    if schema
+        .get("maxItems")
+        .and_then(serde_json::Value::as_u64)
+        .is_some_and(|maximum| items.len() as u64 > maximum)
+    {
+        return false;
+    }
+    schema.get("items").is_none_or(|item_schema| {
+        items
+            .iter()
+            .all(|item| value_matches_schema(item, item_schema))
+    })
 }
 
 fn string_length_matches(value: &serde_json::Value, schema: &serde_json::Value) -> bool {
@@ -255,7 +265,7 @@ fn string_length_matches(value: &serde_json::Value, schema: &serde_json::Value) 
 
 #[cfg(test)]
 mod tests {
-    use super::supported_host_tool_schema;
+    use super::{supported_host_tool_schema, tool_arguments_match};
 
     #[test]
     fn host_tool_schema_accepts_string_descriptions_recursively() {
@@ -273,6 +283,37 @@ mod tests {
         let malformed = serde_json::json!({
             "type": "object",
             "description": 42
+        });
+        assert!(!supported_host_tool_schema(&malformed));
+    }
+
+    #[test]
+    fn host_tool_schema_accepts_and_enforces_max_items() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "evidence": {
+                    "type": "array",
+                    "maxItems": 2,
+                    "items": {"type": "string"}
+                }
+            },
+            "required": ["evidence"],
+            "additionalProperties": false
+        });
+        assert!(supported_host_tool_schema(&schema));
+        assert!(tool_arguments_match(
+            &schema,
+            &serde_json::json!({"evidence": ["one", "two"]})
+        ));
+        assert!(!tool_arguments_match(
+            &schema,
+            &serde_json::json!({"evidence": ["one", "two", "three"]})
+        ));
+
+        let malformed = serde_json::json!({
+            "type": "array",
+            "maxItems": -1
         });
         assert!(!supported_host_tool_schema(&malformed));
     }
