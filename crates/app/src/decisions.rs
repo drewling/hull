@@ -526,15 +526,9 @@ impl InboxState {
     }
 
     pub fn finish_answer(&mut self, command: CommandId, result: Result<(), String>) -> bool {
-        if self
-            .pending_answer
-            .as_ref()
-            .is_none_or(|i| i.answer.command != command)
-        {
+        if !self.finish_answer_attempt(command) {
             return false;
         }
-        self.answer_in_flight = false;
-        self.answer_retry_in_flight = false;
         match result {
             Ok(()) => {
                 let Some(input) = self.pending_answer.take() else {
@@ -564,6 +558,27 @@ impl InboxState {
                 ));
             }
         }
+        true
+    }
+
+    pub fn finish_answer_with_status(&mut self, command: CommandId, status: String) -> bool {
+        if !self.finish_answer_attempt(command) {
+            return false;
+        }
+        self.answer_status = Some(status);
+        true
+    }
+
+    fn finish_answer_attempt(&mut self, command: CommandId) -> bool {
+        if self
+            .pending_answer
+            .as_ref()
+            .is_none_or(|pending| pending.answer.command != command)
+        {
+            return false;
+        }
+        self.answer_in_flight = false;
+        self.answer_retry_in_flight = false;
         true
     }
 }
@@ -762,6 +777,23 @@ pub(crate) mod tests {
         assert!(state.finish_answer(retry.answer.command, Err("still unavailable".into())));
         assert!(!state.answer_retry_in_flight);
         assert!(state.can_retry_answer());
+    }
+
+    #[test]
+    fn explicit_retry_status_keeps_the_same_answer_command_retryable() {
+        let (snapshot, input) = fixture();
+        let mut state = InboxState::default();
+        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        state.finish_load(load, Ok(page(vec![snapshot])), false);
+        assert!(state.begin_answer(input.clone()));
+
+        let status = "Couldn't confirm the result. Your draft is kept. Repeating this attempt won't answer twice.";
+        assert!(state.finish_answer_with_status(input.answer.command, status.to_owned()));
+
+        assert_eq!(state.answer_status.as_deref(), Some(status));
+        assert!(state.can_retry_answer());
+        let retry = state.retry_answer().expect("same answer remains retryable");
+        assert_eq!(retry.answer.command, input.answer.command);
     }
 
     pub(crate) fn fixture() -> (DecisionSnapshot, AnswerDecisionInput) {

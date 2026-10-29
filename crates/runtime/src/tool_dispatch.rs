@@ -762,7 +762,7 @@ impl Runtime {
             )
             .await
         {
-            Ok(Some(record)) => project_mutation::staged_write_outcome(&record),
+            Ok(Some(result)) => project_mutation::staged_write_outcome(&result),
             Ok(None) => ToolOutcome::Error {
                 code: "write_conflict".into(),
                 message: "project file changed before the write could be installed".into(),
