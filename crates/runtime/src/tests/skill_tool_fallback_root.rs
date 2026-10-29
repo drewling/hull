@@ -76,15 +76,21 @@ async fn request_skill(
 
 async fn assert_unavailable_skill_roots(runtime: &Runtime, root: &Path) {
     for missing_root in [None, Some(root.join("missing-project-root"))] {
+        if let Some(path) = &missing_root {
+            fs::create_dir(path).unwrap();
+        }
         let project = ProjectId::new();
         create_skill_project(
             runtime,
             project,
             "unavailable skill root",
-            missing_root,
+            missing_root.clone(),
             "no inherited project skills",
         )
         .await;
+        if let Some(path) = missing_root {
+            fs::remove_dir(path).unwrap();
+        }
         assert!(runtime.project_skill_registration(project).await.is_none());
         assert!(runtime.skill_model_index(project).await.is_none());
     }
