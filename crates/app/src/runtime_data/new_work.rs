@@ -674,6 +674,7 @@ impl Render for NewWorkComposer {
             model: model_picker.label(),
             model_choices: model_picker.choices(),
             model_menu_open: model_picker.open,
+            model_menu: model_picker.menu.clone(),
             model_menu_status: model_picker
                 .error
                 .clone()

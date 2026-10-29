@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     Anchor, App, ClickEvent, Entity, FocusHandle, Focusable, RenderOnce, Styled, Window, div,
@@ -56,6 +56,7 @@ fn progress_indicator(progress: String, theme: &Theme) -> impl IntoElement {
 
 pub(crate) type Listener = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub(crate) type KeyListener = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
+pub(crate) type ModelMenuState = Rc<RefCell<Option<Entity<PopupMenu>>>>;
 pub(crate) type ModelChoiceListener = Rc<dyn Fn(&SeatModelTarget, &mut Window, &mut App)>;
 pub(crate) type ModelMenuOpenListener = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
@@ -154,6 +155,7 @@ pub(crate) struct ComposerPillProps {
     pub model: String,
     pub model_choices: Vec<ModelPickerChoice>,
     pub model_menu_open: bool,
+    pub model_menu: ModelMenuState,
     pub model_menu_status: Option<String>,
     pub recovery_notice: Option<ComposerRecoveryNotice>,
     pub error: Option<String>,
@@ -402,6 +404,8 @@ impl ComposerPill {
         let return_focus = focus.cloned();
         let row_theme = *theme;
         let keyboard_open = open_handler.clone();
+        let content_menu = self.props.model_menu.clone();
+        let open_menu = content_menu.clone();
         let popover = Popover::new(format!("{id}.popover"))
             .when_some(focus, |popover, focus| popover.track_focus(focus))
             .appearance(false)
@@ -409,11 +413,17 @@ impl ComposerPill {
             .anchor(Anchor::BottomLeft)
             .open(open)
             .on_open_change(move |open, window, cx| {
+                if !open {
+                    *open_menu.borrow_mut() = None;
+                }
                 if let Some(handler) = &open_handler {
                     handler(open, window, cx);
                 }
             })
             .content(move |_, window, cx| {
+                if let Some(menu) = content_menu.borrow().clone() {
+                    return menu;
+                }
                 let menu = PopupMenu::build(window, cx, {
                     let choices = choices_for_menu.clone();
                     let handler = choice_handler.clone();
@@ -462,6 +472,7 @@ impl ComposerPill {
                         },
                     )
                     .detach();
+                *content_menu.borrow_mut() = Some(menu.clone());
                 menu
             });
         let element = popover.into_any_element();

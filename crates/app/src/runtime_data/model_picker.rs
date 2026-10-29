@@ -4,7 +4,7 @@ use hull_core::{SeatId, SeatModelSelectionOutcome, SeatModelTarget};
 use hull_runtime::{HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelectionView};
 
 use super::RuntimeProjectData;
-use crate::composer_pill::ModelPickerChoice;
+use crate::composer_pill::{ModelMenuState, ModelPickerChoice};
 
 #[path = "model_picker/choices.rs"]
 mod choices;
@@ -18,6 +18,7 @@ pub(crate) struct ModelPicker {
     selection: Option<SeatModelSelectionView>,
     settings: Option<HostProviderRouteSettings>,
     pub open: bool,
+    pub menu: ModelMenuState,
     loading: bool,
     saving: bool,
     pub status: Option<String>,
@@ -33,6 +34,7 @@ impl ModelPicker {
             selection: None,
             settings: None,
             open: false,
+            menu: Default::default(),
             loading: false,
             saving: false,
             status: Some("Choose an available seat to select its model.".to_owned()),
@@ -62,6 +64,9 @@ impl ModelPicker {
 
     pub fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.open = open;
+        if !open {
+            *self.menu.borrow_mut() = None;
+        }
         if open && !self.saving {
             self.reload(cx);
         }
@@ -69,6 +74,7 @@ impl ModelPicker {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
+        *self.menu.borrow_mut() = None;
         let Some(seat) = self.seat else {
             self.loading = false;
             self.status = Some("Choose an available seat to select its model.".to_owned());
@@ -89,6 +95,7 @@ impl ModelPicker {
                     return;
                 }
                 this.loading = false;
+                *this.menu.borrow_mut() = None;
                 match (selection, settings) {
                     (Ok(selection), Ok(settings)) => {
                         this.selection = Some(selection);
@@ -119,6 +126,7 @@ impl ModelPicker {
         let generation = self.generation;
         let data = self.data.clone();
         self.saving = true;
+        *self.menu.borrow_mut() = None;
         self.open = false;
         self.error = None;
         self.status = Some("Saving model for the next turn…".to_owned());
@@ -137,6 +145,7 @@ impl ModelPicker {
                     return;
                 }
                 this.saving = false;
+                *this.menu.borrow_mut() = None;
                 match result {
                     Ok(selection) => {
                         this.selection = Some(selection);
