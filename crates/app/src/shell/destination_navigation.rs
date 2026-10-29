@@ -133,6 +133,16 @@ impl AppShell {
             if let (Some(inbox), Some(decision)) = (&self.inbox, self.capture_decision.take()) {
                 inbox.update(cx, |inbox, cx| inbox.open_decision(decision, cx));
             }
+            self.refresh_inbox_count(cx);
+        }
+    }
+
+    pub(super) fn enter_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let already_initialized = self.inbox.is_some();
+        self.destination = AppDestination::Inbox;
+        self.initialize_inbox(window, cx);
+        if already_initialized {
+            self.refresh_inbox_count(cx);
         }
     }
 
@@ -142,8 +152,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.destination = AppDestination::Inbox;
-        self.initialize_inbox(window, cx);
+        self.enter_inbox(window, cx);
         if let Some(inbox) = &self.inbox {
             inbox.update(cx, |inbox, cx| {
                 inbox.open_decision(id, cx);
