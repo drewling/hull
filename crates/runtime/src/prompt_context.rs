@@ -4,12 +4,12 @@ use hull_core::{
 };
 use hull_store::{PortableDefinitionEntity, ProjectRecord};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use tokio::io::AsyncReadExt;
+
+mod instruction_file;
+use instruction_file::read_instruction_file;
 
 pub const MAX_INSTRUCTION_BYTES: usize = 32 * 1024;
-const READ_CHUNK_BYTES: usize = 8192;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PromptContextOptions {
@@ -91,12 +91,12 @@ impl Runtime {
                 }
                 error => error,
             })?;
-        let root = canonical_project_root(&roster.project).await?;
+        let root = optional_project_root(&roster.project).await?;
         let seat_source = self.seat_instruction_source(project, seat).await?;
         let paths = self.hook_paths_for_project(project);
         let data_dir = paths.as_ref().map(|paths| paths.user_data_dir.as_path());
         let instructions =
-            load_prompt_instructions(Some(&root), data_dir, seat_source.as_ref()).await?;
+            load_prompt_instructions(root.as_deref(), data_dir, seat_source.as_ref()).await?;
         let base = options
             .system_prompt
             .unwrap_or_else(|| super::DEFAULT_SEAT_SYSTEM_PROMPT.to_owned());
@@ -112,7 +112,7 @@ impl Runtime {
             layer(PromptLayerKind::Base, None, base, false),
             instructions.layers,
             skill_index,
-            Some(environment_layer(Some(&root))),
+            Some(environment_layer(root.as_deref())),
         );
         let combined_prompt = layers
             .iter()
@@ -145,16 +145,25 @@ impl Runtime {
         include_skills: bool,
     ) -> Result<Vec<Message>, RuntimeError> {
         let roster = self.project_roster(project, 1).await?;
-        let project_root = match roster.project.root.as_ref() {
-            Some(_) => Some(canonical_project_root(&roster.project).await?),
-            None => None,
-        };
+        let project_root = optional_project_root(&roster.project).await?;
         let seat_source = self.seat_instruction_source(project, seat).await?;
         let paths = self.hook_paths_for_project(project);
         let data_dir = paths.as_ref().map(|paths| paths.user_data_dir.as_path());
         let instructions =
             load_prompt_instructions(project_root.as_deref(), data_dir, seat_source.as_ref())
                 .await?;
+        let truncated = instructions
+            .layers
+            .iter()
+            .filter(|layer| layer.truncated)
+            .filter_map(|layer| layer.source.as_deref())
+            .map(truncation_diagnostic)
+            .collect::<Vec<_>>();
+        if !truncated.is_empty() {
+            return Err(RuntimeError::PromptInstructionsTruncated(
+                truncated.join(" "),
+            ));
+        }
         let skill_index = if include_skills {
             self.skill_model_index(project)
                 .await
@@ -369,18 +378,17 @@ fn layer(
     }
 }
 
-async fn canonical_project_root(project: &ProjectRecord) -> Result<PathBuf, RuntimeError> {
-    let root = project
-        .root
-        .as_ref()
-        .ok_or(RuntimeError::ContextSourceUnavailable)?;
+async fn optional_project_root(project: &ProjectRecord) -> Result<Option<PathBuf>, RuntimeError> {
+    let Some(root) = project.root.as_ref() else {
+        return Ok(None);
+    };
     let root = tokio::fs::canonicalize(root)
         .await
         .map_err(context_source_error)?;
     if !root.is_dir() {
         return Err(RuntimeError::ContextSourceUnavailable);
     }
-    Ok(root)
+    Ok(Some(root))
 }
 
 async fn path_exists(path: &Path) -> Result<bool, RuntimeError> {
@@ -429,72 +437,6 @@ async fn load_project_instruction_source(
         return Err(RuntimeError::ContextSourceUnavailable);
     }
     read_instruction_file(canonical, Some(expected_hash), budget).await
-}
-
-async fn read_instruction_file(
-    canonical: PathBuf,
-    expected_hash: Option<&ContentHash>,
-    budget: &mut usize,
-) -> Result<LoadedText, RuntimeError> {
-    let remaining = MAX_INSTRUCTION_BYTES.saturating_sub(*budget);
-    let mut file = tokio::fs::File::open(&canonical)
-        .await
-        .map_err(context_source_error)?;
-    let mut visible = Vec::with_capacity(remaining.min(READ_CHUNK_BYTES));
-    let mut buffer = vec![0u8; READ_CHUNK_BYTES];
-    let mut hasher = Sha256::new();
-    let mut truncated = false;
-    loop {
-        let read = file.read(&mut buffer).await.map_err(context_source_error)?;
-        if read == 0 {
-            break;
-        }
-        if expected_hash.is_some() {
-            hasher.update(&buffer[..read]);
-        }
-        let available = remaining.saturating_sub(visible.len());
-        let copied = read.min(available);
-        visible.extend_from_slice(&buffer[..copied]);
-        if copied < read {
-            truncated = true;
-            if expected_hash.is_none() {
-                break;
-            }
-        }
-        if remaining == 0 {
-            truncated = true;
-            if expected_hash.is_none() {
-                break;
-            }
-        }
-    }
-    if let Some(expected) = expected_hash {
-        let mut digest = String::with_capacity(64);
-        for byte in hasher.finalize() {
-            digest.push(char::from(b"0123456789abcdef"[(byte >> 4) as usize]));
-            digest.push(char::from(b"0123456789abcdef"[(byte & 0x0f) as usize]));
-        }
-        let actual =
-            ContentHash::new(digest).map_err(|_| RuntimeError::ContextSourceUnavailable)?;
-        if &actual != expected {
-            return Err(RuntimeError::ContextSourceUnavailable);
-        }
-    }
-    let text = match String::from_utf8(visible) {
-        Ok(text) => text,
-        Err(error) if truncated && error.utf8_error().error_len().is_none() => {
-            let valid = error.utf8_error().valid_up_to();
-            String::from_utf8(error.into_bytes()[..valid].to_vec())
-                .map_err(|_| RuntimeError::ContextSourceUnavailable)?
-        }
-        Err(_) => return Err(RuntimeError::ContextSourceUnavailable),
-    };
-    *budget = budget.saturating_add(text.len());
-    Ok(LoadedText {
-        path: canonical,
-        text,
-        truncated,
-    })
 }
 
 fn environment_layer(project_root: Option<&Path>) -> String {
@@ -587,7 +529,10 @@ mod tests {
         assert!(loaded.truncated);
         assert_eq!(loaded.text.len(), MAX_INSTRUCTION_BYTES);
 
-        tokio::fs::write(&path, b"changed bytes").await.unwrap();
+        let changed_tail = format!("{}new", "x".repeat(MAX_INSTRUCTION_BYTES));
+        tokio::fs::write(&path, changed_tail.as_bytes())
+            .await
+            .unwrap();
         let mut stale_budget = 0;
         assert!(matches!(
             load_project_instruction_source(root.path(), &seat_path, &expected, &mut stale_budget)
