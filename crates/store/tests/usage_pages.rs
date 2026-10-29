@@ -31,15 +31,6 @@ fn assert_initial_page_boundaries(
         store.seat_usage_page(project, seat, None, 101),
         Err(StoreError::InvalidUsageCursor)
     ));
-    let cursor = store
-        .seat_usage_page(project, seat, None, 1)
-        .unwrap()
-        .next_cursor
-        .unwrap();
-    assert!(matches!(
-        store.seat_usage_page(foreign_project, foreign, Some(&cursor), 1),
-        Err(StoreError::InvalidUsageCursor)
-    ));
 }
 
 #[test]
@@ -97,6 +88,10 @@ fn recorded_usage_pages_preserve_unknowns_and_reject_changed_or_foreign_snapshot
     assert_eq!(first.records[0].tokens, None);
     assert_eq!(first.records[0].cost, None);
     let cursor = first.next_cursor.unwrap();
+    assert!(matches!(
+        store.seat_usage_page(foreign_project, foreign, Some(&cursor), 1),
+        Err(StoreError::InvalidUsageCursor)
+    ));
     let second = store
         .seat_usage_page(project, seat, Some(&cursor), 1)
         .unwrap();
