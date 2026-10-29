@@ -45,9 +45,8 @@ pub(crate) struct TranscriptView {
     list: ListState,
     load_task: Option<Task<()>>,
     request_generation: u64,
-    loading: bool,
+    page_load_state: TranscriptPageLoadState,
     error: Option<&'static str>,
-    first_page_loaded: bool,
     provisional_text: String,
     provisional_attempt: Option<AttemptId>,
     provisional_sequence: u64,
@@ -79,6 +78,33 @@ pub(super) enum UndoPhase {
     Restoring,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum TranscriptPageLoadState {
+    #[default]
+    NotLoaded,
+    LoadingFirstPage,
+    Loaded,
+    LoadingNextPage,
+}
+
+impl TranscriptPageLoadState {
+    fn is_loading(self) -> bool {
+        matches!(self, Self::LoadingFirstPage | Self::LoadingNextPage)
+    }
+
+    fn first_page_loaded(self) -> bool {
+        matches!(self, Self::Loaded | Self::LoadingNextPage)
+    }
+
+    fn begin_loading(self) -> Self {
+        if self.first_page_loaded() {
+            Self::LoadingNextPage
+        } else {
+            Self::LoadingFirstPage
+        }
+    }
+}
+
 impl TranscriptView {
     #[allow(clippy::needless_pass_by_value)] // Matches the shared SeatView child contract.
     pub(crate) fn new(
@@ -107,10 +133,9 @@ impl TranscriptView {
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
             load_task: None,
             request_generation: 0,
-            loading: false,
+            page_load_state: TranscriptPageLoadState::NotLoaded,
             error: (!selection_matches)
                 .then_some("Selected seat data does not match this transcript."),
-            first_page_loaded: false,
             provisional_text: String::new(),
             provisional_attempt: None,
             provisional_sequence: 0,
@@ -180,10 +205,9 @@ impl TranscriptView {
         self.next_cursor = None;
         self.list.reset(0);
         self.list.set_follow_mode(FollowMode::Tail);
-        self.loading = false;
+        self.page_load_state = TranscriptPageLoadState::NotLoaded;
         self.error =
             (!selection_matches).then_some("Selected seat data does not match this transcript.");
-        self.first_page_loaded = false;
         self.provisional_text.clear();
         self.provisional_attempt = None;
         self.provisional_sequence = 0;
@@ -236,9 +260,8 @@ impl TranscriptView {
         self.blocks.clear();
         self.next_cursor = None;
         self.list.reset(0);
-        self.loading = false;
+        self.page_load_state = TranscriptPageLoadState::NotLoaded;
         self.error = None;
-        self.first_page_loaded = false;
         self.provisional_text.clear();
         self.provisional_attempt = Some(initial_attempt);
         self.provisional_sequence = 0;
@@ -373,8 +396,7 @@ impl TranscriptView {
                                 this.tool_activity_generation.wrapping_add(1);
                             this.blocks.clear();
                             this.next_cursor = None;
-                            this.first_page_loaded = false;
-                            this.loading = false;
+                            this.page_load_state = TranscriptPageLoadState::NotLoaded;
                             this.list.reset(0);
                             this.load_next_page(cx);
                         });
@@ -409,8 +431,7 @@ impl TranscriptView {
                         this.provisional_attempt = None;
                         this.blocks.clear();
                         this.next_cursor = None;
-                        this.first_page_loaded = false;
-                        this.loading = false;
+                        this.page_load_state = TranscriptPageLoadState::NotLoaded;
                         this.list.reset(0);
                         this.load_next_page(cx);
                     });
@@ -422,19 +443,19 @@ impl TranscriptView {
     }
 
     fn load_next_page(&mut self, cx: &mut Context<Self>) {
-        if self.loading {
+        if self.page_load_state.is_loading() {
             return;
         }
         let Some(run) = self.run else {
             if !self.history_lookup_allowed {
-                self.loading = false;
+                self.page_load_state = TranscriptPageLoadState::NotLoaded;
                 return;
             }
             let target = self.target;
             let request_generation = self.request_generation;
             let seat = target.seat;
             let data = self.data.clone();
-            self.loading = true;
+            self.page_load_state = self.page_load_state.begin_loading();
             self.error = None;
             self.load_task = Some(cx.spawn(async move |this, cx| {
                 let result = match data.load_latest_run_for_seat(seat).await {
@@ -449,13 +470,13 @@ impl TranscriptView {
                     if this.target != target || this.request_generation != request_generation {
                         return;
                     }
-                    this.loading = false;
+                    this.page_load_state = TranscriptPageLoadState::NotLoaded;
                     match result {
                         Ok(Some((run, page))) => {
                             this.run = Some(run);
                             this.accept_page(page);
                         }
-                        Ok(None) => this.first_page_loaded = true,
+                        Ok(None) => this.page_load_state = TranscriptPageLoadState::Loaded,
                         Err(error) => this.error = Some(transcript_error_copy(&error)),
                     }
                     cx.notify();
@@ -464,7 +485,7 @@ impl TranscriptView {
             cx.notify();
             return;
         };
-        if self.first_page_loaded && self.next_cursor.is_none() {
+        if self.page_load_state.first_page_loaded() && self.next_cursor.is_none() {
             return;
         }
 
@@ -472,7 +493,8 @@ impl TranscriptView {
         let target = self.target;
         let request_generation = self.request_generation;
         let data = self.data.clone();
-        self.loading = true;
+        let loading_next_page = self.page_load_state.first_page_loaded();
+        self.page_load_state = self.page_load_state.begin_loading();
         self.error = None;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_transcript_content_page(run, cursor).await;
@@ -483,10 +505,16 @@ impl TranscriptView {
                 {
                     return;
                 }
-                this.loading = false;
                 match result {
                     Ok(page) => this.accept_page(page),
-                    Err(error) => this.error = Some(transcript_error_copy(&error)),
+                    Err(error) => {
+                        this.page_load_state = if loading_next_page {
+                            TranscriptPageLoadState::Loaded
+                        } else {
+                            TranscriptPageLoadState::NotLoaded
+                        };
+                        this.error = Some(transcript_error_copy(&error));
+                    }
                 }
                 cx.notify();
             });
@@ -500,9 +528,8 @@ impl TranscriptView {
         self.blocks.clear();
         self.next_cursor = None;
         self.list.reset(0);
-        self.loading = false;
+        self.page_load_state = TranscriptPageLoadState::NotLoaded;
         self.error = None;
-        self.first_page_loaded = false;
         self.load_next_page(cx);
         cx.notify();
     }
@@ -519,7 +546,7 @@ impl TranscriptView {
             self.list.splice(start..start, count);
         }
         self.next_cursor = page.next_cursor;
-        self.first_page_loaded = true;
+        self.page_load_state = TranscriptPageLoadState::Loaded;
     }
 
     fn follow_latest(&mut self, cx: &mut Context<Self>) {
@@ -532,8 +559,8 @@ impl TranscriptView {
         if self.run_waiting() || self.tool_activity_active() {
             return None;
         }
-        if !self.first_page_loaded {
-            if self.run.is_none() && !self.loading {
+        if !self.page_load_state.first_page_loaded() {
+            if self.run.is_none() && !self.page_load_state.is_loading() {
                 return None;
             }
             return Some(match (self.run.is_some(), self.history_lookup_allowed) {
@@ -576,7 +603,7 @@ impl TranscriptView {
             && !tool_activity_with_content
             && (self.list.is_following_tail() || self.blocks.is_empty())
             && self.next_cursor.is_none()
-            && !self.loading
+            && !self.page_load_state.is_loading()
             && self.error.is_none()
         {
             return div();
@@ -646,7 +673,7 @@ impl TranscriptView {
             );
         }
 
-        if self.next_cursor.is_some() && !self.loading {
+        if self.next_cursor.is_some() && !self.page_load_state.is_loading() {
             toolbar = toolbar.child(
                 Button::new("transcript-load-next-page")
                     .label("Load next page")
@@ -654,7 +681,7 @@ impl TranscriptView {
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| this.load_next_page(cx))),
             );
-        } else if self.loading && self.first_page_loaded {
+        } else if self.page_load_state == TranscriptPageLoadState::LoadingNextPage {
             toolbar = toolbar.child(
                 div()
                     .text_size(px(12.))
@@ -683,7 +710,7 @@ impl TranscriptView {
     }
 
     fn render_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
-        if self.run.is_none() && self.loading {
+        if self.run.is_none() && self.page_load_state.is_loading() {
             return div()
                 .flex_1()
                 .p_4()
@@ -764,7 +791,10 @@ impl TranscriptView {
                         .child("Using a tool…"),
                 );
         }
-        if self.blocks.is_empty() && self.loading && self.provisional_text.is_empty() {
+        if self.blocks.is_empty()
+            && self.page_load_state.is_loading()
+            && self.provisional_text.is_empty()
+        {
             return div()
                 .flex_1()
                 .p_4()
