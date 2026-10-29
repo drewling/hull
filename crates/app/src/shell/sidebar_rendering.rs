@@ -949,16 +949,7 @@ fn needs_you_sidebar_row(
                         .justify_start()
                         .text_size(px(META_SIZE))
                         .truncate()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .justify_start()
-                                .truncate()
-                                .text_left()
-                                .child(title),
-                        )
+                        .child(div().flex_1().min_w_0().truncate().text_left().child(title))
                         .on_click(move |_, window, cx| {
                             let _ = weak.update(cx, |shell, cx| {
                                 shell.open_inbox_decision(decision, window, cx);
@@ -999,16 +990,7 @@ fn needs_you_show_all_button(
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
         .accessibility_label(label.clone())
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .justify_start()
-                .truncate()
-                .text_left()
-                .child(label),
-        )
+        .child(div().flex_1().min_w_0().truncate().text_left().child(label))
         .on_click(move |_, window, cx| {
             let _ = weak.update(cx, |shell, cx| {
                 shell.show_project_home(cx);
