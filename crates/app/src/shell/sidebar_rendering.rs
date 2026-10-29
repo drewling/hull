@@ -41,6 +41,8 @@ pub(super) fn project_list_rows(
                 .track_scroll(&scroll_handle)
                 .overflow_y_scroll()
                 .vertical_scrollbar(&scroll_handle)
+                .pt(px(crate::theme::SIDEBAR_TREE_VIEWPORT_TOP_INSET))
+                .pb(px(crate::theme::SIDEBAR_TREE_VIEWPORT_BOTTOM_INSET))
         })
         .child(
             h_flex()
@@ -838,8 +840,12 @@ fn needs_you_sidebar_section(
                     "needs-you-show-all",
                 );
                 rows.push(sidebar_keyboard::traversal_wrapper(
-                    div()
+                    crate::hull_row::HullRow::new("sidebar-needs-you-show-all-row", theme)
+                        .w_full()
+                        .h(px(SEAT_ROW_HEIGHT))
                         .track_focus(&show_all_focus)
+                        .focusable()
+                        .keyboard_focused(show_all_focus.is_focused(window))
                         .child(needs_you_show_all_button(
                             needs_you.rows.len(),
                             needs_you.next.is_some(),

@@ -241,6 +241,8 @@ pub const SIDEBAR_WIDTH: f32 = crate::sidebar::WIDTH;
 pub const SIDEBAR_RAIL_WIDTH: f32 = crate::sidebar::RAIL_WIDTH;
 pub const SEAT_ROW_HEIGHT: f32 = crate::sidebar::ROW_HEIGHT;
 pub const PROJECT_LIST_ROW_HEIGHT: f32 = 28.0;
+pub const SIDEBAR_TREE_VIEWPORT_TOP_INSET: f32 = 8.0;
+pub const SIDEBAR_TREE_VIEWPORT_BOTTOM_INSET: f32 = 44.0;
 pub const SIDEBAR_HEADER_HEIGHT: f32 = 28.0;
 pub const SIDEBAR_HEADER_INSET_X: f32 = 12.0;
 // The button's text side bearing contributes 1 px to the measured visual gap.

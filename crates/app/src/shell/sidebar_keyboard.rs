@@ -122,9 +122,7 @@ pub(super) fn handle_key(
             true
         }
         "down" => {
-            if !traversal.move_to(position, true, window, cx, scroll_handle) {
-                window.focus_next(cx);
-            }
+            traversal.move_to(position, true, window, cx, scroll_handle);
             true
         }
         "left" => {
