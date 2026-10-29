@@ -66,7 +66,9 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
             ],
             model_menu_open: false,
             model_menu: Rc::default(),
-            model_menu_status: None,
+            model_menu_status: Some(
+                "Local session: Unknown. Checked locally when this menu opened.".to_owned(),
+            ),
             recovery_notice: None,
             error: None,
             notice: None,
@@ -118,20 +120,6 @@ fn model_menu_preserves_selection_on_redraw_and_never_activates_disabled_routes(
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
-    window.simulate_keystrokes("down enter");
-    window.run_until_parked();
-    window.update(|window, cx| {
-        assert_eq!(view.read(cx).selected, None);
-        let focus = view.read(cx).props.focus_handles.model.clone();
-        focus.focus(window, cx);
-    });
-    window.simulate_keystrokes("enter");
-    window.run_until_parked();
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
     let menu_id = window.update(|window, cx| {
         assert!(view.read(cx).props.model_menu_open);
         let menu = view
@@ -145,9 +133,31 @@ fn model_menu_preserves_selection_on_redraw_and_never_activates_disabled_routes(
             menu.focus_handle(cx).is_focused(window),
             "opened menu must own keyboard focus"
         );
+        assert_eq!(
+            menu.read(cx).selected,
+            1,
+            "saved enabled choice is preselected"
+        );
         menu.entity_id()
     });
-    window.simulate_keystrokes("down down");
+    for (key, expected) in [("up", 2), ("down", 1), ("down", 2), ("down", 1)] {
+        window.simulate_keystrokes(key);
+        window.update(|_, cx| {
+            let menu = view
+                .read(cx)
+                .props
+                .model_menu
+                .borrow()
+                .clone()
+                .expect("open menu");
+            assert_eq!(
+                menu.read(cx).selected,
+                expected,
+                "skip info and disabled rows on {key}"
+            );
+            assert_eq!(view.read(cx).selected, None);
+        });
+    }
     window.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
     window.run_until_parked();
     window.update(|_, cx| {

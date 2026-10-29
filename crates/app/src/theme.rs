@@ -291,7 +291,6 @@ pub const STATUS_DOT_SIZE: f32 = 6.0;
 pub const CHAT_COLUMN_MAX_WIDTH: f32 = 720.0;
 /// The composer pill.
 pub const COMPOSER_MAX_WIDTH: f32 = 640.0;
-pub const MODEL_MENU_MIN_WIDTH: f32 = 300.0;
 pub const MODEL_MENU_MAX_WIDTH: f32 = 360.0;
 /// The command palette search field.
 pub const PALETTE_SEARCH_HEIGHT: f32 = 44.0;
