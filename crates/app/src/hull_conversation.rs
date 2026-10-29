@@ -7,7 +7,7 @@ use gpui::{
     px,
 };
 use gpui_component::{
-    Disableable, Sizable,
+    Disableable, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
     input::{InputEvent, Textarea, TextareaState},
     scroll::ScrollableElement,
@@ -20,8 +20,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     shell::runtime_data::HullConversationController,
     theme::{
-        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, COMPOSER_INPUT_SIZE, HULL_CHAT_COMPOSER_LINE_HEIGHT,
-        META_SIZE, PAGE_TITLE_SIZE, SURFACE_RADIUS, Theme, spacing,
+        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE,
+        HULL_CHAT_COMPOSER_LINE_HEIGHT, META_SIZE, PAGE_TITLE_SIZE, SURFACE_RADIUS, Theme, spacing,
     },
 };
 
@@ -272,7 +272,7 @@ impl HullConversationView {
             );
         }
         if self.turns.is_empty() && self.history_load == HistoryLoad::Ready {
-            messages = messages.child(
+            messages = messages.gap(px(spacing::XS)).child(
                 div()
                     .w_full()
                     .text_size(px(META_SIZE))
@@ -287,10 +287,24 @@ impl HullConversationView {
                 let value = prompt.to_owned();
                 messages = messages.child(
                     Button::new(id)
-                        .label(prompt)
+                        .accessibility_label(prompt)
                         .ghost()
+                        .small()
                         .w_full()
-                        .justify_start()
+                        .flex_shrink_0()
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .gap(px(spacing::SM))
+                                .child(prompt)
+                                .child(
+                                    Icon::new(IconName::ChevronRight)
+                                        .small()
+                                        .text_color(theme.text_muted),
+                                ),
+                        )
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.editor.update(cx, |editor, editor_cx| {
                                 editor.set_value(value.clone(), window, editor_cx);
@@ -356,10 +370,7 @@ impl Render for HullConversationView {
                             .flex()
                             .flex_col()
                             .gap(px(spacing::LG))
-                            .when(
-                                self.turns.is_empty() && self.history_load == HistoryLoad::Ready,
-                                gpui::Styled::justify_center,
-                            )
+                            .items_start()
                             .child(messages),
                     ),
             )
