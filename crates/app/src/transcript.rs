@@ -1,4 +1,8 @@
 //! Bounded, virtualized transcript for one selected seat run.
+mod activity;
+#[cfg(feature = "offscreen-capture")]
+pub(crate) mod capture;
+mod toolbar;
 mod undo;
 
 use gpui::{
@@ -10,7 +14,7 @@ use gpui_component::{
     button::{Button, ButtonVariants},
 };
 use hull_core::{
-    ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TranscriptCursor,
+    AttemptId, ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TranscriptCursor,
     ViewAvailability,
 };
 use hull_runtime::{CommandReceipt, RuntimeError, TranscriptContentPage, TranscriptMessageBlock};
@@ -37,6 +41,7 @@ pub(crate) struct TranscriptView {
     data: RuntimeProjectData,
     target: SeatViewTarget,
     seat_name: String,
+    theme: Theme,
     run: Option<RunId>,
     history_lookup_allowed: bool,
     blocks: Vec<TranscriptMessageBlock>,
@@ -44,12 +49,16 @@ pub(crate) struct TranscriptView {
     list: ListState,
     load_task: Option<Task<()>>,
     request_generation: u64,
-    loading: bool,
+    page_load_state: TranscriptPageLoadState,
     error: Option<&'static str>,
-    first_page_loaded: bool,
     provisional_text: String,
+    provisional_attempt: Option<AttemptId>,
     provisional_sequence: u64,
     stream_task: Option<Task<()>>,
+    active_run_waiting: bool,
+    tool_activity: Option<hull_runtime::ToolActivitySnapshot>,
+    tool_activity_task: Option<Task<()>>,
+    tool_activity_generation: u64,
     undo_phase: UndoPhase,
     undo_file_count: Option<usize>,
     undo_check_error: Option<String>,
@@ -73,6 +82,33 @@ pub(super) enum UndoPhase {
     Restoring,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum TranscriptPageLoadState {
+    #[default]
+    NotLoaded,
+    LoadingFirstPage,
+    Loaded,
+    LoadingNextPage,
+}
+
+impl TranscriptPageLoadState {
+    fn is_loading(self) -> bool {
+        matches!(self, Self::LoadingFirstPage | Self::LoadingNextPage)
+    }
+
+    fn first_page_loaded(self) -> bool {
+        matches!(self, Self::Loaded | Self::LoadingNextPage)
+    }
+
+    fn begin_loading(self) -> Self {
+        if self.first_page_loaded() {
+            Self::LoadingNextPage
+        } else {
+            Self::LoadingFirstPage
+        }
+    }
+}
+
 impl TranscriptView {
     #[allow(clippy::needless_pass_by_value)] // Matches the shared SeatView child contract.
     pub(crate) fn new(
@@ -80,7 +116,7 @@ impl TranscriptView {
         target: SeatViewTarget,
         seat: RuntimeSeatView,
         undo_button_focus: FocusHandle,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let selection_matches = selection_matches(data.project(), target, &seat);
@@ -90,6 +126,10 @@ impl TranscriptView {
             data,
             target,
             seat_name: seat.display_name.clone(),
+            theme: Theme::for_appearance(
+                crate::theme::effective_appearance(window.appearance()),
+                crate::shell::current_increase_contrast(),
+            ),
             run,
             history_lookup_allowed,
             blocks: Vec::new(),
@@ -97,13 +137,17 @@ impl TranscriptView {
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
             load_task: None,
             request_generation: 0,
-            loading: false,
+            page_load_state: TranscriptPageLoadState::NotLoaded,
             error: (!selection_matches)
                 .then_some("Selected seat data does not match this transcript."),
-            first_page_loaded: false,
             provisional_text: String::new(),
+            provisional_attempt: None,
             provisional_sequence: 0,
             stream_task: None,
+            active_run_waiting: false,
+            tool_activity: None,
+            tool_activity_task: None,
+            tool_activity_generation: 0,
             undo_phase: if history_lookup_allowed {
                 UndoPhase::Ready
             } else {
@@ -121,6 +165,10 @@ impl TranscriptView {
             undo_cancel_focus: cx.focus_handle().tab_stop(true),
         };
         view.list.set_follow_mode(FollowMode::Tail);
+        #[cfg(feature = "offscreen-capture")]
+        if capture::install(&mut view, cx) {
+            return view;
+        }
         view.load_next_page(cx);
         view.refresh_undo_availability(cx);
         view
@@ -165,13 +213,17 @@ impl TranscriptView {
         self.next_cursor = None;
         self.list.reset(0);
         self.list.set_follow_mode(FollowMode::Tail);
-        self.loading = false;
+        self.page_load_state = TranscriptPageLoadState::NotLoaded;
         self.error =
             (!selection_matches).then_some("Selected seat data does not match this transcript.");
-        self.first_page_loaded = false;
         self.provisional_text.clear();
+        self.provisional_attempt = None;
         self.provisional_sequence = 0;
         self.stream_task = None;
+        self.active_run_waiting = false;
+        self.tool_activity = None;
+        self.tool_activity_task = None;
+        self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
         self.undo_task = None;
         self.undo_generation = self.undo_generation.wrapping_add(1);
         self.undo_result = None;
@@ -186,10 +238,53 @@ impl TranscriptView {
         cx.notify();
     }
 
+    pub(crate) fn set_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {
+        self.theme = *theme;
+        cx.notify();
+    }
+
     pub(crate) fn attach_started_run(&mut self, started: StartedRun, cx: &mut Context<Self>) {
         if started.project != self.target.project || started.owner != self.target.seat {
             return;
         }
+        let initial_activity = started
+            .tool_activity
+            .as_ref()
+            .map(|activity| activity.snapshot().clone())
+            .filter(|activity| activity.run == started.run);
+        let initial_attempt = initial_activity
+            .as_ref()
+            .map_or(started.attempt, |activity| activity.attempt);
+        self.reset_for_started_run(&started, initial_activity, initial_attempt, cx);
+        let target = self.target;
+        let run = started.run;
+        let activity_generation = self.tool_activity_generation;
+        let mut activity = started.tool_activity;
+        let provisional_activity = activity
+            .as_mut()
+            .filter(|activity| activity.snapshot().run == run)
+            .map(|activity| activity.receiver_mut().clone());
+        if let Some(activity) = activity {
+            self.watch_tool_activity(activity, target, run, activity_generation, cx);
+        }
+        self.watch_run_stream(
+            started.provisional,
+            started.completion,
+            provisional_activity,
+            target,
+            run,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn reset_for_started_run(
+        &mut self,
+        started: &StartedRun,
+        initial_activity: Option<hull_runtime::ToolActivitySnapshot>,
+        initial_attempt: AttemptId,
+        cx: &mut Context<Self>,
+    ) {
         self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
         self.run = Some(started.run);
@@ -203,83 +298,175 @@ impl TranscriptView {
         self.blocks.clear();
         self.next_cursor = None;
         self.list.reset(0);
-        self.loading = false;
+        self.page_load_state = TranscriptPageLoadState::NotLoaded;
         self.error = None;
-        self.first_page_loaded = false;
         self.provisional_text.clear();
+        self.provisional_attempt = Some(initial_attempt);
         self.provisional_sequence = 0;
+        self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
+        self.tool_activity_task = None;
+        self.tool_activity = initial_activity;
+        self.active_run_waiting = self
+            .tool_activity
+            .as_ref()
+            .is_some_and(|activity| activity.phase != hull_runtime::ToolActivityPhase::Finished);
         self.load_next_page(cx);
+    }
 
-        let target = self.target;
-        let run = started.run;
-        let attempt = started.attempt;
-        let mut provisional = started.provisional;
-        let mut completion = started.completion;
+    fn watch_run_stream(
+        &mut self,
+        mut provisional: broadcast::Receiver<hull_runtime::ProvisionalOutput>,
+        mut completion: tokio::sync::oneshot::Receiver<Result<CommandReceipt, RuntimeError>>,
+        provisional_activity: Option<
+            tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
+        >,
+        target: SeatViewTarget,
+        run: RunId,
+        cx: &mut Context<Self>,
+    ) {
         self.stream_task = Some(cx.spawn(async move |this, cx| loop {
             tokio::select! {
                 event = provisional.recv() => match event {
-                    Ok(event) if event.run == run && event.attempt == attempt => {
-                        let _ = this.update(cx, |this, cx| {
-                            if this.target != target || this.run != Some(run) || event.sequence <= this.provisional_sequence {
-                                return;
+                    Ok(event) => {
+                        let activity_attempt = provisional_activity.as_ref().and_then(|activity| {
+                            if activity.is_closed() {
+                                return None;
                             }
-                            this.provisional_sequence = event.sequence;
-                            this.provisional_text.push_str(&event.text);
-                            cx.notify();
+                            let snapshot = activity.borrow();
+                            (snapshot.run == run).then_some(snapshot.attempt)
+                        });
+                        let event_run_matches = event.run == run;
+                        let _ = this.update(cx, |this, cx| {
+                            this.apply_provisional_event(
+                                target,
+                                run,
+                                event_run_matches,
+                                activity_attempt,
+                                &event,
+                                cx,
+                            );
                         });
                     }
-                    Ok(_) => {}
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         let _ = this.update(cx, |this, cx| {
-                            if this.target != target || this.run != Some(run) {
-                                return;
-                            }
-                            this.provisional_text.clear();
-                            this.blocks.clear();
-                            this.next_cursor = None;
-                            this.first_page_loaded = false;
-                            this.loading = false;
-                            this.list.reset(0);
-                            this.load_next_page(cx);
+                            this.recover_after_stream_lag(target, run, cx);
                         });
                     }
-                    Err(broadcast::error::RecvError::Closed) => break,
+                    Err(broadcast::error::RecvError::Closed) => {
+                        let _ = this.update(cx, |this, cx| {
+                            this.close_run_stream(target, run, cx);
+                        });
+                        break;
+                    },
                 },
                 result = &mut completion => {
                     let _result: Result<Result<CommandReceipt, RuntimeError>, _> = result;
                     let _ = this.update(cx, |this, cx| {
-                        if this.target != target || this.run != Some(run) {
-                            return;
-                        }
-                        this.provisional_text.clear();
-                        this.blocks.clear();
-                        this.next_cursor = None;
-                        this.first_page_loaded = false;
-                        this.loading = false;
-                        this.list.reset(0);
-                        this.load_next_page(cx);
+                        this.finish_run_stream(target, run, cx);
                     });
                     break;
                 }
             }
         }));
+    }
+
+    fn apply_provisional_event(
+        &mut self,
+        target: SeatViewTarget,
+        run: RunId,
+        event_run_matches: bool,
+        active_attempt: Option<AttemptId>,
+        event: &hull_runtime::ProvisionalOutput,
+        cx: &mut Context<Self>,
+    ) {
+        if self.target != target || self.run != Some(run) {
+            return;
+        }
+        if !append_provisional_output(
+            &mut self.provisional_text,
+            &mut self.provisional_attempt,
+            &mut self.provisional_sequence,
+            ProvisionalOutputEvent {
+                run_matches: event_run_matches,
+                active_attempt,
+                attempt: event.attempt,
+                sequence: event.sequence,
+                delta: &event.text,
+            },
+        ) {
+            return;
+        }
+        if !event.text.is_empty() {
+            self.active_run_waiting = false;
+        }
         cx.notify();
     }
 
+    fn recover_after_stream_lag(
+        &mut self,
+        target: SeatViewTarget,
+        run: RunId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.target != target || self.run != Some(run) {
+            return;
+        }
+        self.provisional_text.clear();
+        self.provisional_attempt = None;
+        self.provisional_sequence = 0;
+        self.active_run_waiting = false;
+        self.tool_activity = None;
+        self.tool_activity_task = None;
+        self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
+        self.blocks.clear();
+        self.next_cursor = None;
+        self.page_load_state = TranscriptPageLoadState::NotLoaded;
+        self.list.reset(0);
+        self.load_next_page(cx);
+    }
+
+    fn close_run_stream(&mut self, target: SeatViewTarget, run: RunId, cx: &mut Context<Self>) {
+        if self.target == target && self.run == Some(run) {
+            self.active_run_waiting = false;
+            self.provisional_attempt = None;
+            self.tool_activity = None;
+            self.tool_activity_task = None;
+            self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
+            cx.notify();
+        }
+    }
+
+    fn finish_run_stream(&mut self, target: SeatViewTarget, run: RunId, cx: &mut Context<Self>) {
+        if self.target != target || self.run != Some(run) {
+            return;
+        }
+        self.active_run_waiting = false;
+        self.tool_activity = None;
+        self.tool_activity_task = None;
+        self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
+        self.provisional_text.clear();
+        self.provisional_attempt = None;
+        self.blocks.clear();
+        self.next_cursor = None;
+        self.page_load_state = TranscriptPageLoadState::NotLoaded;
+        self.list.reset(0);
+        self.load_next_page(cx);
+    }
+
     fn load_next_page(&mut self, cx: &mut Context<Self>) {
-        if self.loading {
+        if self.page_load_state.is_loading() {
             return;
         }
         let Some(run) = self.run else {
             if !self.history_lookup_allowed {
-                self.loading = false;
+                self.page_load_state = TranscriptPageLoadState::NotLoaded;
                 return;
             }
             let target = self.target;
             let request_generation = self.request_generation;
             let seat = target.seat;
             let data = self.data.clone();
-            self.loading = true;
+            self.page_load_state = self.page_load_state.begin_loading();
             self.error = None;
             self.load_task = Some(cx.spawn(async move |this, cx| {
                 let result = match data.load_latest_run_for_seat(seat).await {
@@ -294,13 +481,13 @@ impl TranscriptView {
                     if this.target != target || this.request_generation != request_generation {
                         return;
                     }
-                    this.loading = false;
+                    this.page_load_state = TranscriptPageLoadState::NotLoaded;
                     match result {
                         Ok(Some((run, page))) => {
                             this.run = Some(run);
                             this.accept_page(page);
                         }
-                        Ok(None) => this.first_page_loaded = true,
+                        Ok(None) => this.page_load_state = TranscriptPageLoadState::Loaded,
                         Err(error) => this.error = Some(transcript_error_copy(&error)),
                     }
                     cx.notify();
@@ -309,7 +496,7 @@ impl TranscriptView {
             cx.notify();
             return;
         };
-        if self.first_page_loaded && self.next_cursor.is_none() {
+        if self.page_load_state.first_page_loaded() && self.next_cursor.is_none() {
             return;
         }
 
@@ -317,7 +504,8 @@ impl TranscriptView {
         let target = self.target;
         let request_generation = self.request_generation;
         let data = self.data.clone();
-        self.loading = true;
+        let loading_next_page = self.page_load_state.first_page_loaded();
+        self.page_load_state = self.page_load_state.begin_loading();
         self.error = None;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_transcript_content_page(run, cursor).await;
@@ -328,10 +516,16 @@ impl TranscriptView {
                 {
                     return;
                 }
-                this.loading = false;
                 match result {
                     Ok(page) => this.accept_page(page),
-                    Err(error) => this.error = Some(transcript_error_copy(&error)),
+                    Err(error) => {
+                        this.page_load_state = if loading_next_page {
+                            TranscriptPageLoadState::Loaded
+                        } else {
+                            TranscriptPageLoadState::NotLoaded
+                        };
+                        this.error = Some(transcript_error_copy(&error));
+                    }
                 }
                 cx.notify();
             });
@@ -345,9 +539,8 @@ impl TranscriptView {
         self.blocks.clear();
         self.next_cursor = None;
         self.list.reset(0);
-        self.loading = false;
+        self.page_load_state = TranscriptPageLoadState::NotLoaded;
         self.error = None;
-        self.first_page_loaded = false;
         self.load_next_page(cx);
         cx.notify();
     }
@@ -364,7 +557,7 @@ impl TranscriptView {
             self.list.splice(start..start, count);
         }
         self.next_cursor = page.next_cursor;
-        self.first_page_loaded = true;
+        self.page_load_state = TranscriptPageLoadState::Loaded;
     }
 
     fn follow_latest(&mut self, cx: &mut Context<Self>) {
@@ -374,8 +567,11 @@ impl TranscriptView {
     }
 
     fn page_label(&self) -> Option<String> {
-        if !self.first_page_loaded {
-            if self.run.is_none() && !self.loading {
+        if self.run_waiting() || self.tool_activity_active() {
+            return None;
+        }
+        if !self.page_load_state.first_page_loaded() {
+            if self.run.is_none() && !self.page_load_state.is_loading() {
                 return None;
             }
             return Some(match (self.run.is_some(), self.history_lookup_allowed) {
@@ -390,82 +586,58 @@ impl TranscriptView {
         transcript_truncation_notice(self.next_cursor.is_some()).map(str::to_owned)
     }
 
-    fn render_toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
-        if self.page_label().is_none()
-            && (self.list.is_following_tail() || self.blocks.is_empty())
-            && self.next_cursor.is_none()
-            && !self.loading
-            && self.error.is_none()
-        {
-            return div();
-        }
-        let mut toolbar = div()
-            .w_full()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_4()
-            .py_2()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(div().flex_1());
-        if let Some(label) = self.page_label() {
-            toolbar = toolbar.child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(theme.text_muted)
-                    .child(label),
-            );
-        }
+    fn run_waiting(&self) -> bool {
+        let state = if self.run.is_none() {
+            ActiveRunWaitingState::NoRun
+        } else if self.tool_activity_active() {
+            ActiveRunWaitingState::UsingTool
+        } else if !self.active_run_waiting {
+            ActiveRunWaitingState::NotWaiting
+        } else if self.provisional_text.is_empty() {
+            ActiveRunWaitingState::WaitingForOutput
+        } else {
+            ActiveRunWaitingState::HasOutput
+        };
+        should_show_active_run_waiting(state)
+    }
 
-        if !self.list.is_following_tail() && !self.blocks.is_empty() {
-            toolbar = toolbar.child(
-                Button::new("transcript-follow-latest")
-                    .label("Follow latest")
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| this.follow_latest(cx))),
-            );
-        }
-
-        if self.next_cursor.is_some() && !self.loading {
-            toolbar = toolbar.child(
-                Button::new("transcript-load-next-page")
-                    .label("Load next page")
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| this.load_next_page(cx))),
-            );
-        } else if self.loading && self.first_page_loaded {
-            toolbar = toolbar.child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(theme.text_muted)
-                    .child("Loading next page"),
-            );
-        }
-        if let Some(error) = self.error {
-            toolbar = toolbar.child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(theme.status_error)
-                    .child(error),
-            );
-            if self.run.is_some() || self.history_lookup_allowed {
-                toolbar = toolbar.child(
-                    Button::new("transcript-retry-page")
-                        .label("Retry")
-                        .small()
-                        .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| this.load_next_page(cx))),
-                );
-            }
-        }
-        toolbar
+    fn tool_activity_active(&self) -> bool {
+        self.run.is_some_and(|run| {
+            self.tool_activity.as_ref().is_some_and(|activity| {
+                activity.run == run
+                    && activity.phase == hull_runtime::ToolActivityPhase::Active
+                    && activity.active_call_count > 0
+            })
+        })
     }
 
     fn render_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
-        if self.run.is_none() && self.loading {
+        if self.run.is_none() {
+            return self.render_no_run_content(theme);
+        }
+        if self.blocks.is_empty() {
+            if self.run_waiting() {
+                return Self::render_run_waiting(theme);
+            }
+            if self.tool_activity_active() {
+                return Self::render_tool_waiting(theme);
+            }
+            if self.page_load_state.is_loading() && self.provisional_text.is_empty() {
+                return div()
+                    .flex_1()
+                    .p_4()
+                    .text_color(theme.text_muted)
+                    .child("Loading transcript entries…");
+            }
+            if self.provisional_text.is_empty() {
+                return self.render_empty_content(theme, cx);
+            }
+        }
+        self.render_transcript_rows(theme)
+    }
+
+    fn render_no_run_content(&self, theme: &Theme) -> gpui::Div {
+        if self.run.is_none() && self.page_load_state.is_loading() {
             return div()
                 .flex_1()
                 .p_4()
@@ -504,35 +676,76 @@ impl TranscriptView {
                     "No transcript is available because this seat has no current run."
                 }));
         }
-        if self.blocks.is_empty() && self.loading && self.provisional_text.is_empty() {
-            return div()
-                .flex_1()
-                .p_4()
-                .text_color(theme.text_muted)
-                .child("Loading transcript entries…");
-        }
-        if self.blocks.is_empty() && self.provisional_text.is_empty() {
-            let mut empty = div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .text_color(theme.text_muted)
-                .child(self.error.unwrap_or("No transcript entries yet."));
-            if self.error.is_some() {
-                empty = empty.child(
-                    Button::new("transcript-retry")
-                        .label("Retry")
-                        .small()
-                        .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| this.load_next_page(cx))),
-                );
-            }
-            return empty;
-        }
+        div()
+    }
 
+    fn render_run_waiting(theme: &Theme) -> gpui::Div {
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .text_color(theme.text_muted)
+            .child(crate::waiting_mark::waiting_mark(
+                crate::theme::WAITING_MARK_HERO_SIZE,
+                theme,
+                false,
+            ))
+            .child(
+                div()
+                    .id("transcript-run-waiting-status")
+                    .role(gpui::Role::Status)
+                    .child("Working…"),
+            )
+    }
+
+    fn render_tool_waiting(theme: &Theme) -> gpui::Div {
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .text_color(theme.text_muted)
+            .child(crate::waiting_mark::waiting_mark(
+                crate::theme::WAITING_MARK_HERO_SIZE,
+                theme,
+                false,
+            ))
+            .child(
+                div()
+                    .id("transcript-tool-activity-status")
+                    .role(gpui::Role::Status)
+                    .child("Using a tool…"),
+            )
+    }
+
+    fn render_empty_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let mut empty = div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .text_color(theme.text_muted)
+            .child(self.error.unwrap_or("No transcript entries yet."));
+        if self.error.is_some() {
+            empty = empty.child(
+                Button::new("transcript-retry")
+                    .label("Retry")
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| this.load_next_page(cx))),
+            );
+        }
+        empty
+    }
+
+    fn render_transcript_rows(&self, theme: &Theme) -> gpui::Div {
         let blocks = self.blocks.clone();
         let provisional_text = self.provisional_text.clone();
         let row_theme = *theme;
@@ -569,10 +782,7 @@ impl TranscriptView {
 
 impl Render for TranscriptView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::for_appearance(
-            crate::theme::effective_appearance(window.appearance()),
-            false,
-        );
+        let theme = self.theme;
         div()
             .id("transcript-view")
             .w_full()
@@ -599,6 +809,105 @@ fn current_run(seat: &RuntimeSeatView) -> Option<RunId> {
 
 fn known_no_current_run(seat: &RuntimeSeatView) -> bool {
     matches!(seat.current_run, ViewAvailability::Available(None))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ActiveRunWaitingState {
+    NoRun,
+    NotWaiting,
+    HasOutput,
+    UsingTool,
+    WaitingForOutput,
+}
+
+fn should_show_active_run_waiting(state: ActiveRunWaitingState) -> bool {
+    state == ActiveRunWaitingState::WaitingForOutput
+}
+
+enum ProvisionalStreamTransition {
+    Ignore,
+    Append {
+        reset_text: bool,
+        reset_sequence: bool,
+    },
+}
+
+fn provisional_stream_transition(
+    event_run_matches: bool,
+    active_attempt: Option<AttemptId>,
+    displayed_attempt: Option<AttemptId>,
+    last_sequence: u64,
+    event_attempt: AttemptId,
+    event_sequence: u64,
+) -> ProvisionalStreamTransition {
+    if !event_run_matches || active_attempt.is_some_and(|active| active != event_attempt) {
+        return ProvisionalStreamTransition::Ignore;
+    }
+
+    let attempt_changed = displayed_attempt != Some(event_attempt);
+    let provider_call_restarted = !attempt_changed && event_sequence <= last_sequence;
+    ProvisionalStreamTransition::Append {
+        reset_text: attempt_changed,
+        reset_sequence: attempt_changed || provider_call_restarted,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ProvisionalOutputEvent<'a> {
+    run_matches: bool,
+    active_attempt: Option<AttemptId>,
+    attempt: AttemptId,
+    sequence: u64,
+    delta: &'a str,
+}
+
+fn append_provisional_output(
+    text: &mut String,
+    displayed_attempt: &mut Option<AttemptId>,
+    last_sequence: &mut u64,
+    event: ProvisionalOutputEvent<'_>,
+) -> bool {
+    let ProvisionalStreamTransition::Append {
+        reset_text,
+        reset_sequence,
+    } = provisional_stream_transition(
+        event.run_matches,
+        event.active_attempt,
+        *displayed_attempt,
+        *last_sequence,
+        event.attempt,
+        event.sequence,
+    )
+    else {
+        return false;
+    };
+
+    if reset_text {
+        text.clear();
+    }
+    if reset_sequence {
+        *last_sequence = 0;
+    }
+    *displayed_attempt = Some(event.attempt);
+    if event.sequence <= *last_sequence {
+        return false;
+    }
+    *last_sequence = event.sequence;
+    text.push_str(event.delta);
+    true
+}
+
+fn apply_activity_attempt_change(
+    text: &mut String,
+    displayed_attempt: &mut Option<AttemptId>,
+    last_sequence: &mut u64,
+    active_attempt: AttemptId,
+) {
+    if *displayed_attempt != Some(active_attempt) {
+        text.clear();
+    }
+    *displayed_attempt = Some(active_attempt);
+    *last_sequence = 0;
 }
 
 fn selection_matches(
@@ -718,8 +1027,12 @@ fn append_content(parts: &mut Vec<String>, content: &[ContentBlock]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{message_text, role_label, transcript_truncation_notice};
-    use hull_core::{ContentBlock, Message, MessageId, Role};
+    use super::{
+        ActiveRunWaitingState, ProvisionalOutputEvent, append_provisional_output,
+        apply_activity_attempt_change, message_text, role_label, should_show_active_run_waiting,
+        transcript_truncation_notice,
+    };
+    use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role};
 
     #[test]
     fn transcript_text_keeps_multiline_content_and_marks_non_text_blocks() {
@@ -759,5 +1072,141 @@ mod tests {
             transcript_truncation_notice(true),
             Some("More transcript entries are available.")
         );
+    }
+
+    #[test]
+    fn active_run_mark_only_appears_before_output_during_an_active_run() {
+        assert!(should_show_active_run_waiting(
+            ActiveRunWaitingState::WaitingForOutput
+        ));
+        for state in [
+            ActiveRunWaitingState::NoRun,
+            ActiveRunWaitingState::NotWaiting,
+            ActiveRunWaitingState::HasOutput,
+            ActiveRunWaitingState::UsingTool,
+        ] {
+            assert!(!should_show_active_run_waiting(state));
+        }
+    }
+
+    #[test]
+    fn provisional_output_resets_text_and_sequence_on_attempt_change() {
+        let earlier = AttemptId::new();
+        let current = AttemptId::new();
+
+        let mut text = "superseded output".to_owned();
+        let mut displayed_attempt = Some(earlier);
+        let mut last_sequence = 4;
+        assert!(append_provisional_output(
+            &mut text,
+            &mut displayed_attempt,
+            &mut last_sequence,
+            ProvisionalOutputEvent {
+                run_matches: true,
+                active_attempt: Some(current),
+                attempt: current,
+                sequence: 1,
+                delta: "new attempt",
+            },
+        ));
+        assert_eq!(text, "new attempt");
+        assert_eq!(displayed_attempt, Some(current));
+        assert_eq!(last_sequence, 1);
+        assert!(!append_provisional_output(
+            &mut text,
+            &mut displayed_attempt,
+            &mut last_sequence,
+            ProvisionalOutputEvent {
+                run_matches: true,
+                active_attempt: Some(current),
+                attempt: earlier,
+                sequence: 5,
+                delta: "stale output",
+            },
+        ));
+        assert_eq!(text, "new attempt");
+        assert!(!append_provisional_output(
+            &mut text,
+            &mut displayed_attempt,
+            &mut last_sequence,
+            ProvisionalOutputEvent {
+                run_matches: false,
+                active_attempt: None,
+                attempt: current,
+                sequence: 2,
+                delta: "wrong run",
+            },
+        ));
+        assert_eq!(text, "new attempt");
+    }
+
+    #[test]
+    fn activity_attempt_change_resets_sequence_before_new_stream_output() {
+        let earlier = AttemptId::new();
+        let current = AttemptId::new();
+        let mut text = "superseded output".to_owned();
+        let mut displayed_attempt = Some(earlier);
+        let mut last_sequence = 4;
+
+        apply_activity_attempt_change(
+            &mut text,
+            &mut displayed_attempt,
+            &mut last_sequence,
+            current,
+        );
+        assert_eq!(text, "");
+        assert_eq!(displayed_attempt, Some(current));
+        assert_eq!(last_sequence, 0);
+        assert!(append_provisional_output(
+            &mut text,
+            &mut displayed_attempt,
+            &mut last_sequence,
+            ProvisionalOutputEvent {
+                run_matches: true,
+                active_attempt: Some(current),
+                attempt: current,
+                sequence: 1,
+                delta: "current output",
+            },
+        ));
+        assert_eq!(text, "current output");
+        assert_eq!(last_sequence, 1);
+    }
+
+    #[test]
+    fn provisional_output_accepts_restarted_sequence_within_same_attempt() {
+        let attempt = AttemptId::new();
+
+        let mut text = "first call".to_owned();
+        let mut displayed_attempt = Some(attempt);
+        let mut last_sequence = 3;
+        assert!(append_provisional_output(
+            &mut text,
+            &mut displayed_attempt,
+            &mut last_sequence,
+            ProvisionalOutputEvent {
+                run_matches: true,
+                active_attempt: Some(attempt),
+                attempt,
+                sequence: 1,
+                delta: " then second call",
+            },
+        ));
+        assert_eq!(text, "first call then second call");
+        assert_eq!(last_sequence, 1);
+        assert!(append_provisional_output(
+            &mut text,
+            &mut displayed_attempt,
+            &mut last_sequence,
+            ProvisionalOutputEvent {
+                run_matches: true,
+                active_attempt: Some(attempt),
+                attempt,
+                sequence: 2,
+                delta: " plus another delta",
+            },
+        ));
+        assert_eq!(text, "first call then second call plus another delta");
+        assert_eq!(last_sequence, 2);
     }
 }
