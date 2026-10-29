@@ -4,11 +4,11 @@ Approved 2026-10-26. The 15:43 authorization permits assigned nonoverlapping wor
 
 ## Current focus
 
-Snapshot: main `ec8f773b`, 2026-10-28. A1 is done: #608 removed direct app Store/provider dependencies. A1 through A5 remain sequential in the quality plan, with the Runtime facade before app adoption. Independent B/C work may proceed without pausing active assignments. An owner below coordinates the next deliverable, not every touched file. Update this view alongside substantive work when facts change.
+Snapshot: main `2f422f1e`, 2026-10-29. A1 is done: #608 removed direct app Store/provider dependencies. A1 through A5 remain sequential in the quality plan, with the Runtime facade before app adoption. Independent B/C work may proceed without pausing active assignments. An owner below coordinates the next deliverable, not every touched file. Update this view alongside substantive work when facts change.
 
 | Focus | Status | Owner | Next deliverable | Dependency or blocker |
 | --- | --- | --- | --- | --- |
-| A2 Live projections | Partial | main-lead | Assign the remaining Runtime event/projection and app consumer work. #609 and #652 cover the cursor and selected-project consumer only. | No active follow-on owner or PR verified. Global project/sidebar and Inbox updates, other screens, startup and reselection, and timer replacement remain open. |
+| A2 Live projections | Partial | core-store-split, core-app-split | This PR extends the shared journal feed with bounded project, decision, and seat-name invalidations. The fixed-high-water `project_list_changes_through` page advances over unrelated rows and replays from acknowledged cursors; the App consumer remains a separate follow-up. #609 and #652 cover earlier cursor and selected-project work. | Store/Runtime feed PR and App consumer still require review/integration. Other screens, startup/reselection, and timer replacement remain open. |
 | A3 Named actions | Partial | ui-impl-2 | Finish remaining command paths and prove displayed bindings match dispatch. #621, #672 and #702 supply keymap, conflict handling and recorder work. | A2 precedes this in the quality plan; do not undo already landed work. |
 | A4 Shared screen states | Partial | design-designer | Coordinate remaining shared loading, empty, error, list and format adoption. #635, #643 and #657 cover specific consumers. | Follows A3 in the plan. Screen owners retain their surfaces. #711 Inbox focus and answer routing landed; the confirmation-receipt follow-up is under review in #736. |
 | A5 Theme tokens | Partial | ui-impl | Finish touched-surface token adoption and visual checks. | Follows A4 in the plan. Coordinate designer review. |

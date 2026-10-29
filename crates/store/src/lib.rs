@@ -373,6 +373,8 @@ pub enum StoreError {
     DecisionBlockerChanged,
     #[error("decision inbox/history/outbox cursor is invalid for this query context")]
     InvalidDecisionCursor,
+    #[error("project-list event cursor is invalid or no longer present in the shared journal")]
+    InvalidProjectListCursor,
     #[error("decision payload is invalid")]
     InvalidDecision,
     #[error("routine definition or occurrence is invalid")]
