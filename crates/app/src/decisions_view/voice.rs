@@ -153,14 +153,8 @@ impl DecisionsView {
         }
     }
 
-    pub(super) fn render_answer_voice_controls(
-        &self,
-        window: &Window,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let can_record = self.state.can_answer() && self.editor_decision == self.state.selected;
-        let (state, status) = match self.inbox_voice.state {
+    fn answer_voice_control_status(&self) -> (VoiceControlState, Option<String>) {
+        match self.inbox_voice.state {
             VoiceState::Idle | VoiceState::Draft => (VoiceControlState::Ready, None),
             VoiceState::Failed => (VoiceControlState::Failed, None),
             VoiceState::Starting => (
@@ -189,7 +183,17 @@ impl DecisionsView {
                 VoiceControlState::Transcribing,
                 Some("Transcribing locally…".to_owned()),
             ),
-        };
+        }
+    }
+
+    pub(super) fn render_answer_voice_controls(
+        &self,
+        window: &Window,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let can_record = self.state.can_answer() && self.editor_decision == self.state.selected;
+        let (state, status) = self.answer_voice_control_status();
         let handlers = VoiceControlHandlers {
             record: Some(Rc::new(
                 cx.listener(|this, _, _, cx| this.record_answer(cx)),
