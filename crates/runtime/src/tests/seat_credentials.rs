@@ -88,7 +88,7 @@ async fn applying_pending_selection_invalidates_observation_of_the_same_effectiv
     assert_eq!(selected.selection.pending, Some(target.clone()));
 
     let observation = runtime
-        .observe_seat_credentials_with(project, seat, |provider, route_id| async {
+        .observe_seat_credentials_with(project, seat, |provider, route_id| async move {
             release.notify_one();
             tokio::time::timeout(Duration::from_secs(5), generation)
                 .await
@@ -202,15 +202,16 @@ async fn selection_revision_change_discards_observation_even_when_target_returns
         .set_initial_host_provider_route_settings(settings)
         .unwrap();
 
+    let inspection_runtime = &runtime;
     let observation = runtime
-        .observe_seat_credentials_with(project, seat, |provider, route_id| async {
+        .observe_seat_credentials_with(project, seat, |provider, route_id| async move {
             let target =
                 SeatModelTarget::Explicit(SeatModelRoute::new("scripted-route", source).unwrap());
-            runtime
+            inspection_runtime
                 .request_seat_model_change(CommandId::new(), project, seat, 0, target)
                 .await
                 .unwrap();
-            runtime
+            inspection_runtime
                 .request_seat_model_change(
                     CommandId::new(),
                     project,
@@ -255,14 +256,15 @@ async fn route_configuration_change_discards_local_credential_observation() {
         .set_initial_host_provider_route_settings(settings.clone())
         .unwrap();
 
+    let inspection_runtime = &runtime;
     let observation = runtime
-        .observe_seat_credentials_with(project, seat, |provider, route_id| async {
+        .observe_seat_credentials_with(project, seat, |provider, route_id| async move {
             let mut changed = settings;
             changed.route_source = Some(SourceRevision::new(
                 ProjectRelativePath::new("host/provider-routes.json").unwrap(),
                 ContentHash::sha256(b"changed during local inspection"),
             ));
-            runtime
+            inspection_runtime
                 .set_initial_host_provider_route_settings(changed)
                 .unwrap();
             missing_session(provider, route_id)
