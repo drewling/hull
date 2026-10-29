@@ -192,6 +192,8 @@ pub(crate) struct ComposerPillHandlers {
     pub voice_stop: Option<Listener>,
     pub voice_cancel: Option<Listener>,
     pub voice_discard: Option<Listener>,
+    pub voice_hold_press: Option<Listener>,
+    pub voice_hold_release: Option<Listener>,
     pub capture_key_down: Option<KeyListener>,
     pub key_down: Option<KeyListener>,
 }
@@ -657,6 +659,8 @@ impl ComposerPill {
             stop: self.handlers.voice_stop.clone(),
             cancel: self.handlers.voice_cancel.clone(),
             discard: self.handlers.voice_discard.clone(),
+            hold_press: self.handlers.voice_hold_press.clone(),
+            hold_release: self.handlers.voice_hold_release.clone(),
         };
         render_voice_controls(&crate::voice_controls::VoiceControlProps {
             id_prefix: &id("voice"),

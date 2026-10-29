@@ -226,8 +226,8 @@ impl Render for AppShell {
                 cx.stop_propagation();
             }
         }))
-        .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, window, _cx| {
-            this.handle_key_up(event, window);
+        .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, window, cx| {
+            this.handle_key_up(event, window, cx);
         }))
         .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
             this.handle_key_down(event, window, cx);

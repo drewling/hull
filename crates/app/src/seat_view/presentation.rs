@@ -19,6 +19,16 @@ use crate::{
 use super::{CONTROL_CHIP_WIDTH, ControlPresentation, SeatView, control_send_feedback};
 
 impl SeatView {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn release_hold_to_talk(&mut self, cx: &mut Context<Self>) {
+        self.dictate_key_pending = false;
+        self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
+        if self.dictate_hold_active {
+            self.dictate_hold_active = false;
+            self.toggle_voice_capture(cx);
+        }
+    }
+
     fn composer_handlers(cx: &mut Context<Self>) -> ComposerPillHandlers {
         ComposerPillHandlers {
             model_choice: Some(std::rc::Rc::new(cx.listener(
@@ -30,6 +40,43 @@ impl SeatView {
             model_menu_open: Some(std::rc::Rc::new(cx.listener(|this, open: &bool, _, cx| {
                 this.model_picker
                     .update(cx, |picker, cx| picker.set_open(*open, cx));
+            }))),
+            #[cfg(target_os = "macos")]
+            voice_hold_press: Some(std::rc::Rc::new(cx.listener(|this, _, _, cx| {
+                if cx
+                    .try_global::<crate::voice_preferences::VoicePreferences>()
+                    .is_none_or(|preferences| preferences.hold_to_talk)
+                    && !this.dictate_key_pending
+                {
+                    this.dictate_key_pending = true;
+                    this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
+                    let generation = this.dictate_key_generation;
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            if this.dictate_key_pending && this.dictate_key_generation == generation
+                            {
+                                this.dictate_key_pending = false;
+                                this.dictate_hold_active = true;
+                                this.begin_voice_capture(cx);
+                            }
+                        });
+                    })
+                    .detach();
+                }
+            }))),
+            #[cfg(target_os = "macos")]
+            voice_hold_release: Some(std::rc::Rc::new(cx.listener(|this, _, _, cx| {
+                if this.dictate_key_pending {
+                    this.dictate_key_pending = false;
+                    this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
+                }
+                if this.dictate_hold_active {
+                    this.dictate_hold_active = false;
+                    this.toggle_voice_capture(cx);
+                }
             }))),
             send: Some(std::rc::Rc::new(
                 cx.listener(|this, _, _, cx| this.send_message(cx)),
@@ -267,6 +314,33 @@ impl SeatView {
 }
 
 impl SeatView {
+    pub(crate) fn handle_voice_key_up(
+        &mut self,
+        key: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !matches!(
+            key.to_ascii_lowercase().as_str(),
+            "d" | "shift" | "cmd" | "meta" | "super"
+        ) || !self.composer_contains_focus(window, cx)
+        {
+            return false;
+        }
+        if self.dictate_key_pending {
+            self.dictate_key_pending = false;
+            self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
+            self.toggle_voice_capture(cx);
+            return true;
+        }
+        if self.dictate_hold_active {
+            self.dictate_hold_active = false;
+            self.toggle_voice_capture(cx);
+            return true;
+        }
+        false
+    }
+
     fn handle_voice_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -278,27 +352,47 @@ impl SeatView {
             crate::keymap::matches_state(event, crate::keymap::ActionId::Dictate, state)
         });
         if dictate {
-            if !event.is_held {
-                match crate::voice_controls::voice_toggle_action(self.voice_presentation(cx).0) {
-                    crate::voice_controls::VoiceToggleAction::Start => {
-                        self.begin_voice_capture(cx);
-                    }
-                    crate::voice_controls::VoiceToggleAction::Cancel => {
-                        self.cancel_voice_capture(cx);
-                    }
-                    crate::voice_controls::VoiceToggleAction::Stop => {
-                        self.stop_voice_capture(cx);
-                    }
-                    crate::voice_controls::VoiceToggleAction::Ignore => {}
-                }
+            if event.is_held {
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
+            if cx
+                .try_global::<crate::voice_preferences::VoicePreferences>()
+                .is_none_or(|preferences| preferences.hold_to_talk)
+            {
+                self.dictate_key_pending = true;
+                self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
+                let generation = self.dictate_key_generation;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.dictate_key_pending && this.dictate_key_generation == generation {
+                            this.dictate_key_pending = false;
+                            this.dictate_hold_active = true;
+                            this.begin_voice_capture(cx);
+                        }
+                    });
+                })
+                .detach();
+            } else {
+                self.toggle_voice_capture(cx);
             }
             window.prevent_default();
             cx.stop_propagation();
         } else if !event.is_held
-            && self.voice_state.is_active()
+            && (self.voice_state.is_active() || self.dictate_key_pending)
             && event.keystroke.key.eq_ignore_ascii_case("escape")
         {
-            self.cancel_voice_capture(cx);
+            if self.voice_state.is_active() {
+                self.composer_notice = Some("Dictation discarded".to_owned());
+                self.cancel_voice_capture(cx);
+            } else {
+                self.dictate_key_pending = false;
+                self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
+            }
             window.prevent_default();
             cx.stop_propagation();
         }

@@ -38,6 +38,9 @@ pub(super) struct InboxVoice {
     pub(super) target_id: VoiceTargetId,
     pub(super) revision: DraftRevision,
     context: Option<VoiceContext>,
+    pub(super) dictate_pending: bool,
+    pub(super) dictate_hold_active: bool,
+    pub(super) dictate_generation: u64,
 }
 
 impl Default for InboxVoice {
@@ -47,6 +50,9 @@ impl Default for InboxVoice {
             target_id: VoiceTargetId::new(),
             revision: DraftRevision::new(0),
             context: None,
+            dictate_pending: false,
+            dictate_hold_active: false,
+            dictate_generation: 0,
         }
     }
 }
@@ -61,6 +67,92 @@ pub(super) struct VoiceContext {
 }
 
 impl DecisionsView {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn release_hold_to_talk(&mut self, cx: &mut Context<Self>) {
+        self.inbox_voice.dictate_pending = false;
+        self.inbox_voice.dictate_generation = self.inbox_voice.dictate_generation.wrapping_add(1);
+        if self.inbox_voice.dictate_hold_active {
+            self.inbox_voice.dictate_hold_active = false;
+            self.toggle_answer_recording(cx);
+        }
+    }
+
+    pub(super) fn handle_dictate_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let matches = cx
+            .try_global::<KeymapState>()
+            .is_some_and(|state| crate::keymap::matches_state(event, ActionId::Dictate, state));
+        if !matches {
+            return false;
+        }
+        if event.is_held {
+            window.prevent_default();
+            return true;
+        }
+        let enabled = cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .is_none_or(|preferences| preferences.hold_to_talk);
+        if enabled {
+            self.inbox_voice.dictate_pending = true;
+            self.inbox_voice.dictate_generation =
+                self.inbox_voice.dictate_generation.wrapping_add(1);
+            let generation = self.inbox_voice.dictate_generation;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    let voice = &mut this.inbox_voice;
+                    if voice.dictate_pending && voice.dictate_generation == generation {
+                        voice.dictate_pending = false;
+                        voice.dictate_hold_active = true;
+                        this.record_answer(cx);
+                    }
+                });
+            })
+            .detach();
+        } else {
+            self.toggle_answer_recording(cx);
+        }
+        window.prevent_default();
+        true
+    }
+
+    pub(crate) fn handle_dictate_key_up(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        if !matches!(
+            key.to_ascii_lowercase().as_str(),
+            "d" | "shift" | "cmd" | "meta" | "super"
+        ) {
+            return false;
+        }
+        if self.inbox_voice.dictate_pending {
+            self.inbox_voice.dictate_pending = false;
+            self.inbox_voice.dictate_generation =
+                self.inbox_voice.dictate_generation.wrapping_add(1);
+            self.toggle_answer_recording(cx);
+            return true;
+        }
+        if self.inbox_voice.dictate_hold_active {
+            self.inbox_voice.dictate_hold_active = false;
+            self.toggle_answer_recording(cx);
+            return true;
+        }
+        false
+    }
+
+    fn toggle_answer_recording(&mut self, cx: &mut Context<Self>) {
+        match self.inbox_voice.state {
+            VoiceState::Idle | VoiceState::Draft | VoiceState::Failed => self.record_answer(cx),
+            VoiceState::Starting | VoiceState::CancellingStart => self.cancel_answer_recording(cx),
+            VoiceState::Recording { .. } => self.stop_answer_recording(cx),
+            VoiceState::Transcribing { .. } => {}
+        }
+    }
+
     pub(super) fn render_answer_voice_controls(
         &self,
         window: &Window,
@@ -81,10 +173,17 @@ impl DecisionsView {
             ),
             VoiceState::Recording { started, .. } => {
                 let seconds = started.elapsed().as_secs().min(MAX_RECORDING.as_secs());
-                (
-                    VoiceControlState::Recording,
-                    Some(format!("Recording · {seconds:02}s")),
-                )
+                let status = if self.inbox_voice.dictate_hold_active {
+                    let remaining = MAX_RECORDING.as_secs().saturating_sub(seconds);
+                    if remaining <= 5 {
+                        format!("Listening. {remaining}s left")
+                    } else {
+                        "Listening. Release to insert.".to_owned()
+                    }
+                } else {
+                    "Listening. Click to stop.".to_owned()
+                };
+                (VoiceControlState::Recording, Some(status))
             }
             VoiceState::Transcribing { .. } => (
                 VoiceControlState::Transcribing,
@@ -102,6 +201,44 @@ impl DecisionsView {
                 this.cancel_answer_recording(cx);
             }))),
             discard: None,
+            hold_press: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                if cx
+                    .try_global::<crate::voice_preferences::VoicePreferences>()
+                    .is_none_or(|preferences| preferences.hold_to_talk)
+                    && !this.inbox_voice.dictate_pending
+                {
+                    this.inbox_voice.dictate_pending = true;
+                    this.inbox_voice.dictate_generation =
+                        this.inbox_voice.dictate_generation.wrapping_add(1);
+                    let generation = this.inbox_voice.dictate_generation;
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            if this.inbox_voice.dictate_pending
+                                && this.inbox_voice.dictate_generation == generation
+                            {
+                                this.inbox_voice.dictate_pending = false;
+                                this.inbox_voice.dictate_hold_active = true;
+                                this.record_answer(cx);
+                            }
+                        });
+                    })
+                    .detach();
+                }
+            }))),
+            hold_release: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                if this.inbox_voice.dictate_pending {
+                    this.inbox_voice.dictate_pending = false;
+                    this.inbox_voice.dictate_generation =
+                        this.inbox_voice.dictate_generation.wrapping_add(1);
+                }
+                if this.inbox_voice.dictate_hold_active {
+                    this.inbox_voice.dictate_hold_active = false;
+                    this.toggle_answer_recording(cx);
+                }
+            }))),
         };
         let shortcut = cx
             .try_global::<KeymapState>()
@@ -248,6 +385,10 @@ impl DecisionsView {
                             _ => return false,
                         };
                         if started.elapsed() >= MAX_RECORDING {
+                            this.notices.confirm_action(
+                                "Stopped at 30 seconds. Dictate again to continue.",
+                                Instant::now(),
+                            );
                             this.stop_answer_recording(app);
                             return false;
                         }
@@ -275,6 +416,7 @@ impl DecisionsView {
         else {
             return;
         };
+        self.inbox_voice.dictate_hold_active = false;
         self.inbox_voice.state = VoiceState::Transcribing { session };
         let data = self.data.clone();
         let window = self.window_handle;

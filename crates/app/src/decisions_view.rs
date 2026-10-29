@@ -686,6 +686,39 @@ impl DecisionsView {
         let key = event.keystroke.key.to_ascii_lowercase();
         let named_action =
             named_inbox_key_action(event, cx.try_global::<crate::keymap::KeymapState>());
+        if self.handle_dictate_key_down(event, window, cx) {
+            return true;
+        }
+        if !event.is_held
+            && key == "escape"
+            && (self.inbox_voice.dictate_pending
+                || matches!(
+                    self.inbox_voice.state,
+                    voice::VoiceState::Starting
+                        | voice::VoiceState::CancellingStart
+                        | voice::VoiceState::Recording { .. }
+                        | voice::VoiceState::Transcribing { .. }
+                ))
+        {
+            if matches!(
+                self.inbox_voice.state,
+                voice::VoiceState::Starting
+                    | voice::VoiceState::CancellingStart
+                    | voice::VoiceState::Recording { .. }
+                    | voice::VoiceState::Transcribing { .. }
+            ) {
+                self.notices
+                    .confirm_action("Dictation discarded", Instant::now());
+                self.cancel_answer_recording(cx);
+            } else {
+                self.inbox_voice.dictate_pending = false;
+                self.inbox_voice.dictate_generation =
+                    self.inbox_voice.dictate_generation.wrapping_add(1);
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+            return true;
+        }
         if self.handle_active_voice_key(event, &key, named_action, window, cx) {
             return true;
         }

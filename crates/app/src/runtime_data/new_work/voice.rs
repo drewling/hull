@@ -57,9 +57,19 @@ impl NewWorkComposer {
             ),
             VoiceState::Recording { started, .. } => {
                 let seconds = started.elapsed().as_secs().min(MAX_RECORDING.as_secs());
+                let status = if self.dictate_hold_active {
+                    let remaining = MAX_RECORDING.as_secs().saturating_sub(seconds);
+                    if remaining <= 5 {
+                        format!("Listening. {remaining}s left")
+                    } else {
+                        "Listening. Release to insert.".to_owned()
+                    }
+                } else {
+                    "Listening. Click to stop.".to_owned()
+                };
                 (
                     VoiceControlState::Recording,
-                    Some(format!("Recording · {seconds:02}s")),
+                    Some(status),
                 )
             }
             VoiceState::Transcribing { .. } => (
@@ -86,6 +96,7 @@ impl NewWorkComposer {
         if !matches!(self.voice_state, VoiceState::Idle | VoiceState::Failed) {
             return;
         }
+        self.status.routine_notice = None;
         let Some(project) = self.status.selected_project else {
             self.status.error = Some("Choose a project before recording.".to_owned());
             self.voice_state = VoiceState::Failed;
@@ -216,6 +227,9 @@ impl NewWorkComposer {
                             _ => return false,
                         };
                         if started.elapsed() >= MAX_RECORDING {
+                            this.status.routine_notice = Some(
+                                "Stopped at 30 seconds. Dictate again to continue.".to_owned(),
+                            );
                             this.stop_voice_capture(app);
                             return false;
                         }
@@ -235,6 +249,7 @@ impl NewWorkComposer {
         let VoiceState::Recording { session, .. } = self.voice_state else {
             return;
         };
+        self.dictate_hold_active = false;
         self.voice_state = VoiceState::Transcribing { session };
         let data = self.data.clone();
         let window = self.window_handle;
