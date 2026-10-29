@@ -557,19 +557,12 @@ struct ActiveTool {
     arguments: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ToolUseState {
-    NotSeen,
-    Seen,
-}
-
 struct AnthropicStreamState {
     events: super::shared::SseResponseStream,
     cancellation: CancellationToken,
     pending: VecDeque<Result<ProviderEvent, ProviderError>>,
     tools: BTreeMap<u32, ActiveTool>,
     ignored_blocks: HashSet<u32>,
-    tool_use_state: ToolUseState,
     tool_names: HashMap<String, String>,
     event_types: Vec<&'static str>,
     stop_reason: Option<&'static str>,
@@ -578,7 +571,6 @@ struct AnthropicStreamState {
     error_type: Option<&'static str>,
     usage: TokenUsage,
     done: bool,
-    incomplete: bool,
 }
 
 impl AnthropicStreamState {
@@ -599,7 +591,6 @@ impl AnthropicStreamState {
             pending,
             tools: BTreeMap::new(),
             ignored_blocks: HashSet::new(),
-            tool_use_state: ToolUseState::NotSeen,
             tool_names,
             event_types: Vec::with_capacity(MAX_DIAGNOSTIC_EVENT_TYPES),
             stop_reason: None,
@@ -608,7 +599,6 @@ impl AnthropicStreamState {
             error_type: None,
             usage: TokenUsage::default(),
             done: false,
-            incomplete: false,
         }
     }
 
@@ -747,9 +737,6 @@ impl AnthropicStreamState {
             "content_block_delta" => self.content_block_delta(event)?,
             "content_block_stop" => self.stop_content_block(event)?,
             "message_delta" => {
-                if self.stop_reason == Some("max_tokens") {
-                    self.incomplete = true;
-                }
                 if let Some(input) = event.pointer("/usage/input_tokens").and_then(Value::as_u64) {
                     self.usage.input = input;
                 }
@@ -780,9 +767,7 @@ impl AnthropicStreamState {
             }
             "message_stop" => {
                 self.stop_seen = true;
-                if self.stop_reason == Some("max_tokens")
-                    && self.tool_use_state == ToolUseState::Seen
-                {
+                if self.stop_reason == Some("max_tokens") {
                     self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
                     return Err(ProviderError::MaxTokens);
                 }
@@ -811,11 +796,7 @@ impl AnthropicStreamState {
                     }));
                 }
                 self.pending.push_back(Ok(ProviderEvent::Usage(self.usage)));
-                self.pending.push_back(Ok(if self.incomplete {
-                    ProviderEvent::Incomplete
-                } else {
-                    ProviderEvent::Completed
-                }));
+                self.pending.push_back(Ok(ProviderEvent::Completed));
             }
             "error" => {
                 let error_type = event
@@ -861,7 +842,6 @@ impl AnthropicStreamState {
             .and_then(Value::as_str)
             .ok_or(ProviderError::Protocol)?;
         if block_type == "tool_use" {
-            self.tool_use_state = ToolUseState::Seen;
             let id = block
                 .get("id")
                 .and_then(Value::as_str)
