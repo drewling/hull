@@ -42,6 +42,19 @@ struct PaletteActivationHarness {
     shell: gpui::Entity<super::AppShell>,
 }
 
+fn assert_rendered_accessibility_labels(window: &gpui::Window, expected: &[&str]) {
+    let labels = gpui_kit::base::test_support::snapshots(window)
+        .into_iter()
+        .filter_map(|snapshot| snapshot.label().map(str::to_owned))
+        .collect::<Vec<_>>();
+    for label in expected {
+        assert!(
+            labels.iter().any(|rendered| rendered == label),
+            "expected rendered accessibility label {label:?}, got {labels:?}"
+        );
+    }
+}
+
 fn new_shortcuts_shell(
     window: &mut gpui::Window,
     cx: &mut gpui::Context<PaletteActivationHarness>,
@@ -178,7 +191,12 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
         assert_eq!(shell.snapshot.screen, AppScreen::Loading);
         assert!(shell.project_list_error);
         assert!(!shell.project_list_loading);
-        assert!(!shell.uses_project_switcher_only_sidebar());
+    });
+    window.update(|window, _| {
+        assert_rendered_accessibility_labels(
+            window,
+            &["Inbox, count unknown", "Settings and shortcuts", "Retry"],
+        );
     });
 
     window.update(|window, cx| {
@@ -207,9 +225,11 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
         assert_eq!(shell.snapshot.project_name, None);
         assert!(shell.snapshot.recent_projects.is_empty());
         assert_eq!(shell.destination, super::AppDestination::HullConversation);
-        assert!(shell.uses_project_switcher_only_sidebar());
         assert!(!shell.project_list_loading);
         assert!(!shell.project_list_error);
+    });
+    window.update(|window, _| {
+        assert_rendered_accessibility_labels(window, &["Inbox", "Settings and shortcuts"]);
     });
 
     window.update(|window, cx| {
@@ -246,8 +266,17 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
         assert_eq!(shell.snapshot.screen, AppScreen::NoProject);
         assert_eq!(shell.project_items.len(), 1);
         assert_eq!(shell.project_items[0].name, "Existing project");
-        assert!(!shell.uses_project_switcher_only_sidebar());
         assert_eq!(shell.destination, super::AppDestination::HullConversation);
+    });
+    window.update(|window, _| {
+        assert_rendered_accessibility_labels(
+            window,
+            &[
+                "Inbox",
+                "Settings and shortcuts",
+                "Project Existing project",
+            ],
+        );
     });
 
     window.update(|window, cx| {
@@ -271,8 +300,24 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
         assert_eq!(shell.snapshot.screen, AppScreen::NoProject);
         assert!(shell.project_list_error);
         assert!(!shell.project_list_loading);
-        assert!(!shell.uses_project_switcher_only_sidebar());
         assert_eq!(shell.project_items.len(), 1);
+    });
+    window.update(|window, _| {
+        assert_rendered_accessibility_labels(
+            window,
+            &[
+                "Inbox, count unknown",
+                "Settings and shortcuts",
+                "Retry",
+                "Project Existing project",
+            ],
+        );
+    });
+
+    window.simulate_resize(size(px(540.), px(480.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, _| {
+        assert_rendered_accessibility_labels(window, &["Inbox", "Settings and shortcuts"]);
     });
 
     window.update(|window, cx| {
@@ -300,7 +345,9 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
         assert_eq!(shell.snapshot.screen, AppScreen::NoProject);
         assert!(shell.project_items.is_empty());
         assert!(!shell.project_list_error);
-        assert!(shell.uses_project_switcher_only_sidebar());
+    });
+    window.update(|window, _| {
+        assert_rendered_accessibility_labels(window, &["Inbox", "Settings and shortcuts"]);
     });
 }
 
