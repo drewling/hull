@@ -1,6 +1,6 @@
 # Slice 04 progress
 
-Partially implemented. Slice 03b and the Pod entity/projection prerequisites are present. This work adds persisted lead designation and a Runtime authority boundary, while the remaining Slice 04 capabilities stay in the order below. No separate HR agent: slice 05's one operator owns staffing and repair. Reuse existing commands/events; no new table or crate without bringing the need to main-lead first.
+Partially implemented. Slice 03b's Runtime/Store foundation is in progress; App picker integration and slice acceptance remain outstanding. The Pod entity/projection prerequisites are present. This work adds persisted lead designation and a Runtime authority boundary, while the remaining Slice 04 capabilities stay in the order below. No separate HR agent: slice 05's one operator owns staffing and repair. Reuse existing commands/events; no new table or crate without bringing the need to main-lead first.
 
 ## Next, in order
 

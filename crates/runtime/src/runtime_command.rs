@@ -4,7 +4,9 @@ use crate::{
     CreateSliceInput, CreateWorkInput, ProjectId, RenamePodInput, RunId, SetSeatPodInput,
     StartTerminalInput, StopTerminalInput, TaskId,
 };
-use hull_core::{Message, OwnerFence, QueueItemId, Scope, SeatId, SourceRevision};
+use hull_core::{
+    Message, OwnerFence, QueueItemId, Scope, SeatId, SourceRevision, WorkHandoffContext,
+};
 use hull_providers::{ProviderEffort, RouteId};
 use std::path::PathBuf;
 
@@ -51,6 +53,15 @@ pub enum RuntimeCommand {
         queue_item: QueueItemId,
         owner: SeatId,
     },
+    CreateTaskWithInput {
+        command_id: CommandId,
+        project: ProjectId,
+        task: TaskId,
+        title: String,
+        queue_item: QueueItemId,
+        owner: SeatId,
+        input: ArtifactRef,
+    },
     SetWorkExecutionInput {
         command_id: CommandId,
         project: ProjectId,
@@ -76,6 +87,7 @@ pub enum RuntimeCommand {
         from_owner: SeatId,
         to_owner: SeatId,
         fence: OwnerFence,
+        context: WorkHandoffContext,
     },
     SetObligationBlocked {
         command_id: CommandId,

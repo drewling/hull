@@ -1,6 +1,6 @@
 //! Headless command surface over the public Runtime facade.
 
-use crate::SeatTurnLimit;
+use crate::{ProviderRequestDefaults, SeatTurnLimit};
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash,
     DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
@@ -76,6 +76,11 @@ pub enum CliCommand {
     SeatTranscript {
         seat: String,
     },
+    SeatContext {
+        seat: String,
+        system_prompt: Option<String>,
+        append_system_prompt: Option<String>,
+    },
     SeatSend {
         seat: String,
         text: String,
@@ -115,6 +120,14 @@ pub enum CliCommand {
         task: String,
         project: Option<String>,
     },
+    TaskInput {
+        task: String,
+        project: Option<String>,
+    },
+    SeatRetry {
+        seat: String,
+        task: String,
+    },
     RoutineCreate {
         definition: PathBuf,
     },
@@ -152,6 +165,29 @@ pub use pipe::{
     PipeRunLock, render_output, render_stream_event, resolve_pipe_input, run_foreground,
     run_pipe_prompt,
 };
+#[cfg(test)]
+pub(crate) async fn process_foreground_tick_for_test(
+    runtime: &Runtime,
+    project: ProjectId,
+    host_routes: &crate::HostProviderRoutes,
+    holder: &str,
+    source_revision: &SourceRevision,
+    wake_retry_after: &mut std::collections::HashMap<WakeId, tokio::time::Instant>,
+) -> Result<(), CliError> {
+    pipe::process_foreground_tick(
+        runtime,
+        project,
+        host_routes,
+        holder,
+        source_revision,
+        crate::lifecycle::IdlePolicy {
+            enabled: false,
+            idle_after: chrono::Duration::zero(),
+        },
+        wake_retry_after,
+    )
+    .await
+}
 #[cfg(test)]
 use seat_send::message_for_send;
 use seat_send::send;
@@ -205,12 +241,21 @@ async fn open_runtime_inner(
     data_dir: &Path,
     coordinator_busy_message: Option<&str>,
 ) -> Result<(Runtime, ProjectId), CliError> {
-    fs::create_dir_all(data_dir)
-        .map_err(|error| CliError(format!("create data directory: {error}")))?;
-    let project = load_or_create_project_id(data_dir)?;
-    let launch_root =
-        env::current_dir().map_err(|error| CliError(format!("read current directory: {error}")))?;
-    let opened = match crate::open_host_runtime(data_dir, project, &launch_root).await {
+    let runtime_data_dir = data_dir.to_path_buf();
+    let setup_data_dir = runtime_data_dir.clone();
+    // Dropping this future does not stop an already-started blocking task. Workspace setup may
+    // therefore finish in the background; Store acquisition remains the subsequent coordinator-gated step.
+    let (project, launch_root) = tokio::task::spawn_blocking(move || {
+        fs::create_dir_all(&setup_data_dir)
+            .map_err(|error| CliError(format!("create data directory: {error}")))?;
+        let project = load_or_create_project_id(&setup_data_dir)?;
+        let launch_root = env::current_dir()
+            .map_err(|error| CliError(format!("read current directory: {error}")))?;
+        Ok::<_, CliError>((project, launch_root))
+    })
+    .await
+    .map_err(|_| CliError("initialize CLI workspace: blocking worker failed".into()))??;
+    let opened = match crate::open_host_runtime(&runtime_data_dir, project, &launch_root).await {
         Ok(opened) => opened,
         Err(crate::OpenHostRuntimeError::Store(
             hull_store::StoreError::CoordinatorAlreadyRunning,
@@ -243,17 +288,31 @@ async fn open_runtime_inner(
 fn load_or_create_project_id(data_dir: &Path) -> Result<ProjectId, CliError> {
     let path = data_dir.join("project-id");
     match fs::read_to_string(&path) {
-        Ok(value) => uuid::Uuid::parse_str(value.trim())
-            .map(ProjectId::from_uuid)
-            .map_err(|_| CliError("saved workspace identity is invalid".into())),
+        Ok(value) => parse_project_id(&value),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let project = ProjectId::new();
-            fs::write(&path, project.as_uuid().to_string())
-                .map_err(|error| CliError(format!("write workspace identity: {error}")))?;
-            Ok(project)
+            let temporary_path = data_dir.join(format!(".project-id-{}.tmp", project.as_uuid()));
+            let create_result = fs::write(&temporary_path, project.as_uuid().to_string())
+                .and_then(|()| fs::hard_link(&temporary_path, &path));
+            let _ = fs::remove_file(&temporary_path);
+            match create_result {
+                Ok(()) => Ok(project),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let value = fs::read_to_string(&path)
+                        .map_err(|error| CliError(format!("read workspace identity: {error}")))?;
+                    parse_project_id(&value)
+                }
+                Err(error) => Err(CliError(format!("write workspace identity: {error}"))),
+            }
         }
         Err(error) => Err(CliError(format!("read workspace identity: {error}"))),
     }
+}
+
+fn parse_project_id(value: &str) -> Result<ProjectId, CliError> {
+    uuid::Uuid::parse_str(value.trim())
+        .map(ProjectId::from_uuid)
+        .map_err(|_| CliError("saved workspace identity is invalid".into()))
 }
 
 /// Executes a request against the same Runtime methods available to the desktop app.
@@ -298,12 +357,10 @@ pub async fn execute_with_cancellation(
             "run requires the foreground command runner".into(),
         )),
         CliCommand::Status => status(runtime, project).await,
-        CliCommand::Seats => {
-            let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-            serde_json::to_value(snapshot).map_err(json_error)
-        }
-        CliCommand::SeatTranscript { seat } => {
-            transcript::transcript(runtime, project, seat, cancellation).await
+        command @ (CliCommand::Seats
+        | CliCommand::SeatTranscript { .. }
+        | CliCommand::SeatContext { .. }) => {
+            execute_seat_read(runtime, project, command, cancellation).await
         }
         CliCommand::SeatSend {
             seat,
@@ -362,6 +419,9 @@ pub async fn execute_with_cancellation(
             task,
             project: selected,
         } => work::work_status(runtime, project, selected.as_deref(), task).await,
+        command @ (CliCommand::TaskInput { .. } | CliCommand::SeatRetry { .. }) => {
+            execute_task_recovery(runtime, project, command).await
+        }
         command @ (CliCommand::RoutineCreate { .. }
         | CliCommand::RoutineList
         | CliCommand::RoutinePause { .. }
@@ -381,6 +441,59 @@ pub async fn execute_with_cancellation(
             ))
             .await
         }
+    }
+}
+
+async fn execute_seat_read(
+    runtime: &Runtime,
+    project: ProjectId,
+    command: &CliCommand,
+    cancellation: CancellationToken,
+) -> Result<Value, CliError> {
+    match command {
+        CliCommand::Seats => {
+            let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+            serde_json::to_value(snapshot).map_err(json_error)
+        }
+        CliCommand::SeatTranscript { seat } => {
+            transcript::transcript(runtime, project, seat, cancellation).await
+        }
+        CliCommand::SeatContext {
+            seat,
+            system_prompt,
+            append_system_prompt,
+        } => {
+            let seat = parse_id::<SeatId>(seat, "seat")?;
+            let snapshot = runtime
+                .prompt_context(
+                    project,
+                    seat,
+                    crate::PromptContextOptions {
+                        system_prompt: system_prompt.clone(),
+                        append_system_prompt: append_system_prompt.clone(),
+                    },
+                )
+                .await?;
+            serde_json::to_value(snapshot).map_err(json_error)
+        }
+        _ => Err(CliError("invalid seat inspection command".into())),
+    }
+}
+
+async fn execute_task_recovery(
+    runtime: &Runtime,
+    project: ProjectId,
+    command: &CliCommand,
+) -> Result<Value, CliError> {
+    match command {
+        CliCommand::TaskInput {
+            task,
+            project: selected,
+        } => work::task_input(runtime, project, selected.as_deref(), task).await,
+        CliCommand::SeatRetry { seat, task } => {
+            Box::pin(seat_send::retry(runtime, project, seat, task)).await
+        }
+        _ => Err(CliError("invalid task recovery command".into())),
     }
 }
 
@@ -772,6 +885,32 @@ mod tests {
             Some(launch_directory.as_path())
         );
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cli_startup_rejects_invalid_saved_workspace_identity_before_opening_store() {
+        let data_dir = tempfile::tempdir().unwrap();
+        fs::write(data_dir.path().join("project-id"), "not-a-uuid").unwrap();
+
+        assert!(matches!(
+            open_runtime(data_dir.path()).await,
+            Err(error) if error.to_string() == "saved workspace identity is invalid"
+        ));
+        assert!(!data_dir.path().join("hull.sqlite").exists());
+    }
+
+    #[tokio::test]
+    async fn overlapping_cli_startup_setup_keeps_one_workspace_identity() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let first_dir = data_dir.path().to_path_buf();
+        let second_dir = first_dir.clone();
+
+        let (first, second) = tokio::join!(
+            tokio::task::spawn_blocking(move || load_or_create_project_id(&first_dir)),
+            tokio::task::spawn_blocking(move || load_or_create_project_id(&second_dir)),
+        );
+
+        assert_eq!(first.unwrap().unwrap(), second.unwrap().unwrap());
     }
 
     #[tokio::test]

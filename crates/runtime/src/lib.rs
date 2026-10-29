@@ -43,6 +43,7 @@ mod project_recently_done;
 mod project_search;
 mod project_shell;
 mod project_undo;
+pub mod prompt_context;
 mod provider_connection;
 mod provider_error_class;
 mod provider_stream;
@@ -57,6 +58,8 @@ mod runtime_control;
 mod runtime_error;
 mod runtime_lifecycle;
 mod runtime_read;
+mod seat_credentials;
+pub mod seat_model;
 mod seat_view;
 mod shell;
 mod skill_tool;
@@ -66,6 +69,7 @@ mod store_workers;
 mod team_composition;
 pub mod terminal;
 mod todo;
+mod tool_activity;
 mod tool_dispatch;
 mod tool_failure_loop;
 mod tool_schema;
@@ -89,6 +93,7 @@ pub use host_config::{
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, CommandId,
     EventCursor, LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode,
+    SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget,
     SetPresenceInput, UserModelId, WorkExecutionInputPin, WorkExecutionInputV1,
 };
 pub use hull_providers::{
@@ -106,6 +111,10 @@ pub use project_events::ProjectEventSubscription;
 pub use project_list_events::ProjectListEventSubscription;
 pub use project_recently_done::ProjectRecentlyDoneSnapshot;
 pub use project_undo::{ProjectUndoConflict, ProjectUndoResult};
+pub use prompt_context::{
+    PromptContextLayer, PromptContextOptions, PromptContextSnapshot, PromptLayerKind,
+    TokenMeasurement,
+};
 pub use provider_connection::{
     ProviderConnectOutcome, ProviderConnectionError, ProviderConnectionOption,
     ProviderRecoveryStatus, ProviderRouteSelectionOutcome,
@@ -118,6 +127,11 @@ pub use routines::RoutineNextRunPreview;
 pub use runtime_command::RuntimeCommand;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
 pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
+pub use seat_credentials::{
+    SeatModelCredentialObservation, SeatModelCredentialRoute, SeatModelCredentialStatus,
+    SeatModelCredentialUnknownReason,
+};
+pub use seat_model::{SeatModelRouteStatus, SeatModelSelectionView, SeatModelUnavailableReason};
 pub use seat_view::{
     ControlLease, DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatControlAcquisition,
     SeatMessageDelivery, SeatMessageExecution, SubmitHeldDeliveryInput, TranscriptContentPage,
@@ -127,6 +141,7 @@ pub use terminal::{
     StartTerminalInput, StopTerminalInput, TerminalCursor, TerminalInputOutcome,
     TerminalOutputChunk, TerminalOutputPage, TerminalSessionInfo, TerminalSize,
 };
+pub use tool_activity::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription};
 pub use user_model::{
     BehaviorIngestionProgress, BehaviorPair, ConversationMessage, GenerateDecisionProposalInput,
     ImportAdoptionSelection, ImportCandidate, ImportCandidateState, ImportParseError,
@@ -157,9 +172,9 @@ pub use hull_store::{
     ProjectRecentlyDonePage, ProjectRecord, ProjectRoster, ProposalTerminalTransition,
     RecoveryStart, RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput,
     RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
-    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatRecord, SeatTurnLimit,
-    SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure,
-    WakeIntent, WorkSnapshot,
+    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt,
+    SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store, StoreError,
+    UserModelSnapshot, WakeFailure, WakeIntent, WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
@@ -193,7 +208,7 @@ use lifecycle::{IdleDecision, IdlePolicy};
 use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;
 #[cfg(test)]
-use project_shell::project_shell_timeout_seconds;
+use project_shell::{project_shell_timeout_seconds, validate_project_shell_arguments};
 use skills::SkillRegistry;
 use std::{
     collections::{HashMap, HashSet},
@@ -220,8 +235,6 @@ const OWNER_LEASE_SECONDS: i64 = 300;
 pub const WAKE_OWNER_LEASE_SECONDS: i64 = OWNER_LEASE_SECONDS;
 const OWNER_RENEW_INTERVAL_SECONDS: u64 = 60;
 const PROVISIONAL_CAPACITY: usize = 128;
-const DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS: u64 = 10 * 60;
-const MAX_PROJECT_SHELL_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
 const LEGACY_SEAT_SYSTEM_PROMPT: &str = "Never do any of these without asking the user first: spend money, send anything client-facing, do irreversible harm outside the project, or send data to providers or sources the user did not configure.";
 const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Avoid irreversible harm outside the project and think twice before anything that cannot be undone.";
 
@@ -419,6 +432,8 @@ enum GenerateOutcome {
     },
 }
 
+const MAX_DECISION_PROJECT_CONTEXT: usize = 10_000;
+
 /// Host-constructed read scope for local-user decision pages.
 ///
 /// The application must derive this project allowlist from its current local-owner/project
@@ -440,7 +455,9 @@ impl DecisionReadContext {
     pub fn for_local_user(mut authorized_projects: Vec<ProjectId>) -> Result<Self, RuntimeError> {
         authorized_projects.sort_unstable();
         authorized_projects.dedup();
-        if authorized_projects.is_empty() || authorized_projects.len() > 100 {
+        if authorized_projects.is_empty()
+            || authorized_projects.len() > MAX_DECISION_PROJECT_CONTEXT
+        {
             return Err(RuntimeError::InvalidDecisionReadContext);
         }
         Ok(Self {
@@ -594,6 +611,7 @@ struct RuntimeInner {
     user_model_rewrites: Mutex<HashSet<(UserModelId, ProjectId)>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
     admitted: broadcast::Sender<RunAdmitted>,
+    tool_activity: Arc<tool_activity::ToolActivityRegistry>,
     shutting_down: AtomicBool,
     changed: tokio::sync::Notify,
     routine_scheduler_changed: Arc<tokio::sync::Notify>,
@@ -612,8 +630,22 @@ struct RuntimeInner {
     #[cfg(test)]
     checkpoint_after_verify_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
-    wake_after_claim_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    wake_after_claim_hook: Mutex<Option<WakeAfterClaimHook>>,
+    #[cfg(test)]
+    cli_task_created_hook: Mutex<Option<CliTaskCreatedHook>>,
 }
+
+#[cfg(test)]
+type WakeAfterClaimHook = Box<
+    dyn FnOnce(
+            hull_store::ProjectOperationRef,
+            hull_core::OwnerFence,
+        ) -> futures_util::future::BoxFuture<'static, ()>
+        + Send,
+>;
+
+#[cfg(test)]
+type CliTaskCreatedHook = Box<dyn FnOnce(TaskId) + Send>;
 
 #[derive(Clone, Default)]
 pub(crate) struct RouteRegistry {
@@ -623,6 +655,26 @@ pub(crate) struct RouteRegistry {
 }
 
 impl Runtime {
+    /// Prepares an authoritative, redacted activity watch before a generation is submitted.
+    ///
+    /// The subscription begins Pending. It reports Active only while an authorized tool
+    /// invocation is awaited, updates its attempt when route fallback changes attempts, and
+    /// reaches Finished when the run generation exits. Dropping the subscription unregisters
+    /// it. A duplicate live subscription for the same run is rejected.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::ToolActivityAlreadyObserved`] if this run already has an activity observer.
+    pub fn prepare_tool_activity(
+        &self,
+        run: RunId,
+        attempt: AttemptId,
+    ) -> Result<ToolActivitySubscription, RuntimeError> {
+        self.inner
+            .tool_activity
+            .prepare(run, attempt)
+            .ok_or(RuntimeError::ToolActivityAlreadyObserved)
+    }
+
     pub(crate) fn route_registry_snapshot(&self) -> Result<RouteRegistry, RuntimeError> {
         self.inner
             .route_registry
@@ -805,6 +857,7 @@ impl Runtime {
             | RuntimeCommand::RenamePod(_)
             | RuntimeCommand::SetSeatPod(_)
             | RuntimeCommand::CreateTask { .. }
+            | RuntimeCommand::CreateTaskWithInput { .. }
             | RuntimeCommand::SetWorkExecutionInput { .. }
             | RuntimeCommand::CreateDecision(_)
             | RuntimeCommand::AdvanceDecisionRoute(_)
@@ -924,6 +977,7 @@ impl Runtime {
             generation_activation::ActivationResult::Started(activation) => *activation,
         };
         let generation_activation::GenerationActivation {
+            _tool_activity,
             run,
             attempt,
             scope,
@@ -956,7 +1010,13 @@ impl Runtime {
             operation: operation_owner,
         } = activation;
         let operation_ref = operation_owner.reference();
-        let agents_message = self.project_agents_context(scope.project()).await?;
+        let prompt_messages = self
+            .prompt_instruction_messages(
+                scope.project(),
+                owner,
+                has_tools && tool_dispatch != ToolDispatchMode::Disabled,
+            )
+            .await?;
 
         let prior_hook_calls = hook_runtime::hook_audit_call_ids(&transcript_history);
         let hooks_already_ran = !prior_hook_calls.is_empty();
@@ -1121,10 +1181,8 @@ impl Runtime {
                 tool_schemas.push(registration.schema().clone());
             }
             tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
-            let mut conversation = messages.clone();
-            if let Some(agents_message) = &agents_message {
-                conversation.push(agents_message.clone());
-            }
+            let mut conversation = prompt_messages.clone();
+            conversation.extend(messages.iter().cloned());
             let hook_call_ids = hook_runtime::hook_audit_call_ids(&transcript_history);
             let projected_transcript =
                 generation_activation::transcript_without_builtin_prompt(&transcript_history)
@@ -1161,19 +1219,6 @@ impl Runtime {
             let mut todo_nudge_sent = false;
             let generation_result: Result<(), RuntimeError> = async {
                 conversation.insert(0, default_system_message.clone());
-                if has_tools
-                    && tool_dispatch != ToolDispatchMode::Disabled
-                    && let Some(index) = self.skill_model_index(project).await
-                {
-                    conversation.insert(
-                        1,
-                        Message::new(
-                            MessageId::new(),
-                            Role::System,
-                            vec![ContentBlock::Text { text: index }],
-                        ),
-                    );
-                }
                 let transcript_ids = projected_transcript
                     .iter()
                     .map(Message::id)
@@ -1995,6 +2040,7 @@ impl Runtime {
                         .await
                     {
                         Ok(_) => {
+                            self.inner.tool_activity.set_attempt(run, next_attempt_id);
                             let next_active = ActiveRun {
                                 cancellation: cancellation.clone(),
                                 fence: lease.fence,

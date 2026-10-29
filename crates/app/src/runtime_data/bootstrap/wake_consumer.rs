@@ -56,16 +56,11 @@ pub(super) async fn run(
                     continue;
                 }
             };
-            let (Some(route), Some(route_source)) = (routes.default_route, routes.route_source)
-            else {
-                tracing::warn!(%project, "automatic wake delivery is paused because no host route is configured");
-                continue;
-            };
-            let defaults = routes
-                .request_defaults
-                .iter()
-                .find(|(configured_route, _)| configured_route == &route)
-                .map(|(_, defaults)| *defaults);
+            // Wake dispatch resolves the target seat's saved model selection in Runtime. The
+            // host route snapshot is only a compatibility fallback, not a prerequisite or a
+            // source of request limits for scheduled work.
+            let route = routes.default_route;
+            let route_source = routes.route_source;
             let scan_now = match context.runtime.scheduler_now() {
                 Ok(now) => now,
                 Err(error) => {
@@ -84,7 +79,6 @@ pub(super) async fn run(
                 &holder,
                 route,
                 route_source,
-                defaults,
                 scan_now,
                 MAX_DUE_WAKE_PAGE_SIZE,
                 &mut stop,
@@ -117,9 +111,8 @@ async fn scan_due_wakes(
     runtime: &Runtime,
     project: ProjectId,
     holder: &str,
-    route: hull_runtime::RouteId,
-    route_source: hull_core::SourceRevision,
-    defaults: Option<hull_runtime::ProviderRequestDefaults>,
+    route: Option<hull_runtime::RouteId>,
+    route_source: Option<hull_core::SourceRevision>,
     scan_now: Timestamp,
     limit: usize,
     stop: &mut oneshot::Receiver<()>,
@@ -153,8 +146,8 @@ async fn scan_due_wakes(
                     expires_at,
                     route: route.clone(),
                     route_source: route_source.clone(),
-                    effort: defaults.and_then(|value| value.effort),
-                    max_output_tokens: defaults.and_then(|value| value.max_output_tokens),
+                    effort: None,
+                    max_output_tokens: None,
                 })
                 .await
             {

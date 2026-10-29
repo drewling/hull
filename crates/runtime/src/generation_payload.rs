@@ -2,7 +2,9 @@ use crate::project_operation::ProjectOperationOwner;
 use crate::{RouteRegistry, RuntimeError, ToolDispatchMode, UserModelRewriteDispatchPin};
 use hull_core::{AttemptId, Message, RunId, Scope, SeatId, SourceRevision, TaskId};
 use hull_providers::{ProviderEffort, RouteId};
-use hull_store::{HeldGenerateAdmission, SeatMessageAdmissionInput, WakeGenerateAdmission};
+use hull_store::{
+    HeldGenerateAdmission, SeatMessageAdmissionInput, SeatModelAdmission, WakeGenerateAdmission,
+};
 
 pub(super) struct GenerateInnerInput {
     pub(super) command_id: hull_core::CommandId,
@@ -26,6 +28,8 @@ pub(super) struct GenerateInnerInput {
     pub(super) seat_message: Option<SeatMessageAdmissionInput>,
     pub(super) operation: Option<ProjectOperationOwner>,
     pub(super) route_registry: Option<RouteRegistry>,
+    pub(super) use_seat_model_selection: bool,
+    pub(super) seat_model_admission: Option<SeatModelAdmission>,
 }
 
 pub(super) fn encode(input: &GenerateInnerInput) -> Result<Vec<u8>, RuntimeError> {
@@ -45,7 +49,17 @@ pub(super) fn encode(input: &GenerateInnerInput) -> Result<Vec<u8>, RuntimeError
     {
         return Err(RuntimeError::InvalidRouteSet);
     }
-    let payload = if let Some(seat_message) = input.seat_message.as_ref() {
+    if input.use_seat_model_selection
+        && (input.retry_interrupted
+            || input.seat_message.is_some()
+            || input.held_submission.is_some()
+            || input.route_plan.is_some())
+    {
+        return Err(RuntimeError::InvalidRouteSet);
+    }
+    let payload = if input.use_seat_model_selection {
+        encode_seat_model_selection(input)
+    } else if let Some(seat_message) = input.seat_message.as_ref() {
         encode_seat_message(input, seat_message)
     } else if input.tool_dispatch == ToolDispatchMode::Disabled {
         encode_text_only(input)
@@ -64,6 +78,35 @@ pub(super) fn encode(input: &GenerateInnerInput) -> Result<Vec<u8>, RuntimeError
         encode_legacy(input)
     };
     payload.map_err(RuntimeError::CommandPayloadEncodingCause)
+}
+
+fn encode_seat_model_selection(input: &GenerateInnerInput) -> serde_json::Result<Vec<u8>> {
+    if let Some(wake) = input.wake_admission.as_ref() {
+        serde_json::to_vec(&(
+            "dispatch_wake_with_seat_model_v1",
+            wake,
+            input.run,
+            input.attempt,
+            input.task,
+            &input.scope,
+            input.owner,
+            &input.messages,
+            input.max_output_tokens,
+            input.effort.map(ProviderEffort::as_str),
+        ))
+    } else {
+        serde_json::to_vec(&(
+            "generate_with_seat_model_v1",
+            input.run,
+            input.attempt,
+            input.task,
+            &input.scope,
+            input.owner,
+            &input.messages,
+            input.max_output_tokens,
+            input.effort.map(ProviderEffort::as_str),
+        ))
+    }
 }
 
 fn encode_seat_message(
@@ -269,6 +312,8 @@ mod tests {
             seat_message: None,
             operation: None,
             route_registry: None,
+            use_seat_model_selection: false,
+            seat_model_admission: None,
         };
         let expected = serde_json::to_vec(&(
             &input.run,
