@@ -933,29 +933,48 @@ fn project_list_snapshot_and_change_pages_cover_cross_project_updates() {
         .project_list_changes_after(baseline.cursor, 2)
         .unwrap();
     assert_eq!(first_page.changed_projects, vec![third]);
+    assert_eq!(first_page.changed_seat_name_projects, vec![first]);
+    assert!(first_page.has_more);
     assert_eq!(
         store
             .project_list_changes_after(baseline.cursor, 2)
             .unwrap(),
         first_page
     );
+    let fourth = ProjectId::new();
+    store
+        .create_project(CommandId::new(), fourth, "Beyond captured horizon")
+        .unwrap();
     let second_page = store
-        .project_list_changes_after(first_page.next_cursor, 2)
+        .project_list_changes_through(first_page.next_cursor, first_page.high_water, 2)
         .unwrap();
     assert_eq!(second_page.changed_projects, vec![second, first]);
+    assert!(second_page.has_more);
     let final_page = store
-        .project_list_changes_after(second_page.next_cursor, 2)
+        .project_list_changes_through(second_page.next_cursor, first_page.high_water, 2)
         .unwrap();
     assert_eq!(final_page.changed_projects, vec![second]);
+    assert!(!final_page.has_more);
+    assert_eq!(final_page.next_cursor, first_page.high_water);
+    let later_page = store
+        .project_list_changes_after(final_page.next_cursor, 2)
+        .unwrap();
+    assert_eq!(later_page.changed_projects, vec![fourth]);
 
     let current = store.project_list_snapshot(0, 10).unwrap();
     assert!(current.cursor >= final_page.next_cursor);
-    assert_eq!(current.page.projects[0].id, third);
-    assert_eq!(current.page.projects[1].id, second);
-    assert_eq!(current.page.projects[1].name, "Renamed");
-    assert_eq!(current.page.projects[1].archived_at, None);
-    assert_eq!(current.page.projects[2].id, first);
-    assert!(current.page.projects[2].archived_at.is_some());
+    let project_named = |id| {
+        current
+            .page
+            .projects
+            .iter()
+            .find(|project| project.id == id)
+            .unwrap()
+    };
+    assert_eq!(project_named(third).name, "Third");
+    assert_eq!(project_named(second).name, "Renamed");
+    assert_eq!(project_named(second).archived_at, None);
+    assert!(project_named(first).archived_at.is_some());
 }
 
 #[test]
@@ -977,6 +996,14 @@ fn project_list_change_pages_reject_invalid_bounds_and_cursors() {
             .project_list_changes_after(EventCursor::new(i64::MAX as u64 + 1), 1)
             .is_err()
     );
+    assert!(matches!(
+        store.project_list_changes_after(EventCursor::new(1), 1),
+        Err(StoreError::InvalidProjectListCursor)
+    ));
+    assert!(matches!(
+        store.project_list_changes_through(EventCursor::ZERO, EventCursor::new(1), 1),
+        Err(StoreError::InvalidProjectListCursor)
+    ));
 }
 
 #[path = "away.rs"]

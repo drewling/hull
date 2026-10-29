@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use hull_core::{
-    BriefingKind, DecisionId, DecisionState, DomainEvent, EventEnvelope, QueueItemCloseReason,
-    RunState, TaskId,
+    BriefingKind, DecisionId, DecisionState, DomainEvent, EventCursor, EventEnvelope,
+    QueueItemCloseReason, RunState, TaskId,
 };
 use rusqlite::{OptionalExtension, params};
 
@@ -13,18 +13,48 @@ use crate::StoreError;
     clippy::too_many_lines,
     reason = "This projection keeps event selection and bounded payload decoding together for one briefing snapshot."
 )]
-pub(super) fn project_events(
-    transaction: &rusqlite::Transaction<'_>,
-    events: Vec<EventEnvelope>,
-) -> Result<Vec<Candidate>, StoreError> {
-    let mut blocked: BTreeMap<(TaskId, hull_core::QueueItemId), Candidate> = BTreeMap::new();
-    let mut decisions: BTreeMap<DecisionId, Candidate> = BTreeMap::new();
-    let mut candidates = Vec::new();
-    for envelope in events {
+pub(super) struct BriefingProjection {
+    start: EventCursor,
+    high_water: EventCursor,
+    after: EventCursor,
+    candidate_limit: usize,
+    blocked: BTreeMap<(TaskId, hull_core::QueueItemId), Candidate>,
+    decisions: BTreeMap<DecisionId, Candidate>,
+    terminal: BTreeMap<EventCursor, Candidate>,
+}
+
+impl BriefingProjection {
+    pub(super) fn new(
+        start: EventCursor,
+        high_water: EventCursor,
+        after: EventCursor,
+        candidate_limit: usize,
+    ) -> Self {
+        Self {
+            start,
+            high_water,
+            after,
+            candidate_limit,
+            blocked: BTreeMap::new(),
+            decisions: BTreeMap::new(),
+            terminal: BTreeMap::new(),
+        }
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "This streaming dispatcher validates and folds each event variant in cursor order."
+    )]
+    pub(super) fn push(
+        &mut self,
+        transaction: &rusqlite::Transaction<'_>,
+        envelope: EventEnvelope,
+    ) -> Result<(), StoreError> {
         let project = envelope
             .scope
             .project()
             .ok_or(StoreError::MalformedRecord)?;
+        let event_cursor = envelope.cursor;
         let event = envelope.event.clone();
         match &event {
             DomainEvent::QueueItemClosed {
@@ -34,7 +64,7 @@ pub(super) fn project_events(
                 ..
             } => {
                 let refs = load_work_evidence(transaction, project, *task, *item, envelope.cursor)?;
-                candidates.push(candidate(
+                self.push_terminal(candidate(
                     envelope,
                     BriefingKind::WorkCompleted,
                     Some(*task),
@@ -42,14 +72,14 @@ pub(super) fn project_events(
                     None,
                     refs,
                 ));
-                blocked.remove(&(*task, *item));
+                self.blocked.remove(&(*task, *item));
             }
             DomainEvent::QueueItemClosed { task, item, .. }
             | DomainEvent::ObligationUnblocked { task, item } => {
-                blocked.remove(&(*task, *item));
+                self.blocked.remove(&(*task, *item));
             }
             DomainEvent::ObligationBlocked { task, item, .. } => {
-                blocked.insert(
+                self.blocked.insert(
                     (*task, *item),
                     candidate(
                         envelope,
@@ -68,7 +98,7 @@ pub(super) fn project_events(
                     return Err(StoreError::MalformedRecord);
                 }
                 if request.state == DecisionState::Open {
-                    decisions.insert(
+                    self.decisions.insert(
                         request.id,
                         candidate(
                             envelope,
@@ -76,7 +106,13 @@ pub(super) fn project_events(
                             request.origin.task,
                             Some(request.id),
                             None,
-                            decision_evidence(transaction, project, request.id, &request.evidence)?,
+                            decision_evidence(
+                                transaction,
+                                project,
+                                request.id,
+                                event_cursor,
+                                &request.evidence,
+                            )?,
                         ),
                     );
                 }
@@ -86,14 +122,20 @@ pub(super) fn project_events(
                 if request.scope.project() != project {
                     return Err(StoreError::MalformedRecord);
                 }
-                decisions.remove(&request.id);
-                candidates.push(candidate(
+                self.decisions.remove(&request.id);
+                self.push_terminal(candidate(
                     envelope,
                     BriefingKind::DecisionAnswered,
                     request.origin.task,
                     Some(request.id),
                     None,
-                    decision_evidence(transaction, project, request.id, &request.evidence)?,
+                    decision_evidence(
+                        transaction,
+                        project,
+                        request.id,
+                        event_cursor,
+                        &request.evidence,
+                    )?,
                 ));
             }
             DomainEvent::DecisionCancelled { snapshot, .. } => {
@@ -101,7 +143,7 @@ pub(super) fn project_events(
                 if request.scope.project() != project {
                     return Err(StoreError::MalformedRecord);
                 }
-                decisions.remove(&request.id);
+                self.decisions.remove(&request.id);
             }
             DomainEvent::RunTransitioned {
                 run,
@@ -119,7 +161,7 @@ pub(super) fn project_events(
                         |row| row.get(0),
                     )
                     .optional()?;
-                candidates.push(candidate(
+                self.push_terminal(candidate(
                     envelope,
                     kind,
                     task.map(|task| parse_task(&task)).transpose()?,
@@ -130,8 +172,50 @@ pub(super) fn project_events(
             }
             _ => {}
         }
+        Ok(())
     }
-    candidates.extend(blocked.into_values());
-    candidates.extend(decisions.into_values());
-    Ok(candidates)
+
+    pub(super) fn finish(self) -> Vec<Candidate> {
+        let start = self.start;
+        let high_water = self.high_water;
+        let after = self.after;
+        let mut candidates = self.terminal;
+        for candidate in self
+            .blocked
+            .into_values()
+            .chain(self.decisions.into_values())
+        {
+            let cursor = candidate.envelope.cursor;
+            if cursor > after && cursor <= high_water {
+                insert_earliest(&mut candidates, candidate, self.candidate_limit);
+            }
+        }
+        candidates
+            .into_values()
+            .filter(|candidate| {
+                candidate.kind == BriefingKind::Waiting || candidate.envelope.cursor > start
+            })
+            .collect()
+    }
+
+    fn push_terminal(&mut self, candidate: Candidate) {
+        let cursor = candidate.envelope.cursor;
+        if cursor <= self.after || cursor <= self.start || cursor > self.high_water {
+            return;
+        }
+        insert_earliest(&mut self.terminal, candidate, self.candidate_limit);
+    }
+}
+
+fn insert_earliest(
+    candidates: &mut BTreeMap<EventCursor, Candidate>,
+    candidate: Candidate,
+    limit: usize,
+) {
+    candidates.insert(candidate.envelope.cursor, candidate);
+    if candidates.len() > limit
+        && let Some((&last, _)) = candidates.last_key_value()
+    {
+        candidates.remove(&last);
+    }
 }
