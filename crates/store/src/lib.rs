@@ -29,6 +29,7 @@ mod execution;
 mod generate_replay;
 mod generation_admission;
 mod handoff_context;
+mod host_conversation;
 mod human_control;
 mod lifecycle;
 mod manual_context_compaction;
@@ -88,6 +89,9 @@ pub(crate) use events::{
 pub use generation_admission::{
     GenerateAdmission, GeneratePayloadHashV1, GenerateSeatModelControl, SeatMessageAdmission,
     WakeGenerateAdmission,
+};
+pub use host_conversation::{
+    HostConversationTurn, HostConversationTurnState, MAX_HOST_CONVERSATION_TEXT_BYTES,
 };
 pub(crate) use human_control::ensure_no_project_human_control;
 pub use lifecycle::OwnerLease;
@@ -185,7 +189,7 @@ pub use work_creation::CreateTaskWithInput;
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 38;
+pub const CURRENT_SCHEMA_VERSION: i64 = 39;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -222,6 +226,8 @@ pub enum StoreError {
     RecoveryTokenExhausted,
     #[error("command ID was previously used with a different payload")]
     CommandPayloadConflict,
+    #[error("host conversation turn is invalid or has an incompatible state")]
+    InvalidHostConversation,
     #[error("project does not exist")]
     ProjectNotFound,
     #[error(
