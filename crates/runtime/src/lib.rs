@@ -29,6 +29,7 @@ mod presence;
 mod project_active_work;
 mod project_active_work_from_snapshot;
 mod project_apply_patch;
+mod project_definition;
 mod project_edit;
 mod project_events;
 mod project_file_read;
@@ -102,6 +103,9 @@ pub use hull_providers::{
 };
 pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
+};
+pub use project_definition::{
+    ProjectDefinitionError, ProjectFolderImport, ProjectFolderImportError,
 };
 pub use project_events::ProjectEventSubscription;
 pub use project_list_events::ProjectListEventSubscription;
