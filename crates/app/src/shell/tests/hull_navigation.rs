@@ -6,6 +6,79 @@ use hull_core::{CommandId, ProjectId};
 use hull_runtime::{Runtime, Store};
 
 #[gpui::test]
+fn project_free_host_keeps_hull_available_when_a_project_is_created(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(gpui_kit::init);
+    let root = tempfile::tempdir().expect("isolated host directory");
+    let host = crate::shell::runtime_data::RuntimeHost::shared_at(root.path().to_path_buf())
+        .expect("project-free host starts");
+    assert!(host.selected_project_data().is_none());
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test caller executor");
+    assert!(
+        executor
+            .block_on(host.data().load_projects(0, 10))
+            .result
+            .unwrap()
+            .projects
+            .is_empty()
+    );
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let shell = new_shortcuts_shell(window, cx);
+        shell.update(cx, |shell, cx| {
+            shell.runtime_data = None;
+            shell.runtime_host = Some(host.clone());
+            shell.open_hull_conversation(window, cx);
+        });
+        PaletteActivationHarness { shell }
+    });
+    let view_id = window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(shell.destination == AppDestination::HullConversation);
+        assert!(shell.runtime_data.is_none());
+        shell.hull_conversation.as_ref().unwrap().entity_id()
+    });
+
+    let project = ProjectId::new();
+    let project_root = root.path().join("explicit-project");
+    std::fs::create_dir(&project_root).unwrap();
+    executor
+        .block_on(
+            host.data()
+                .submit_project_command(hull_runtime::RuntimeCommand::CreateProject {
+                    command_id: CommandId::new(),
+                    project,
+                    name: "Explicit project".into(),
+                    root: Some(project_root),
+                }),
+        )
+        .expect("explicit project creation uses the existing host");
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.switch_project(project, "Explicit project".into(), cx);
+            assert!(shell.destination == AppDestination::ProjectHome);
+            assert_eq!(shell.runtime_data.as_ref().unwrap().project(), project);
+            assert!(std::sync::Arc::ptr_eq(
+                shell.runtime_host.as_ref().unwrap(),
+                &host
+            ));
+            shell.open_settings(window, cx);
+            shell.open_hull_conversation(window, cx);
+            assert!(shell.destination == AppDestination::HullConversation);
+            assert_eq!(shell.runtime_data.as_ref().unwrap().project(), project);
+            assert_eq!(
+                shell.hull_conversation.as_ref().unwrap().entity_id(),
+                view_id
+            );
+        });
+    });
+}
+
+#[gpui::test]
 fn hull_navigation_retains_view_project_and_composer_focus(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     let root = tempfile::tempdir().expect("isolated data directory");
