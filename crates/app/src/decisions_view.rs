@@ -441,7 +441,7 @@ impl DecisionsView {
         cx.notify();
     }
 
-    fn snooze_selected(&mut self, cx: &mut Context<Self>) {
+    fn snooze_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.state.snooze_selected() {
             self.snoozed_toast = Some(id);
             self.confirmation = None;
@@ -452,6 +452,11 @@ impl DecisionsView {
             cx.emit(InboxCountInvalidated {
                 snoozed_count: self.state.snoozed.len(),
             });
+            if self.state.selected().is_some() {
+                self.row_focus_handle.focus(window, cx);
+            } else {
+                self.snooze_undo_focus_handle.focus(window, cx);
+            }
             cx.notify();
         }
     }
@@ -672,7 +677,7 @@ impl DecisionsView {
                 true
             }
             InboxKeyAction::Snooze => {
-                self.snooze_selected(cx);
+                self.snooze_selected(window, cx);
                 window.prevent_default();
                 true
             }

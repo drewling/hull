@@ -677,6 +677,7 @@ fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui:
             let (mut selected, _) = crate::decisions::tests::fixture();
             selected.request.scope = snoozed.request.scope;
             selected.request.question = "Selected after snooze".into();
+            let selected_id = selected.request.id;
             let mut alternate = selected.request.response_options[0].clone();
             alternate.id = hull_core::DecisionOptionId::new();
             alternate.label = "Alternate answer".into();
@@ -690,25 +691,25 @@ fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui:
             view.state.status = crate::decisions::InboxStatus::Ready;
             view.state.inbox_count = crate::decisions::InboxCountState::Ready(3);
             assert!(view.state.select(Some(snoozed_id)));
-            assert_eq!(view.state.snooze_selected(), Some(snoozed_id));
             view.detail_open = true;
-            view.snoozed_toast = Some(snoozed_id);
-            view.notices.confirm_action(
-                "Snoozed for this session. It returns on restart.",
-                Instant::now(),
-            );
             view.row_focus_handle.focus(window, cx);
+            view.snooze_selected(window, cx);
+            assert!(view.state.snoozed.contains(&snoozed_id));
+            assert_eq!(
+                view.state.selected().map(|snapshot| snapshot.request.id),
+                Some(selected_id)
+            );
+            assert!(view.row_focus_handle.is_focused(window));
             (snoozed_id, following_id)
         })
     });
     let (snoozed_id, following_id) = snoozed_id;
     window.update(|window, cx| window.draw(cx).clear(cx));
     window.update(|window, cx| {
-        view.update(cx, |view, cx| {
+        view.update(cx, |view, _cx| {
             // Initial focus can close detail in narrow test windows. Re-open it after that
-            // callback so this test exercises detail Tab routing.
+            // callback without replacing the focus established by the actual Snooze action.
             view.detail_open = true;
-            view.row_focus_handle.focus(window, cx);
         });
         window.draw(cx).clear(cx);
     });
@@ -722,7 +723,7 @@ fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui:
         );
         assert!(
             view.row_focus_handle.is_focused(window),
-            "traversal must start at the selected row"
+            "Snooze must leave focus on the replacement selected row"
         );
     });
     for (index, expected) in [
@@ -822,6 +823,31 @@ fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui:
         )
     });
     assert_eq!(undone, (true, true, true));
+
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.state
+                .rows
+                .retain(|snapshot| snapshot.request.id == snoozed_id);
+            assert!(view.state.select(Some(snoozed_id)));
+            view.detail_open = true;
+            view.row_focus_handle.focus(window, cx);
+            view.snooze_selected(window, cx);
+            assert!(view.state.selected().is_none());
+            assert!(view.snooze_undo_focus_handle.is_focused(window));
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("enter");
+    let last_row_undone = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            !view.state.snoozed.contains(&snoozed_id),
+            view.state.selected().map(|snapshot| snapshot.request.id),
+            view.notices.toast.is_none(),
+        )
+    });
+    assert_eq!(last_row_undone, (true, Some(snoozed_id), true));
 }
 
 #[test]
