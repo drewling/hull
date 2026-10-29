@@ -2,7 +2,7 @@
 
 use super::SeatTodoView;
 use crate::shell::runtime_data::{ProjectLoadError, TodoPlanLoadState};
-use gpui::{Context, prelude::*};
+use gpui::Context;
 use hull_core::TodoPlan;
 
 impl SeatTodoView {
