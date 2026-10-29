@@ -7,10 +7,11 @@ mod proposal_actions;
 mod voice;
 use keyboard::{
     InboxActionAvailability, InboxChoiceKey, InboxFocusStop, InboxKeyAction, InboxKeyContext,
-    InboxKeyInputState, InboxKeyRoute, InboxKeyRoutingContext, InboxTabTarget, inbox_choice_key,
-    inbox_key_action, inbox_key_route, inbox_tab_target, named_inbox_key_action,
-    proposal_action_is_available,
+    InboxKeyInputState, InboxKeyRoute, InboxKeyRoutingContext, inbox_choice_key, inbox_key_action,
+    inbox_key_route, named_inbox_key_action, proposal_action_is_available,
 };
+#[cfg(test)]
+use keyboard::{InboxTabTarget, inbox_tab_target};
 
 pub(crate) fn inbox_editor_tab_bindings() -> [gpui::KeyBinding; 2] {
     keyboard::editor_tab_bindings()
@@ -876,59 +877,6 @@ impl DecisionsView {
             ConfirmationKeyAction::Swallow => {}
         }
         window.prevent_default();
-        true
-    }
-
-    // Follow the standard macOS form-navigation convention: Tab advances and
-    // Shift-Tab returns through the selected row, choices, and answer editor.
-    fn handle_inbox_tab_key(
-        &mut self,
-        event: &gpui::KeyDownEvent,
-        current: InboxFocusStop,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if !self.detail_open || event.is_held || !event.keystroke.key.eq_ignore_ascii_case("tab") {
-            return false;
-        }
-        let choice_focused = self.choice_focus_handle.is_focused(window);
-        let row_focused = self.row_focus_handle.is_focused(window);
-        let snooze_undo_focused = self.snooze_undo_focus_handle.is_focused(window);
-        let has_choices = self.state.selected().is_some_and(|snapshot| {
-            !detail::answer_choices(&snapshot.request, &self.state.draft).is_empty()
-        });
-        let current = if current != InboxFocusStop::Editor && choice_focused {
-            InboxFocusStop::Choices
-        } else if current != InboxFocusStop::Editor && row_focused {
-            InboxFocusStop::Row
-        } else if current != InboxFocusStop::Editor && snooze_undo_focused {
-            InboxFocusStop::SnoozeUndo
-        } else if current != InboxFocusStop::Editor {
-            InboxFocusStop::Other
-        } else {
-            current
-        };
-        let has_snooze_undo = self.snoozed_toast.is_some() && self.notices.toast.is_some();
-        let target = inbox_tab_target(
-            event.keystroke.modifiers.shift,
-            current,
-            has_choices,
-            has_snooze_undo,
-        );
-        if (current == InboxFocusStop::SnoozeUndo || target == InboxTabTarget::SnoozeUndo)
-            && let Some(toast) = &mut self.notices.toast
-        {
-            toast.set_focused(target == InboxTabTarget::SnoozeUndo, Instant::now());
-        }
-        match target {
-            InboxTabTarget::Row => self.row_focus_handle.focus(window, cx),
-            InboxTabTarget::Choices => self.choice_focus_handle.focus(window, cx),
-            InboxTabTarget::Editor => self.editor.read(cx).focus_handle(cx).focus(window, cx),
-            InboxTabTarget::SnoozeUndo => self.snooze_undo_focus_handle.focus(window, cx),
-            InboxTabTarget::Unhandled => return false,
-        }
-        window.prevent_default();
-        cx.notify();
         true
     }
 
