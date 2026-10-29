@@ -206,7 +206,7 @@ impl UserModelView {
                 this.border_t_1().border_color(theme.border)
             })
             .hover(|style| style.bg(theme.hover))
-            .when(selected, |this| this.bg(theme.selected))
+            .when(selected, |this| this.bg(theme.hover))
             .child(
                 h_flex()
                     .w_full()
@@ -445,6 +445,7 @@ impl UserModelView {
                         .tab_stop(true)
                         .small()
                         .ghost()
+                        .focus_visible(|style| style.border_2().border_color(theme.focus))
                         .h(px(CONTROL_HEIGHT_SM))
                         .px(px(spacing::SM))
                         .on_click(move |_, _, cx| {
