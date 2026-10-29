@@ -133,6 +133,8 @@ pub enum RuntimeError {
     TerminalRejected,
     #[error("task execution input artifact is invalid or unsupported")]
     InvalidWorkExecutionInput,
+    #[error("task execution input predates retry-option pinning and cannot be retried safely")]
+    TaskRetryOptionsUnavailable,
     #[error("user-model import selection is invalid: {0}")]
     UserModelImport(#[source] crate::ImportParseError),
     #[error("user-model input or scope is invalid")]
