@@ -385,7 +385,7 @@ fn loop_stop_lookup_rejects_mismatched_event_scope_and_correlation() {
     let other_scope = Scope::new(project, Some(MissionId::new()), None).unwrap();
 
     for offset in [3, 2, 1] {
-        let cursor = decision_cursor - offset;
+        let cursor = i64::try_from(decision_cursor - offset).unwrap();
         let original: String = connection
             .query_row(
                 "SELECT payload FROM events WHERE cursor=?1",
