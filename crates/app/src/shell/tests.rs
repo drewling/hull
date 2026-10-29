@@ -219,7 +219,11 @@ fn escape_dismisses_import_notice_after_palette_and_sidebar_overlay(
 }
 
 #[gpui::test]
-fn inbox_detail_consumes_escape_before_import_notice(test_cx: &mut gpui::TestAppContext) {
+#[allow(
+    clippy::too_many_lines,
+    reason = "Shares one mounted shell to verify detail and voice Escape priority over import notices."
+)]
+fn inbox_detail_and_voice_consume_escape_before_import_notice(test_cx: &mut gpui::TestAppContext) {
     use crate::shell::runtime_data::RuntimeProjectData;
     use hull_core::{CommandId, ProjectId};
     use hull_runtime::{DecisionInboxFilter, Runtime, RuntimeCommand, Store};
@@ -317,6 +321,52 @@ fn inbox_detail_consumes_escape_before_import_notice(test_cx: &mut gpui::TestApp
                 .is_none()
         );
     });
+
+    window.simulate_resize(size(px(1280.), px(900.)));
+    for recording in [false, true] {
+        let cancellation = window.update(|window, cx| {
+            let shell = harness.read(cx).shell.clone();
+            let inbox = shell.read(cx).inbox.clone().expect("mounted inbox");
+            shell.update(cx, |shell, cx| {
+                shell.portable_import_notice = Some(super::PortableImportNotice {
+                    message: "Keep this notice while cancelling voice".to_owned(),
+                    choose_folder: true,
+                });
+                cx.notify();
+            });
+            inbox.update(cx, |inbox, cx| {
+                inbox.seed_active_voice_for_escape_test(project, recording, window, cx)
+            })
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.simulate_keystrokes("escape");
+        window.update(|_, cx| {
+            assert!(
+                cancellation.is_cancelled(),
+                "Escape must cancel active voice"
+            );
+            assert!(
+                harness
+                    .read(cx)
+                    .shell
+                    .read(cx)
+                    .portable_import_notice
+                    .is_some(),
+                "voice cancellation must not dismiss the import notice"
+            );
+        });
+        window.simulate_keystrokes("escape");
+        window.update(|_, cx| {
+            assert!(
+                harness
+                    .read(cx)
+                    .shell
+                    .read(cx)
+                    .portable_import_notice
+                    .is_none()
+            );
+        });
+    }
 }
 
 #[gpui::test]
