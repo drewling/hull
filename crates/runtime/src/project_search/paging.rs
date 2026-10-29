@@ -2,7 +2,7 @@
 //!
 //! This is not a filesystem snapshot. Entries inserted behind the cursor can be
 //! missed and renamed entries can appear twice. Unscanned matches are unknown.
-use super::{compile_relative_glob, is_confined_file, relative_display, resolve_base, walker};
+use super::{compile_relative_glob, is_confined_file, resolve_base, walker};
 use hull_core::ProjectId;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -33,6 +33,8 @@ struct Page {
     has_more: bool,
     next_cursor: Option<String>,
     scanned_entries: usize,
+    scanned_from: Option<String>,
+    scanned_through: Option<String>,
     unavailable_entries: usize,
     unscanned_matches: Option<usize>,
     order: &'static str,
@@ -60,6 +62,8 @@ pub(super) fn glob_page(request: GlobPageRequest<'_>) -> Result<String, PageErro
         has_more: false,
         next_cursor: None,
         scanned_entries: 0,
+        scanned_from: after.clone(),
+        scanned_through: after.clone(),
         unavailable_entries: 0,
         unscanned_matches: None,
         order: "path_components",
@@ -80,7 +84,14 @@ pub(super) fn glob_page(request: GlobPageRequest<'_>) -> Result<String, PageErro
                 continue;
             }
         };
-        let relative = relative_display(&root, entry.path());
+        // Never collapse distinct non-UTF-8 names into the same lossy cursor.
+        let relative = entry
+            .path()
+            .strip_prefix(&root)
+            .ok()
+            .and_then(Path::to_str)
+            .ok_or(PageError::Failed)?
+            .to_owned();
         if after
             .as_ref()
             .is_some_and(|after| at_or_before(&relative, after))
@@ -99,6 +110,9 @@ pub(super) fn glob_page(request: GlobPageRequest<'_>) -> Result<String, PageErro
         if is_match {
             // Count escaped JSON bytes, not characters or raw path bytes.
             let encoded = serde_json::to_string(&relative).map_err(|_| PageError::Failed)?;
+            if encoded.len() > MAX_PAGE_BYTES {
+                return Err(PageError::Failed);
+            }
             if !page.paths.is_empty()
                 && (page.paths.len() >= request.limit || bytes + encoded.len() > MAX_PAGE_BYTES)
             {
@@ -111,6 +125,7 @@ pub(super) fn glob_page(request: GlobPageRequest<'_>) -> Result<String, PageErro
         page.scanned_entries += 1;
         frontier = Some(relative);
     }
+    page.scanned_through = frontier.clone();
     if page.has_more {
         page.next_cursor = Some(
             serde_json::to_string(&Cursor {
