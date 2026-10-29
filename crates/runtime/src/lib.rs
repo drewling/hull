@@ -90,6 +90,7 @@ pub use host_config::{
     HostProviderRoutes, OAuthRouteProfile, OpenHostRuntime, OpenHostRuntimeError,
     ProviderRequestDefaults, configured_oauth_profiles, host_provider_routes_path,
     initialize_host_provider_routes, load_host_provider_routes, open_host_runtime,
+    open_project_free_host_runtime,
 };
 pub use host_conversation::HostConversationSubmission;
 pub use hull_core::{
