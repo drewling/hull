@@ -877,7 +877,7 @@ impl DecisionsView {
     ) -> bool {
         match action {
             InboxKeyAction::Dictate => {
-                if !self.inbox_voice_can_toggle() {
+                if !self.inbox_voice_can_toggle(window) {
                     window.prevent_default();
                     return true;
                 }
@@ -953,22 +953,6 @@ impl DecisionsView {
                 true
             }
             InboxKeyAction::Unhandled => false,
-        }
-    }
-
-    fn inbox_voice_can_toggle(&self) -> bool {
-        self.detail_open && self.state.can_answer() && self.editor_decision == self.state.selected
-    }
-
-    fn inbox_voice_action_is_visible(&self) -> bool {
-        match self.inbox_voice.state {
-            voice::VoiceState::Idle | voice::VoiceState::Draft | voice::VoiceState::Failed => {
-                self.inbox_voice_can_toggle()
-            }
-            voice::VoiceState::Starting
-            | voice::VoiceState::Recording { .. }
-            | voice::VoiceState::Transcribing { .. } => true,
-            voice::VoiceState::CancellingStart => false,
         }
     }
 
