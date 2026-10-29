@@ -140,7 +140,7 @@ impl RuntimeProjectData {
         for _ in 0..PROJECT_SCOPE_ATTEMPTS {
             match self.load_away_decision_context_attempt().await? {
                 ScopeAttempt::Ready(context) => return Ok(context),
-                ScopeAttempt::Changed => continue,
+                ScopeAttempt::Changed => {}
             }
         }
         Err(AwayDataError::ProjectListChanged)

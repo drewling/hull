@@ -19,22 +19,38 @@ use super::{AppDestination, AppShell, runtime_data::RuntimeProjectData};
 #[derive(Default)]
 pub(super) struct AwayUiState {
     policy: Option<AwayPolicy>,
-    policy_loading: bool,
-    busy: bool,
+    presence_work: PresenceWorkState,
     status_error: Option<String>,
     interval: Option<AwayInterval>,
-    interval_loading: bool,
+    returned_interval: ReturnedIntervalState,
     context: Option<DecisionReadContext>,
     items: Vec<BriefingItem>,
     next: Option<BriefingCursor>,
     page_loading: bool,
     briefing_error: Option<String>,
-    returned_interval_checked: bool,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum PresenceWorkState {
+    #[default]
+    Idle,
+    LoadingPolicy,
+    UpdatingPresence,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum ReturnedIntervalState {
+    #[default]
+    Unchecked,
+    Loading,
+    Checked,
 }
 
 impl AwayUiState {
     fn footer_status(&self) -> AwayFooterStatus {
-        if self.policy_loading || self.policy.is_none() && self.status_error.is_none() {
+        if self.presence_work == PresenceWorkState::LoadingPolicy
+            || self.policy.is_none() && self.status_error.is_none()
+        {
             AwayFooterStatus::Loading
         } else if let Some(policy) = &self.policy {
             match policy.mode {
@@ -53,23 +69,26 @@ impl AppShell {
     }
 
     pub(crate) fn away_footer_busy(&self) -> bool {
-        self.away.busy || self.away.policy_loading
+        self.away.presence_work != PresenceWorkState::Idle
     }
 
     pub(crate) fn initialize_away(&mut self, cx: &mut Context<Self>) {
-        if self.capture_mode || self.away.policy_loading || self.away.policy.is_some() {
+        if self.capture_mode
+            || self.away.presence_work != PresenceWorkState::Idle
+            || self.away.policy.is_some()
+        {
             return;
         }
-        self.away.policy_loading = true;
+        self.away.presence_work = PresenceWorkState::LoadingPolicy;
         self.away.status_error = None;
         let Some(data) = self.runtime_data.clone() else {
-            self.away.policy_loading = false;
+            self.away.presence_work = PresenceWorkState::Idle;
             self.away.status_error =
                 Some("Away status is unavailable until Runtime connects.".to_owned());
             cx.notify();
             return;
         };
-        self.fetch_away_policy(data, true, cx);
+        Self::fetch_away_policy(data, true, cx);
     }
 
     pub(crate) fn request_away_mode(
@@ -78,7 +97,7 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.away.busy || self.away.policy_loading {
+        if self.away.presence_work != PresenceWorkState::Idle {
             return;
         }
         let Some(policy) = self.away.policy.clone() else {
@@ -120,7 +139,7 @@ impl AppShell {
             mode: requested_mode,
             interval,
         };
-        self.away.busy = true;
+        self.away.presence_work = PresenceWorkState::UpdatingPresence;
         self.away.status_error = None;
         cx.notify();
         let weak = cx.entity().downgrade();
@@ -128,7 +147,6 @@ impl AppShell {
             let result = data.set_away_presence(input).await;
             let succeeded = result.is_ok();
             let _ = weak.update(cx, |shell, cx| {
-                shell.away.busy = false;
                 if let Err(error) = result {
                     shell.away.status_error = Some(format!(
                         "Away mode could not be changed: {error}. Current status is being refreshed."
@@ -137,8 +155,8 @@ impl AppShell {
                 if requested_mode == PresenceMode::Present && succeeded {
                     shell.set_destination(AppDestination::AwayBriefing, cx);
                 }
-                shell.away.policy_loading = true;
-                shell.fetch_away_policy(data.clone(), true, cx);
+                shell.away.presence_work = PresenceWorkState::LoadingPolicy;
+                Self::fetch_away_policy(data.clone(), true, cx);
                 cx.notify();
             });
         })
@@ -146,7 +164,6 @@ impl AppShell {
     }
 
     fn fetch_away_policy(
-        &mut self,
         data: RuntimeProjectData,
         load_returned_interval: bool,
         cx: &mut Context<Self>,
@@ -155,13 +172,13 @@ impl AppShell {
         cx.spawn(async move |_, cx| {
             let result = data.load_away_policy().await;
             let _ = weak.update(cx, |shell, cx| {
-                shell.away.policy_loading = false;
+                shell.away.presence_work = PresenceWorkState::Idle;
                 match result {
                     Ok(policy) => {
                         let is_present = policy.mode == PresenceMode::Present;
                         shell.away.policy = Some(policy);
                         if is_present && load_returned_interval {
-                            shell.away.returned_interval_checked = false;
+                            shell.away.returned_interval = ReturnedIntervalState::Unchecked;
                             shell.away.interval = None;
                             shell.away.context = None;
                             shell.away.items.clear();
@@ -187,17 +204,16 @@ impl AppShell {
     }
 
     fn load_latest_returned_interval(&mut self, data: RuntimeProjectData, cx: &mut Context<Self>) {
-        if self.away.interval_loading || self.away.returned_interval_checked {
+        if self.away.returned_interval != ReturnedIntervalState::Unchecked {
             return;
         }
-        self.away.interval_loading = true;
+        self.away.returned_interval = ReturnedIntervalState::Loading;
         self.away.briefing_error = None;
         let weak = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
             let result = data.load_latest_returned_away_interval().await;
             let _ = weak.update(cx, |shell, cx| {
-                shell.away.interval_loading = false;
-                shell.away.returned_interval_checked = true;
+                shell.away.returned_interval = ReturnedIntervalState::Checked;
                 match result {
                     Ok(Some(interval)) => {
                         shell.away.interval = Some(interval.clone());
@@ -298,7 +314,7 @@ impl AppShell {
             self.runtime_data.clone(),
             self.away.interval.as_ref().map(|interval| interval.id),
         ) else {
-            self.away.returned_interval_checked = false;
+            self.away.returned_interval = ReturnedIntervalState::Unchecked;
             self.away.briefing_error = None;
             if let Some(data) = self.runtime_data.clone() {
                 self.load_latest_returned_interval(data, cx);
@@ -358,7 +374,7 @@ impl AppShell {
                 .text_color(theme.text_muted)
                 .child("Events and references are shown as recorded. This view does not include decision wording or answer basis. Work already admitted before return may continue."),
         );
-        if self.away.interval_loading {
+        if self.away.returned_interval == ReturnedIntervalState::Loading {
             content = content.child("Recovering the latest returned interval…");
         }
         if let Some(error) = &self.away.briefing_error {
@@ -366,7 +382,7 @@ impl AppShell {
             let weak = shell.clone();
             content = content.child(Button::new("away-briefing-retry").label("Retry").on_click(
                 move |_, _, cx| {
-                    let _ = weak.update(cx, |shell, cx| shell.retry_away_briefing(cx));
+                    let _ = weak.update(cx, AppShell::retry_away_briefing);
                 },
             ));
         } else if self.away.page_loading {
@@ -387,16 +403,14 @@ impl AppShell {
                     Button::new("away-briefing-more")
                         .label("Load more events")
                         .on_click(move |_, _, cx| {
-                            let _ =
-                                weak.update(cx, |shell, cx| shell.request_more_away_briefing(cx));
+                            let _ = weak.update(cx, AppShell::request_more_away_briefing);
                         }),
                 );
             }
             if self.away.items.is_empty() && !self.away.page_loading {
                 content = content.child(format!("Events from interval {}", interval.id));
             }
-        } else if !self.away.interval_loading
-            && self.away.returned_interval_checked
+        } else if self.away.returned_interval == ReturnedIntervalState::Checked
             && self.away.briefing_error.is_none()
         {
             content = content.child("No returned Away interval is recorded.");
