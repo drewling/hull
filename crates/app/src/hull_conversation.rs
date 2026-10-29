@@ -152,7 +152,7 @@ impl HullConversationView {
         if self.history_load != HistoryLoad::Ready {
             return;
         }
-        let text = self.editor.read(cx).value().to_owned();
+        let text = self.editor.read(cx).value().to_string();
         if text == self.draft_text {
             return;
         }
