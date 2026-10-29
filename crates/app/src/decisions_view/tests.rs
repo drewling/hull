@@ -1557,21 +1557,28 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("stop isolated Runtime after loading Inbox");
-    window.update(|window, cx| {
-        window.blur(cx);
+    let header_focus = window.update(|window, cx| {
         window.draw(cx).clear(cx);
+        window.blur(cx);
+        // Root's Tab binding needs a focused dispatch path. Enter the first real
+        // rendered tab stop before exercising keyboard traversal through Root.
+        window.focus_next(cx);
+        window.focused(cx).expect("Inbox header has a tab stop")
     });
-    // Traverse the actual rendered header, not a parallel list of synthetic stops.
-    // Buttons intentionally do not take focus on pointer down, so clicking a tab
-    // before Shift-Tab cannot establish the keyboard starting point.
     window.simulate_keystrokes("tab");
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(window.update(|window, cx| {
-        let view = view.read(cx);
-        !view.row_focus_handle.is_focused(window)
-            && !view.choice_focus_handle.is_focused(window)
-            && !view.editor.read(cx).focus_handle(cx).is_focused(window)
-    }));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(window.focused(cx).is_some(), "Tab must retain real focus");
+        assert!(!header_focus.is_focused(window), "Tab must leave Refresh");
+    });
+    window.simulate_keystrokes("shift-tab");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            header_focus.is_focused(window),
+            "Shift-Tab must return to Refresh"
+        );
+    });
     window.simulate_keystrokes("enter");
     wait_for_status(window, crate::decisions::InboxStatus::Failed);
 
