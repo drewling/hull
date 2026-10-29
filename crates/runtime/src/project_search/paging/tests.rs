@@ -108,6 +108,29 @@ fn path_pages_reach_files_beyond_the_former_twenty_thousand_entry_ceiling() {
         fs::write(root.path().join(format!("{index:05}.rs")), "").unwrap();
     }
     let project = ProjectId::new();
+    let sparse_page = |cursor: Option<&str>| -> Value {
+        serde_json::from_str(
+            &glob_page(GlobPageRequest {
+                project,
+                root: root.path(),
+                path: None,
+                pattern: "20004.rs",
+                limit: 250,
+                scan_limit: 20_000,
+                cursor,
+                cancellation: &CancellationToken::new(),
+            })
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let sparse_first = sparse_page(None);
+    assert_eq!(sparse_first["paths"], serde_json::json!([]));
+    assert_eq!(sparse_first["has_more"], true);
+    assert!(sparse_first["unscanned_matches"].is_null());
+    let sparse_last = sparse_page(sparse_first["next_cursor"].as_str());
+    assert_eq!(sparse_last["paths"], serde_json::json!(["20004.rs"]));
+    assert_eq!(sparse_last["has_more"], false);
     let mut cursor = None;
     let mut seen = BTreeSet::new();
     let mut finished = false;

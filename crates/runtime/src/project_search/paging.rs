@@ -41,6 +41,7 @@ struct Page {
     consistency: &'static str,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct GlobPageRequest<'a> {
     pub project: ProjectId,
     pub root: &'a Path,
@@ -138,7 +139,11 @@ pub(super) fn glob_page(request: GlobPageRequest<'_>) -> Result<String, PageErro
     } else if page.unavailable_entries == 0 {
         page.unscanned_matches = Some(0);
     }
-    serde_json::to_string(&page).map_err(|_| PageError::Failed)
+    let response = serde_json::to_string(&page).map_err(|_| PageError::Failed)?;
+    if response.len() > MAX_PAGE_BYTES * 2 {
+        return Err(PageError::Failed);
+    }
+    Ok(response)
 }
 
 fn scope_key(request: &GlobPageRequest<'_>, root: &Path, base: &Path) -> Result<String, PageError> {
