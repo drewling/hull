@@ -298,6 +298,11 @@ async fn public_runtime_routes_generates_completes_reopens_and_accepts_work() {
             from_owner: h.first_seat,
             to_owner: h.successor_seat,
             fence: first_owner.fence,
+            context: hull_core::WorkHandoffContext {
+                summary: "Continue the current work.".into(),
+                next_action: "Review the existing task and proceed.".into(),
+                evidence: Vec::new(),
+            },
         })
         .await
         .unwrap();
