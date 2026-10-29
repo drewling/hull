@@ -1,4 +1,5 @@
-use super::{AppShell, RuntimeProjectData};
+use super::AppShell;
+use super::runtime_data::RuntimeHostData;
 use crate::shell::runtime_data::ProjectLoadError;
 use gpui::Context;
 use hull_core::EventCursor;
@@ -24,7 +25,7 @@ impl AppShell {
         drop(self.inbox_count_task.take());
         self.inbox_count = crate::decisions::InboxCountState::Loading;
         let excluded_decisions = self.session_snoozed_decisions.clone();
-        let Some(data) = self.runtime_data.clone() else {
+        let Some(data) = self.host_runtime_data() else {
             self.inbox_count = crate::decisions::InboxCountState::Failed;
             cx.notify();
             return;
@@ -61,7 +62,7 @@ impl AppShell {
 
     pub(super) fn start_project_list_event_consumer(
         &mut self,
-        data: RuntimeProjectData,
+        data: RuntimeHostData,
         cursor: EventCursor,
         cx: &mut Context<Self>,
     ) {
@@ -155,7 +156,7 @@ enum RefreshResult {
 }
 
 async fn refresh_project_list_after_page(
-    data: &RuntimeProjectData,
+    data: &RuntimeHostData,
     this: &gpui::WeakEntity<AppShell>,
     cx: &mut gpui::AsyncApp,
     required_cursor: EventCursor,
@@ -205,7 +206,7 @@ async fn refresh_project_list_after_page(
 }
 
 async fn refresh_inbox_after_page(
-    data: &RuntimeProjectData,
+    data: &RuntimeHostData,
     this: &gpui::WeakEntity<AppShell>,
     cx: &mut gpui::AsyncApp,
     changed_projects: &[hull_core::ProjectId],
@@ -271,7 +272,7 @@ async fn refresh_inbox_after_page(
 }
 
 async fn load_consistent_project_window(
-    data: &RuntimeProjectData,
+    data: &RuntimeHostData,
     target_count: Option<usize>,
     required_cursor: EventCursor,
 ) -> Result<ProjectListWindow, ProjectLoadError> {

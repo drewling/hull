@@ -65,7 +65,8 @@ pub(super) struct ProjectRuntimeContext {
 /// Runtime/tool contexts opened by this App host, keyed to their project identity.
 pub(super) struct ProjectRuntimeContexts {
     data_dir: Option<PathBuf>,
-    startup_project: ProjectId,
+    startup_project: Option<ProjectId>,
+    route_settings: HostProviderRouteSettings,
     root_runtime: Runtime,
     contexts: RwLock<HashMap<ProjectId, ProjectRuntimeContext>>,
     archived_projects: RwLock<HashSet<ProjectId>>,
@@ -80,22 +81,25 @@ impl ProjectRuntimeContexts {
 
     pub fn new(
         data_dir: PathBuf,
-        startup_project: ProjectId,
+        startup_project: Option<ProjectId>,
         runtime: Runtime,
         route_settings: HostProviderRouteSettings,
     ) -> Self {
         let mut contexts = HashMap::new();
-        contexts.insert(
-            startup_project,
-            ProjectRuntimeContext {
-                project: startup_project,
-                runtime: runtime.clone(),
-                route_settings,
-            },
-        );
+        if let Some(project) = startup_project {
+            contexts.insert(
+                project,
+                ProjectRuntimeContext {
+                    project,
+                    runtime: runtime.clone(),
+                    route_settings: route_settings.clone(),
+                },
+            );
+        }
         Self {
             data_dir: Some(data_dir),
             startup_project,
+            route_settings,
             root_runtime: runtime,
             contexts: RwLock::new(contexts),
             archived_projects: RwLock::new(HashSet::new()),
@@ -118,12 +122,13 @@ impl ProjectRuntimeContexts {
             ProjectRuntimeContext {
                 project: startup_project,
                 runtime: runtime.clone(),
-                route_settings,
+                route_settings: route_settings.clone(),
             },
         );
         Self {
             data_dir: None,
-            startup_project,
+            startup_project: Some(startup_project),
+            route_settings,
             root_runtime: runtime,
             contexts: RwLock::new(contexts),
             archived_projects: RwLock::new(HashSet::new()),
@@ -139,7 +144,7 @@ impl ProjectRuntimeContexts {
     }
 
     pub fn is_startup_project(&self, project: ProjectId) -> bool {
-        self.startup_project == project
+        self.startup_project == Some(project)
     }
 
     pub async fn ensure(&self, project: ProjectId) -> Result<ProjectRuntimeContext, String> {
@@ -198,13 +203,7 @@ impl ProjectRuntimeContexts {
         if verified_root.as_ref() != Some(&project_root) {
             return Err(ProjectRecoveryIssue::RootUnavailable);
         }
-        let route_settings = self
-            .contexts
-            .read()
-            .await
-            .get(&self.startup_project)
-            .map(|context| context.route_settings.clone())
-            .unwrap_or_default();
+        let route_settings = self.route_settings.clone();
 
         let context = ProjectRuntimeContext {
             project,
@@ -402,7 +401,7 @@ mod tests {
         }
         let contexts = ProjectRuntimeContexts::new(
             data_dir,
-            startup_project,
+            Some(startup_project),
             runtime,
             HostProviderRouteSettings::default(),
         );

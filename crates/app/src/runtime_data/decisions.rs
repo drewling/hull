@@ -1,5 +1,7 @@
 //! Decisions use the same bounded Tokio driver as project reads.
-use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
+#[cfg(test)]
+use super::RuntimeProjectData;
+use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
 use crate::decisions::AnswerRejection;
 use hull_core::{
     CommandId, DecisionId, DecisionSnapshot, EventCursor, EvidenceEpisode, EvidenceEpisodeId,
@@ -66,7 +68,7 @@ pub enum ProposalTransitionError {
     Retry(ProjectLoadError),
 }
 
-impl RuntimeProjectData {
+impl RuntimeHostData {
     pub async fn load_proposal_evidence(
         &self,
         model: UserModelId,

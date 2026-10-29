@@ -557,7 +557,7 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
     };
     let contexts = Arc::new(ProjectRuntimeContexts::new(
         data_dir.clone(),
-        startup_project,
+        Some(startup_project),
         startup_runtime.clone(),
         route_settings.clone(),
     ));
@@ -713,7 +713,7 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
     .unwrap();
     let contexts = Arc::new(ProjectRuntimeContexts::new(
         data_dir.clone(),
-        startup_project,
+        Some(startup_project),
         restarted_runtime.clone(),
         route_settings.clone(),
     ));

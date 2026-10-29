@@ -443,8 +443,11 @@ impl AppShell {
             let _ = this.update(cx, |shell, cx| {
                 shell.runtime_bootstrap_task = None;
                 if let Ok(host) = result {
-                    shell.runtime_data = Some(host.data());
+                    shell.runtime_data = host.selected_project_data();
                     shell.runtime_host = Some(host);
+                    if shell.runtime_data.is_none() {
+                        shell.set_destination(AppDestination::HullConversation, cx);
+                    }
                     shell.request_project_list(cx);
                     shell.request_project_home_load(cx);
                     shell.request_provider_usage_snapshot(cx);
@@ -460,7 +463,7 @@ impl AppShell {
         if self.provider_usage_task.is_some() {
             return;
         }
-        let Some(data) = self.runtime_data.clone() else {
+        let Some(data) = self.host_runtime_data() else {
             return;
         };
         self.provider_usage_task = Some(cx.spawn(async move |this, cx| {
@@ -497,7 +500,7 @@ impl AppShell {
         if self.project_list_task.is_some() || self.project_list_refreshing {
             return;
         }
-        let Some(data) = self.runtime_data.clone() else {
+        let Some(data) = self.host_runtime_data() else {
             return;
         };
         self.inbox_count_epoch = self.inbox_count_epoch.wrapping_add(1);
@@ -552,7 +555,7 @@ impl AppShell {
         if self.project_command_task.is_some() {
             return;
         }
-        let Some(data) = self.runtime_data.clone() else {
+        let Some(data) = self.host_runtime_data() else {
             self.project_notice = Some("Runtime is not connected".to_owned());
             cx.notify();
             return;
@@ -647,7 +650,7 @@ impl AppShell {
             cx.notify();
             return;
         }
-        if let Some(data) = self.runtime_data.clone() {
+        if let Some(data) = self.host_runtime_data() {
             self.reset_project_event_consumer();
             self.runtime_data = Some(data.for_project(project, name));
             self.set_destination(AppDestination::ProjectHome, cx);
@@ -740,7 +743,7 @@ impl AppShell {
         select_created: Option<(ProjectId, String)>,
         cx: &mut Context<Self>,
     ) {
-        let Some(data) = self.runtime_data.clone() else {
+        let Some(data) = self.host_runtime_data() else {
             self.project_notice = Some("Runtime is not connected".to_owned());
             cx.notify();
             return;
@@ -757,7 +760,7 @@ impl AppShell {
                     Ok(_) => {
                         if let Some((project, name)) = select_created {
                             shell.reset_project_event_consumer();
-                            if let Some(data) = shell.runtime_data.as_ref() {
+                            if let Some(data) = shell.host_runtime_data() {
                                 shell.runtime_data = Some(data.for_project(project, name));
                             }
                             shell.set_destination(AppDestination::ProjectHome, cx);
@@ -808,7 +811,7 @@ impl AppShell {
         if should_refresh_inbox_count {
             self.refresh_inbox_count(cx);
         }
-        if let (Some(cursor), Some(data)) = (snapshot_cursor, self.runtime_data.clone())
+        if let (Some(cursor), Some(data)) = (snapshot_cursor, self.host_runtime_data())
             && self.project_list_event_task.is_none()
         {
             self.start_project_list_event_consumer(data, cursor, cx);
