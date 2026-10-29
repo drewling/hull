@@ -128,7 +128,7 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
     test_cx: &mut gpui::TestAppContext,
 ) {
     use hull_core::EventCursor;
-    use hull_runtime::{ProjectListPage, ProjectListSnapshot};
+    use hull_runtime::{ProjectListItem, ProjectListPage, ProjectListSnapshot};
 
     test_cx.update(gpui_kit::init);
     let (harness, window) = test_cx.add_window_view(|window, cx| {
@@ -164,6 +164,30 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
             shell.finish_project_list_load(
                 super::ProjectListSnapshotLoadOutcome {
                     offset: 0,
+                    result: Err(super::ProjectLoadError::from(
+                        hull_runtime::RuntimeError::ShuttingDown,
+                    )),
+                },
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert_eq!(shell.snapshot.screen, AppScreen::Loading);
+        assert!(shell.project_list_error);
+        assert!(!shell.project_list_loading);
+        assert!(!shell.uses_project_switcher_only_sidebar());
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.project_list_loading = true;
+            shell.finish_project_list_load(
+                super::ProjectListSnapshotLoadOutcome {
+                    offset: 0,
                     result: Ok(ProjectListSnapshot {
                         page: ProjectListPage {
                             projects: Vec::new(),
@@ -183,6 +207,7 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
         assert_eq!(shell.snapshot.project_name, None);
         assert!(shell.snapshot.recent_projects.is_empty());
         assert_eq!(shell.destination, super::AppDestination::HullConversation);
+        assert!(shell.uses_project_switcher_only_sidebar());
         assert!(!shell.project_list_loading);
         assert!(!shell.project_list_error);
     });
@@ -191,6 +216,43 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| {
             shell.snapshot = crate::fixtures::AppSnapshot::loading("Hull".to_owned());
+            shell.project_list_loading = true;
+            shell.project_list_error = false;
+            shell.finish_project_list_load(
+                super::ProjectListSnapshotLoadOutcome {
+                    offset: 0,
+                    result: Ok(ProjectListSnapshot {
+                        page: ProjectListPage {
+                            projects: vec![ProjectListItem {
+                                id: hull_core::ProjectId::new(),
+                                name: "Existing project".to_owned(),
+                                root: None,
+                                created_at: None,
+                                order: 0,
+                                archived_at: None,
+                            }],
+                            next_offset: None,
+                        },
+                        cursor: EventCursor::ZERO,
+                    }),
+                },
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert_eq!(shell.snapshot.screen, AppScreen::NoProject);
+        assert_eq!(shell.project_items.len(), 1);
+        assert_eq!(shell.project_items[0].name, "Existing project");
+        assert!(!shell.uses_project_switcher_only_sidebar());
+        assert_eq!(shell.destination, super::AppDestination::HullConversation);
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
             shell.project_list_loading = true;
             shell.finish_project_list_load(
                 super::ProjectListSnapshotLoadOutcome {
@@ -206,9 +268,39 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
     });
     window.update(|_, cx| {
         let shell = harness.read(cx).shell.read(cx);
-        assert_eq!(shell.snapshot.screen, AppScreen::Loading);
+        assert_eq!(shell.snapshot.screen, AppScreen::NoProject);
         assert!(shell.project_list_error);
         assert!(!shell.project_list_loading);
+        assert!(!shell.uses_project_switcher_only_sidebar());
+        assert_eq!(shell.project_items.len(), 1);
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.project_list_loading = true;
+            shell.finish_project_list_load(
+                super::ProjectListSnapshotLoadOutcome {
+                    offset: 0,
+                    result: Ok(ProjectListSnapshot {
+                        page: ProjectListPage {
+                            projects: Vec::new(),
+                            next_offset: None,
+                        },
+                        cursor: EventCursor::ZERO,
+                    }),
+                },
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert_eq!(shell.snapshot.screen, AppScreen::NoProject);
+        assert!(shell.project_items.is_empty());
+        assert!(!shell.project_list_error);
+        assert!(shell.uses_project_switcher_only_sidebar());
     });
 }
 

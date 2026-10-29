@@ -235,6 +235,13 @@ impl Render for AppShell {
     }
 }
 impl AppShell {
+    fn uses_project_switcher_only_sidebar(&self) -> bool {
+        self.snapshot.screen == AppScreen::NoProject
+            && self.project_items.is_empty()
+            && !self.project_list_loading
+            && !self.project_list_error
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "Keeps mutually exclusive top-level destination layouts in their established order."
@@ -259,7 +266,7 @@ impl AppShell {
             .text_size(px(BODY_SIZE))
             .font_family(".AppleSystemUIFont");
 
-        if self.snapshot.screen == AppScreen::NoProject {
+        if self.uses_project_switcher_only_sidebar() {
             if layout.sidebar_visible {
                 let conversation_row = super::hull_conversation_sidebar::row(
                     window,
