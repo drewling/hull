@@ -1557,7 +1557,7 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("stop isolated Runtime after loading Inbox");
     window.update(|window, cx| {
-        window.blur();
+        window.blur(cx);
         window.draw(cx).clear(cx);
     });
     // Traverse the actual rendered header, not a parallel list of synthetic stops.
