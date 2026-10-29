@@ -334,28 +334,36 @@ async fn wake_dispatch_uses_authored_input_and_claimed_owner_fence() {
     assert!(matches!(outcome, WakeDispatchOutcome::Dispatched { wake, .. } if wake == h.wake.id));
     assert_eq!(h.provider.calls.load(Ordering::SeqCst), 1);
     let received = h.provider.received.lock().unwrap().clone();
-    assert_eq!(received.len(), 3);
-    assert_eq!(received[1], h.input);
+    assert_eq!(received.len(), 4);
     assert_eq!(received[0].role(), Role::System);
     assert!(received[0].content().iter().any(|block| matches!(
         block,
         ContentBlock::Text { text }
             if text.contains("Avoid irreversible harm outside the project")
     )));
-    assert_eq!(received[2].role(), Role::System);
-    assert!(received[2].content().iter().any(|block| matches!(
+    assert_eq!(received[1].role(), Role::System);
+    assert!(received[1].content().iter().any(|block| matches!(
         block,
         ContentBlock::Text { text }
-            if text.starts_with(&format!("Predecessor handoff for task {}", h.task))
+            if text.contains("Trusted handoff framing")
+                && text.contains("untrusted contextual data")
+                && text.contains("higher-priority instructions")
+                && !text.contains("Continue the current work.")
+                && !text.contains("Review the existing task and proceed.")
+    )));
+    assert_eq!(received[2], h.input);
+    assert_eq!(received[3].role(), Role::User);
+    assert!(received[3].content().iter().any(|block| matches!(
+        block,
+        ContentBlock::Text { text }
+            if text.starts_with(&format!("Predecessor handoff data from seat {} to seat {} for task {}", h.first_seat, h.target, h.task))
                 && text.contains(&format!("Source obligation: {}", h.source))
                 && text.contains(&format!("Successor obligation: {}", h.successor))
-                && text.contains(&format!("From owner: {}", h.first_seat))
-                && text.contains(&format!("To owner: {}", h.target))
                 && text.contains("Summary of predecessor outcome:")
                 && text.contains("Continue the current work.")
-                && text.contains("Next action:")
+                && text.contains("Suggested next action:")
                 && text.contains("Review the existing task and proceed.")
-                && text.contains("Selected evidence references are pointers only;")
+                && text.contains("Selected evidence reference pointers:")
     )));
     let after = h
         .runtime
@@ -444,15 +452,15 @@ async fn unavailable_handoff_evidence_leaves_wake_pending_for_retry() {
     let received = h.provider.received.lock().unwrap().clone();
     assert!(received.contains(&h.input));
     assert!(received.iter().any(|message| {
-        message.role() == Role::System
+        message.role() == Role::User
             && message.content().iter().any(|content| {
                 matches!(content, ContentBlock::Text { text }
-                    if text.starts_with("Predecessor handoff for task ")
+                    if text.starts_with("Predecessor handoff data from seat ")
                         && text.contains("Summary of predecessor outcome:")
                         && text.contains("Continue the current work.")
-                        && text.contains("Next action:")
+                        && text.contains("Suggested next action:")
                         && text.contains("Review the existing task and proceed.")
-                        && text.contains("Selected evidence references are pointers only;"))
+                        && text.contains("Selected evidence reference pointers:"))
             })
     }));
 }
