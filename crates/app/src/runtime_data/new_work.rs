@@ -3,6 +3,9 @@
 mod command;
 #[path = "new_work/input.rs"]
 mod input;
+#[cfg(test)]
+#[path = "new_work/project_selection_tests.rs"]
+mod project_selection_tests;
 use super::model_picker;
 #[path = "new_work/read.rs"]
 mod read;
@@ -746,9 +749,9 @@ impl Render for NewWorkComposer {
 mod tests {
     use super::*;
 
-    struct ComposerCloseHarness {
+    pub(super) struct ComposerCloseHarness {
         shell: Entity<AppShell>,
-        composer: Entity<NewWorkComposer>,
+        pub(super) composer: Entity<NewWorkComposer>,
     }
 
     impl Render for ComposerCloseHarness {
@@ -760,7 +763,7 @@ mod tests {
         }
     }
 
-    fn close_test_data() -> (
+    pub(super) fn close_test_data() -> (
         tempfile::TempDir,
         tokio::runtime::Runtime,
         RuntimeProjectData,
@@ -783,7 +786,7 @@ mod tests {
         (root, executor, data)
     }
 
-    fn close_test_harness<'a>(
+    pub(super) fn close_test_harness<'a>(
         test_cx: &'a mut gpui::TestAppContext,
         data: &RuntimeProjectData,
     ) -> (
