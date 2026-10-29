@@ -1,7 +1,10 @@
 use crate::{
     ConfiguredRouteSummary, Runtime, RuntimeError, SeatModelRouteStatus,
     SeatModelUnavailableReason,
-    auth::{OAuthCredentialObservationState, observe_oauth_profile_credentials},
+    auth::{
+        AuthProvider, OAuthCredentialObservationState, OAuthProfileCredentialObservation,
+        observe_oauth_profile_credentials,
+    },
 };
 use hull_core::{ProjectId, SeatId, SeatModelTarget, SourceRevision};
 use hull_providers::RouteId;
@@ -87,6 +90,22 @@ impl Runtime {
         project: ProjectId,
         seat: SeatId,
     ) -> Result<SeatModelCredentialObservation, RuntimeError> {
+        self.observe_seat_credentials_with(project, seat, |provider, route_id| async move {
+            observe_oauth_profile_credentials(data_dir, provider, &route_id).await
+        })
+        .await
+    }
+
+    pub(super) async fn observe_seat_credentials_with<F, Fut>(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        inspect: F,
+    ) -> Result<SeatModelCredentialObservation, RuntimeError>
+    where
+        F: FnOnce(AuthProvider, String) -> Fut,
+        Fut: std::future::Future<Output = OAuthProfileCredentialObservation>,
+    {
         let _operation = self.begin_public_operation()?;
         let selection = self
             .store_call(move |store| store.seat_model_selection(project, seat))
@@ -124,9 +143,7 @@ impl Runtime {
             }
             (_, Some(route)) => match route.oauth_provider {
                 Some(provider) => {
-                    let observation =
-                        observe_oauth_profile_credentials(data_dir, provider, route.id.as_str())
-                            .await;
+                    let observation = inspect(provider, route.id.to_string()).await;
                     observed_at = observation.observed_at_unix_seconds;
                     SeatModelCredentialStatus::OAuthProfile(observation.state)
                 }
