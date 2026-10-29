@@ -70,6 +70,7 @@ enum CaptureFixture {
     Sidebar,
     RevokedLead,
     RecentlyDone,
+    PortableProject,
 }
 
 struct CaptureProvider(AtomicUsize);
@@ -277,6 +278,10 @@ fn parse_args(
             CaptureFixture::RecentlyDone,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
+        Some("--portable-project-fixture") => (
+            CaptureFixture::PortableProject,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some(value) if value.starts_with('-') => return Err(()),
         Some(_) | None => (CaptureFixture::Standard, PathBuf::from(first)),
     };
@@ -288,7 +293,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture|--resolve-block-fixture|--sidebar-fixture|--revoked-lead-fixture|--recently-done-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture|--resolve-block-fixture|--sidebar-fixture|--revoked-lead-fixture|--recently-done-fixture|--portable-project-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -296,6 +301,9 @@ async fn seed(
     root: &std::path::Path,
     fixture: CaptureFixture,
 ) -> Result<String, Box<dyn std::error::Error>> {
+    if fixture == CaptureFixture::PortableProject {
+        return seed_portable_project(root).await;
+    }
     let proposal_fixture = matches!(fixture, CaptureFixture::Proposal { .. });
     let sidebar_fixture = matches!(
         fixture,
@@ -385,6 +393,59 @@ async fn seed(
     }
     runtime.shutdown(ShutdownMode::Drain).await?;
     Ok(format_seed_summary(root, project, fixture, questions.len()))
+}
+
+async fn seed_portable_project(
+    root: &std::path::Path,
+) -> Result<String, Box<dyn std::error::Error>> {
+    fs::create_dir_all(root)?;
+    let project = ProjectId::new();
+    let lead = SeatId::new();
+    let workspace = root.join("example-project");
+    let manifest_dir = workspace.join(".hull");
+    let instructions_dir = workspace.join("roles");
+    fs::create_dir_all(&manifest_dir)?;
+    fs::create_dir_all(&instructions_dir)?;
+    fs::write(root.join("project-id"), project.as_uuid().to_string())?;
+    let manifest = serde_json::json!({
+        "version": 1,
+        "project": {"id": project.to_string(), "name": "Example Project"},
+        "project_lead_seat_id": lead.to_string(),
+        "seats": [{
+            "id": lead.to_string(),
+            "name": "Builder",
+            "role": "implementer",
+            "instructions": "roles/builder.md"
+        }],
+        "pods": [],
+        "missions": []
+    });
+    fs::write(
+        manifest_dir.join("project.json"),
+        serde_json::to_vec(&manifest)?,
+    )?;
+    fs::write(
+        instructions_dir.join("builder.md"),
+        "Implement the project carefully and verify the result.",
+    )?;
+
+    let runtime = Runtime::new(
+        Store::open(root.join("hull.sqlite"))?,
+        root.join("artifacts"),
+        vec![],
+        vec![],
+    )?;
+    let imported = runtime
+        .import_project_folder(workspace)
+        .await?
+        .ok_or("portable fixture folder was not imported")?;
+    runtime.shutdown(ShutdownMode::Drain).await?;
+    Ok(format!(
+        "imported portable project {} ({}) into {}",
+        imported.name,
+        imported.project,
+        root.display()
+    ))
 }
 
 fn format_seed_summary(
