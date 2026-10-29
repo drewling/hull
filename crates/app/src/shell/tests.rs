@@ -315,7 +315,13 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
     });
 
     window.simulate_resize(size(px(540.), px(480.)));
-    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.toggle_sidebar_overlay(window, true, cx)
+        });
+        window.draw(cx).clear(cx);
+    });
     window.update(|window, _| {
         assert_rendered_accessibility_labels(window, &["Inbox", "Settings and shortcuts"]);
     });
