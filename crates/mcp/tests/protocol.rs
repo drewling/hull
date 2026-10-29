@@ -3,6 +3,10 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Stdio,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -99,6 +103,14 @@ fn log_lines(path: &Path) -> usize {
         .count()
 }
 
+struct DispatchEnd(Arc<AtomicUsize>);
+
+impl Drop for DispatchEnd {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 async fn assert_cancel_during_broker_is_uncertain(
     session: &McpSession,
     project: ProjectId,
@@ -164,19 +176,32 @@ async fn verify_http_contract(
     let revision = catalog_hash(&schemas);
     let schema = tool_schema(&schemas, "echo");
     let denied_call = make_call(project, revision.clone(), schema.clone());
+    let denied_dispatches = Arc::new(AtomicUsize::new(0));
+    let denied_dispatches_for_hook = denied_dispatches.clone();
     assert!(matches!(
         session
-            .invoke(&denied_call, &denied(), &CancellationToken::new())
+            .invoke_with_dispatch_hook(
+                &denied_call,
+                &denied(),
+                &CancellationToken::new(),
+                move || denied_dispatches_for_hook.fetch_add(1, Ordering::SeqCst),
+            )
             .await,
         Err(InvocationError::BeforeDispatch(McpError::Broker(_)))
     ));
+    assert_eq!(denied_dispatches.load(Ordering::SeqCst), 0);
     assert_eq!(log_lines(call_log), 0, "denial must prevent HTTP dispatch");
 
     let call = make_call(project, revision.clone(), schema);
+    let successful_dispatches = Arc::new(AtomicUsize::new(0));
+    let successful_dispatches_for_hook = successful_dispatches.clone();
     let result = session
-        .invoke(&call, &authorized(), &CancellationToken::new())
+        .invoke_with_dispatch_hook(&call, &authorized(), &CancellationToken::new(), move || {
+            successful_dispatches_for_hook.fetch_add(1, Ordering::SeqCst)
+        })
         .await
         .unwrap();
+    assert_eq!(successful_dispatches.load(Ordering::SeqCst), 1);
     assert_eq!(result.effect_id(), call.effect_id);
     assert_eq!(log_lines(call_log), 1);
     let auth_entries = fs::read_to_string(auth_log).unwrap();
@@ -213,12 +238,26 @@ async fn verify_http_contract(
     stalled_call.call = ToolCall::new(ToolCallId::new(), "echo", json!({"text": "stall"})).unwrap();
     stalled_call.deadline =
         Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::milliseconds(100));
+    let stalled_dispatches = Arc::new(AtomicUsize::new(0));
+    let stalled_dispatches_for_hook = stalled_dispatches.clone();
+    let stalled_guard_drops = Arc::new(AtomicUsize::new(0));
+    let stalled_guard_drops_for_hook = stalled_guard_drops.clone();
     assert!(matches!(
         session
-            .invoke(&stalled_call, &authorized(), &CancellationToken::new())
+            .invoke_with_dispatch_hook(
+                &stalled_call,
+                &authorized(),
+                &CancellationToken::new(),
+                move || {
+                    stalled_dispatches_for_hook.fetch_add(1, Ordering::SeqCst);
+                    DispatchEnd(stalled_guard_drops_for_hook)
+                },
+            )
             .await,
         Err(InvocationError::Uncertain { effect_id, .. }) if effect_id == stalled_call.effect_id
     ));
+    assert_eq!(stalled_dispatches.load(Ordering::SeqCst), 1);
+    assert_eq!(stalled_guard_drops.load(Ordering::SeqCst), 1);
     assert_eq!(
         log_lines(call_log),
         2,
