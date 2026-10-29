@@ -30,6 +30,10 @@ const BUILT_INS: &[(&str, &str)] = &[
         "Clear the current view while keeping durable history",
     ),
     ("compact", "Compact the current conversation"),
+    (
+        "compact-retry",
+        "Retry a saved compaction by its original command ID",
+    ),
     ("help", "Show available commands and shortcuts"),
     (
         "init",
@@ -367,6 +371,30 @@ pub fn parse_compact_command(text: &str) -> Result<Option<CompactCommand>, Comma
     Ok(Some(CompactCommand {
         what_to_keep: (!guidance.is_empty()).then(|| guidance.to_owned()),
     }))
+}
+
+/// Recognizes an explicit saved compaction identity, never guidance or a latest request.
+///
+/// # Errors
+/// Returns [`CommandError::InvalidArguments`] unless exactly one valid command ID is supplied.
+pub fn parse_compact_retry_command(
+    text: &str,
+) -> Result<Option<hull_core::CommandId>, CommandError> {
+    let Some(rest) = text.trim_start().strip_prefix("/compact-retry") else {
+        return Ok(None);
+    };
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return Ok(None);
+    }
+    let mut arguments = rest.split_whitespace();
+    let command = arguments.next().ok_or(CommandError::InvalidArguments)?;
+    if command.len() > 64 || arguments.next().is_some() {
+        return Err(CommandError::InvalidArguments);
+    }
+    command
+        .parse()
+        .map(Some)
+        .map_err(|_| CommandError::InvalidArguments)
 }
 
 fn skill_entry(skill: &SkillMetadata) -> CommandEntry {

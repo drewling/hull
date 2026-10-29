@@ -1,3 +1,5 @@
+#[path = "bootstrap/compact.rs"]
+mod compact;
 #[path = "decisions.rs"]
 mod decisions;
 #[path = "model_picker.rs"]
@@ -631,41 +633,6 @@ impl RuntimeProjectData {
             .ok_or(ProjectLoadError::ExecutorStopped)?
     }
 
-    async fn compact_seat_context(
-        &self,
-        seat: RuntimeSeatView,
-        compact: hull_runtime::commands::CompactCommand,
-    ) -> Result<(), String> {
-        let ViewAvailability::Available(Some(generation)) = seat.generation else {
-            return Err("Seat generation is unavailable. Refresh and try again.".to_owned());
-        };
-        let route = self.resolve_start_route()?;
-        let guard = self.tracker.begin_operation().ok_or_else(|| {
-            "The Runtime is shutting down. Reopen the project to compact context.".to_owned()
-        })?;
-        let runtime = self.runtime.clone();
-        let compact_input = hull_runtime::CompactContextInput {
-            command_id: CommandId::new(),
-            project: self.project,
-            seat: seat.seat,
-            owner: hull_core::OwnerFence::new(seat.seat, generation),
-            route: route.route,
-            what_to_keep: compact.what_to_keep,
-            effort: route.defaults.effort,
-            max_output_tokens: route.defaults.max_output_tokens,
-            cancellation: tokio_util::sync::CancellationToken::new(),
-        };
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime.compact_context(compact_input).await
-            })
-            .await
-            .map_err(|_| "The Runtime stopped before compaction could start.".to_owned())?
-            .map_err(|error| format!("Conversation compaction failed: {error}"))?;
-        Ok(())
-    }
-
     pub(crate) async fn send_seat_message(
         &self,
         seat: RuntimeSeatView,
@@ -764,6 +731,12 @@ impl RuntimeProjectData {
         let text = text.trim().to_owned();
         if text.is_empty() || seat.project != self.project {
             return Err("Write a message for the selected seat.".to_owned());
+        }
+        if let Some(command) = hull_runtime::commands::parse_compact_retry_command(&text)
+            .map_err(|error| error.to_string())?
+        {
+            self.retry_compact_seat_context(seat, command).await?;
+            return Ok(SeatMessageResult::Compacted);
         }
         let compact = hull_runtime::commands::parse_compact_command(&text)
             .map_err(|error| error.to_string())?;
