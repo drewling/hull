@@ -1049,6 +1049,7 @@ mod tests {
                         owner: SeatId::new(),
                         run: RunId::new(),
                         attempt: AttemptId::new(),
+                        tool_activity: None,
                         provisional,
                         completion,
                     }),
