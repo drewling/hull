@@ -2345,7 +2345,7 @@ async fn tool_activity_is_pending_until_authorized_dispatch_and_finishes_with_ru
                     run,
                     attempt,
                     task,
-                    scope.clone(),
+                    scope,
                     seat,
                     message_id,
                     "run the tool",
