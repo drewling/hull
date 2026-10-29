@@ -288,7 +288,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn proposal_capture_requires_runtime_data_and_targets_the_requested_decision() {
         let id = Uuid::now_v7();
         assert!(parse(&["--capture-decision", &id.to_string()]).is_err());

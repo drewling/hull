@@ -211,7 +211,7 @@ impl TranscriptView {
         cx.notify();
     }
 
-    pub(crate) fn attach_started_run(&mut self, started: StartedRun, cx: &mut Context<Self>) {
+    pub(crate) fn attach_started_run(&mut self, mut started: StartedRun, cx: &mut Context<Self>) {
         if started.project != self.target.project || started.owner != self.target.seat {
             return;
         }
@@ -256,7 +256,7 @@ impl TranscriptView {
         let activity_generation = self.tool_activity_generation;
         let provisional_activity = started
             .tool_activity
-            .as_ref()
+            .as_mut()
             .filter(|activity| activity.snapshot().run == run)
             .map(|activity| activity.receiver_mut().clone());
         if let Some(mut activity) = started.tool_activity {
@@ -358,7 +358,6 @@ impl TranscriptView {
                             cx.notify();
                         });
                     }
-                    Ok(_) => {}
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         let _ = this.update(cx, |this, cx| {
                             if this.target != target || this.run != Some(run) {
