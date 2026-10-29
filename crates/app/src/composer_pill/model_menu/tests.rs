@@ -65,7 +65,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                 },
             ],
             model_menu_open: false,
-            model_menu: Default::default(),
+            model_menu: Rc::default(),
             model_menu_status: None,
             recovery_notice: None,
             error: None,
@@ -108,27 +108,44 @@ fn model_menu_preserves_selection_on_redraw_and_never_activates_disabled_routes(
     let view = mounted.borrow().clone().expect("mounted model menu");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        view.read(cx).props.focus_handles.model.focus(window, cx);
+        let focus = view.read(cx).props.focus_handles.model.clone();
+        focus.focus(window, cx);
     });
     window.simulate_keystrokes("enter");
     window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
     window.simulate_keystrokes("down enter");
     window.run_until_parked();
     window.update(|window, cx| {
         assert_eq!(view.read(cx).selected, None);
-        view.read(cx).props.focus_handles.model.focus(window, cx);
+        let focus = view.read(cx).props.focus_handles.model.clone();
+        focus.focus(window, cx);
     });
     window.simulate_keystrokes("enter");
     window.run_until_parked();
-    let menu_id = window.update(|_, cx| {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let menu_id = window.update(|window, cx| {
         assert!(view.read(cx).props.model_menu_open);
-        view.read(cx)
+        let menu = view
+            .read(cx)
             .props
             .model_menu
             .borrow()
-            .as_ref()
-            .expect("open menu")
-            .entity_id()
+            .clone()
+            .expect("open menu");
+        assert!(
+            menu.focus_handle(cx).is_focused(window),
+            "opened menu must own keyboard focus"
+        );
+        menu.entity_id()
     });
     window.simulate_keystrokes("down down");
     window.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
@@ -148,12 +165,22 @@ fn model_menu_preserves_selection_on_redraw_and_never_activates_disabled_routes(
     window.simulate_keystrokes("enter");
     window.run_until_parked();
     window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| {
         assert_eq!(view.read(cx).selected, Some(SeatModelTarget::HostDefault));
         assert!(!view.read(cx).props.model_menu_open);
         assert!(view.read(cx).props.focus_handles.model.is_focused(window));
     });
     window.simulate_keystrokes("enter");
     window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
     window.simulate_keystrokes("escape");
     window.run_until_parked();
     window.update(|window, cx| {

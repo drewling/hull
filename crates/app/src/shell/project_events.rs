@@ -337,16 +337,7 @@ impl AppShell {
 
         self.refresh_inbox_for_project_events(*project, &page.events, window, cx);
 
-        if let Some(view) = &self.seat_view {
-            view.update(cx, |view, cx| {
-                view.refresh_model_selection(&page.events, cx)
-            });
-        }
-        if let Some(composer) = &self.new_work {
-            composer.update(cx, |composer, cx| {
-                composer.refresh_model_selection(&page.events, cx);
-            });
-        }
+        self.refresh_model_pickers(&page.events, cx);
 
         let selected_seat = self.selected_index.and_then(|index| {
             let selected_id = self.snapshot.seats.get(index)?.id.as_str();
@@ -416,6 +407,19 @@ impl AppShell {
         }
         cx.notify();
         true
+    }
+
+    fn refresh_model_pickers(&self, events: &[hull_core::EventEnvelope], cx: &mut Context<Self>) {
+        if let Some(view) = &self.seat_view {
+            view.update(cx, |view, cx| {
+                view.refresh_model_selection(events, cx);
+            });
+        }
+        if let Some(composer) = &self.new_work {
+            composer.update(cx, |composer, cx| {
+                composer.refresh_model_selection(events, cx);
+            });
+        }
     }
 
     fn apply_project_event_seat_snapshot(&mut self, snapshot: &hull_core::SeatViewSnapshot) {

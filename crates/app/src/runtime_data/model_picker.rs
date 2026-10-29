@@ -8,9 +8,12 @@ use crate::composer_pill::{ModelMenuState, ModelPickerChoice};
 
 #[path = "model_picker/choices.rs"]
 mod choices;
+#[path = "model_picker/credentials.rs"]
+mod credentials;
 #[path = "model_picker/runtime.rs"]
 mod runtime;
 
+#[allow(clippy::struct_excessive_bools)] // Menu visibility and deferred refresh are independent of I/O state.
 pub(crate) struct ModelPicker {
     data: RuntimeProjectData,
     seat: Option<SeatId>,
@@ -24,6 +27,7 @@ pub(crate) struct ModelPicker {
     refresh_after_save: bool,
     pub status: Option<String>,
     pub error: Option<String>,
+    pub credential_notice: Option<String>,
 }
 
 impl ModelPicker {
@@ -35,12 +39,13 @@ impl ModelPicker {
             selection: None,
             settings: None,
             open: false,
-            menu: Default::default(),
+            menu: std::rc::Rc::default(),
             loading: false,
             saving: false,
             refresh_after_save: false,
             status: Some("Choose an available seat to select its model.".to_owned()),
             error: None,
+            credential_notice: None,
         }
     }
 
@@ -71,7 +76,7 @@ impl ModelPicker {
             *self.menu.borrow_mut() = None;
         }
         if open && !self.saving {
-            self.reload(cx);
+            self.reload_selection(true, cx);
         }
         cx.notify();
     }
@@ -102,6 +107,11 @@ impl ModelPicker {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
+        self.reload_selection(false, cx);
+    }
+
+    fn reload_selection(&mut self, inspect_credentials: bool, cx: &mut Context<Self>) {
+        self.credential_notice = None;
         *self.menu.borrow_mut() = None;
         let Some(seat) = self.seat else {
             self.loading = false;
@@ -118,6 +128,11 @@ impl ModelPicker {
         cx.spawn(async move |this, cx| {
             let selection = data.seat_model_selection(seat).await;
             let settings = data.model_route_settings();
+            let observation = if inspect_credentials && selection.is_ok() && settings.is_ok() {
+                Some(data.observe_seat_model_credentials(seat).await)
+            } else {
+                None
+            };
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
@@ -126,6 +141,9 @@ impl ModelPicker {
                 *this.menu.borrow_mut() = None;
                 match (selection, settings) {
                     (Ok(selection), Ok(settings)) => {
+                        this.credential_notice = observation.as_ref().map(|observation| {
+                            credentials::notice(observation.as_ref(), &selection, &settings)
+                        });
                         this.selection = Some(selection);
                         this.settings = Some(settings);
                         this.status = None;

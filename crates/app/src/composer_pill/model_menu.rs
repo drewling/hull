@@ -10,7 +10,7 @@ use crate::theme::{META_SIZE, Theme, spacing};
 pub(super) fn choice_item(
     choice: ModelPickerChoice,
     handler: Option<ModelChoiceListener>,
-    theme: Theme,
+    theme: &Theme,
 ) -> PopupMenuItem {
     let disabled = choice.disabled_reason.is_some() || choice.target.is_none();
     let detail = choice
@@ -20,6 +20,7 @@ pub(super) fn choice_item(
         });
     let label = choice.label;
     let accessible_label = format!("{label}, {detail}");
+    let text_muted = theme.text_muted;
     let item = PopupMenuItem::element(move |_, _| {
         div()
             .id(accessible_label.clone())
@@ -31,7 +32,7 @@ pub(super) fn choice_item(
             .child(
                 div()
                     .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
+                    .text_color(text_muted)
                     .child(detail.clone()),
             )
     })
