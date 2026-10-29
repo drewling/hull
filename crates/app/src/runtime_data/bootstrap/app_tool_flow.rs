@@ -18,6 +18,7 @@ use hull_runtime::{CreateWorkInput, Store};
 use serde_json::{Value, json};
 use std::{
     fs,
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -422,9 +423,8 @@ async fn app_dispatched_seat_uses_shared_web_search_and_project_tools() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-#[tokio::test]
-async fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_request() {
-    let _credential = OpenAiApiKeyGuard::fixture();
+#[test]
+fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_request() {
     let temp = tempfile::tempdir().unwrap();
     let data_dir = temp.path().join("data");
     let project_root = temp.path().join("project");
@@ -457,15 +457,11 @@ async fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_
     drop(store);
     fs::write(data_dir.join("project-id"), project.as_uuid().to_string()).unwrap();
 
-    let mut host = RuntimeHost::start_at(data_dir).unwrap();
-    let data = host.data();
-
     let control_listener = listener.try_clone().unwrap();
     let control_server = std::thread::spawn(move || {
         let (mut stream, _) = control_listener.accept().unwrap();
-        let mut request_prefix = [0; 5];
-        std::io::Read::read_exact(&mut stream, &mut request_prefix).unwrap();
-        assert_eq!(&request_prefix, b"POST ");
+        let request = read_test_http_request(&mut stream);
+        assert!(request.starts_with(b"POST /v1/responses "));
         let body = concat!(
             "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Loopback control reached\"}\n\n",
             "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n",
@@ -477,54 +473,82 @@ async fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_
         );
         std::io::Write::write_all(&mut stream, response.as_bytes()).unwrap();
     });
-    let control = data
-        .start_work(app_hook_work_plan(
-            project,
-            "Verify loopback provider control",
-            "Reach the local loopback control endpoint.",
-        ))
-        .await
-        .unwrap();
-    let control_run = control.run;
-    control.completion.await.unwrap().unwrap();
+    let positive_control = run_app_hook_child("positive", &data_dir, true);
+    assert!(
+        positive_control.status.success(),
+        "positive-control child failed: {}{}",
+        String::from_utf8_lossy(&positive_control.stdout),
+        String::from_utf8_lossy(&positive_control.stderr)
+    );
     control_server.join().unwrap();
-    let control_transcript = data
-        .runtime
-        .transcript_content_page(project, control_run, None, 50, 64 * 1024)
-        .await
-        .unwrap();
-    assert!(format!("{:?}", control_transcript.blocks).contains("Loopback control reached"));
 
     fs::write(
         project_root.join("hooks.json"),
         r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"cat >/dev/null; exit 2"}]}]}}"#,
     )
     .unwrap();
-    let started = data
-        .start_work(app_hook_work_plan(
-            project,
-            "Verify App hook veto",
-            "Do not send this prompt to the provider.",
-        ))
-        .await
-        .unwrap();
-    let run = started.run;
-    started.completion.await.unwrap().unwrap();
+    let veto = run_app_hook_child("veto", &data_dir, false);
+    assert!(
+        veto.status.success(),
+        "veto child failed: {}{}",
+        String::from_utf8_lossy(&veto.stdout),
+        String::from_utf8_lossy(&veto.stderr)
+    );
 
     listener.set_nonblocking(true).unwrap();
     assert!(matches!(
         listener.accept(),
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
     ));
-    let transcript = data
-        .runtime
-        .transcript_content_page(project, run, None, 50, 64 * 1024)
-        .await
-        .unwrap();
-    let transcript_dump = format!("{:?}", transcript.blocks);
-    assert!(transcript_dump.contains("Prompt blocked by configured hook"));
-    assert!(transcript_dump.contains("hull_hook.UserPromptSubmitComplete: vetoed"));
+}
 
+#[test]
+#[ignore = "subprocess helper invoked by the App hook-veto acceptance test"]
+fn app_runtime_host_hook_veto_child_process() {
+    let mode = std::env::var("HULL_APP_HOOK_CHILD_MODE").unwrap();
+    let data_dir = PathBuf::from(std::env::var_os("HULL_APP_HOOK_DATA_DIR").unwrap());
+    let project = ProjectId::from_uuid(
+        uuid::Uuid::parse_str(&fs::read_to_string(data_dir.join("project-id")).unwrap()).unwrap(),
+    );
+    let mut host = RuntimeHost::start_at(data_dir).unwrap();
+    let data = host.data();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let positive = mode == "positive";
+        let started = data
+            .start_work(app_hook_work_plan(
+                project,
+                if positive {
+                    "Verify loopback provider control"
+                } else {
+                    "Verify App hook veto"
+                },
+                if positive {
+                    "Reach the local loopback control endpoint."
+                } else {
+                    "Do not send this prompt to the provider."
+                },
+            ))
+            .await
+            .unwrap();
+        let run = started.run;
+        started.completion.await.unwrap().unwrap();
+        let transcript = data
+            .runtime
+            .transcript_content_page(project, run, None, 50, 64 * 1024)
+            .await
+            .unwrap();
+        let transcript_dump = format!("{:?}", transcript.blocks);
+        if positive {
+            assert!(transcript_dump.contains("Loopback control reached"));
+        } else {
+            assert!(transcript_dump.contains("Prompt blocked by configured hook"));
+            assert!(transcript_dump.contains("hull_hook.UserPromptSubmitComplete: vetoed"));
+        }
+    });
     host.shutdown_and_join();
 }
 
@@ -557,23 +581,60 @@ fn app_hook_work_plan(project: ProjectId, title: &str, prompt: &str) -> WorkStar
     }
 }
 
-struct OpenAiApiKeyGuard(Option<std::ffi::OsString>);
-
-impl OpenAiApiKeyGuard {
-    fn fixture() -> Self {
-        let original = std::env::var_os("OPENAI_API_KEY");
-        // The route in this test is loopback-only, and the fixture key is never logged or sent
-        // outside the local positive-control request.
-        unsafe { std::env::set_var("OPENAI_API_KEY", "fixture-only-not-a-secret") };
-        Self(original)
+fn run_app_hook_child(
+    mode: &str,
+    data_dir: &std::path::Path,
+    with_fixture_key: bool,
+) -> std::process::Output {
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--ignored",
+            "--exact",
+            "shell::runtime_data::bootstrap::app_tool_flow::app_runtime_host_hook_veto_child_process",
+            "--nocapture",
+        ])
+        .env("HULL_APP_HOOK_CHILD_MODE", mode)
+        .env("HULL_APP_HOOK_DATA_DIR", data_dir)
+        .env_remove("OPENAI_API_KEY");
+    if with_fixture_key {
+        command.env("OPENAI_API_KEY", "fixture-only-not-a-secret");
     }
+    command.output().unwrap()
 }
 
-impl Drop for OpenAiApiKeyGuard {
-    fn drop(&mut self) {
-        match self.0.take() {
-            Some(value) => unsafe { std::env::set_var("OPENAI_API_KEY", value) },
-            None => unsafe { std::env::remove_var("OPENAI_API_KEY") },
+fn read_test_http_request(stream: &mut std::net::TcpStream) -> Vec<u8> {
+    use std::io::Read;
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let mut request = Vec::new();
+    let mut chunk = [0; 4096];
+    let mut expected_len = None;
+    loop {
+        let count = stream.read(&mut chunk).unwrap();
+        if count == 0 {
+            break;
+        }
+        request.extend_from_slice(&chunk[..count]);
+        if expected_len.is_none()
+            && let Some(header_end) = request.windows(4).position(|window| window == b"\r\n\r\n")
+        {
+            let headers = String::from_utf8_lossy(&request[..header_end]);
+            let content_length = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            expected_len = Some(header_end + 4 + content_length);
+        }
+        if expected_len.is_some_and(|expected| request.len() >= expected) {
+            break;
         }
     }
+    request
 }
