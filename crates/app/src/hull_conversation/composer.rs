@@ -1,0 +1,106 @@
+use super::*;
+
+impl HullConversationView {
+    pub(super) fn render_composer(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let editor_text = self.editor.read(cx).value();
+        let send_disabled = self.sending
+            || self.history_load != HistoryLoad::Ready
+            || editor_text.trim().is_empty();
+        let estimated_lines = editor_text
+            .lines()
+            .map(|line| line.chars().count().max(1).div_ceil(APPROX_CHARS_PER_LINE))
+            .sum::<usize>()
+            .clamp(MIN_COMPOSER_LINES, MAX_COMPOSER_LINES);
+        let editor_height = f32::from(u16::try_from(estimated_lines).unwrap_or(10))
+            * HULL_CHAT_COMPOSER_LINE_HEIGHT;
+        div()
+            .w_full()
+            .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+            .px(px(spacing::LG))
+            .pb(px(spacing::XL))
+            .flex()
+            .flex_col()
+            .gap(px(spacing::SM))
+            .when_some(self.error.clone(), |this, text| {
+                this.child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.status_error)
+                        .child(text),
+                )
+            })
+            .when(self.history_load == HistoryLoad::Failed, |content| {
+                content.child(
+                    Button::new("hull-chat-retry-load")
+                        .label("Retry loading")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.history_load = HistoryLoad::Loading;
+                            this.error = None;
+                            this.load_task = Some(this.startup_load(cx));
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(CHAT_ONLY_COPY),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded(px(SURFACE_RADIUS))
+                    .bg(theme.raised)
+                    .p(px(spacing::SM))
+                    .child(
+                        Textarea::new(&self.editor)
+                            .w_full()
+                            .disabled(self.history_load != HistoryLoad::Ready)
+                            .h(px(editor_height))
+                            .text_size(px(COMPOSER_INPUT_SIZE))
+                            .appearance(false)
+                            .bordered(false),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("Enter to send · Shift+Enter for a new line"),
+                    )
+                    .child(
+                        Button::new("hull-chat-send")
+                            .icon(if self.sending {
+                                IconName::LoaderCircle
+                            } else {
+                                IconName::ArrowUp
+                            })
+                            .accessibility_label("Send message to Hull")
+                            .tooltip("Send message to Hull")
+                            .size(px(COMPOSER_ACTION_SIZE))
+                            .rounded_full()
+                            .bg(if send_disabled {
+                                theme.selected
+                            } else {
+                                theme.accent
+                            })
+                            .text_color(if send_disabled {
+                                theme.text_muted
+                            } else {
+                                theme.on_accent
+                            })
+                            .disabled(send_disabled)
+                            .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
+                    ),
+            )
+    }
+}
