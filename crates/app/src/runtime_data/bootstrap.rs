@@ -82,6 +82,11 @@ pub(crate) struct StartedRun {
     pub owner: SeatId,
     pub run: RunId,
     pub attempt: AttemptId,
+    #[expect(
+        dead_code,
+        reason = "The dependent TranscriptView consumer is staged separately and not yet integrated."
+    )]
+    pub tool_activity: Option<hull_runtime::ToolActivitySubscription>,
     pub provisional: broadcast::Receiver<ProvisionalOutput>,
     pub completion: oneshot::Receiver<Result<CommandReceipt, RuntimeError>>,
 }
@@ -799,6 +804,7 @@ impl RuntimeProjectData {
         })?;
         let run = RunId::new();
         let attempt = AttemptId::new();
+        let tool_activity = self.runtime.prepare_tool_activity(run, attempt).ok();
         let provisional = self.runtime.subscribe_provisional();
         let runtime = self.runtime.clone();
         let input = DeliverSeatMessageInput {
@@ -843,6 +849,7 @@ impl RuntimeProjectData {
             owner: seat.seat,
             run,
             attempt,
+            tool_activity,
             provisional,
             completion,
         }))
@@ -1537,6 +1544,7 @@ impl RuntimeProjectData {
         let owner = plan.create.owner;
         let run = plan.run;
         let attempt = plan.attempt;
+        let tool_activity = runtime.prepare_tool_activity(run, attempt).ok();
         let message = plan.authored_message.clone();
         let (completion_tx, mut completion) = oneshot::channel();
         let generate = RuntimeCommand::Generate {
@@ -1561,7 +1569,7 @@ impl RuntimeProjectData {
             tokio::select! {
                 event = admitted.recv() => match event {
                     Ok(event) if event.project == project && event.task == task && event.run == run && event.attempt == attempt && event.owner == owner => {
-                        return Ok(StartedRun { project, task, owner, run, attempt, provisional, completion });
+                        return Ok(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion });
                     }
                     Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
                     Err(broadcast::error::RecvError::Closed) => return Err(WorkStartError::safe(
@@ -1584,7 +1592,7 @@ impl RuntimeProjectData {
                     if receipt_confirms_run || has_matching_admission(&mut admitted, project, task, run, attempt, owner) {
                         let (completion_tx, completion) = oneshot::channel();
                         let _ = completion_tx.send(result);
-                        return Ok(StartedRun { project, task, owner, run, attempt, provisional, completion });
+                        return Ok(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion });
                     }
                     match result {
                         Err(error) => return Err(WorkStartError::runtime(
