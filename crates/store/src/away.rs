@@ -9,19 +9,18 @@ use crate::{
     save_receipt,
 };
 
-const MAX_PRESENCE_SCAN_EVENTS: usize = 10_000;
-const MAX_PRESENCE_SCAN_BYTES: usize = 32 * 1024 * 1024;
+const MAX_PRESENCE_EVENT_PAYLOAD_BYTES: usize = 1024 * 1024;
 
 impl Store {
     /// Returns the current app-wide presence policy reconstructed from the durable owner journal.
     ///
     /// # Errors
-    /// Returns an error if the owner journal is malformed or exceeds its scan bounds.
+    /// Returns an error if the owner journal is malformed or an event exceeds its payload bound.
     pub fn away_policy(&self) -> Result<AwayPolicy, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let (policy, _) = load_presence(&transaction)?;
+            let (policy, _) = load_presence(&transaction, None)?;
             transaction.commit()?;
             Ok(policy)
         })
@@ -54,7 +53,7 @@ impl Store {
             if input.actor != Actor::User {
                 return Err(StoreError::PresenceNotAuthorized);
             }
-            let (current, intervals) = load_presence(&transaction)?;
+            let (current, requested_interval) = load_presence(&transaction, input.interval)?;
             if current.revision != input.expected_revision {
                 return Err(StoreError::RevisionConflict);
             }
@@ -67,7 +66,7 @@ impl Store {
                 }
                 (PresenceMode::Present, PresenceMode::Away) => {
                     let id = input.interval.ok_or(StoreError::AwayPolicyConflict)?;
-                    if intervals.iter().any(|interval| interval.id == id) {
+                    if requested_interval.is_some() {
                         return Err(StoreError::AwayPolicyConflict);
                     }
                     Some((id, true))
@@ -132,14 +131,14 @@ impl Store {
     /// Returns an interval reconstructed from its start and optional return events.
     ///
     /// # Errors
-    /// Returns an error if the owner journal is malformed or exceeds its scan bounds.
+    /// Returns an error if the owner journal is malformed or an event exceeds its payload bound.
     pub fn away_interval(&self, id: AwayIntervalId) -> Result<Option<AwayInterval>, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let (_, intervals) = load_presence(&transaction)?;
+            let (_, interval) = load_presence(&transaction, Some(id))?;
             transaction.commit()?;
-            Ok(intervals.into_iter().find(|interval| interval.id == id))
+            Ok(interval)
         })
     }
 }
@@ -150,17 +149,22 @@ impl Store {
 )]
 pub(super) fn load_presence(
     transaction: &Transaction<'_>,
-) -> Result<(AwayPolicy, Vec<AwayInterval>), StoreError> {
+    requested_interval: Option<AwayIntervalId>,
+) -> Result<(AwayPolicy, Option<AwayInterval>), StoreError> {
+    let duplicate_interval: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM events WHERE project_id IS NULL AND json_extract(payload,'$.aggregate.kind')='away_policy' AND json_extract(payload,'$.event.kind')='away_policy_changed' AND json_extract(payload,'$.event.data.change.kind')='away_started' GROUP BY json_extract(payload,'$.event.data.change.interval') HAVING COUNT(*)>1)",
+        [],
+        |row| row.get(0),
+    )?;
+    if duplicate_interval {
+        return Err(StoreError::MalformedRecord);
+    }
     let mut statement = transaction.prepare(
-        "SELECT cursor,CASE WHEN length(CAST(payload AS BLOB))<=?2 THEN payload END,length(CAST(payload AS BLOB)) FROM events WHERE project_id IS NULL ORDER BY cursor ASC LIMIT ?1",
+        "SELECT cursor,CASE WHEN length(CAST(payload AS BLOB))<=?1 THEN payload END,length(CAST(payload AS BLOB)) FROM events WHERE project_id IS NULL ORDER BY cursor ASC",
     )?;
     let rows = statement.query_map(
-        [
-            i64::try_from(MAX_PRESENCE_SCAN_EVENTS + 1)
-                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-            i64::try_from(MAX_PRESENCE_SCAN_BYTES)
-                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-        ],
+        [i64::try_from(MAX_PRESENCE_EVENT_PAYLOAD_BYTES)
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?],
         |row| {
             Ok((
                 row.get::<_, i64>(0)?,
@@ -169,21 +173,13 @@ pub(super) fn load_presence(
             ))
         },
     )?;
-    let mut intervals: Vec<AwayInterval> = Vec::new();
+    let mut requested: Option<AwayInterval> = None;
     let mut policy = AwayPolicy::default();
-    let mut scanned_events = 0usize;
-    let mut scanned_bytes = 0usize;
     for row in rows {
         let (stored_cursor, payload, payload_bytes) = row?;
         let payload_bytes = usize::try_from(payload_bytes)
             .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-        scanned_events = scanned_events
-            .checked_add(1)
-            .ok_or(StoreError::LimitExceeded)?;
-        scanned_bytes = scanned_bytes
-            .checked_add(payload_bytes)
-            .ok_or(StoreError::LimitExceeded)?;
-        if scanned_events > MAX_PRESENCE_SCAN_EVENTS || scanned_bytes > MAX_PRESENCE_SCAN_BYTES {
+        if payload_bytes > MAX_PRESENCE_EVENT_PAYLOAD_BYTES {
             return Err(StoreError::LimitExceeded);
         }
         let payload = payload.ok_or(StoreError::LimitExceeded)?;
@@ -217,20 +213,22 @@ pub(super) fn load_presence(
                     || policy_revision
                         != policy.revision.next().ok_or(StoreError::MalformedRecord)?
                     || envelope.aggregate_version != policy_revision.get()
-                    || intervals.iter().any(|saved| saved.id == interval)
+                    || (requested_interval == Some(interval) && requested.is_some())
                 {
                     return Err(StoreError::MalformedRecord);
                 }
                 if event_cursor == EventCursor::ZERO {
                     return Err(StoreError::MalformedRecord);
                 }
-                intervals.push(AwayInterval {
-                    id: interval,
-                    policy_revision,
-                    started_at: envelope.occurred_at,
-                    start_cursor: event_cursor,
-                    ended: None,
-                });
+                if requested_interval == Some(interval) {
+                    requested = Some(AwayInterval {
+                        id: interval,
+                        policy_revision,
+                        started_at: envelope.occurred_at,
+                        start_cursor: event_cursor,
+                        ended: None,
+                    });
+                }
                 policy = AwayPolicy {
                     revision: policy_revision,
                     mode: PresenceMode::Away,
@@ -250,18 +248,17 @@ pub(super) fn load_presence(
                 {
                     return Err(StoreError::MalformedRecord);
                 }
-                let saved = intervals
-                    .iter_mut()
-                    .find(|saved| saved.id == interval)
-                    .ok_or(StoreError::MalformedRecord)?;
-                if saved.ended.is_some() {
-                    return Err(StoreError::MalformedRecord);
+                if requested_interval == Some(interval) {
+                    let saved = requested
+                        .as_mut()
+                        .filter(|saved| saved.ended.is_none())
+                        .ok_or(StoreError::MalformedRecord)?;
+                    saved.ended = Some(AwayIntervalEnd {
+                        returned_at: occurred_at,
+                        end_cursor: event_cursor,
+                        policy_revision,
+                    });
                 }
-                saved.ended = Some(AwayIntervalEnd {
-                    returned_at: occurred_at,
-                    end_cursor: event_cursor,
-                    policy_revision,
-                });
                 policy = AwayPolicy {
                     revision: policy_revision,
                     mode: PresenceMode::Present,
@@ -270,13 +267,18 @@ pub(super) fn load_presence(
             }
         }
     }
-    Ok((policy, intervals))
+    Ok((policy, requested))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{AwayIntervalId, AwayPolicyRevision, CommandId};
+    use hull_core::{
+        AggregateId, AwayIntervalId, AwayPolicyRevision, CommandId, DomainEvent, EventCursor,
+        EventEnvelope, EventId, JournalScope, ModelScope, ModelSourceId, ModelStateRevision,
+        ProjectId, Timestamp, UserModelChange, UserModelEvent, UserModelId,
+    };
+    use rusqlite::params;
 
     #[test]
     fn presence_transitions_replay_exactly_and_survive_reopen() {
@@ -394,5 +396,151 @@ mod tests {
             }),
             Err(StoreError::AwayPolicyConflict)
         ));
+    }
+
+    #[test]
+    fn presence_policy_scans_beyond_the_old_total_event_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("presence-scan.sqlite3");
+        let store = Store::open(&database).unwrap();
+        let project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), project, "presence scan")
+            .unwrap();
+        let interval = AwayIntervalId::new();
+        store
+            .set_presence(SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(interval),
+            })
+            .unwrap();
+        store
+            .set_presence(SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::new(2).unwrap(),
+                mode: PresenceMode::Present,
+                interval: Some(interval),
+            })
+            .unwrap();
+        drop(store);
+
+        append_owner_global_user_model_events(&database, 10_001);
+
+        let store = Store::open(&database).unwrap();
+        assert_eq!(store.away_policy().unwrap().revision.get(), 3);
+        assert_eq!(store.away_policy().unwrap().mode, PresenceMode::Present);
+        assert_eq!(store.away_interval(interval).unwrap().unwrap().id, interval);
+    }
+
+    #[test]
+    fn duplicate_historical_interval_ids_fail_closed() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("duplicate-presence.sqlite3");
+        let store = Store::open(&database).unwrap();
+        let first_interval = AwayIntervalId::new();
+        store
+            .set_presence(SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::FIRST,
+                mode: PresenceMode::Away,
+                interval: Some(first_interval),
+            })
+            .unwrap();
+        store
+            .set_presence(SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::new(2).unwrap(),
+                mode: PresenceMode::Present,
+                interval: Some(first_interval),
+            })
+            .unwrap();
+        let second_interval = AwayIntervalId::new();
+        let second_start = store
+            .set_presence(SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: AwayPolicyRevision::new(3).unwrap(),
+                mode: PresenceMode::Away,
+                interval: Some(second_interval),
+            })
+            .unwrap();
+        drop(store);
+
+        let connection = rusqlite::Connection::open(&database).unwrap();
+        connection
+            .execute(
+                "UPDATE events SET payload=json_set(payload,'$.event.data.change.interval',?1) WHERE cursor=?2",
+                params![
+                    first_interval.to_string(),
+                    i64::try_from(second_start.first_cursor.unwrap().get()).unwrap(),
+                ],
+            )
+            .unwrap();
+        drop(connection);
+
+        let store = Store::open(&database).unwrap();
+        assert!(matches!(
+            store.away_interval(first_interval),
+            Err(StoreError::MalformedRecord)
+        ));
+    }
+
+    fn append_owner_global_user_model_events(database: &std::path::Path, count: usize) {
+        let mut connection = rusqlite::Connection::open(database).unwrap();
+        let highest_cursor: i64 = connection
+            .query_row("SELECT COALESCE(MAX(cursor),0) FROM events", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let transaction = connection.transaction().unwrap();
+        {
+            let mut statement = transaction
+                .prepare("INSERT INTO events(cursor,event_id,project_id,payload) VALUES(?1,lower(hex(randomblob(16))),NULL,?2)")
+                .unwrap();
+            for offset in 1..=count {
+                let cursor = EventCursor::new(
+                    u64::try_from(highest_cursor + i64::try_from(offset).unwrap()).unwrap(),
+                );
+                let command = CommandId::new();
+                let actor = Actor::User;
+                let envelope = EventEnvelope {
+                    id: EventId::new(),
+                    cursor,
+                    schema_version: 1,
+                    scope: JournalScope::OwnerGlobal,
+                    aggregate: AggregateId::UserModel(UserModelId::new()),
+                    aggregate_version: 1,
+                    correlation: command,
+                    causation: None,
+                    actor,
+                    occurred_at: Timestamp::from_utc(chrono::Utc::now()),
+                    event: DomainEvent::UserModelChanged {
+                        change: UserModelChange {
+                            command,
+                            actor,
+                            scope: ModelScope::OwnerGlobal,
+                            state_revision: ModelStateRevision::new(1),
+                            occurred_at: Timestamp::from_utc(chrono::Utc::now()),
+                            event: UserModelEvent::ModelSourceRemoved {
+                                source: ModelSourceId::new(),
+                            },
+                        },
+                    },
+                };
+                statement
+                    .execute(params![
+                        i64::try_from(cursor.get()).unwrap(),
+                        serde_json::to_string(&envelope).unwrap(),
+                    ])
+                    .unwrap();
+            }
+        }
+        transaction.commit().unwrap();
     }
 }
