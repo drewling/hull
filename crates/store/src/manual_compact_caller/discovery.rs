@@ -49,7 +49,8 @@ impl Store {
             let mut commands = Vec::with_capacity(PAGE_SIZE + 1);
             for row in rows {
                 commands.push(
-                    row?.parse::<CommandId>()
+                    uuid::Uuid::parse_str(&row?)
+                        .map(CommandId::from_uuid)
                         .map_err(|_| StoreError::MalformedRecord)?,
                 );
             }
