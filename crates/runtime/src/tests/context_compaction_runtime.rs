@@ -13,6 +13,8 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod precompact;
+
 struct CountingCompactionProvider {
     calls: Arc<AtomicUsize>,
     count_mode: Arc<AtomicUsize>,
