@@ -138,7 +138,9 @@ fn slash_help_rejects_corrupt_project_identity_without_fallback() {
     let output = command(root.path()).args(["-p", "/help"]).output().unwrap();
     assert!(!output.status.success());
     assert_eq!(output.stdout, b"");
-    assert!(String::from_utf8_lossy(&output.stderr).contains("project"));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("saved workspace identity is invalid")
+    );
     assert_eq!(
         fs::read_to_string(root.path().join("data/project-id")).unwrap(),
         "not a project id"
