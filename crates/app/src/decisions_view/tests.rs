@@ -1678,7 +1678,7 @@ fn reply_keeps_unicode_draft_and_defer_never_invents_a_timestamp() {
     clippy::too_many_lines,
     reason = "Exercises retained Inbox content through a real Runtime outage and mounted refresh."
 )]
-fn failed_runtime_refresh_keeps_loaded_inbox_rows_and_explains_stale_data(
+fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::shell::runtime_data::{RuntimeProjectData, test_support};
@@ -1718,15 +1718,22 @@ fn failed_runtime_refresh_keeps_loaded_inbox_rows_and_explains_stale_data(
     );
     let question = test_support::create_routed_question(&data);
     let decision_id = question.answer.decision;
-    let (view, window) = cx.add_window_view(move |window, cx| {
-        DecisionsView::new(
-            data,
-            hull_runtime::DecisionInboxFilter::WaitingOnYou,
-            false,
-            window,
-            cx,
-        )
+    let view_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let view_for_window = view_slot.clone();
+    let (_root, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            DecisionsView::new(
+                data,
+                hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                false,
+                window,
+                cx,
+            )
+        });
+        *view_for_window.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = view_slot.borrow().clone().expect("mounted Inbox view");
 
     let wait_for_status = |window: &mut gpui::VisualTestContext, expected| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -1735,12 +1742,13 @@ fn failed_runtime_refresh_keeps_loaded_inbox_rows_and_explains_stale_data(
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             });
             window.run_until_parked();
-            if window.update(|_, cx| view.read(cx).state.status == expected) {
+            let actual = window.update(|_, cx| view.read(cx).state.status);
+            if actual == expected {
                 return;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "Inbox load did not settle"
+                "Inbox load did not settle: expected {expected:?}, got {actual:?}"
             );
         }
     };
@@ -1766,9 +1774,45 @@ fn failed_runtime_refresh_keeps_loaded_inbox_rows_and_explains_stale_data(
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("stop isolated Runtime after loading Inbox");
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| view.reload(false, cx));
+    let header_focus = window.update(|window, cx| {
         window.draw(cx).clear(cx);
+        window.blur(cx);
+        // Root's Tab binding needs a focused dispatch path. Enter the first real
+        // rendered tab stop before exercising keyboard traversal through Root.
+        window.focus_next(cx);
+        window.focused(cx).expect("Inbox header has a tab stop")
+    });
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(window.focused(cx).is_some(), "Tab must retain real focus");
+        assert!(!header_focus.is_focused(window), "Tab must leave Refresh");
+    });
+    window.simulate_keystrokes("shift-tab");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            header_focus.is_focused(window),
+            "Shift-Tab must return to Refresh"
+        );
+    });
+    let enter = gpui::Keystroke::parse("enter").expect("Enter parses");
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+    window.update(|_, cx| {
+        let inbox = view.read(cx);
+        assert!(
+            inbox.confirmation.is_none()
+                && inbox.state.answer_status.is_none()
+                && !inbox.state.answer_in_flight,
+            "Enter on Refresh must not invoke Accept: answer status {:?}, in flight {}",
+            inbox.state.answer_status,
+            inbox.state.answer_in_flight,
+        );
     });
     wait_for_status(window, crate::decisions::InboxStatus::Failed);
 

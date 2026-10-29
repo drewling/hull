@@ -6,6 +6,174 @@ use gpui::{Context, Focusable, Window, px};
 use std::time::Instant;
 
 impl DecisionsView {
+    pub(super) fn handle_inbox_key_at_focus(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        forced_focus: Option<InboxFocusStop>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.handle_confirmation_key(event, window, cx) {
+            return true;
+        }
+        let keymap = cx.try_global::<crate::keymap::KeymapState>();
+        let named_action = named_inbox_key_action(event, keymap);
+        let key = event.keystroke.key.to_ascii_lowercase();
+        if self.handle_inbox_voice_key(event, &key, named_action, window, cx) {
+            return true;
+        }
+        let focus = self.inbox_focus_at(forced_focus, window, cx);
+        if self.handle_inbox_tab_key(event, focus, window, cx) {
+            return true;
+        }
+        // Native controls own plain activation keys. Keep Inbox commands on its
+        // root, rows, choices and editor, without stealing a focused button click.
+        let plain_activation = matches!(key.as_str(), "enter" | "return" | "space")
+            && !event.keystroke.modifiers.platform
+            && !event.keystroke.modifiers.control
+            && !event.keystroke.modifiers.alt
+            && !event.keystroke.modifiers.shift;
+        if focus == InboxFocusStop::Other
+            && !self.focus_handle.is_focused(window)
+            && window.focused(cx).is_some()
+            && plain_activation
+        {
+            return false;
+        }
+        if plain_activation && self.handle_voice_button_activation(focus, window, cx) {
+            return true;
+        }
+        if focus == InboxFocusStop::SnoozeUndo
+            && plain_activation
+            && let Some(id) = self
+                .snoozed_toast
+                .filter(|id| self.notices.toast.is_some() && self.state.snoozed.contains(id))
+        {
+            if !event.is_held {
+                self.undo_snooze(id, window, cx);
+            }
+            window.prevent_default();
+            return true;
+        }
+        let route = self.inbox_key_route_at_focus(named_action, focus, event, &key);
+        match route {
+            InboxKeyRoute::AnswerManual => {
+                self.answer_manual_draft(cx);
+                window.prevent_default();
+                true
+            }
+            InboxKeyRoute::AnswerChoice => {
+                self.answer_selected_choice(cx);
+                window.prevent_default();
+                true
+            }
+            InboxKeyRoute::Action(action) => self.dispatch_inbox_action(action, window, cx),
+            InboxKeyRoute::LocalChoice => detail::handle_choice_key(self, event, window, cx),
+            InboxKeyRoute::PassThrough => false,
+            InboxKeyRoute::Fallback => {
+                let context = InboxKeyContext {
+                    detail_open: self.detail_open,
+                    can_snooze: self.state.can_answer(),
+                    proposal_action: if self.current_proposal_is_actionable() {
+                        InboxActionAvailability::Available
+                    } else {
+                        InboxActionAvailability::Unavailable
+                    },
+                };
+                let action = if matches!(key.as_str(), "j" | "k" | "h" | "enter") {
+                    InboxKeyAction::Unhandled
+                } else {
+                    inbox_key_action(&key, context)
+                };
+                self.dispatch_inbox_action(action, window, cx)
+            }
+        }
+    }
+
+    fn handle_inbox_voice_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        key: &str,
+        named_action: Option<InboxKeyAction>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.handle_dictate_key_down(event, window, cx) {
+            return true;
+        }
+        let voice_active = matches!(
+            self.inbox_voice.state,
+            voice::VoiceState::Starting
+                | voice::VoiceState::CancellingStart
+                | voice::VoiceState::Recording { .. }
+                | voice::VoiceState::Transcribing { .. }
+        );
+        if !event.is_held && key == "escape" && (self.inbox_voice.dictate_pending || voice_active) {
+            if voice_active {
+                self.notices
+                    .confirm_action("Dictation discarded", Instant::now());
+                self.cancel_answer_recording(cx);
+            } else {
+                self.inbox_voice.dictate_pending = false;
+                self.inbox_voice.dictate_generation =
+                    self.inbox_voice.dictate_generation.wrapping_add(1);
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+            return true;
+        }
+        let blocked = voice_capture_blocks_key(key, named_action, voice_active);
+        if blocked {
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+        blocked
+    }
+
+    fn inbox_focus_at(
+        &self,
+        forced_focus: Option<InboxFocusStop>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> InboxFocusStop {
+        forced_focus.unwrap_or_else(|| {
+            if self.voice_stop_focus_handle.is_focused(window) {
+                InboxFocusStop::VoiceStop
+            } else if self.voice_focus_handle.is_focused(window) {
+                InboxFocusStop::Dictate
+            } else if self.choice_focus_handle.is_focused(window) {
+                InboxFocusStop::Choices
+            } else if self.row_focus_handle.is_focused(window) {
+                InboxFocusStop::Row
+            } else if self.snooze_undo_focus_handle.is_focused(window) {
+                InboxFocusStop::SnoozeUndo
+            } else if self.editor.read(cx).focus_handle(cx).is_focused(window) {
+                InboxFocusStop::Editor
+            } else {
+                InboxFocusStop::Other
+            }
+        })
+    }
+
+    fn handle_voice_button_activation(
+        &mut self,
+        focus: InboxFocusStop,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match focus {
+            InboxFocusStop::Dictate => {
+                self.dispatch_inbox_action(InboxKeyAction::Dictate, window, cx)
+            }
+            InboxFocusStop::VoiceStop => {
+                self.stop_answer_recording(cx);
+                window.prevent_default();
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn inbox_detail_is_visible(&self, window: &Window) -> bool {
         self.detail_open || window.bounds().size.width >= px(INBOX_DETAIL_BREAKPOINT)
     }
@@ -36,10 +204,9 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.inbox_detail_is_visible(window)
-            || event.is_held
-            || !event.keystroke.key.eq_ignore_ascii_case("tab")
-        {
+        let detail_visible =
+            self.detail_open || window.bounds().size.width >= px(INBOX_DETAIL_BREAKPOINT);
+        if !detail_visible || event.is_held || !event.keystroke.key.eq_ignore_ascii_case("tab") {
             return false;
         }
         let choice_focused = self.choice_focus_handle.is_focused(window);
@@ -147,6 +314,16 @@ pub(super) struct InboxTabStops {
     pub(super) after_editor: Vec<InboxFocusStop>,
 }
 
+pub(super) fn voice_capture_blocks_key(
+    key: &str,
+    named_action: Option<InboxKeyAction>,
+    voice_active: bool,
+) -> bool {
+    voice_active
+        && (key.eq_ignore_ascii_case("escape")
+            || named_action == Some(InboxKeyAction::AnswerSelected))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum InboxKeyRoute {
     AnswerManual,
@@ -172,16 +349,6 @@ pub(super) enum InboxChoiceKey {
     Local,
     RowNext,
     RowPrevious,
-}
-
-pub(super) fn voice_capture_blocks_key(
-    key: &str,
-    named_action: Option<InboxKeyAction>,
-    voice_active: bool,
-) -> bool {
-    voice_active
-        && (key.eq_ignore_ascii_case("escape")
-            || named_action == Some(InboxKeyAction::AnswerSelected))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -297,7 +464,6 @@ pub(super) fn inbox_tab_target(
     order.extend(stops.before_editor.iter().copied());
     order.push(InboxFocusStop::Editor);
     order.extend(stops.after_editor.iter().copied());
-
     let Some(index) = order.iter().position(|stop| *stop == current) else {
         return InboxTabTarget::Unhandled;
     };
@@ -306,7 +472,7 @@ pub(super) fn inbox_tab_target(
     } else if reverse {
         index.checked_sub(1).map(|index| order[index])
     } else {
-        order.get(index + 1).copied().or(Some(InboxFocusStop::Row))
+        order.get(index + 1).copied()
     };
     match target {
         Some(InboxFocusStop::Row) => InboxTabTarget::Row,
@@ -375,7 +541,6 @@ pub(super) fn named_inbox_key_action(
 ) -> Option<InboxKeyAction> {
     let keymap = keymap?;
     [
-        (crate::keymap::ActionId::Dictate, InboxKeyAction::Dictate),
         (
             crate::keymap::ActionId::AcceptInbox,
             InboxKeyAction::AcceptSelected,
@@ -393,6 +558,7 @@ pub(super) fn named_inbox_key_action(
             InboxKeyAction::MoveSelection(-1),
         ),
         (crate::keymap::ActionId::SnoozeInbox, InboxKeyAction::Snooze),
+        (crate::keymap::ActionId::Dictate, InboxKeyAction::Dictate),
         (
             crate::keymap::ActionId::RejectInbox,
             InboxKeyAction::RejectSelected,
