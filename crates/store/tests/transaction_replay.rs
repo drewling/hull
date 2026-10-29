@@ -586,6 +586,8 @@ fn decision_retry_replays_after_a_later_stop_but_cannot_retry_that_stop() {
         store.replay_generate_for_decision(command, &payload, &wrong_pin),
         Err(StoreError::CommandPayloadConflict)
     ));
+    drop(operation);
+    drop(store);
     let reopened = open_store(&directory);
     let replay = reopened
         .replay_generate_for_decision(command, &payload, &pin)
