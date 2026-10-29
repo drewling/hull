@@ -101,8 +101,6 @@ pub enum RuntimeError {
     ContextSourceUnavailableCause(#[source] ContextSourceCause),
     #[error("the requested project seat is unavailable for prompt inspection")]
     PromptContextSeatUnavailable,
-    #[error("the project has more seats than prompt inspection can verify in one bounded read")]
-    PromptContextRosterTooLarge,
     #[error("seat turn limit must be greater than zero")]
     InvalidSeatTurnLimit,
     #[error("tool execution outcome is uncertain and requires reconciliation")]

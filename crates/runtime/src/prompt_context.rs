@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use tokio::io::AsyncReadExt;
 
 pub const MAX_INSTRUCTION_BYTES: usize = 32 * 1024;
-const ROSTER_PAGE_LIMIT: usize = 500;
 const READ_CHUNK_BYTES: usize = 8192;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -82,14 +81,16 @@ impl Runtime {
         options: PromptContextOptions,
     ) -> Result<PromptContextSnapshot, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let roster = self.project_roster(project, ROSTER_PAGE_LIMIT).await?;
-        let Some(seat_record) = roster.seats.iter().find(|record| record.id == seat) else {
-            return Err(if roster.has_more {
-                RuntimeError::PromptContextRosterTooLarge
-            } else {
-                RuntimeError::PromptContextSeatUnavailable
-            });
-        };
+        let roster = self.project_roster(project, 1).await?;
+        let seat_record = self
+            .store_call(move |store| store.project_seat(project, seat))
+            .await
+            .map_err(|error| match error {
+                RuntimeError::Store(hull_store::StoreError::SeatNotFound) => {
+                    RuntimeError::PromptContextSeatUnavailable
+                }
+                error => error,
+            })?;
         let root = canonical_project_root(&roster.project).await?;
         let seat_source = self.seat_instruction_source(project, seat).await?;
         let paths = self.hook_paths_for_project(project);
@@ -143,7 +144,7 @@ impl Runtime {
         seat: SeatId,
         include_skills: bool,
     ) -> Result<Vec<Message>, RuntimeError> {
-        let roster = self.project_roster(project, ROSTER_PAGE_LIMIT).await?;
+        let roster = self.project_roster(project, 1).await?;
         let project_root = match roster.project.root.as_ref() {
             Some(_) => Some(canonical_project_root(&roster.project).await?),
             None => None,
