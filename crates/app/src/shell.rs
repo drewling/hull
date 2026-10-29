@@ -883,7 +883,10 @@ impl AppShell {
                     apply_keymap_shortcuts(&mut items, keymap);
                 }
                 match registry {
-                    Ok(registry) => append_prompt_commands(&mut items, registry.entries()),
+                    Ok(registry) => {
+                        shell.palette_notice = registry.incomplete_discovery_warning();
+                        append_prompt_commands(&mut items, registry.entries());
+                    }
                     Err(error) => shell.palette_notice = Some(error),
                 }
                 shell.palette.replace_items(items);
