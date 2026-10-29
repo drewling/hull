@@ -224,7 +224,7 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
         assert_eq!(shell.snapshot.screen, AppScreen::NoProject);
         assert_eq!(shell.snapshot.project_name, None);
         assert!(shell.snapshot.recent_projects.is_empty());
-        assert_eq!(shell.destination, super::AppDestination::HullConversation);
+        assert!(shell.destination == super::AppDestination::HullConversation);
         assert!(!shell.project_list_loading);
         assert!(!shell.project_list_error);
     });
@@ -266,7 +266,7 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
         assert_eq!(shell.snapshot.screen, AppScreen::NoProject);
         assert_eq!(shell.project_items.len(), 1);
         assert_eq!(shell.project_items[0].name, "Existing project");
-        assert_eq!(shell.destination, super::AppDestination::HullConversation);
+        assert!(shell.destination == super::AppDestination::HullConversation);
     });
     window.update(|window, _| {
         assert_rendered_accessibility_labels(
@@ -315,7 +315,13 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
     });
 
     window.simulate_resize(size(px(540.), px(480.)));
-    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.toggle_sidebar_overlay(window, true, cx)
+        });
+        window.draw(cx).clear(cx);
+    });
     window.update(|window, _| {
         assert_rendered_accessibility_labels(window, &["Inbox", "Settings and shortcuts"]);
     });
