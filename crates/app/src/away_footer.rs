@@ -1,5 +1,5 @@
 use gpui::{App, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
-use gpui_component::{Disableable, Icon, Sizable, tooltip::Tooltip};
+use gpui_component::{Disableable, Icon, Sizable, button::Button, tooltip::Tooltip};
 use gpui_component::switch::Switch;
 
 use crate::{
@@ -54,15 +54,17 @@ pub(crate) fn render(
     let disabled = busy || !status.interactive();
     let label = status.accessible_label();
     let tooltip = status.tooltip();
+    let on_change = std::rc::Rc::new(on_change);
     let icon = Icon::default()
         .path("icons/moon.svg")
         .size(px(16.));
+    let switch_on_change = on_change.clone();
     let switch = Switch::new("away-mode")
         .checked(checked)
         .disabled(disabled)
         .accessibility_label(label)
         .tooltip(tooltip)
-        .on_change(on_change);
+        .on_change(move |checked, window, cx| switch_on_change(checked, window, cx));
 
     theme
         .list_row(div().id("away-mode-row").flex().items_center(), checked)
@@ -71,15 +73,46 @@ pub(crate) fn render(
         .px(px(ROW_PAD_X))
         .gap_x(px(STATUS_GAP))
         .text_size(px(BODY_SIZE))
-        .child(
-            div()
-                .w(px(STATUS_SLOT))
-                .flex_shrink_0()
-                .flex()
+        .when(!compact, |row| {
+            row.child(
+                div()
+                    .w(px(STATUS_SLOT))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_center()
+                    .child(icon.clone()),
+            )
+            .child(div().flex_1().child("I'm away"))
+            .child(switch)
+        })
+        .when(compact, |row| {
+            let next_checked = !checked;
+            let compact_on_change = on_change.clone();
+            let compact_button = Button::new("away-mode-compact")
+                .ghost()
+                .w(px(crate::theme::SIDEBAR_RAIL_WIDTH - 2.0 * ROW_PAD_X))
+                .h(px(SEAT_ROW_HEIGHT))
                 .justify_center()
-                .child(icon),
-        )
-        .when(!compact, |row| row.child(div().flex_1().child("I'm away")))
-        .when(compact, |row| row.flex_1().justify_center())
-        .child(switch)
+                .disabled(disabled)
+                .accessibility_label(label)
+                .tooltip(tooltip)
+                .child(
+                    div()
+                        .relative()
+                        .child(icon)
+                        .when(checked, |icon| {
+                            icon.child(
+                                div()
+                                    .absolute()
+                                    .right(px(-3.))
+                                    .bottom(px(-3.))
+                                    .size(px(6.))
+                                    .rounded_full()
+                                    .bg(theme.accent),
+                            )
+                        }),
+                )
+                .on_click(move |_, window, cx| compact_on_change(&next_checked, window, cx));
+            row.px(px(0.)).gap_x(px(0.)).justify_center().child(compact_button)
+        })
 }
