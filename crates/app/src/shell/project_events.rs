@@ -935,6 +935,70 @@ mod tests {
             .expect("Runtime drains after Inbox event refresh");
     }
 
+    #[gpui::test]
+    fn global_project_feed_refreshes_mounted_inbox_after_external_decision(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        let root = tempfile::tempdir().expect("test data directory");
+        let (executor, runtime) = runtime_and_executor(root.path());
+        let (project, _) = open_test_project(&executor, &runtime, root.path(), "Global Inbox");
+        let first_decision = create_routed_decision(&executor, &runtime, project, "First question");
+        let initial = executor
+            .block_on(runtime.project_list_snapshot(0, 500))
+            .expect("initial global project snapshot loads");
+        let data = runtime_data(runtime.clone(), &executor, project, "Global Inbox");
+        test_cx.update(gpui_kit::init);
+        let (harness, window) = test_cx.add_window_view(shell_harness_view);
+
+        window.update(|window, cx| {
+            let shell_entity = harness.read(cx).shell.clone();
+            shell_entity.update(cx, |shell, cx| {
+                shell.runtime_data = Some(data.clone());
+                shell.destination = super::super::AppDestination::Inbox;
+                shell.project_items = initial.page.projects.clone();
+                shell.project_list_next_offset = initial.page.next_offset;
+                shell.initialize_inbox(window, cx);
+                shell.start_project_list_event_consumer(data.clone(), initial.cursor, cx);
+            });
+        });
+
+        wait_for_inbox_decision(|| {
+            pump_runtime_window(&executor, window);
+            mounted_inbox_contains(window, &harness, first_decision)
+        });
+        let second_decision =
+            create_routed_decision(&executor, &runtime, project, "Second question");
+        wait_for_inbox_decision(|| {
+            pump_runtime_window(&executor, window);
+            mounted_inbox_contains(window, &harness, second_decision)
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            pump_runtime_window(&executor, window);
+            let count_updated = window.update(|_, cx| {
+                harness.read(cx).shell.read(cx).inbox_count
+                    == crate::decisions::InboxCountState::Ready(2)
+            });
+            if count_updated {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "global Inbox count did not refresh"
+            );
+        }
+
+        window.update(|_, cx| {
+            let shell = harness.read(cx).shell.read(cx);
+            assert!(shell.destination == super::super::AppDestination::Inbox);
+            assert!(shell.project_items.iter().any(|item| item.id == project));
+        });
+        executor
+            .block_on(runtime.shutdown(ShutdownMode::Drain))
+            .expect("Runtime drains after global Inbox refresh");
+    }
+
     #[test]
     fn reconnect_uses_last_ack_while_applied_projection_can_be_ahead() {
         let acknowledged = EventCursor::new(10);
