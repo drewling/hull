@@ -520,5 +520,30 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         transaction.commit()?;
     }
     seat_model::migrate(connection)?;
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 38 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE host_conversation_turns(
+                 command_id TEXT PRIMARY KEY,
+                 payload_hash TEXT NOT NULL,
+                 user_text TEXT NOT NULL,
+                 assistant_text TEXT,
+                 state TEXT NOT NULL CHECK(state IN ('pending','completed','failed','uncertain')),
+                 failure TEXT,
+                 created_at TEXT NOT NULL,
+                 CHECK((state='completed' AND assistant_text IS NOT NULL AND failure IS NULL)
+                    OR (state='failed' AND assistant_text IS NULL AND failure IS NOT NULL)
+                    OR (state IN ('pending','uncertain') AND assistant_text IS NULL AND failure IS NULL))
+             );
+             CREATE TABLE host_conversation_draft(
+                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                 revision INTEGER NOT NULL CHECK(revision>0),
+                 text TEXT NOT NULL
+             );
+             PRAGMA user_version=39;",
+        )?;
+        transaction.commit()?;
+    }
     Ok(())
 }
