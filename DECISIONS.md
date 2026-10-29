@@ -16,6 +16,7 @@ Live calls that still shape the build. Older history is in git. Add new entries 
 
 ## Runtime and store
 
+- **2026-10-29 Hull global instructions.** The new canonical file is `AGENTS.md` under the effective Hull data directory, including an explicit data-dir override. Missing is normal. Do not automatically read other tools' global configs; portable seat instructions retain their pinned source path/hash as authority.
 - **2026-10-21 One SQLite store** (bundled rusqlite, WAL, FULL sync, fs4 lock) is the operational truth; authored files stay readable. Store is synchronous; Runtime owns the async boundary. One Tokio runtime with `CancellationToken`.
 - **2026-10-21 Effects persist before they run.** Provider fallback retries generation, never replays a completed or unknown tool effect.
 - **2026-10-21 MCP** via official RMCP, stdio and Streamable HTTP.
