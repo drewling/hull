@@ -317,7 +317,7 @@ async fn rootless_project_prompt_keeps_environment_layer_without_project_instruc
         .prompt_instruction_messages(project, seat, false)
         .await
         .unwrap();
-    assert!(warnings.is_empty());
+    assert_eq!(warnings, Vec::<String>::new());
     let system_text = messages
         .iter()
         .flat_map(Message::content)
