@@ -19,8 +19,10 @@ pub(super) fn truncation_warning(layer: &PromptContextLayer) -> String {
         .source
         .as_deref()
         .and_then(std::path::Path::file_name)
-        .map(|name| name.to_string_lossy())
-        .unwrap_or_else(|| "instruction source".into());
+        .map_or_else(
+            || "instruction source".into(),
+            |name| name.to_string_lossy(),
+        );
     format!(
         "{WARNING_PREFIX}{label} ({filename}) was truncated at the combined 32 KiB ({MAX_INSTRUCTION_BYTES}-byte) instruction budget. Generation uses only the retained UTF-8 prefix. Shorten the instruction files to include omitted content."
     )
