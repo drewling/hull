@@ -1760,7 +1760,7 @@ fn check_completion_settlement_after_reopen(
             fence,
         )
         .unwrap();
-    assert!(store.recovery_snapshot(project).unwrap().effects.is_empty());
+    assert_eq!(store.recovery_snapshot(project).unwrap().effects.len(), 0);
 }
 
 #[test]
