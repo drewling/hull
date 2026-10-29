@@ -1414,16 +1414,18 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             &operation.as_ref(),
         )
         .unwrap();
-    assert!(matches!(
-        store.transition_run(
-            CommandId::new(),
-            run,
-            RunState::Completed,
-            fence,
-            &operation.as_ref(),
-        ),
-        Err(StoreError::InvalidTransition)
-    ));
+    for terminal_state in [RunState::Completed, RunState::Cancelled, RunState::Failed] {
+        let error = store
+            .transition_run(
+                CommandId::new(),
+                run,
+                terminal_state,
+                fence,
+                &operation.as_ref(),
+            )
+            .expect_err("unsettled completion effect must prevent run terminalization");
+        assert!(matches!(error, StoreError::InvalidTransition), "{error:?}");
+    }
     store
         .settle_effect(
             CommandId::new(),
