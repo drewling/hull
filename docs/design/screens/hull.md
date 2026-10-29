@@ -9,7 +9,7 @@ Build target: [seat-view chat](seat-view.md) without seat chrome. References are
 - Header: "Hull", semibold title. No role, model picker, cost or takeover controls.
 - Chat: centred `CHAT_COLUMN_MAX_WIDTH` (720 px), theme spacing and primary assistant text. User messages have a distinct block treatment.
 - Composer: placeholder "Message Hull", growing height, theme border/radius/padding, small primary Send button. Enter sends; Shift-Enter adds a line. Keep edits made while an earlier reply is pending.
-- Empty state: "Start a conversation with Hull." and at most three quiet ghost prompts that fill the composer without sending. No project is required.
+- Empty state: "Start a conversation with Hull." and at most three quiet ghost prompts that fill the composer without sending. The chat API needs no project. The current App still uses its legacy project-bound bootstrap, so project-free startup is not accepted in this increment.
 - Sidebar: Hull above Inbox, unread dot without a count. Selecting Hull preserves the selected project. Keep the view and draft across navigation, focus composer on first creation only.
 
 ## States
