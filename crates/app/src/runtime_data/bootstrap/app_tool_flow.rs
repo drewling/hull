@@ -82,6 +82,10 @@ impl Provider for AppToolFlowProvider {
                             }),
                         ),
                         ("project.read_file", json!({"path": "src/main.rs"})),
+                        (
+                            "web_search",
+                            json!({"query": "shared host test", "max_results": 1}),
+                        ),
                     ],
                 ),
                 1 => tool_events(
@@ -173,13 +177,15 @@ fn tool_events(
     clippy::too_many_lines,
     reason = "One acceptance scenario connects app dispatch, shared tool execution, transcript, and saved projection."
 )]
-async fn app_dispatched_seat_uses_shared_project_tools_and_persists_completed_todos() {
+async fn app_dispatched_seat_uses_shared_web_search_and_project_tools() {
     let temp = tempfile::tempdir().unwrap();
     let project_root = temp.path().join("project");
     let data_dir = temp.path().join("data");
     fs::create_dir_all(project_root.join("src")).unwrap();
     fs::create_dir_all(&data_dir).unwrap();
     fs::write(project_root.join("src/main.rs"), "fn main() { BEFORE }\n").unwrap();
+    // An empty host-owned provider list exercises dispatch without credentials or HTTP.
+    fs::write(data_dir.join("web-search.json"), r#"{"providers":[]}"#).unwrap();
 
     let project = ProjectId::new();
     let candidate_seat = SeatId::new();
@@ -304,6 +310,7 @@ async fn app_dispatched_seat_uses_shared_project_tools_and_persists_completed_to
     for required in [
         "todo",
         "project.read_file",
+        "web_search",
         "project.edit",
         "project.grep",
         "project.glob",
@@ -358,6 +365,8 @@ async fn app_dispatched_seat_uses_shared_project_tools_and_persists_completed_to
         "project.glob",
         "project.list_dir",
         "shell",
+        "shared host test",
+        "unavailable",
         "APP_FLOW_COMMAND_OK",
         "BEFORE",
         "AFTER",
