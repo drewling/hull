@@ -304,6 +304,7 @@ impl TranscriptView {
                                     this.provisional_text.clear();
                                 }
                                 this.provisional_attempt = Some(snapshot.attempt);
+                                this.provisional_sequence = 0;
                             }
                             this.active_run_waiting = snapshot.phase
                                 == hull_runtime::ToolActivityPhase::Pending
@@ -333,21 +334,33 @@ impl TranscriptView {
                             let snapshot = activity.borrow();
                             (snapshot.run == run).then_some(snapshot.attempt)
                         });
-                        if !provisional_event_matches_active_attempt(
-                            event.run == run,
-                            activity_attempt,
-                            event.attempt,
-                        ) {
-                            continue;
-                        }
+                        let event_run_matches = event.run == run;
                         let _ = this.update(cx, |this, cx| {
                             if this.target != target || this.run != Some(run) {
                                 return;
                             }
-                            if this.provisional_attempt != Some(event.attempt) {
+                            let transition = provisional_stream_transition(
+                                event_run_matches,
+                                activity_attempt,
+                                this.provisional_attempt,
+                                this.provisional_sequence,
+                                event.attempt,
+                                event.sequence,
+                            );
+                            let ProvisionalStreamTransition::Append {
+                                reset_text,
+                                reset_sequence,
+                            } = transition
+                            else {
+                                return;
+                            };
+                            if reset_text {
                                 this.provisional_text.clear();
-                                this.provisional_attempt = Some(event.attempt);
                             }
+                            if reset_sequence {
+                                this.provisional_sequence = 0;
+                            }
+                            this.provisional_attempt = Some(event.attempt);
                             if event.sequence <= this.provisional_sequence {
                                 return;
                             }
@@ -366,6 +379,8 @@ impl TranscriptView {
                                 return;
                             }
                             this.provisional_text.clear();
+                            this.provisional_attempt = None;
+                            this.provisional_sequence = 0;
                             this.active_run_waiting = false;
                             this.tool_activity = None;
                             this.tool_activity_task = None;
@@ -867,12 +882,33 @@ fn should_show_active_run_waiting(
     has_run && active_run_waiting && provisional_text_empty && !tool_activity_active
 }
 
-fn provisional_event_matches_active_attempt(
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ProvisionalStreamTransition {
+    Ignore,
+    Append {
+        reset_text: bool,
+        reset_sequence: bool,
+    },
+}
+
+fn provisional_stream_transition(
     event_run_matches: bool,
     active_attempt: Option<AttemptId>,
+    displayed_attempt: Option<AttemptId>,
+    last_sequence: u64,
     event_attempt: AttemptId,
-) -> bool {
-    event_run_matches && active_attempt.is_none_or(|active| active == event_attempt)
+    event_sequence: u64,
+) -> ProvisionalStreamTransition {
+    if !event_run_matches || active_attempt.is_some_and(|active| active != event_attempt) {
+        return ProvisionalStreamTransition::Ignore;
+    }
+
+    let attempt_changed = displayed_attempt != Some(event_attempt);
+    let provider_call_restarted = !attempt_changed && event_sequence <= last_sequence;
+    ProvisionalStreamTransition::Append {
+        reset_text: attempt_changed,
+        reset_sequence: attempt_changed || provider_call_restarted,
+    }
 }
 
 fn selection_matches(
@@ -993,7 +1029,7 @@ fn append_content(parts: &mut Vec<String>, content: &[ContentBlock]) {
 #[cfg(test)]
 mod tests {
     use super::{
-        message_text, provisional_event_matches_active_attempt, role_label,
+        ProvisionalStreamTransition, message_text, provisional_stream_transition, role_label,
         should_show_active_run_waiting, transcript_truncation_notice,
     };
     use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role};
@@ -1048,25 +1084,44 @@ mod tests {
     }
 
     #[test]
-    fn stale_provisional_output_from_a_superseded_attempt_is_ignored() {
+    fn provisional_output_resets_text_and_sequence_on_attempt_change() {
         let earlier = AttemptId::new();
         let current = AttemptId::new();
 
-        assert!(provisional_event_matches_active_attempt(
-            true,
-            Some(current),
-            current
-        ));
-        assert!(!provisional_event_matches_active_attempt(
-            true,
-            Some(current),
-            earlier
-        ));
-        assert!(provisional_event_matches_active_attempt(
-            true, None, earlier
-        ));
-        assert!(!provisional_event_matches_active_attempt(
-            false, None, current
-        ));
+        assert_eq!(
+            provisional_stream_transition(true, Some(current), Some(earlier), 4, current, 1),
+            ProvisionalStreamTransition::Append {
+                reset_text: true,
+                reset_sequence: true,
+            }
+        );
+        assert_eq!(
+            provisional_stream_transition(true, Some(current), Some(current), 4, earlier, 1),
+            ProvisionalStreamTransition::Ignore
+        );
+        assert_eq!(
+            provisional_stream_transition(false, None, None, 0, current, 1),
+            ProvisionalStreamTransition::Ignore
+        );
+    }
+
+    #[test]
+    fn provisional_output_accepts_restarted_sequence_within_same_attempt() {
+        let attempt = AttemptId::new();
+
+        assert_eq!(
+            provisional_stream_transition(true, Some(attempt), Some(attempt), 3, attempt, 1),
+            ProvisionalStreamTransition::Append {
+                reset_text: false,
+                reset_sequence: true,
+            }
+        );
+        assert_eq!(
+            provisional_stream_transition(true, Some(attempt), Some(attempt), 3, attempt, 4),
+            ProvisionalStreamTransition::Append {
+                reset_text: false,
+                reset_sequence: false,
+            }
+        );
     }
 }
