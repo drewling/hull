@@ -1,5 +1,7 @@
 #[path = "decisions.rs"]
 mod decisions;
+#[path = "loop_stop_retry.rs"]
+mod loop_stop_retry;
 #[path = "new_work.rs"]
 pub(crate) mod new_work;
 #[path = "bootstrap/project_contexts.rs"]

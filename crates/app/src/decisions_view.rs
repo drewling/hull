@@ -1,6 +1,7 @@
 //! Native inbox. Presentation is disposable, every answer goes through Runtime.
 mod detail;
 mod keyboard;
+mod loop_stop_retry;
 pub(crate) mod presentation;
 mod proposal;
 mod proposal_actions;
@@ -113,6 +114,7 @@ pub(crate) struct DecisionsView {
     _editor_subscription: Subscription,
     load_task: Option<Task<()>>,
     answer_task: Option<Task<()>>,
+    loop_stop_retry: loop_stop_retry::LoopStopRetryState,
     proposal_evidence: HashMap<(DecisionId, UserModelProposalId), Vec<EvidenceEpisode>>,
     proposal_evidence_errors: HashMap<(DecisionId, UserModelProposalId), &'static str>,
     proposal_transition: Option<TransitionDecisionProposalInput>,
@@ -233,6 +235,7 @@ impl DecisionsView {
             _editor_subscription: subscription,
             load_task: None,
             answer_task: None,
+            loop_stop_retry: loop_stop_retry::LoopStopRetryState::default(),
             proposal_evidence: HashMap::new(),
             proposal_evidence_errors: HashMap::new(),
             proposal_transition: None,
@@ -647,6 +650,9 @@ impl DecisionsView {
         if self.handle_confirmation_key(event, window, cx) {
             return true;
         }
+        if self.handle_loop_stop_retry_key(event, window, cx) {
+            return true;
+        }
         let keymap = cx.try_global::<crate::keymap::KeymapState>();
         let named_action = named_inbox_key_action(event, keymap);
         let key = event.keystroke.key.to_ascii_lowercase();
@@ -928,6 +934,7 @@ impl DecisionsView {
     }
 
     fn refresh_history(&mut self, cx: &mut Context<Self>) {
+        self.refresh_loop_stop_retry(cx);
         self.history.clear();
         let Some(selected) = self.state.selected() else {
             return;
