@@ -136,6 +136,9 @@ fn project_help(registry: &CommandRegistry, project: ProjectId, seat: Option<Sea
         if let Some(source) = &entry.source {
             let _ = writeln!(answer, "  Source: {}", source.display());
         }
+        for source in &entry.shadowed_sources {
+            let _ = writeln!(answer, "  Shadowed source: {}", source.display());
+        }
     }
     for diagnostic in registry.diagnostics() {
         use std::fmt::Write as _;

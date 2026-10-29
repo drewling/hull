@@ -115,6 +115,14 @@ fn slash_help_pipe_is_local_with_truthful_discovery_and_no_work_creation() {
     assert_eq!((before.0, before.1, before.2), (0, 0, 0));
     let plain = command(root.path()).args(["-p", "/help"]).output().unwrap();
     assert!(succeeded(&plain).starts_with("Hull CLI slash commands"));
+    for entry in entries {
+        for source in entry["shadowed_sources"].as_array().unwrap() {
+            assert!(
+                succeeded(&plain)
+                    .contains(&format!("Shadowed source: {}", source.as_str().unwrap()))
+            );
+        }
+    }
     let mut child = command(root.path())
         .arg("-p")
         .stdin(Stdio::piped())
