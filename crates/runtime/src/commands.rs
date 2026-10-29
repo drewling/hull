@@ -401,8 +401,8 @@ pub fn parse_compact_retry_command(
     if command.len() > 64 || arguments.next().is_some() {
         return Err(CommandError::InvalidArguments);
     }
-    command
-        .parse()
+    uuid::Uuid::parse_str(command)
+        .map(hull_core::CommandId::from_uuid)
         .map(Some)
         .map_err(|_| CommandError::InvalidArguments)
 }
@@ -426,7 +426,9 @@ pub fn parse_saved_compact_query(text: &str) -> Result<Option<SavedCompactQuery>
             if id.len() > 64 || arguments.next().is_some() {
                 return Err(CommandError::InvalidArguments);
             }
-            Some(id.parse().map_err(|_| CommandError::InvalidArguments)?)
+            Some(hull_core::CommandId::from_uuid(
+                uuid::Uuid::parse_str(id).map_err(|_| CommandError::InvalidArguments)?,
+            ))
         }
         Some(_) => return Err(CommandError::InvalidArguments),
     };
