@@ -1538,6 +1538,11 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
     window.update(|window, cx| {
         view.update(cx, |view, cx| view.focus(window, cx));
         window.draw(cx).clear(cx);
+        // GPUI tests have no platform frame loop to deliver this focus callback.
+        assert!(
+            window.simulate_next_frame(cx) > 0,
+            "entering Inbox should schedule the selected row focus"
+        );
     });
     window.run_until_parked();
     window.update(|window, cx| {
