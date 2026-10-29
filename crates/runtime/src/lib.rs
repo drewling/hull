@@ -62,6 +62,7 @@ mod runtime_lifecycle;
 mod runtime_read;
 mod seat_credentials;
 pub mod seat_model;
+pub mod seat_usage;
 mod seat_view;
 mod shell;
 mod skill_preparation;
