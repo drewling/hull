@@ -51,6 +51,15 @@ async fn missing_oauth_metadata_fails_before_credentials_or_network() {
             )
         };
         let adapter = &routes.providers[0].adapter;
+        assert_eq!(
+            adapter
+                .oauth_session_expires_at(&routes.routes[0])
+                .unwrap()
+                .await
+                .unwrap(),
+            None
+        );
+        assert!(!routes.route_summaries[0].has_credential_metadata);
         let error = adapter
             .stream(request(), CancellationToken::new())
             .await
@@ -58,6 +67,14 @@ async fn missing_oauth_metadata_fails_before_credentials_or_network() {
             .unwrap();
         assert_eq!(error, ProviderError::MissingOAuthProfile);
         assert!(!error.to_string().contains("expired"));
+        assert_eq!(
+            adapter
+                .stream(request(), CancellationToken::new())
+                .await
+                .err()
+                .unwrap(),
+            ProviderError::MissingOAuthProfile
+        );
         let mut other_route = routes.routes[0].clone();
         other_route.id = hull_providers::RouteId::from("other");
         let mismatched = ProviderRequest::new(

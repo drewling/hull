@@ -1,11 +1,10 @@
-//! Real binary sends with isolated, absent local OAuth profiles. No credentials are provisioned.
-use hull_core::{DomainEvent, EventCursor, ProjectId};
-use hull_store::Store;
+//! Real seat-send and retry commands with isolated, absent OAuth metadata.
+use super::*;
+use hull_core::DomainEvent;
 use serde_json::json;
-use std::{fs, process::Command};
 
-#[test]
-fn cli_send_reports_missing_oauth_profile_without_partial_answer() {
+#[tokio::test]
+async fn cli_send_reports_missing_oauth_profile_without_partial_answer() {
     for (provider, auth, endpoint, model) in [
         (
             "openai",
@@ -20,13 +19,14 @@ fn cli_send_reports_missing_oauth_profile_without_partial_answer() {
             "claude-haiku-5-5",
         ),
     ] {
-        let root = tempfile::tempdir().unwrap();
+        let root = TempDir::new().unwrap();
         let data = root.path().join("data");
         let home = root.path().join("home");
-        let project = root.path().join("project");
-        for directory in [&data, &home, &project] {
+        let project_root = root.path().join("project");
+        for directory in [&data, &home, &project_root] {
             fs::create_dir(directory).unwrap();
         }
+        fs::write(project_root.join("request.txt"), "isolated request source").unwrap();
         fs::write(
             data.join("provider-routes.json"),
             json!({
@@ -36,42 +36,109 @@ fn cli_send_reports_missing_oauth_profile_without_partial_answer() {
             .to_string(),
         )
         .unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_hull"))
-            .current_dir(&project)
-            .env("HOME", &home)
-            .env("HULL_DATA_DIR", &data)
-            .args(["-p", "hi"])
-            .output()
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        fs::write(data.join("project-id"), project.as_uuid().to_string()).unwrap();
+        let runtime = Runtime::new(
+            Store::open(data.join("hull.sqlite")).unwrap(),
+            data.join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Missing profile".into(),
+                root: None,
+            })
+            .await
             .unwrap();
-        assert!(!output.status.success());
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            stderr.contains("no saved sign-in profile for this OAuth route"),
-            "{stderr}"
-        );
-        assert!(stderr.contains("hull auth login"));
-        assert!(stderr.contains("full request saved"));
-        assert!(stderr.contains("before deciding whether to retry"));
-        assert!(!stderr.contains("expired"));
-        assert!(output.stdout.is_empty());
-        assert!(!data.join("provider-auth.json").exists());
-        assert!(!data.join("oauth-refresh-locks").exists());
-        let project_id = ProjectId::from_uuid(
-            fs::read_to_string(data.join("project-id"))
+        runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "Builder".into(),
+                role: "implementer".into(),
+            })
+            .await
+            .unwrap();
+        let snapshot = runtime.seat_view_snapshot(project, 10).await.unwrap();
+        let row = &snapshot.seats[0];
+        let ViewAvailability::Available(generation) = row.generation else {
+            panic!("seat generation unavailable")
+        };
+        let ViewAvailability::Available(revision) = row.delivery.control_revision else {
+            panic!("seat revision unavailable")
+        };
+        runtime
+            .set_seat_delivery_policy(
+                CommandId::new(),
+                project,
+                seat,
+                generation,
+                revision,
+                DeliveryPolicy::Automatic,
+            )
+            .await
+            .unwrap();
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        drop(runtime);
+        let invoke = |args: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_hull"))
+                .current_dir(&project_root)
+                .env("HOME", &home)
+                .env("HULL_DATA_DIR", &data)
+                .args(args)
+                .output()
                 .unwrap()
-                .trim()
-                .parse()
-                .unwrap(),
-        );
+        };
+        let seat_text = seat.to_string();
+        let output = invoke(&[
+            "seat",
+            &seat_text,
+            "send",
+            "--route",
+            "main",
+            "--source",
+            "request.txt",
+            "hi",
+        ]);
+        assert_missing_profile(&output);
         let store = Store::open(data.join("hull.sqlite")).unwrap();
         let events = store
-            .events_after(project_id, EventCursor::ZERO, 1000)
+            .events_after(project, EventCursor::ZERO, 1000)
             .unwrap();
+        let task = events
+            .events
+            .iter()
+            .find_map(|entry| match entry.event {
+                DomainEvent::TaskCreated { task, .. } => Some(task),
+                _ => None,
+            })
+            .expect("request must remain saved");
         assert!(
+            !events
+                .events
+                .iter()
+                .any(|entry| matches!(entry.event, DomainEvent::TranscriptCommitted { .. }))
+        );
+        drop(store);
+        let retry = invoke(&["seat", &seat_text, "retry", &task.to_string()]);
+        assert_missing_profile(&retry);
+        let store = Store::open(data.join("hull.sqlite")).unwrap();
+        let events = store
+            .events_after(project, EventCursor::ZERO, 1000)
+            .unwrap();
+        assert_eq!(
             events
                 .events
                 .iter()
-                .any(|entry| matches!(entry.event, DomainEvent::TaskCreated { .. }))
+                .filter(|entry| matches!(entry.event, DomainEvent::TaskCreated { .. }))
+                .count(),
+            1
         );
         assert!(
             !events
@@ -79,5 +146,24 @@ fn cli_send_reports_missing_oauth_profile_without_partial_answer() {
                 .iter()
                 .any(|entry| matches!(entry.event, DomainEvent::TranscriptCommitted { .. }))
         );
+        assert!(!data.join("provider-auth.json").exists());
+        assert!(!data.join("oauth-refresh-locks").exists());
     }
+}
+
+fn assert_missing_profile(output: &std::process::Output) {
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("no saved sign-in profile for this OAuth route"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("hull auth login"), "{stderr}");
+    assert!(stderr.contains("full request saved"), "{stderr}");
+    assert!(
+        stderr.contains("before deciding whether to retry"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("expired"));
+    assert!(output.stdout.is_empty());
 }
