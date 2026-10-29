@@ -492,7 +492,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     run_handoff_fence::migrate(connection)?;
     run_attempt_pointer::migrate(connection)?;
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version == 36 {
+    if version == 36 || version == 37 {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
         let has_staged_writes: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master
@@ -514,7 +514,9 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
                 )?;
             }
         }
-        transaction.execute_batch("PRAGMA user_version=37;")?;
+        if version == 36 {
+            transaction.execute_batch("PRAGMA user_version=37;")?;
+        }
         transaction.commit()?;
     }
     seat_model::migrate(connection)?;
