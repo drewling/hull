@@ -1,3 +1,7 @@
+mod legacy_glob;
+mod paging;
+use legacy_glob::glob_sync;
+
 use globset::{GlobBuilder, GlobMatcher};
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{BinaryDetection, SearcherBuilder, sinks};
@@ -107,6 +111,46 @@ pub(super) async fn glob(
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
     let limit = bounded_limit(args.get("head_limit"), MAX_RESULTS);
+    let order = args
+        .get("order")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("newest");
+    if order == "path" {
+        let cursor = args
+            .get("cursor")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        return match tokio::task::spawn_blocking(move || {
+            paging::glob_page(paging::GlobPageRequest {
+                project,
+                root: &root,
+                path: path_arg.as_deref(),
+                pattern: &pattern,
+                limit: limit.max(1),
+                scan_limit: MAX_VISITED_ENTRIES,
+                cursor: cursor.as_deref(),
+                cancellation: &cancellation,
+            })
+        })
+        .await
+        {
+            Ok(Ok(text)) => success(text),
+            Ok(Err(paging::PageError::StaleCursor)) => tool_error(
+                "glob_cursor_stale",
+                "glob cursor does not match this search; restart without a cursor",
+            ),
+            Ok(Err(paging::PageError::Cancelled)) => ToolOutcome::Unknown {
+                reason: "project glob was cancelled".into(),
+            },
+            _ => tool_error("glob_failed", "project glob could not be completed"),
+        };
+    }
+    if order != "newest" || args.get("cursor").is_some() {
+        return tool_error(
+            "glob_invalid_order",
+            "continuation requires order=path; newest ordering is unpaged",
+        );
+    }
     match tokio::task::spawn_blocking(move || {
         glob_sync(&root, path_arg.as_deref(), &pattern, limit)
     })
@@ -236,16 +280,10 @@ fn grep_sync(
             _ => push_bounded(&mut output, shown_path, limit, &mut omitted),
         }
     }
-    if omitted > 0 || truncated_walk {
-        output.push(format!(
-            "[{} results omitted{}]",
-            omitted,
-            if truncated_walk {
-                "; scan limit reached"
-            } else {
-                ""
-            }
-        ));
+    if truncated_walk {
+        output.push(format!("[Search incomplete: {omitted} known results omitted; scan limit reached, additional unseen results unknown]"));
+    } else if omitted > 0 {
+        output.push(format!("[{omitted} results omitted]"));
     }
     if oversized_file_count > 0 {
         let disclosed_paths = oversized_paths
@@ -265,61 +303,6 @@ fn grep_sync(
     }
     Ok(if output.is_empty() {
         "No matches.".into()
-    } else {
-        output.join("\n")
-    })
-}
-
-fn glob_sync(root: &Path, path: Option<&str>, pattern: &str, limit: usize) -> Result<String, ()> {
-    let (canonical_root, base) = resolve_base(root, path)?;
-    let matcher = compile_relative_glob(pattern)?;
-    let mut matched_files = Vec::new();
-    let mut visited = 0usize;
-    let mut truncated_walk = false;
-    for entry in walker(&base).build() {
-        let Ok(entry) = entry else { continue };
-        visited += 1;
-        if visited > MAX_VISITED_ENTRIES {
-            truncated_walk = true;
-            break;
-        }
-        let Some(kind) = entry.file_type() else {
-            continue;
-        };
-        if !kind.is_file() || kind.is_symlink() || !is_confined_file(&canonical_root, entry.path())
-        {
-            continue;
-        }
-        let relative = relative_display(&canonical_root, entry.path());
-        if !matcher.is_match(&relative) {
-            continue;
-        }
-        let modified = entry
-            .metadata()
-            .ok()
-            .and_then(|metadata| metadata.modified().ok());
-        matched_files.push((modified, relative));
-    }
-    matched_files.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
-    let omitted = matched_files.len().saturating_sub(limit);
-    let mut output: Vec<_> = matched_files
-        .into_iter()
-        .take(limit)
-        .map(|(_, path)| path)
-        .collect();
-    if omitted > 0 || truncated_walk {
-        output.push(format!(
-            "[{} results omitted{}]",
-            omitted,
-            if truncated_walk {
-                "; scan limit reached"
-            } else {
-                ""
-            }
-        ));
-    }
-    Ok(if output.is_empty() {
-        "No files matched.".into()
     } else {
         output.join("\n")
     })

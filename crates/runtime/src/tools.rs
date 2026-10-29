@@ -412,7 +412,9 @@ impl ToolRegistration {
                 "properties": {
                     "pattern": {"type": "string"},
                     "path": {"type": "string"},
-                    "head_limit": {"type": "integer"}
+                    "head_limit": {"type": "integer"},
+                    "order": {"type": "string", "enum": ["newest", "path"]},
+                    "cursor": {"type": "string"}
                 },
                 "required": ["pattern"],
                 "additionalProperties": false
