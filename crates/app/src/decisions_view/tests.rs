@@ -628,6 +628,8 @@ fn inbox_tab_moves_through_dictate_and_snooze_undo_in_both_directions() {
             },
         )
     };
+    let without_optional_stops =
+        |reverse, current| inbox_tab_target(reverse, current, &InboxTabStops::default());
     assert_eq!(
         combined(false, InboxFocusStop::Row),
         InboxTabTarget::Choices
@@ -683,6 +685,7 @@ fn inbox_tab_moves_through_dictate_and_snooze_undo_in_both_directions() {
         recording(true, InboxFocusStop::VoiceStop),
         InboxTabTarget::Dictate
     );
+    assert_eq!(recording(true, InboxFocusStop::Row), InboxTabTarget::Editor);
 
     assert_eq!(
         without_dictate(false, InboxFocusStop::Row),
@@ -695,6 +698,27 @@ fn inbox_tab_moves_through_dictate_and_snooze_undo_in_both_directions() {
     assert_eq!(
         without_dictate(true, InboxFocusStop::Editor),
         InboxTabTarget::Choices
+    );
+    assert_eq!(
+        without_dictate(true, InboxFocusStop::Row),
+        InboxTabTarget::Editor
+    );
+
+    assert_eq!(
+        without_optional_stops(false, InboxFocusStop::Row),
+        InboxTabTarget::Editor
+    );
+    assert_eq!(
+        without_optional_stops(true, InboxFocusStop::Row),
+        InboxTabTarget::Editor
+    );
+    assert_eq!(
+        without_optional_stops(false, InboxFocusStop::Editor),
+        InboxTabTarget::Row
+    );
+    assert_eq!(
+        without_optional_stops(true, InboxFocusStop::Editor),
+        InboxTabTarget::Row
     );
     assert_eq!(
         combined(false, InboxFocusStop::Other),
