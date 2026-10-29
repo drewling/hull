@@ -1134,9 +1134,9 @@ impl DecisionsView {
                         }
                     }
                     Err(AnswerSubmissionError::RetrySameCommand(error)) => {
-                        this.state.finish_answer(
+                        this.state.finish_answer_with_status(
                             command,
-                            Err(format!("{}. Your draft is kept.", read_error(&error))),
+                            retry_answer_status(&error).to_owned(),
                         );
                         if matches!(error, ProjectLoadError::ExecutorStopped) {
                             this.notices.disconnected = true;
@@ -1183,6 +1183,18 @@ impl DecisionsView {
         }
         self.confirmation_focus = ConfirmationFocusState::Active;
         self.confirmation_cancel_focus.focus(window, cx);
+    }
+}
+
+fn retry_answer_status(error: &ProjectLoadError) -> &'static str {
+    match error {
+        ProjectLoadError::Busy => "Runtime is busy. Your draft is kept.",
+        ProjectLoadError::ExecutorStopped => {
+            "Runtime disconnected. Reconnect before answering. Your draft is kept."
+        }
+        ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
+            "Couldn't confirm the result. Your draft is kept. Repeating this attempt won't answer twice."
+        }
     }
 }
 
