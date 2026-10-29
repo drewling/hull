@@ -4,7 +4,7 @@ use rusqlite::Transaction;
 
 /// Applies only inside the schema registry's exclusive migration transaction.
 /// Existing accepted work deliberately receives no inferred completion record.
-pub(super) fn apply(transaction: &Transaction<'_>) -> Result<(), StoreError> {
+pub(crate) fn apply(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     transaction.execute_batch(
         "CREATE TABLE work_outcomes(
              task_id TEXT PRIMARY KEY REFERENCES work_intents(task_id),
