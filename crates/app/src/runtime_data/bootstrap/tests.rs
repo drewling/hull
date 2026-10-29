@@ -22,6 +22,8 @@ use std::{
 };
 use uuid::Uuid;
 
+#[path = "entry_recovery_tests.rs"]
+mod entry_recovery_tests;
 #[path = "fixtures.rs"]
 mod fixtures;
 #[path = "model_selection_tests.rs"]

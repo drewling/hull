@@ -1103,9 +1103,14 @@ impl RuntimeProjectData {
             let _guard = guard;
             let runtime = match contexts.ensure(project).await {
                 Ok(context) => {
-                    if let Err(error) = context.runtime.ensure_default_project_lead(project).await {
-                        tracing::warn!(%project, %error, "project lead is unavailable after opening project");
-                    }
+                    // Runtime's existing recovery lease serializes concurrent recovery and
+                    // returns immediately when ready. Never provision around an unresolved gate.
+                    runtime_host::reconcile_selected_project(
+                        &context.runtime,
+                        &contexts,
+                        project,
+                    )
+                    .await;
                     context.runtime
                 }
                 Err(error) => {

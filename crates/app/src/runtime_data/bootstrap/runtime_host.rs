@@ -190,7 +190,7 @@ type InitializedRuntime = (
     Option<(ProjectId, String)>,
 );
 
-async fn reconcile_selected_project(
+pub(super) async fn reconcile_selected_project(
     runtime: &Runtime,
     contexts: &ProjectRuntimeContexts,
     project: ProjectId,
@@ -205,13 +205,16 @@ async fn reconcile_selected_project(
             "startup_reconciliation",
             &error,
         );
-    } else if let Err(error) = runtime.ensure_default_project_lead(project).await {
-        report_runtime_error(
-            Severity::Warning,
-            Some(project),
-            "startup_default_lead",
-            &error,
-        );
+    } else {
+        contexts.record_reconciliation(project, None).await;
+        if let Err(error) = runtime.ensure_default_project_lead(project).await {
+            report_runtime_error(
+                Severity::Warning,
+                Some(project),
+                "startup_default_lead",
+                &error,
+            );
+        }
     }
 }
 
