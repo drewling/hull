@@ -1371,6 +1371,8 @@ fn schema_v37_with_seat_model_columns_gains_missing_undo_marker_before_v38() {
     connection
         .execute_batch(
             "ALTER TABLE staged_writes DROP COLUMN undo_unavailable_round_id;
+             DROP TABLE host_conversation_draft;
+             DROP TABLE host_conversation_turns;
              PRAGMA user_version=37;",
         )
         .unwrap();
