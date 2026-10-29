@@ -70,7 +70,7 @@ impl ComposerPill {
                         status.clone(),
                         handler.clone(),
                         return_focus.clone(),
-                        row_theme,
+                        &row_theme,
                         cx,
                     )
                 });
