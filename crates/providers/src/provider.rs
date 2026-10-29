@@ -517,6 +517,11 @@ pub trait Provider: Send + Sync {
     /// Runtime calls this before admitting a run so deterministic local configuration failures do
     /// not leave a run whose provider outcome appears ambiguous. Implementations should only
     /// return errors when they can prove that no request has been sent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error only when route-local readiness fails before provider dispatch and no
+    /// request has been sent.
     fn preflight_route(&self, _route: &Route) -> Result<(), ProviderError> {
         Ok(())
     }

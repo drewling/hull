@@ -1,6 +1,6 @@
 use super::super::{host_provider_routes_path, load_host_provider_routes_with_siwc_manager};
 use hull_core::{AttemptId, RunId};
-use hull_providers::{ProviderError, ProviderRequest};
+use hull_providers::{Provider, ProviderError, ProviderRequest, Route};
 use serde_json::json;
 use std::fs;
 use tokio_util::sync::CancellationToken;
@@ -75,39 +75,53 @@ async fn missing_oauth_metadata_fails_before_credentials_or_network() {
                 .unwrap(),
             ProviderError::MissingOAuthProfile
         );
-        let mut other_route = routes.routes[0].clone();
-        other_route.id = hull_providers::RouteId::from("other");
-        let mismatched = ProviderRequest::new(
+        assert_mismatch_and_cancellation(adapter.as_ref(), &routes.routes[0]).await;
+        assert!(!directory.path().join("oauth-refresh-locks").exists());
+    }
+}
+
+async fn assert_mismatch_and_cancellation(adapter: &dyn Provider, route: &Route) {
+    let mut other_route = route.clone();
+    other_route.id = hull_providers::RouteId::from("other");
+    let mismatched = ProviderRequest::new(
+        RunId::new(),
+        AttemptId::new(),
+        other_route,
+        vec![],
+        vec![],
+        None,
+    );
+    assert_eq!(
+        adapter
+            .stream(mismatched, CancellationToken::new())
+            .await
+            .err()
+            .unwrap(),
+        ProviderError::InvalidRequest
+    );
+    let request = || {
+        ProviderRequest::new(
             RunId::new(),
             AttemptId::new(),
-            other_route,
+            route.clone(),
             vec![],
             vec![],
             None,
-        );
-        assert_eq!(
-            adapter
-                .stream(mismatched, CancellationToken::new())
-                .await
-                .err()
-                .unwrap(),
-            ProviderError::InvalidRequest
-        );
-        assert_eq!(
-            adapter
-                .count_input_tokens(request(), CancellationToken::new())
-                .await
-                .unwrap_err(),
-            ProviderError::MissingOAuthProfile
-        );
-        let cancellation = CancellationToken::new();
-        cancellation.cancel();
-        assert_eq!(
-            adapter.stream(request(), cancellation).await.err().unwrap(),
-            ProviderError::Cancelled
-        );
-        assert!(!directory.path().join("oauth-refresh-locks").exists());
-    }
+        )
+    };
+    assert_eq!(
+        adapter
+            .count_input_tokens(request(), CancellationToken::new())
+            .await
+            .unwrap_err(),
+        ProviderError::MissingOAuthProfile
+    );
+    let cancellation = CancellationToken::new();
+    cancellation.cancel();
+    assert_eq!(
+        adapter.stream(request(), cancellation).await.err().unwrap(),
+        ProviderError::Cancelled
+    );
 }
 
 #[test]
