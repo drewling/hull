@@ -1,5 +1,5 @@
 use gpui::{Context, FontWeight, IntoElement, Window, div, prelude::*, px};
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::button::Button;
 use hull_core::{
     AwayInterval, AwayIntervalId, AwayPolicy, BriefingCursor, BriefingItem, BriefingKind,
     PresenceMode, SetPresenceInput,
@@ -8,14 +8,13 @@ use hull_runtime::DecisionReadContext;
 
 use crate::{
     away_footer::AwayFooterStatus,
-    runtime_data::RuntimeProjectData,
     theme::{
         BODY_SIZE, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, PROJECT_HOME_MAX_WIDTH, Theme,
         spacing,
     },
 };
 
-use super::{AppDestination, AppShell};
+use super::{AppDestination, AppShell, runtime_data::RuntimeProjectData};
 
 #[derive(Default)]
 pub(super) struct AwayUiState {
@@ -65,9 +64,8 @@ impl AppShell {
         self.away.status_error = None;
         let Some(data) = self.runtime_data.clone() else {
             self.away.policy_loading = false;
-            self.away.status_error = Some(
-                "Away status is unavailable until Runtime connects.".to_owned(),
-            );
+            self.away.status_error =
+                Some("Away status is unavailable until Runtime connects.".to_owned());
             cx.notify();
             return;
         };
@@ -84,20 +82,22 @@ impl AppShell {
             return;
         }
         let Some(policy) = self.away.policy.clone() else {
-            self.away.status_error = Some(
-                "Away status is unknown. Refresh Runtime before changing it.".to_owned(),
-            );
+            self.away.status_error =
+                Some("Away status is unknown. Refresh Runtime before changing it.".to_owned());
             cx.notify();
             return;
         };
-        let requested_mode = if requested { PresenceMode::Away } else { PresenceMode::Present };
+        let requested_mode = if requested {
+            PresenceMode::Away
+        } else {
+            PresenceMode::Present
+        };
         if policy.mode == requested_mode {
             return;
         }
         let Some(data) = self.runtime_data.clone() else {
-            self.away.status_error = Some(
-                "Away status is unavailable until Runtime connects.".to_owned(),
-            );
+            self.away.status_error =
+                Some("Away status is unavailable until Runtime connects.".to_owned());
             cx.notify();
             return;
         };
@@ -324,18 +324,13 @@ impl AppShell {
         theme: &Theme,
         shell: &gpui::WeakEntity<AppShell>,
     ) -> gpui::AnyElement {
-        let mut content = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .gap(px(spacing::MD))
-            .child(
-                div()
-                    .text_size(px(PAGE_TITLE_SIZE))
-                    .line_height(px(PAGE_TITLE_LINE))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("While you were away"),
-            );
+        let mut content = div().flex().flex_col().w_full().gap(px(spacing::MD)).child(
+            div()
+                .text_size(px(PAGE_TITLE_SIZE))
+                .line_height(px(PAGE_TITLE_LINE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("While you were away"),
+        );
         if let Some(interval) = &self.away.interval {
             let returned = interval.ended.map(|end| {
                 format!(
@@ -369,13 +364,11 @@ impl AppShell {
         if let Some(error) = &self.away.briefing_error {
             content = content.child(div().text_color(theme.status_waiting).child(error.clone()));
             let weak = shell.clone();
-            content = content.child(
-                Button::new("away-briefing-retry")
-                    .label("Retry")
-                    .on_click(move |_, _, cx| {
-                        let _ = weak.update(cx, |shell, cx| shell.retry_away_briefing(cx));
-                    }),
-            );
+            content = content.child(Button::new("away-briefing-retry").label("Retry").on_click(
+                move |_, _, cx| {
+                    let _ = weak.update(cx, |shell, cx| shell.retry_away_briefing(cx));
+                },
+            ));
         } else if self.away.page_loading {
             content = content.child("Loading event references…");
         } else if self.away.interval.is_some()
@@ -394,7 +387,8 @@ impl AppShell {
                     Button::new("away-briefing-more")
                         .label("Load more events")
                         .on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, |shell, cx| shell.request_more_away_briefing(cx));
+                            let _ =
+                                weak.update(cx, |shell, cx| shell.request_more_away_briefing(cx));
                         }),
                 );
             }

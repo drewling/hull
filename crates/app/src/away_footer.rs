@@ -1,6 +1,7 @@
 use gpui::{App, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
-use gpui_component::{Disableable, Icon, Sizable, button::Button, tooltip::Tooltip};
+use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::switch::Switch;
+use gpui_component::{Disableable, Icon};
 
 use crate::{
     sidebar::{ROW_PAD_X, STATUS_GAP, STATUS_SLOT},
@@ -35,7 +36,9 @@ impl AwayFooterStatus {
 
     const fn tooltip(self) -> &'static str {
         match self {
-            Self::Away => "Away mode is on. Hull may answer ordinary blocked decisions. Turn off when you return.",
+            Self::Away => {
+                "Away mode is on. Hull may answer ordinary blocked decisions. Turn off when you return."
+            }
             Self::Present => "Turn on Away mode to let Hull answer ordinary blocked decisions.",
             Self::Loading => "Loading Away status",
             Self::Unavailable => "Away status is unavailable",
@@ -55,9 +58,7 @@ pub(crate) fn render(
     let label = status.accessible_label();
     let tooltip = status.tooltip();
     let on_change = std::rc::Rc::new(on_change);
-    let icon = Icon::default()
-        .path("icons/moon.svg")
-        .size(px(16.));
+    let icon = Icon::default().path("icons/moon.svg").size(px(16.));
     let switch_on_change = on_change.clone();
     let switch = Switch::new("away-mode")
         .checked(checked)
@@ -96,23 +97,21 @@ pub(crate) fn render(
                 .disabled(disabled)
                 .accessibility_label(label)
                 .tooltip(tooltip)
-                .child(
-                    div()
-                        .relative()
-                        .child(icon)
-                        .when(checked, |icon| {
-                            icon.child(
-                                div()
-                                    .absolute()
-                                    .right(px(-3.))
-                                    .bottom(px(-3.))
-                                    .size(px(6.))
-                                    .rounded_full()
-                                    .bg(theme.accent),
-                            )
-                        }),
-                )
+                .child(div().relative().child(icon).when(checked, |icon| {
+                    icon.child(
+                        div()
+                            .absolute()
+                            .right(px(-3.))
+                            .bottom(px(-3.))
+                            .size(px(6.))
+                            .rounded_full()
+                            .bg(theme.accent),
+                    )
+                }))
                 .on_click(move |_, window, cx| compact_on_change(&next_checked, window, cx));
-            row.px(px(0.)).gap_x(px(0.)).justify_center().child(compact_button)
+            row.px(px(0.))
+                .gap_x(px(0.))
+                .justify_center()
+                .child(compact_button)
         })
 }

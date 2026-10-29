@@ -1,5 +1,7 @@
 use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
-use hull_core::{AwayInterval, AwayPolicy, BriefingCursor, BriefingPage, ProjectId, SetPresenceInput};
+use hull_core::{
+    AwayInterval, AwayPolicy, BriefingCursor, BriefingPage, ProjectId, SetPresenceInput,
+};
 use hull_runtime::{CommitReceipt, DecisionReadContext};
 use std::{fmt, sync::Arc};
 
@@ -61,7 +63,9 @@ impl RuntimeProjectData {
                 runtime.away_policy().await
             })
             .await
-            .map_err(|error| AwayDataError::ProjectData(ProjectLoadError::TaskFailed(Arc::new(error))))?
+            .map_err(|error| {
+                AwayDataError::ProjectData(ProjectLoadError::TaskFailed(Arc::new(error)))
+            })?
             .map_err(|error| AwayDataError::ProjectData(ProjectLoadError::from(error)))
     }
 
@@ -81,7 +85,9 @@ impl RuntimeProjectData {
                 runtime.set_presence(input).await
             })
             .await
-            .map_err(|error| AwayDataError::ProjectData(ProjectLoadError::TaskFailed(Arc::new(error))))?
+            .map_err(|error| {
+                AwayDataError::ProjectData(ProjectLoadError::TaskFailed(Arc::new(error)))
+            })?
             .map_err(|error| AwayDataError::ProjectData(ProjectLoadError::from(error)))
     }
 
@@ -100,7 +106,9 @@ impl RuntimeProjectData {
                 runtime.latest_returned_away_interval().await
             })
             .await
-            .map_err(|error| AwayDataError::ProjectData(ProjectLoadError::TaskFailed(Arc::new(error))))?
+            .map_err(|error| {
+                AwayDataError::ProjectData(ProjectLoadError::TaskFailed(Arc::new(error)))
+            })?
             .map_err(|error| AwayDataError::ProjectData(ProjectLoadError::from(error)))
     }
 
@@ -122,13 +130,13 @@ impl RuntimeProjectData {
                 runtime.briefing_page(&context, interval, cursor, 50).await
             })
             .await
-            .map_err(|error| AwayDataError::ProjectData(ProjectLoadError::TaskFailed(Arc::new(error))))?
+            .map_err(|error| {
+                AwayDataError::ProjectData(ProjectLoadError::TaskFailed(Arc::new(error)))
+            })?
             .map_err(|error| AwayDataError::ProjectData(ProjectLoadError::from(error)))
     }
 
-    pub async fn load_away_decision_context(
-        &self,
-    ) -> Result<DecisionReadContext, AwayDataError> {
+    pub async fn load_away_decision_context(&self) -> Result<DecisionReadContext, AwayDataError> {
         for _ in 0..PROJECT_SCOPE_ATTEMPTS {
             match self.load_away_decision_context_attempt().await? {
                 ScopeAttempt::Ready(context) => return Ok(context),
@@ -138,9 +146,7 @@ impl RuntimeProjectData {
         Err(AwayDataError::ProjectListChanged)
     }
 
-    async fn load_away_decision_context_attempt(
-        &self,
-    ) -> Result<ScopeAttempt, AwayDataError> {
+    async fn load_away_decision_context_attempt(&self) -> Result<ScopeAttempt, AwayDataError> {
         let mut offset = 0;
         let mut high_water = None;
         let mut projects = Vec::<ProjectId>::new();

@@ -68,8 +68,8 @@ use widgets::{
     projects_status, provider_usage_footer, sidebar_seat_roster, status_dot,
     swallow_held_palette_enter, truncate_palette_query,
 };
-mod destination_navigation;
 mod away;
+mod destination_navigation;
 mod palette_interactions;
 mod palette_rendering;
 mod palette_rows;
