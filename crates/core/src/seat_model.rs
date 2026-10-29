@@ -11,6 +11,10 @@ pub struct SeatModelRoute {
 
 impl SeatModelRoute {
     /// Creates a route reference with a bounded, non-empty route identifier.
+    ///
+    /// # Errors
+    /// Returns [`InvalidSeatModelRoute`] when the identifier is blank, exceeds
+    /// [`MAX_SEAT_MODEL_ROUTE_ID_BYTES`], or contains a control character.
     pub fn new(
         route_id: impl Into<String>,
         source_revision: SourceRevision,
