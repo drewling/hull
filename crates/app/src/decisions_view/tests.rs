@@ -1525,12 +1525,13 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             });
             window.run_until_parked();
-            if window.update(|_, cx| view.read(cx).state.status == expected) {
+            let actual = window.update(|_, cx| view.read(cx).state.status);
+            if actual == expected {
                 return;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "Inbox load did not settle"
+                "Inbox load did not settle: expected {expected:?}, got {actual:?}"
             );
         }
     };
