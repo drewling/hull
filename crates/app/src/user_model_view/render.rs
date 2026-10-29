@@ -43,8 +43,14 @@ impl Render for UserModelView {
             .gap(px(spacing::LG))
             .child(self.render_header(&theme))
             .child(self.render_control_bar(&theme, window, cx))
-            .child(self.render_notice(&theme))
-            .children(self.render_status_lines(&theme))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS))
+                    .children(self.render_status_lines(&theme))
+                    .child(self.render_notice(&theme)),
+            )
             .children(self.render_forget_confirmation(&theme, cx))
             .child(self.render_import_panel(&theme, window, cx))
             .children(self.render_body(&theme, window, cx));
