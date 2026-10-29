@@ -94,6 +94,7 @@ async fn activate_prepared(
         max_output_tokens,
         effort,
         retry_interrupted,
+        decision_retry,
         tool_dispatch,
         rewrite_pin,
         seat_message,
@@ -141,6 +142,7 @@ async fn activate_prepared(
             attempt,
             route_snapshot,
             retry_interrupted,
+            decision_retry,
             fence: lease.fence,
             project: scope.project(),
             holder_for_lease: holder_for_lease.clone(),
@@ -266,6 +268,7 @@ struct AttemptStartInput {
     attempt: AttemptId,
     route_snapshot: AttemptRouteSnapshot,
     retry_interrupted: bool,
+    decision_retry: Option<hull_store::InterruptedRunDecisionLink>,
     fence: OwnerFence,
     project: hull_core::ProjectId,
     holder_for_lease: String,
@@ -283,6 +286,7 @@ async fn start_attempt(
         attempt,
         route_snapshot,
         retry_interrupted,
+        decision_retry,
         fence,
         project,
         holder_for_lease,
@@ -293,7 +297,17 @@ async fn start_attempt(
     let start_attempt = runtime
         .store_call(move |store| {
             store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
-            if retry_interrupted {
+            if let Some(pin) = decision_retry.as_ref() {
+                store.admit_interrupted_generate_for_decision(
+                    command_id,
+                    &external_payload_hash,
+                    pin,
+                    attempt,
+                    &route_snapshot,
+                    fence,
+                    &operation_ref,
+                )
+            } else if retry_interrupted {
                 store.admit_interrupted_generate(
                     command_id,
                     &external_payload_hash,

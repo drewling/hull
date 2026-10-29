@@ -19,6 +19,7 @@ pub(super) struct GenerateInnerInput {
     pub(super) max_output_tokens: Option<u32>,
     pub(super) effort: Option<ProviderEffort>,
     pub(super) retry_interrupted: bool,
+    pub(super) decision_retry: Option<hull_store::InterruptedRunDecisionLink>,
     pub(super) route_plan: Option<Vec<(AttemptId, RouteId)>>,
     pub(super) held_submission: Option<HeldGenerateAdmission>,
     pub(super) wake_admission: Option<WakeGenerateAdmission>,
@@ -32,6 +33,26 @@ pub(super) struct GenerateInnerInput {
 }
 
 pub(super) fn encode(input: &GenerateInnerInput) -> Result<Vec<u8>, RuntimeError> {
+    if let Some(pin) = input.decision_retry.as_ref() {
+        if !input.retry_interrupted
+            || pin.run != input.run
+            || input.route_plan.is_some()
+            || input.seat_message.is_some()
+            || input.held_submission.is_some()
+            || input.wake_admission.is_some()
+            || input.use_seat_model_selection
+        {
+            return Err(RuntimeError::InvalidRouteSet);
+        }
+        return encode_decision_retry(
+            input.scope.project(),
+            pin,
+            input.attempt,
+            &input.messages,
+            input.max_output_tokens,
+            input.effort,
+        );
+    }
     if input.seat_message.is_some()
         && (input.retry_interrupted
             || input.held_submission.is_some()
@@ -77,6 +98,26 @@ pub(super) fn encode(input: &GenerateInnerInput) -> Result<Vec<u8>, RuntimeError
         encode_legacy(input)
     };
     payload.map_err(RuntimeError::CommandPayloadEncodingCause)
+}
+
+pub(super) fn encode_decision_retry(
+    project: hull_core::ProjectId,
+    pin: &hull_store::InterruptedRunDecisionLink,
+    attempt: AttemptId,
+    messages: &[Message],
+    max_output_tokens: Option<u32>,
+    effort: Option<ProviderEffort>,
+) -> Result<Vec<u8>, RuntimeError> {
+    serde_json::to_vec(&(
+        "retry_decision_v1",
+        project,
+        pin,
+        attempt,
+        messages,
+        max_output_tokens,
+        effort.map(ProviderEffort::as_str),
+    ))
+    .map_err(RuntimeError::CommandPayloadEncodingCause)
 }
 
 fn encode_seat_model_selection(input: &GenerateInnerInput) -> serde_json::Result<Vec<u8>> {
@@ -301,6 +342,7 @@ mod tests {
             )],
             max_output_tokens: Some(128),
             effort: None,
+            decision_retry: None,
             retry_interrupted: false,
             route_plan: None,
             held_submission: None,
