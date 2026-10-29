@@ -1344,13 +1344,15 @@ fn seats_sidebar_section(
 ) -> Vec<AnyElement> {
     use crate::project_home::ProjectHomeSection;
 
-    let mut rows = Vec::new();
+    let mut rows = vec![sidebar_tree_group_heading("Seats", None, theme).into_any_element()];
     match (&home.pods, &home.seats) {
+        (_, ProjectHomeSection::Failed(_)) => {
+            rows.push(super::sidebar_rows::seats_retry_row(theme, shell));
+        }
         (ProjectHomeSection::Loading, _) | (_, ProjectHomeSection::Loading) => {
             rows.push(sidebar_tree_status("Loading seats…", theme).into_any_element());
         }
         (ProjectHomeSection::Failed(_), ProjectHomeSection::Ready(_)) => {
-            rows.push(sidebar_tree_group_heading("Seats", None, theme).into_any_element());
             let flat_seats = seats.iter().cloned().enumerate().collect::<Vec<_>>();
             register_sidebar_seat_targets(
                 window,
@@ -1368,9 +1370,6 @@ fn seats_sidebar_section(
                 selection,
                 shell,
             ));
-        }
-        (_, ProjectHomeSection::Failed(_)) => {
-            rows.push(sidebar_tree_status("Seats unavailable", theme).into_any_element());
         }
         (ProjectHomeSection::Ready(pods), ProjectHomeSection::Ready(project_seats)) => {
             if pods.len() > 1 {
@@ -1442,7 +1441,6 @@ fn seats_sidebar_section(
                     ));
                 }
             } else if !seats.is_empty() {
-                rows.push(sidebar_tree_group_heading("Seats", None, theme).into_any_element());
                 let flat_seats = seats.iter().cloned().enumerate().collect::<Vec<_>>();
                 register_sidebar_seat_targets(
                     window,

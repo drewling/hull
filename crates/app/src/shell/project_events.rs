@@ -112,6 +112,14 @@ fn home_projection_covers_page(
 
 impl AppShell {
     pub(super) fn request_project_home_load(&mut self, cx: &mut Context<Self>) {
+        self.load_project_home(false, cx);
+    }
+
+    pub(super) fn retry_sidebar_seats(&mut self, cx: &mut Context<Self>) {
+        self.load_project_home(true, cx);
+    }
+
+    fn load_project_home(&mut self, preserve_sections: bool, cx: &mut Context<Self>) {
         let Some(data) = self.runtime_data.clone() else {
             return;
         };
@@ -121,9 +129,17 @@ impl AppShell {
             .filter(|scope| scope.project() == data.project());
         let selection = ProjectSelection::new_with_scope(data.project(), scope, CommandId::new());
         let snoozed = self.session_snoozed_decisions.clone();
-        let mut home = ProjectHomeModel::new(selection, data.project_name().to_owned());
-        home.snoozed = snoozed;
-        self.project_home = Some(home);
+        if preserve_sections
+            && let Some(home) = self.project_home.as_mut()
+            && home.project == data.project()
+        {
+            home.selection = selection;
+            home.seats = crate::project_home::ProjectHomeSection::Loading;
+        } else {
+            let mut home = ProjectHomeModel::new(selection, data.project_name().to_owned());
+            home.snoozed = snoozed;
+            self.project_home = Some(home);
+        }
         let project_name = data.project_name().to_owned();
         let event_generation = self.project_event_generation;
         let task = cx.spawn(async move |this, cx| {

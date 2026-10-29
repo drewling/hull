@@ -1,5 +1,27 @@
 use super::*;
 
+pub(super) fn seats_retry_row(theme: &Theme, shell: &gpui::WeakEntity<AppShell>) -> AnyElement {
+    let weak = shell.clone();
+    h_flex()
+        .w_full()
+        .h(px(crate::sidebar::ROW_HEIGHT))
+        .px(px(crate::theme::spacing::MD))
+        .gap(px(crate::theme::spacing::SM))
+        .text_size(px(LABEL_SIZE))
+        .text_color(theme.text_muted)
+        .child("Couldn't load seats")
+        .child(
+            Button::new("retry-sidebar-seats")
+                .label("Retry")
+                .small()
+                .ghost()
+                .on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, AppShell::retry_sidebar_seats);
+                }),
+        )
+        .into_any_element()
+}
+
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_lines, clippy::fn_params_excessive_bools)]
 pub(super) fn project_switcher_header(
