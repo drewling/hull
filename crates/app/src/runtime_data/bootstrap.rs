@@ -13,6 +13,9 @@ pub(crate) mod routines;
 mod runtime_host;
 #[path = "seat_control.rs"]
 mod seat_control;
+#[cfg(test)]
+#[path = "bootstrap/test_support.rs"]
+pub(crate) mod test_support;
 #[path = "todo.rs"]
 pub(crate) mod todo;
 #[path = "transcript.rs"]
