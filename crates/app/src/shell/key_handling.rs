@@ -37,6 +37,27 @@ impl AppShell {
             self.handle_palette_key_down(event, window, cx);
             return;
         }
+        if self.project_overlay_open && matches!(normalized_key.as_str(), "escape" | "tab") {
+            self.project_overlay_open = false;
+            if let Some(trigger_focus) = self.project_overlay_return_focus.take() {
+                let reverse = event.keystroke.modifiers.shift;
+                if normalized_key == "tab" {
+                    cx.on_next_frame(window, move |_, window, cx| {
+                        trigger_focus.focus(window, cx);
+                        if reverse {
+                            window.focus_prev(cx);
+                        } else {
+                            window.focus_next(cx);
+                        }
+                    });
+                } else {
+                    trigger_focus.focus(window, cx);
+                }
+            }
+            window.prevent_default();
+            cx.notify();
+            return;
+        }
         if self.snapshot.screen == crate::fixtures::AppScreen::Loading {
             let offset = self.ui.loading_scroll_handle.offset();
             let max_offset = self.ui.loading_scroll_handle.max_offset();
@@ -65,7 +86,10 @@ impl AppShell {
         if self.handle_user_model_tab(&normalized_key, event, window, cx) {
             return;
         }
-        if self.destination == AppDestination::Inbox {
+        if matches!(
+            self.destination,
+            AppDestination::Inbox | AppDestination::HullConversation
+        ) {
             return;
         }
         self.handle_roster_key_down(event, window, cx);
@@ -85,7 +109,7 @@ impl AppShell {
                 self.close_palette(window, cx);
             } else {
                 self.palette_notice = None;
-                self.remember_palette_focus();
+                self.remember_palette_focus(window, cx);
                 let selected_id = self
                     .selected_index
                     .and_then(|index| self.snapshot.seats.get(index))
@@ -553,7 +577,7 @@ impl AppShell {
                 }
                 self.selected_index = Some(self.rail_index);
                 self.started_seat_to_select = None;
-                self.destination = AppDestination::Seats;
+                self.set_destination(AppDestination::Seats, cx);
                 if !wide_mode {
                     focus_narrow_detail(&mut self.ui.roster);
                 }
