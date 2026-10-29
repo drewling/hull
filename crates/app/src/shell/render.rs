@@ -3,8 +3,8 @@ use super::project_home_rendering::{project_home_view, project_scope_view};
 use super::seat_control_feedback;
 use super::widgets::{
     SidebarOverlayAnchor, detail_header, disconnected_banner, disconnected_banner_visible,
-    displayed_inbox_count, empty_state, fixture_appearance, main_region, new_work_started_notice,
-    project_rename_overlay, sidebar, sidebar_overlay,
+    empty_state, fixture_appearance, main_region, new_work_started_notice, project_rename_overlay,
+    sidebar, sidebar_overlay,
 };
 use super::*;
 use crate::shortcuts_view::ShortcutsView;
@@ -120,6 +120,12 @@ impl Render for AppShell {
         );
 
         self.initialize_inbox(window, cx);
+        if self.destination == AppDestination::HullConversation
+            && self.hull_conversation.is_none()
+            && self.runtime_host.is_some()
+        {
+            self.open_hull_conversation(window, cx);
+        }
         self.initialize_new_work(window, cx);
         let body = self.render_body(layout, focus, &theme, window, cx);
         if self.seat_control_notice.as_ref().is_some_and(|notice| {
@@ -248,6 +254,15 @@ impl AppShell {
 
         if self.snapshot.screen == AppScreen::NoProject {
             if layout.sidebar_visible {
+                let conversation_row = super::hull_conversation_sidebar::row(
+                    window,
+                    cx,
+                    layout.narrow,
+                    theme,
+                    self.destination == AppDestination::HullConversation,
+                    self.hull_conversation_unread,
+                    &cx.entity().downgrade(),
+                );
                 body = body.child(project_switcher_only(
                     layout.sidebar_width,
                     &self.snapshot,
@@ -267,6 +282,7 @@ impl AppShell {
                         self.switcher_menu.clone(),
                     ),
                     &self.provider_usage,
+                    conversation_row,
                 ));
             }
         } else if layout.sidebar_visible {
@@ -292,6 +308,7 @@ impl AppShell {
                     rail_index: self.rail_index,
                     keyboard_navigation_active: focus.roster,
                     selected_index: self.selected_index,
+                    hull_conversation_unread: self.hull_conversation_unread,
                     overlay_focus: focus
                         .roster
                         .then(|| (self.rail_index, self.overlay_focus_handle.clone())),
@@ -358,12 +375,13 @@ impl AppShell {
                 self.project_command_task.is_some(),
                 self.project_menu,
                 self.project_notice.as_deref(),
-                displayed_inbox_count(self.inbox_count, self.inbox_snoozed_count),
+                self.inbox_count,
                 theme,
                 &SidebarSelection {
                     rail_index: self.rail_index,
                     keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
                     selected_index: self.selected_index,
+                    hull_conversation_unread: self.hull_conversation_unread,
                     overlay_focus: None,
                     project_rail_focus: self.project_rail_focus.clone(),
                     project_tree_focus: self.project_tree_focus.clone(),
@@ -410,6 +428,7 @@ impl AppShell {
                     rail_index: self.rail_index,
                     keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
                     selected_index: self.selected_index,
+                    hull_conversation_unread: self.hull_conversation_unread,
                     overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
                     project_rail_focus: self.project_rail_focus.clone(),
                     project_tree_focus: self.project_tree_focus.clone(),
@@ -477,6 +496,26 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        if self.destination == AppDestination::HullConversation {
+            return self.hull_conversation.as_ref().map_or_else(
+                || {
+                    empty_state(
+                        "Hull conversation unavailable",
+                        "Connect to Runtime to open the host conversation.",
+                        theme,
+                    )
+                    .into_any_element()
+                },
+                |view| {
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .min_h_0()
+                        .child(view.clone())
+                        .into_any_element()
+                },
+            );
+        }
         if self.destination == AppDestination::Inbox {
             if let Some(inbox) = &self.inbox {
                 return div()

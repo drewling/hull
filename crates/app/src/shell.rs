@@ -47,10 +47,12 @@ use crate::{
 
 #[path = "runtime_data/mod.rs"]
 pub(crate) mod runtime_data;
+use crate::hull_conversation::HullConversationView;
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::project_home::{ProjectCostCoverage, ProjectHomeModel, ProjectHomeSection};
 
 mod helpers;
+mod hull_conversation_sidebar;
 mod key_handling;
 mod launch_readiness;
 mod render;
@@ -114,6 +116,7 @@ struct SidebarSelection {
     rail_index: usize,
     keyboard_navigation_active: bool,
     selected_index: Option<usize>,
+    hull_conversation_unread: bool,
     overlay_focus: Option<(usize, FocusHandle)>,
     project_rail_focus: FocusHandle,
     project_tree_focus: FocusHandle,
@@ -137,6 +140,9 @@ pub struct AppShell {
     capture_answered: bool,
     capture_retry_proposal: bool,
     routines_view: Option<gpui::Entity<RoutinesView>>,
+    hull_conversation: Option<gpui::Entity<HullConversationView>>,
+    hull_conversation_subscription: Option<Subscription>,
+    hull_conversation_unread: bool,
     user_model_view: Option<gpui::Entity<UserModelView>>,
     shortcuts_view: Option<gpui::Entity<crate::shortcuts_view::ShortcutsView>>,
     new_work: Option<gpui::Entity<NewWorkComposer>>,
@@ -303,6 +309,9 @@ impl AppShell {
             capture_answered: launch.capture_answered,
             capture_retry_proposal: launch.capture_retry_proposal,
             routines_view: None,
+            hull_conversation: None,
+            hull_conversation_subscription: None,
+            hull_conversation_unread: false,
             user_model_view: None,
             shortcuts_view: None,
             new_work: None,
@@ -529,7 +538,7 @@ impl AppShell {
             .as_ref()
             .is_some_and(|data| data.project() == project)
         {
-            self.destination = AppDestination::ProjectHome;
+            self.set_destination(AppDestination::ProjectHome, cx);
             self.selected_index = None;
             self.started_seat_to_select = None;
             self.seat_view_target = None;
@@ -540,7 +549,7 @@ impl AppShell {
         if let Some(data) = self.runtime_data.clone() {
             self.reset_project_event_consumer();
             self.runtime_data = Some(data.for_project(project, name));
-            self.destination = AppDestination::ProjectHome;
+            self.set_destination(AppDestination::ProjectHome, cx);
             self.selected_index = None;
             self.started_seat_to_select = None;
             self.seat_view_target = None;
@@ -566,7 +575,7 @@ impl AppShell {
         {
             return;
         }
-        self.destination = AppDestination::ProjectScope(scope);
+        self.set_destination(AppDestination::ProjectScope(scope), cx);
         self.selected_index = None;
         self.started_seat_to_select = None;
         self.seat_view_target = None;
@@ -650,7 +659,7 @@ impl AppShell {
                             if let Some(data) = shell.runtime_data.as_ref() {
                                 shell.runtime_data = Some(data.for_project(project, name));
                             }
-                            shell.destination = AppDestination::ProjectHome;
+                            shell.set_destination(AppDestination::ProjectHome, cx);
                             shell.selected_index = None;
                             shell.seat_view_target = None;
                             shell.request_project_home_load(cx);
@@ -808,11 +817,13 @@ impl AppShell {
         }));
     }
 
-    fn remember_palette_focus(&mut self) {
-        self.palette_return_focus = Some(if self.ui.roster.sidebar_overlay {
-            self.overlay_focus_handle.clone()
-        } else {
-            self.focus_handle.clone()
+    fn remember_palette_focus(&mut self, window: &Window, cx: &Context<Self>) {
+        self.palette_return_focus = window.focused(cx).or_else(|| {
+            Some(if self.ui.roster.sidebar_overlay {
+                self.overlay_focus_handle.clone()
+            } else {
+                self.focus_handle.clone()
+            })
         });
     }
 
@@ -1025,7 +1036,7 @@ impl AppShell {
                         shell.request_project_home_load(cx);
                     }
                 }
-                shell.destination = AppDestination::Seats;
+                shell.set_destination(AppDestination::Seats, cx);
                 shell.pending_run_stream = Some(started.run);
                 shell.started_seat_to_select = Some(owner.to_string());
                 shell.selected_index = shell
@@ -1061,7 +1072,7 @@ impl AppShell {
                         shell.request_project_home_load(cx);
                     }
                 }
-                shell.destination = AppDestination::Seats;
+                shell.set_destination(AppDestination::Seats, cx);
                 shell.pending_run_stream = None;
                 shell.started_seat_to_select = Some(queued.owner.to_string());
                 shell.selected_index = shell
