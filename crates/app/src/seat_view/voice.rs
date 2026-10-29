@@ -84,16 +84,17 @@ impl SeatView {
             ),
             SeatVoiceState::Recording { started, .. } => {
                 let seconds = started.elapsed().as_secs().min(MAX_RECORDING.as_secs());
-                let status = if self.dictate_hold_active {
-                    let remaining = MAX_RECORDING.as_secs().saturating_sub(seconds);
-                    if remaining <= 5 {
-                        format!("Listening. {remaining}s left")
+                let status =
+                    if self.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Holding {
+                        let remaining = MAX_RECORDING.as_secs().saturating_sub(seconds);
+                        if remaining <= 5 {
+                            format!("Listening. {remaining}s left")
+                        } else {
+                            "Listening. Release to insert.".to_owned()
+                        }
                     } else {
-                        "Listening. Release to insert.".to_owned()
-                    }
-                } else {
-                    "Listening. Click to stop.".to_owned()
-                };
+                        "Listening. Click to stop.".to_owned()
+                    };
                 (VoiceControlState::Recording, Some(status))
             }
             SeatVoiceState::Transcribing { .. } => (
@@ -233,7 +234,7 @@ impl SeatView {
         let Some(attempt) = self.voice_context.as_ref().map(|context| context.attempt) else {
             return;
         };
-        self.dictate_hold_active = false;
+        self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
         self.voice_state = SeatVoiceState::Transcribing { session };
         let data = self.data.clone();
         let window = self.window_handle;

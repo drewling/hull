@@ -165,9 +165,7 @@ pub(crate) struct NewWorkComposer {
     #[cfg(target_os = "macos")]
     voice_draft_edited: bool,
     #[cfg(target_os = "macos")]
-    dictate_key_pending: bool,
-    #[cfg(target_os = "macos")]
-    dictate_hold_active: bool,
+    dictate_key_phase: crate::voice_controls::DictateKeyPhase,
     #[cfg(target_os = "macos")]
     dictate_key_generation: u64,
 }
@@ -383,6 +381,7 @@ impl NewWorkComposer {
         Self::build(data, shell, window, cx, false)
     }
 
+    #[allow(clippy::too_many_lines)] // Keeps composer entity, event subscription, and initial state setup together.
     fn build(
         data: RuntimeProjectData,
         shell: gpui::WeakEntity<AppShell>,
@@ -479,9 +478,7 @@ impl NewWorkComposer {
             #[cfg(target_os = "macos")]
             voice_draft_edited: false,
             #[cfg(target_os = "macos")]
-            dictate_key_pending: false,
-            #[cfg(target_os = "macos")]
-            dictate_hold_active: false,
+            dictate_key_phase: crate::voice_controls::DictateKeyPhase::Idle,
             #[cfg(target_os = "macos")]
             dictate_key_generation: 0,
         };
@@ -548,9 +545,9 @@ impl NewWorkComposer {
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(target_os = "macos")]
         {
-            self.dictate_key_pending = false;
+            self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
             self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
-            self.dictate_hold_active = false;
+            self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
             self.invalidate_voice(cx);
         }
         self.open = false;
@@ -659,9 +656,9 @@ impl NewWorkComposer {
                 if cx
                     .try_global::<crate::voice_preferences::VoicePreferences>()
                     .is_none_or(|preferences| preferences.hold_to_talk)
-                    && !this.dictate_key_pending
+                    && this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Idle
                 {
-                    this.dictate_key_pending = true;
+                    this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Pending;
                     this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
                     let generation = this.dictate_key_generation;
                     cx.spawn(async move |this, cx| {
@@ -669,10 +666,12 @@ impl NewWorkComposer {
                             .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
                             .await;
                         let _ = this.update(cx, |this, cx| {
-                            if this.dictate_key_pending && this.dictate_key_generation == generation
+                            if this.dictate_key_phase
+                                == crate::voice_controls::DictateKeyPhase::Pending
+                                && this.dictate_key_generation == generation
                             {
-                                this.dictate_key_pending = false;
-                                this.dictate_hold_active = true;
+                                this.dictate_key_phase =
+                                    crate::voice_controls::DictateKeyPhase::Holding;
                                 this.begin_voice_capture(cx);
                             }
                         });
@@ -682,12 +681,12 @@ impl NewWorkComposer {
             }))),
             #[cfg(target_os = "macos")]
             voice_hold_release: Some(Rc::new(cx.listener(|this, _, _, cx| {
-                if this.dictate_key_pending {
-                    this.dictate_key_pending = false;
+                if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending {
+                    this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
                     this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
                 }
-                if this.dictate_hold_active {
-                    this.dictate_hold_active = false;
+                if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Holding {
+                    this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
                     this.toggle_voice_capture(cx);
                 }
             }))),
