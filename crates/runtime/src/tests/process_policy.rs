@@ -49,16 +49,39 @@ fn project_shell_environment_keeps_login_values_and_drops_secrets() {
 }
 
 #[test]
-fn project_shell_timeout_defaults_to_ten_minutes_and_accepts_a_longer_call_limit() {
+fn project_shell_timeout_is_opt_in_and_has_no_product_defined_24_hour_cap() {
+    let timeout_schema =
+        ToolRegistration::project_shell().schema().schema["properties"]["timeout_seconds"].clone();
+    assert!(timeout_schema.get("minimum").is_none());
+    assert!(
+        timeout_schema["description"]
+            .as_str()
+            .unwrap()
+            .contains("Optional positive whole-command deadline")
+    );
+    assert!(timeout_schema.get("maximum").is_none());
+    assert!(validate_project_shell_arguments(&serde_json::json!({"command": "true"})).is_ok());
+    assert!(
+        validate_project_shell_arguments(
+            &serde_json::json!({"command": "true", "timeout_seconds": 86_401})
+        )
+        .is_ok()
+    );
     assert_eq!(
         project_shell_timeout_seconds(&serde_json::json!({"command": "true"})),
-        Some(10 * 60)
+        None
     );
     assert_eq!(
         project_shell_timeout_seconds(
             &serde_json::json!({"command": "true", "timeout_seconds": 1800})
         ),
-        Some(1800)
+        Some(std::time::Duration::from_mins(30))
+    );
+    assert_eq!(
+        project_shell_timeout_seconds(
+            &serde_json::json!({"command": "true", "timeout_seconds": 86401})
+        ),
+        Some(std::time::Duration::from_secs(86401))
     );
     assert_eq!(
         project_shell_timeout_seconds(
@@ -71,6 +94,18 @@ fn project_shell_timeout_defaults_to_ten_minutes_and_accepts_a_longer_call_limit
             &serde_json::json!({"command": "true", "timeout_seconds": -1})
         ),
         None
+    );
+    assert!(
+        validate_project_shell_arguments(
+            &serde_json::json!({"command": "true", "timeout_seconds": 0})
+        )
+        .is_err()
+    );
+    assert!(
+        validate_project_shell_arguments(
+            &serde_json::json!({"command": "true", "timeout_seconds": null})
+        )
+        .is_err()
     );
 }
 
