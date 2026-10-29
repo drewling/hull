@@ -79,7 +79,7 @@ struct SearchProvider {
 
 struct WebSearchTool {
     schema: ToolSchema,
-    client: Client,
+    client: Result<Client, reqwest::Error>,
     providers: Vec<SearchProvider>,
     configuration_error: bool,
     cooldowns: Arc<Mutex<HashMap<ProviderKind, tokio::time::Instant>>>,
@@ -144,37 +144,9 @@ struct SearchOutput {
     attempts: Vec<SearchAttempt>,
 }
 
+mod client;
+
 impl WebSearchTool {
-    fn from_data_dir(data_dir: &Path) -> Self {
-        let (providers, configuration_error) = load_providers(data_dir);
-        Self::with_providers(providers, configuration_error)
-    }
-
-    fn with_providers(providers: Vec<SearchProvider>, configuration_error: bool) -> Self {
-        let schema_value: Value =
-            serde_json::from_str(TOOL_SCHEMA).expect("the static web_search schema is valid JSON");
-        let schema_hash = ContentHash::sha256(
-            &serde_json::to_vec(&schema_value).expect("the static tool schema serializes"),
-        );
-        Self {
-            schema: ToolSchema {
-                name: "web_search".to_owned(),
-                version: 1,
-                schema: schema_value,
-                schema_hash,
-            },
-            client: Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(Duration::from_secs(8))
-                .timeout(REQUEST_DEADLINE)
-                .build()
-                .expect("static web search HTTP client settings are valid"),
-            providers,
-            configuration_error,
-            cooldowns: Arc::new(Mutex::new(HashMap::new())),
-        }
-    }
-
     async fn search(
         &self,
         query: String,
@@ -293,9 +265,12 @@ impl WebSearchTool {
         max_results: usize,
         cancellation: &CancellationToken,
     ) -> Result<Vec<SearchResult>, SearchFailure> {
+        let client = self
+            .client
+            .as_ref()
+            .map_err(|_| SearchFailure::Unavailable)?;
         let request = match provider.kind {
-            ProviderKind::Exa => self
-                .client
+            ProviderKind::Exa => client
                 .post(&provider.endpoint)
                 .header("x-api-key", key)
                 .json(&json!({
@@ -304,18 +279,16 @@ impl WebSearchTool {
                     "numResults": max_results,
                     "contents": {"highlights": true}
                 })),
-            ProviderKind::Tavily => {
-                self.client
-                    .post(&provider.endpoint)
-                    .bearer_auth(key)
-                    .json(&json!({
-                        "query": query,
-                        "search_depth": "basic",
-                        "max_results": max_results,
-                        "include_answer": false,
-                        "include_raw_content": false
-                    }))
-            }
+            ProviderKind::Tavily => client
+                .post(&provider.endpoint)
+                .bearer_auth(key)
+                .json(&json!({
+                    "query": query,
+                    "search_depth": "basic",
+                    "max_results": max_results,
+                    "include_answer": false,
+                    "include_raw_content": false
+                })),
         };
         let response = tokio::select! {
             () = cancellation.cancelled() => return Err(SearchFailure::Cancelled),
@@ -407,6 +380,15 @@ impl RuntimeTool for WebSearchTool {
                 return Ok(tool_error(
                     "invalid_arguments",
                     "web_search requires a nonempty query of at most 512 bytes and a result limit from 1 to 20.",
+                ));
+            }
+            if cancellation.is_cancelled() {
+                return Ok(ToolOutcome::Cancelled);
+            }
+            if self.client.is_err() {
+                return Ok(tool_error(
+                    "client_initialization_failed",
+                    "Web search could not initialize its HTTP client. Check the host TLS and network configuration, then restart Hull.",
                 ));
             }
             match self

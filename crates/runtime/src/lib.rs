@@ -29,6 +29,7 @@ mod presence;
 mod project_active_work;
 mod project_active_work_from_snapshot;
 mod project_apply_patch;
+mod project_definition;
 mod project_edit;
 mod project_events;
 mod project_file_read;
@@ -42,6 +43,7 @@ mod project_recently_done;
 mod project_search;
 mod project_shell;
 mod project_undo;
+pub mod prompt_context;
 mod provider_connection;
 mod provider_error_class;
 mod provider_stream;
@@ -102,10 +104,17 @@ pub use hull_providers::{
 pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
 };
+pub use project_definition::{
+    ProjectDefinitionError, ProjectFolderImport, ProjectFolderImportError,
+};
 pub use project_events::ProjectEventSubscription;
 pub use project_list_events::ProjectListEventSubscription;
 pub use project_recently_done::ProjectRecentlyDoneSnapshot;
 pub use project_undo::{ProjectUndoConflict, ProjectUndoResult};
+pub use prompt_context::{
+    PromptContextLayer, PromptContextOptions, PromptContextSnapshot, PromptLayerKind,
+    TokenMeasurement,
+};
 pub use provider_connection::{
     ProviderConnectOutcome, ProviderConnectionError, ProviderConnectionOption,
     ProviderRecoveryStatus, ProviderRouteSelectionOutcome,
@@ -963,10 +972,12 @@ impl Runtime {
         &self,
         input: generation_payload::GenerateInnerInput,
     ) -> Result<GenerateOutcome, RuntimeError> {
-        let activation = match generation_activation::activate(self, input).await? {
+        let mut activation = match generation_activation::activate(self, input).await? {
             generation_activation::ActivationResult::Handled(outcome) => return Ok(outcome),
             generation_activation::ActivationResult::Started(activation) => *activation,
         };
+        let prompt_messages =
+            prompt_context::prepare_generation_instructions(self, &mut activation).await?;
         let generation_activation::GenerationActivation {
             _tool_activity,
             run,
@@ -1001,7 +1012,6 @@ impl Runtime {
             operation: operation_owner,
         } = activation;
         let operation_ref = operation_owner.reference();
-        let agents_message = self.project_agents_context(scope.project()).await?;
 
         let prior_hook_calls = hook_runtime::hook_audit_call_ids(&transcript_history);
         let hooks_already_ran = !prior_hook_calls.is_empty();
@@ -1166,10 +1176,8 @@ impl Runtime {
                 tool_schemas.push(registration.schema().clone());
             }
             tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
-            let mut conversation = messages.clone();
-            if let Some(agents_message) = &agents_message {
-                conversation.push(agents_message.clone());
-            }
+            let mut conversation = prompt_messages.clone();
+            conversation.extend(messages.iter().cloned());
             let hook_call_ids = hook_runtime::hook_audit_call_ids(&transcript_history);
             let projected_transcript =
                 generation_activation::transcript_without_builtin_prompt(&transcript_history)
@@ -1206,19 +1214,6 @@ impl Runtime {
             let mut todo_nudge_sent = false;
             let generation_result: Result<(), RuntimeError> = async {
                 conversation.insert(0, default_system_message.clone());
-                if has_tools
-                    && tool_dispatch != ToolDispatchMode::Disabled
-                    && let Some(index) = self.skill_model_index(project).await
-                {
-                    conversation.insert(
-                        1,
-                        Message::new(
-                            MessageId::new(),
-                            Role::System,
-                            vec![ContentBlock::Text { text: index }],
-                        ),
-                    );
-                }
                 let transcript_ids = projected_transcript
                     .iter()
                     .map(Message::id)
