@@ -325,7 +325,7 @@ impl RuntimeProjectData {
     }
 }
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::tests::block_on_without_tokio;
     use super::super::{MAX_ACTIVE_READS, RuntimeHost};
     use super::*;
@@ -373,7 +373,7 @@ mod tests {
         }
     }
 
-    fn create_routed_question(data: &RuntimeProjectData) -> AnswerDecisionInput {
+    pub(crate) fn create_routed_question(data: &RuntimeProjectData) -> AnswerDecisionInput {
         use hull_core::*;
         use hull_runtime::{AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput};
         let runtime = data.runtime.clone();
