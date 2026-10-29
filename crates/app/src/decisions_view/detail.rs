@@ -601,7 +601,7 @@ impl DecisionsView {
                     .label("Snooze · H")
                     .small()
                     .disabled(self.state.answer_in_flight)
-                    .on_click(cx.listener(|this, _, _, cx| this.snooze_selected(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.snooze_selected(window, cx))),
             )
             .child(
                 Button::new("answer-decision-footer")
