@@ -957,6 +957,7 @@ impl Runtime {
             generation_activation::ActivationResult::Started(activation) => *activation,
         };
         let generation_activation::GenerationActivation {
+            _tool_activity,
             run,
             attempt,
             scope,
