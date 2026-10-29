@@ -52,10 +52,8 @@ async fn stopped_decision(
         })
         .await
         .unwrap();
-    operation
-        .complete_without_generation(runtime)
-        .await
-        .unwrap();
+    operation.bind_generation(run, attempt).unwrap();
+    operation.complete_generation(runtime).await.unwrap();
     runtime
         .release_owner(project, lease.fence, holder)
         .await
