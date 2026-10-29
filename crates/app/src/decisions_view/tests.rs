@@ -782,7 +782,7 @@ fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui:
     });
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.snooze_undo_focus_handle.focus(window, cx)
+            view.snooze_undo_focus_handle.focus(window, cx);
         });
         window.draw(cx).clear(cx);
     });
