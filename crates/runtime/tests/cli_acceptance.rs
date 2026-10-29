@@ -7,7 +7,11 @@ use std::{
 };
 
 use futures_util::stream;
-use hull_core::{CommandId, DeliveryPolicy, ProjectId, SeatId, ViewAvailability};
+use hull_core::{
+    AttemptId, CommandId, ContentBlock, ContentHash, DeliveryPolicy, Message, MessageId, ProjectId,
+    ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
+    ViewAvailability,
+};
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
     ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route,
@@ -128,16 +132,64 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         "--json".into(),
     ])
     .unwrap();
+    let held_option_cases = [
+        vec!["--route", "cli-test-route"],
+        vec!["--source", "Cargo.toml"],
+        vec!["--effort", "low"],
+        vec!["--max-output-tokens", "64"],
+    ];
+    for options in held_option_cases {
+        let mut arguments = vec!["seat".into(), seat_argument.clone(), "send".into()];
+        arguments.extend(options.into_iter().map(str::to_owned));
+        arguments.extend(["Say hello".into(), "--json".into()]);
+        let request = parse_args(&arguments).unwrap();
+        let error = cli::execute(
+            &runtime,
+            project,
+            &directory.path().join("artifacts"),
+            &request.command,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("cannot hold a seat send with"));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(
+            runtime
+                .held_delivery_page(project, seat, None, 10)
+                .await
+                .unwrap()
+                .records
+                .is_empty(),
+            "a command-scoped override rejected before recording must not create a held delivery"
+        );
+    }
+
+    let held_request = parse_args(&[
+        "seat".into(),
+        seat_argument.clone(),
+        "send".into(),
+        "Say hello".into(),
+        "--json".into(),
+    ])
+    .unwrap();
+
     let send_result = cli::execute(
         &runtime,
         project,
         &directory.path().join("artifacts"),
-        &request.command,
+        &held_request.command,
     )
     .await
     .unwrap();
     assert_eq!(send_result["held"], true);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let held_count_before_control_race = runtime
+        .held_delivery_page(project, seat, None, 10)
+        .await
+        .unwrap()
+        .records
+        .len();
 
     let projection = runtime.seat_view_snapshot(project, 500).await.unwrap();
     let seat_view = projection
@@ -158,6 +210,111 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
             seat,
             generation,
             revision,
+            DeliveryPolicy::Automatic,
+        )
+        .await
+        .unwrap();
+
+    // Model delivery becoming paused after CLI preflight but before the command's
+    // transactional Generate admission. The admission must reject rather than
+    // dispatching under the now-invalid automatic-delivery state.
+    let automatic_projection = runtime.seat_view_snapshot(project, 500).await.unwrap();
+    let automatic_seat = automatic_projection
+        .seats
+        .iter()
+        .find(|item| item.seat == seat)
+        .unwrap();
+    let ViewAvailability::Available(automatic_generation) = automatic_seat.generation else {
+        panic!("seat generation is available after handback");
+    };
+    let ViewAvailability::Available(automatic_revision) = automatic_seat.delivery.control_revision
+    else {
+        panic!("seat control revision is available after handback");
+    };
+    runtime
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            automatic_generation,
+            automatic_revision,
+            DeliveryPolicy::Paused,
+        )
+        .await
+        .unwrap();
+    let race_task = TaskId::new();
+    let race_route_source = SourceRevision::new(
+        ProjectRelativePath::new("Cargo.toml").unwrap(),
+        ContentHash::sha256(b"cli acceptance route fixture"),
+    );
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task: race_task,
+            title: "CLI control change race".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        runtime
+            .submit(RuntimeCommand::Generate {
+                command_id: CommandId::new(),
+                run: RunId::new(),
+                attempt: AttemptId::new(),
+                task: race_task,
+                scope: Scope::new(project, None, None).unwrap(),
+                owner: seat,
+                route: RouteId::from("cli-test-route"),
+                route_source: race_route_source,
+                messages: vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "race must not dispatch".into(),
+                    }],
+                )],
+                max_output_tokens: None,
+                effort: None,
+            })
+            .await,
+        Err(hull_runtime::RuntimeError::Store(
+            hull_store::StoreError::ControlBlocked
+        ))
+    ));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        runtime
+            .held_delivery_page(project, seat, None, 10)
+            .await
+            .unwrap()
+            .records
+            .len(),
+        held_count_before_control_race,
+        "transactional rejection after preflight must not create a held record"
+    );
+
+    let paused_projection = runtime.seat_view_snapshot(project, 500).await.unwrap();
+    let paused_seat = paused_projection
+        .seats
+        .iter()
+        .find(|item| item.seat == seat)
+        .unwrap();
+    let ViewAvailability::Available(paused_generation) = paused_seat.generation else {
+        panic!("seat generation is available after pause");
+    };
+    let ViewAvailability::Available(paused_revision) = paused_seat.delivery.control_revision else {
+        panic!("seat control revision is available after pause");
+    };
+    runtime
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            paused_generation,
+            paused_revision,
             DeliveryPolicy::Automatic,
         )
         .await
