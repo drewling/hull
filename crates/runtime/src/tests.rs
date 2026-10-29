@@ -46,6 +46,8 @@ mod project_write_invalid_root;
 mod prompt_context;
 #[path = "tests/repeated_tool_failure.rs"]
 mod repeated_tool_failure;
+#[path = "tests/scheduler_clock.rs"]
+mod scheduler_clock;
 #[path = "tests/seat_credentials.rs"]
 mod seat_credentials;
 #[path = "tests/seat_model.rs"]
