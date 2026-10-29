@@ -333,7 +333,10 @@ mod tests {
         );
         assert_eq!(outcome.recovery_issue, None);
         let opened = data.project_contexts.opened().await;
-        assert!(opened.is_empty(), "host startup installs no project context");
+        assert!(
+            opened.is_empty(),
+            "host startup installs no project context"
+        );
         assert!(
             !data
                 .project_contexts

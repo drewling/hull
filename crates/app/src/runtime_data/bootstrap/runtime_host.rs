@@ -22,6 +22,24 @@ pub struct RuntimeHost {
 
 static SHARED_RUNTIME_HOST: OnceLock<Mutex<Weak<RuntimeHost>>> = OnceLock::new();
 
+#[cfg(test)]
+mod test_support {
+    use super::*;
+
+    impl RuntimeHost {
+        pub(crate) fn with_test_executor(
+            root: PathBuf,
+            executor: tokio::runtime::Handle,
+        ) -> Result<Arc<Self>, String> {
+            let mut host = Self::start_at(root)?;
+            // GPUI requires UI-facing completion wakes on its deterministic test thread.
+            // Startup and shutdown still use the real host driver.
+            host.data.executor = executor;
+            Ok(Arc::new(host))
+        }
+    }
+}
+
 impl RuntimeHost {
     pub fn shared() -> Result<Arc<Self>, String> {
         Self::shared_at(app_data_dir()?)

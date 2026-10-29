@@ -11,13 +11,16 @@ fn project_free_host_keeps_hull_available_when_a_project_is_created(
 ) {
     test_cx.update(gpui_kit::init);
     let root = tempfile::tempdir().expect("isolated host directory");
-    let host = crate::shell::runtime_data::RuntimeHost::shared_at(root.path().to_path_buf())
-        .expect("project-free host starts");
-    assert!(host.selected_project_data().is_none());
     let executor = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("test caller executor");
+    let host = crate::shell::runtime_data::RuntimeHost::with_test_executor(
+        root.path().to_path_buf(),
+        executor.handle().clone(),
+    )
+    .expect("project-free host starts");
+    assert!(host.selected_project_data().is_none());
     assert!(
         executor
             .block_on(host.data().load_projects(0, 10))
