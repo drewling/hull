@@ -584,9 +584,21 @@ mod tests {
                         view.undo_cancel_focus.clone()
                     };
                     focus.focus(window, cx);
+                    // The confirmation is installed directly by this fixture. Mark
+                    // the view dirty instead of relying on an async load notification.
+                    cx.notify();
                 });
             });
             window.update(|window, cx| window.draw(cx).clear(cx));
+            window.update(|window, cx| {
+                let view = view.read(cx);
+                let focus = if confirm {
+                    &view.undo_confirm_focus
+                } else {
+                    &view.undo_cancel_focus
+                };
+                assert!(focus.is_focused(window), "{key}: expected action focus");
+            });
             window.simulate_keystrokes(key);
 
             let (phase, dispatches) = window.update(|_, cx| {
@@ -599,7 +611,7 @@ mod tests {
             if confirm {
                 assert_eq!(dispatches, 1, "the focused Undo action dispatches once");
             } else {
-                assert_eq!(phase, UndoPhase::Ready);
+                assert_eq!(phase, UndoPhase::Ready, "{key}: Cancel closes confirmation");
                 assert_eq!(dispatches, 0, "Cancel does not dispatch an undo");
             }
             window.run_until_parked();
