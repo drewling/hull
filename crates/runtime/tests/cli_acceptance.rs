@@ -1,3 +1,5 @@
+mod cli_help;
+
 use std::{
     fs,
     path::Path,

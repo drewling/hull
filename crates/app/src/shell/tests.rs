@@ -35,6 +35,9 @@ mod focus_navigation;
 #[path = "tests/keymap_dispatch.rs"]
 mod keymap_dispatch;
 
+#[path = "tests/hull_navigation.rs"]
+mod hull_navigation;
+
 struct PaletteActivationHarness {
     shell: gpui::Entity<super::AppShell>,
 }
@@ -194,28 +197,33 @@ fn escape_dismisses_import_notice_after_palette_and_sidebar_overlay(
         );
     });
 
-    window.update(|window, cx| {
-        let shell = harness.read(cx).shell.clone();
-        shell.update(cx, |shell, cx| {
-            shell.destination = super::AppDestination::Inbox;
-            shell.portable_import_notice = Some(super::PortableImportNotice {
-                message: "Could not import this folder".to_owned(),
-                choose_folder: true,
+    for destination in [
+        super::AppDestination::Inbox,
+        super::AppDestination::HullConversation,
+    ] {
+        window.update(|window, cx| {
+            let shell = harness.read(cx).shell.clone();
+            shell.update(cx, |shell, cx| {
+                shell.destination = destination;
+                shell.portable_import_notice = Some(super::PortableImportNotice {
+                    message: "Could not import this folder".to_owned(),
+                    choose_folder: true,
+                });
+                shell.focus_handle.focus(window, cx);
             });
-            shell.focus_handle.focus(window, cx);
         });
-    });
-    window.simulate_keystrokes("escape");
-    window.update(|_, cx| {
-        assert!(
-            harness
-                .read(cx)
-                .shell
-                .read(cx)
-                .portable_import_notice
-                .is_none()
-        );
-    });
+        window.simulate_keystrokes("escape");
+        window.update(|_, cx| {
+            assert!(
+                harness
+                    .read(cx)
+                    .shell
+                    .read(cx)
+                    .portable_import_notice
+                    .is_none()
+            );
+        });
+    }
 }
 
 #[gpui::test]
@@ -677,7 +685,7 @@ async fn seat_detail_shift_tab_reaches_work_plan_from_the_composer(
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(gpui_kit::init);
-    let (_root, _executor, data, runtime_seat, fixture) = seat_detail_focus_fixture();
+    let (_root, executor, data, runtime_seat, fixture) = seat_detail_focus_fixture();
     let (harness, test_cx) = test_cx.add_window_view(|window, cx| {
         let shell = cx.new(|cx| {
             super::AppShell::new(
@@ -720,16 +728,19 @@ async fn seat_detail_shift_tab_reaches_work_plan_from_the_composer(
         assert!(seat_view.composer_contains_focus(window, cx));
     });
 
-    assert_work_plan_native_focus_traversal(test_cx, &harness);
+    assert_work_plan_native_focus_traversal(test_cx, &harness, &executor);
 }
 
 fn assert_work_plan_native_focus_traversal(
     test_cx: &mut gpui::VisualTestContext,
     harness: &gpui::Entity<PaletteActivationHarness>,
+    executor: &tokio::runtime::Runtime,
 ) {
-    let mut plan_controls_ready = false;
-    for _ in 0..24 {
-        plan_controls_ready = test_cx.update(|window, _| {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        test_cx.run_until_parked();
+        test_cx.update(|window, cx| window.draw(cx).clear(cx));
+        let plan_controls_ready = test_cx.update(|window, _| {
             gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
                 .any(|snapshot| {
@@ -740,9 +751,15 @@ fn assert_work_plan_native_focus_traversal(
         if plan_controls_ready {
             break;
         }
-        test_cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Work plan controls finish loading"
+        );
+        // Yield to the real Runtime load instead of racing it with fixed draw counts.
+        executor.block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        });
     }
-    assert!(plan_controls_ready, "Work plan controls finish loading");
 
     test_cx.simulate_keystrokes("shift-tab");
     assert_focused_control(test_cx, "Refresh provider settings");
