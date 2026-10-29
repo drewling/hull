@@ -3,9 +3,8 @@
 //! This is not a filesystem snapshot. Entries inserted behind the cursor can be
 //! missed and renamed entries can appear twice. Unscanned matches are unknown.
 use super::{compile_relative_glob, is_confined_file, resolve_base, walker};
-use hull_core::ProjectId;
+use hull_core::{ContentHash, ProjectId};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::path::Path;
 use tokio_util::sync::CancellationToken;
 
@@ -158,7 +157,7 @@ fn scope_key(request: &GlobPageRequest<'_>, root: &Path, base: &Path) -> Result<
         "order": "path_components",
     });
     let bytes = serde_json::to_vec(&query).map_err(|_| PageError::Failed)?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
+    Ok(ContentHash::sha256(&bytes).to_string())
 }
 
 fn parse_cursor(value: Option<&str>, scope: &str) -> Result<Option<String>, PageError> {
