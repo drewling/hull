@@ -46,7 +46,6 @@ pub struct Theme {
     pub status_error: Rgba,
     pub status_human: Rgba,
     pub overlay_scrim: Rgba,
-    pub sidebar_flyout_scrim: Rgba,
 }
 
 impl Theme {
@@ -105,7 +104,6 @@ impl Theme {
                 status_error: rgb(0x00f8_7171),
                 status_human: rgb(0x00c4_a5ff),
                 overlay_scrim: rgba(0x0000_0066),
-                sidebar_flyout_scrim: rgba(0x0000_0029),
             }
         } else {
             Self {
@@ -140,7 +138,6 @@ impl Theme {
                 status_error: rgb(0x00b4_2318),
                 status_human: rgb(0x007a_3fd1),
                 overlay_scrim: rgba(0x0000_0033),
-                sidebar_flyout_scrim: rgba(0x0000_0029),
             }
         }
     }
@@ -241,9 +238,6 @@ pub const SIDEBAR_WIDTH: f32 = crate::sidebar::WIDTH;
 pub const SIDEBAR_RAIL_WIDTH: f32 = crate::sidebar::RAIL_WIDTH;
 pub const SEAT_ROW_HEIGHT: f32 = crate::sidebar::ROW_HEIGHT;
 pub const PROJECT_LIST_ROW_HEIGHT: f32 = 28.0;
-pub const SIDEBAR_NAV_ICON_SIZE: f32 = 14.0;
-pub const SIDEBAR_TREE_VIEWPORT_TOP_INSET: f32 = 8.0;
-pub const SIDEBAR_TREE_VIEWPORT_BOTTOM_INSET: f32 = 44.0;
 pub const SIDEBAR_HEADER_HEIGHT: f32 = 28.0;
 pub const SIDEBAR_HEADER_INSET_X: f32 = 12.0;
 // The button's text side bearing contributes 1 px to the measured visual gap.
@@ -291,13 +285,6 @@ pub const CHIP_HEIGHT: f32 = 20.0;
 pub const LIST_ROW_HEIGHT: f32 = 32.0;
 pub const ICON_SIZE: f32 = 16.0;
 pub const ICON_SIZE_SM: f32 = 12.0;
-pub const RAIL_ICON_BOX_SIZE: f32 = 32.0;
-pub const RAIL_ICON_SIZE: f32 = 18.0;
-pub const PROJECT_COUNT_BADGE_HEIGHT: f32 = 12.0;
-pub const PROJECT_COUNT_BADGE_MIN_WIDTH: f32 = 12.0;
-pub const PROJECT_COUNT_BADGE_PAD_X: f32 = 3.0;
-pub const PROJECT_COUNT_BADGE_TEXT_SIZE: f32 = 9.0;
-pub const PROJECT_COUNT_BADGE_DOT_SIZE: f32 = 6.0;
 /// The coloured status dot in chips and rows.
 pub const STATUS_DOT_SIZE: f32 = 6.0;
 /// The seat chat column (seat-view spec: centred, max 720).

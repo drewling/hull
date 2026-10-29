@@ -2,7 +2,7 @@ use gpui::{
     Anchor, AnyElement, Context, DismissEvent, Entity, FocusHandle, Focusable, FontWeight,
     HighlightStyle, InteractiveElement, Keystroke, MouseButton, PathPromptOptions, Render,
     ScrollHandle, StyledText, Subscription, Task, WeakFocusHandle, Window, WindowAppearance, div,
-    prelude::*, px, svg,
+    prelude::*, px, svg, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -34,11 +34,9 @@ use crate::{
     theme::{
         BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, DIALOG_WIDTH, ICON_SIZE,
         LABEL_SIZE, LIST_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
-        PALETTE_NOTICE_RESERVE_HEIGHT, PALETTE_SEARCH_HEIGHT, PROJECT_COUNT_BADGE_DOT_SIZE,
-        PROJECT_COUNT_BADGE_HEIGHT, PROJECT_COUNT_BADGE_MIN_WIDTH, PROJECT_COUNT_BADGE_PAD_X,
-        PROJECT_COUNT_BADGE_TEXT_SIZE, PROJECT_HOME_DECISION_ROW_HEIGHT, PROJECT_HOME_MAX_WIDTH,
-        PROJECT_HOME_ROW_HEIGHT, PROJECT_HOME_SECTION_GAP, PROJECT_LIST_ROW_HEIGHT,
-        RAIL_ICON_BOX_SIZE, RAIL_ICON_SIZE, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH,
+        PALETTE_NOTICE_RESERVE_HEIGHT, PALETTE_SEARCH_HEIGHT, PROJECT_HOME_DECISION_ROW_HEIGHT,
+        PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_ROW_HEIGHT, PROJECT_HOME_SECTION_GAP,
+        PROJECT_LIST_ROW_HEIGHT, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH,
         SURFACE_RADIUS, TITLE_SIZE, TITLEBAR_CONTENT_LEADING_INSET,
         TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
         TITLEBAR_WINDOWED_LEADING_INSET, Theme, spacing,
@@ -47,12 +45,10 @@ use crate::{
 
 #[path = "runtime_data/mod.rs"]
 pub(crate) mod runtime_data;
-use crate::hull_conversation::HullConversationView;
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::project_home::{ProjectCostCoverage, ProjectHomeModel, ProjectHomeSection};
 
 mod helpers;
-mod hull_conversation_sidebar;
 mod key_handling;
 mod launch_readiness;
 mod render;
@@ -81,7 +77,6 @@ mod project_lead_recovery;
 mod project_list_events;
 mod project_recently_done_rendering;
 mod seat_control_feedback;
-mod sidebar_keyboard;
 mod sidebar_rendering;
 mod sidebar_rows;
 use crate::routines_view::RoutinesView;
@@ -116,12 +111,7 @@ struct SidebarSelection {
     rail_index: usize,
     keyboard_navigation_active: bool,
     selected_index: Option<usize>,
-    hull_conversation_unread: bool,
     overlay_focus: Option<(usize, FocusHandle)>,
-    project_rail_focus: FocusHandle,
-    project_tree_focus: FocusHandle,
-    project_overlay_open: bool,
-    project_tree_expanded: bool,
     destination: AppDestination,
 }
 
@@ -140,9 +130,6 @@ pub struct AppShell {
     capture_answered: bool,
     capture_retry_proposal: bool,
     routines_view: Option<gpui::Entity<RoutinesView>>,
-    hull_conversation: Option<gpui::Entity<HullConversationView>>,
-    hull_conversation_subscription: Option<Subscription>,
-    hull_conversation_unread: bool,
     user_model_view: Option<gpui::Entity<UserModelView>>,
     shortcuts_view: Option<gpui::Entity<crate::shortcuts_view::ShortcutsView>>,
     new_work: Option<gpui::Entity<NewWorkComposer>>,
@@ -205,11 +192,6 @@ pub struct AppShell {
     window_handle: gpui::AnyWindowHandle,
     main_content_focus: FocusHandle,
     overlay_focus_handle: FocusHandle,
-    project_rail_focus: FocusHandle,
-    project_tree_focus: FocusHandle,
-    project_overlay_open: bool,
-    project_tree_expanded: bool,
-    project_overlay_return_focus: Option<FocusHandle>,
     palette_return_focus: Option<FocusHandle>,
     new_work_return_focus: Option<WeakFocusHandle>,
     palette_scroll_handle: ScrollHandle,
@@ -283,8 +265,6 @@ impl AppShell {
         let window_handle = window.window_handle();
         let main_content_focus = cx.focus_handle();
         let overlay_focus_handle = cx.focus_handle();
-        let project_rail_focus = cx.focus_handle();
-        let project_tree_focus = cx.focus_handle();
         focus_handle.focus(window, cx);
         let palette = PaletteState::new(app_palette_results(
             &snapshot,
@@ -309,9 +289,6 @@ impl AppShell {
             capture_answered: launch.capture_answered,
             capture_retry_proposal: launch.capture_retry_proposal,
             routines_view: None,
-            hull_conversation: None,
-            hull_conversation_subscription: None,
-            hull_conversation_unread: false,
             user_model_view: None,
             shortcuts_view: None,
             new_work: None,
@@ -377,11 +354,6 @@ impl AppShell {
             window_handle,
             main_content_focus,
             overlay_focus_handle,
-            project_rail_focus,
-            project_tree_focus,
-            project_overlay_open: false,
-            project_tree_expanded: true,
-            project_overlay_return_focus: None,
             palette_return_focus: None,
             new_work_return_focus: None,
             palette_scroll_handle: ScrollHandle::new(),
@@ -538,7 +510,7 @@ impl AppShell {
             .as_ref()
             .is_some_and(|data| data.project() == project)
         {
-            self.set_destination(AppDestination::ProjectHome, cx);
+            self.destination = AppDestination::ProjectHome;
             self.selected_index = None;
             self.started_seat_to_select = None;
             self.seat_view_target = None;
@@ -549,7 +521,7 @@ impl AppShell {
         if let Some(data) = self.runtime_data.clone() {
             self.reset_project_event_consumer();
             self.runtime_data = Some(data.for_project(project, name));
-            self.set_destination(AppDestination::ProjectHome, cx);
+            self.destination = AppDestination::ProjectHome;
             self.selected_index = None;
             self.started_seat_to_select = None;
             self.seat_view_target = None;
@@ -575,7 +547,7 @@ impl AppShell {
         {
             return;
         }
-        self.set_destination(AppDestination::ProjectScope(scope), cx);
+        self.destination = AppDestination::ProjectScope(scope);
         self.selected_index = None;
         self.started_seat_to_select = None;
         self.seat_view_target = None;
@@ -659,7 +631,7 @@ impl AppShell {
                             if let Some(data) = shell.runtime_data.as_ref() {
                                 shell.runtime_data = Some(data.for_project(project, name));
                             }
-                            shell.set_destination(AppDestination::ProjectHome, cx);
+                            shell.destination = AppDestination::ProjectHome;
                             shell.selected_index = None;
                             shell.seat_view_target = None;
                             shell.request_project_home_load(cx);
@@ -817,13 +789,11 @@ impl AppShell {
         }));
     }
 
-    fn remember_palette_focus(&mut self, window: &Window, cx: &Context<Self>) {
-        self.palette_return_focus = window.focused(cx).or_else(|| {
-            Some(if self.ui.roster.sidebar_overlay {
-                self.overlay_focus_handle.clone()
-            } else {
-                self.focus_handle.clone()
-            })
+    fn remember_palette_focus(&mut self) {
+        self.palette_return_focus = Some(if self.ui.roster.sidebar_overlay {
+            self.overlay_focus_handle.clone()
+        } else {
+            self.focus_handle.clone()
         });
     }
 
@@ -901,8 +871,6 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let narrow = window.bounds().size.width < px(960.);
-        self.project_overlay_open = false;
-        self.project_overlay_return_focus = None;
         let focus_target = toggle_sidebar_state(&mut self.ui.roster, keyboard_navigation, narrow);
         self.palette.close();
         self.palette_return_focus = None;
@@ -1036,7 +1004,7 @@ impl AppShell {
                         shell.request_project_home_load(cx);
                     }
                 }
-                shell.set_destination(AppDestination::Seats, cx);
+                shell.destination = AppDestination::Seats;
                 shell.pending_run_stream = Some(started.run);
                 shell.started_seat_to_select = Some(owner.to_string());
                 shell.selected_index = shell
@@ -1072,7 +1040,7 @@ impl AppShell {
                         shell.request_project_home_load(cx);
                     }
                 }
-                shell.set_destination(AppDestination::Seats, cx);
+                shell.destination = AppDestination::Seats;
                 shell.pending_run_stream = None;
                 shell.started_seat_to_select = Some(queued.owner.to_string());
                 shell.selected_index = shell

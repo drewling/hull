@@ -345,7 +345,7 @@ impl AppShell {
                 .map(|seat| (seat.project, seat.seat))
         });
         self.close_palette(window, cx);
-        self.set_destination(AppDestination::Seats, cx);
+        self.destination = AppDestination::Seats;
         let Some((project, seat)) = selected else {
             self.palette_notice = Some("Select a seat first".to_owned());
             cx.notify();
@@ -373,7 +373,7 @@ impl AppShell {
             .selected_index
             .is_some_and(|index| index < self.snapshot.seats.len())
         {
-            self.set_destination(AppDestination::Seats, cx);
+            self.destination = AppDestination::Seats;
             cx.notify();
         }
     }

@@ -1,7 +1,6 @@
 use gpui::{AppContext, Context, Window};
 use hull_core::Scope;
 
-use crate::hull_conversation::HullConversationView;
 use crate::launch::AppLaunch;
 use crate::routines_view::RoutinesView;
 use crate::user_model_view::UserModelView;
@@ -11,7 +10,6 @@ use super::AppShell;
 #[derive(Clone, Copy, PartialEq)]
 pub(in crate::shell) enum AppDestination {
     Seats,
-    HullConversation,
     Inbox,
     ProjectHome,
     ProjectScope(Scope),
@@ -40,66 +38,12 @@ pub(super) fn initial_destination(launch: &AppLaunch) -> AppDestination {
 }
 
 impl AppShell {
-    pub(super) fn set_destination(&mut self, destination: AppDestination, cx: &mut Context<Self>) {
-        if self.destination == AppDestination::HullConversation
-            && destination != AppDestination::HullConversation
-            && let Some(view) = &self.hull_conversation
-        {
-            view.update(cx, |view, cx| view.set_active(false, cx));
-        }
-        self.destination = destination;
-    }
-
-    pub(super) fn open_hull_conversation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.project_overlay_open = false;
-        self.project_overlay_return_focus = None;
-        self.ui.roster.sidebar_overlay = false;
-        let created = self.hull_conversation.is_none();
-        if created {
-            let Some(controller) = self
-                .runtime_host
-                .as_ref()
-                .map(|host| host.hull_conversation_controller())
-            else {
-                self.set_destination(AppDestination::HullConversation, cx);
-                self.selected_index = None;
-                self.seat_view_target = None;
-                cx.notify();
-                return;
-            };
-            let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
-            self.hull_conversation_subscription = Some(cx.observe(&view, |shell, view, cx| {
-                let unread = view.read(cx).has_unread();
-                if shell.hull_conversation_unread != unread {
-                    shell.hull_conversation_unread = unread;
-                    cx.notify();
-                }
-            }));
-            self.hull_conversation = Some(view);
-            self.hull_conversation_unread = false;
-        }
-
-        let was_active = self.destination == AppDestination::HullConversation;
-        if let Some(view) = &self.hull_conversation {
-            if !was_active || created {
-                view.update(cx, |view, cx| view.set_active(true, cx));
-            }
-            if created {
-                view.update(cx, |view, cx| view.focus_composer(window, cx));
-            }
-        }
-        self.set_destination(AppDestination::HullConversation, cx);
-        self.selected_index = None;
-        self.seat_view_target = None;
-        cx.notify();
-    }
-
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.shortcuts_view.is_none() {
             self.shortcuts_view =
                 Some(cx.new(|cx| crate::shortcuts_view::ShortcutsView::new(window, cx)));
         }
-        self.set_destination(AppDestination::Settings, cx);
+        self.destination = AppDestination::Settings;
         self.selected_index = None;
         self.seat_view_target = None;
         if let Some(view) = &self.shortcuts_view {
@@ -126,7 +70,7 @@ impl AppShell {
             self.routines_view =
                 Some(cx.new(|cx| RoutinesView::new(data, seat_names, shell, window, cx)));
         }
-        self.set_destination(AppDestination::Routines, cx);
+        self.destination = AppDestination::Routines;
         self.selected_index = None;
         self.seat_view_target = None;
         cx.notify();
@@ -144,7 +88,7 @@ impl AppShell {
         } else {
             self.user_model_view = Some(cx.new(|cx| UserModelView::new(data, window, cx)));
         }
-        self.set_destination(AppDestination::UserModel, cx);
+        self.destination = AppDestination::UserModel;
         self.selected_index = None;
         self.seat_view_target = None;
         if let Some(view) = &self.user_model_view {
@@ -154,7 +98,7 @@ impl AppShell {
     }
 
     pub(crate) fn show_project_home(&mut self, cx: &mut Context<Self>) {
-        self.set_destination(AppDestination::ProjectHome, cx);
+        self.destination = AppDestination::ProjectHome;
         cx.notify();
     }
 
@@ -212,7 +156,7 @@ impl AppShell {
 
     pub(super) fn enter_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let already_initialized = self.inbox.is_some();
-        self.set_destination(AppDestination::Inbox, cx);
+        self.destination = AppDestination::Inbox;
         self.initialize_inbox(window, cx);
         if already_initialized {
             self.refresh_inbox_count(cx);
