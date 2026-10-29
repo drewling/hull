@@ -11,6 +11,9 @@ use crate::{
     theme::{COMPOSER_ACTION_SIZE, CONTROL_RADIUS, META_SIZE, Theme, spacing},
 };
 
+pub(crate) const HOLD_TO_TALK_THRESHOLD: std::time::Duration =
+    std::time::Duration::from_millis(250);
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum VoiceControlState {
     #[default]
@@ -52,6 +55,8 @@ pub(crate) struct VoiceControlHandlers {
     pub stop: Option<Listener>,
     pub cancel: Option<Listener>,
     pub discard: Option<Listener>,
+    pub hold_press: Option<Listener>,
+    pub hold_release: Option<Listener>,
 }
 
 pub(crate) struct VoiceControlProps<'a> {
@@ -238,16 +243,46 @@ pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<Any
             props.state != VoiceControlState::Recording,
         ));
     }
-    Some(
-        div()
-            .id(format!("{}.voice-controls", props.id_prefix))
-            .flex()
-            .items_center()
-            .flex_shrink_0()
-            .gap(px(spacing::XS))
-            .children(children)
-            .into_any_element(),
-    )
+    let controls = div()
+        .id(format!("{}.voice-controls", props.id_prefix))
+        .flex()
+        .items_center()
+        .flex_shrink_0()
+        .gap(px(spacing::XS))
+        .children(children)
+        .on_mouse_up(gpui::MouseButton::Left, {
+            let handler = props.handlers.hold_release.clone();
+            move |_, window, cx| {
+                if let Some(handler) = &handler {
+                    handler(&ClickEvent::default(), window, cx);
+                }
+            }
+        })
+        .on_mouse_up_out(gpui::MouseButton::Left, {
+            let handler = props.handlers.hold_release.clone();
+            move |_, window, cx| {
+                if let Some(handler) = &handler {
+                    handler(&ClickEvent::default(), window, cx);
+                }
+            }
+        });
+    let controls = if props.record_enabled
+        && matches!(
+            props.state,
+            VoiceControlState::Ready | VoiceControlState::Failed
+        ) {
+        controls.on_mouse_down(gpui::MouseButton::Left, {
+            let handler = props.handlers.hold_press.clone();
+            move |_, window, cx| {
+                if let Some(handler) = &handler {
+                    handler(&ClickEvent::default(), window, cx);
+                }
+            }
+        })
+    } else {
+        controls
+    };
+    Some(controls.into_any_element())
 }
 
 fn render_ready_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {

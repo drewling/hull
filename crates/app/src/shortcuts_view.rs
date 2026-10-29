@@ -5,6 +5,7 @@ use gpui::{
 use gpui_component::{
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
+    switch::Switch,
     tooltip::Tooltip,
 };
 
@@ -499,6 +500,7 @@ impl Render for ShortcutsView {
                         &theme,
                         cx,
                     ))
+                    .child(render_voice_preference(&theme, cx))
                     .when_some(keymap.file_error_line, |page, line| {
                         page.child(render_keymap_file_error(line, &theme, cx))
                     })
@@ -532,6 +534,54 @@ impl Render for ShortcutsView {
                     }),
             )
     }
+}
+
+fn render_voice_preference(theme: &Theme, cx: &mut Context<ShortcutsView>) -> impl IntoElement {
+    let enabled = cx
+        .try_global::<crate::voice_preferences::VoicePreferences>()
+        .is_none_or(|preferences| preferences.hold_to_talk);
+    let weak = cx.entity().downgrade();
+    theme
+        .list_row(
+            div()
+                .id("hold-to-talk-setting")
+                .px(px(spacing::SM))
+                .py(px(spacing::XS))
+                .flex()
+                .items_center()
+                .gap(px(spacing::MD))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(spacing::XXXS))
+                        .child(div().text_size(px(BODY_SIZE)).child("Hold to talk"))
+                        .child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child("Hold the Dictate key or button to talk, release to insert. Tap still toggles dictation."),
+                        ),
+                )
+                .child(
+                    Switch::new("hold-to-talk-switch")
+                        .checked(enabled)
+                        .tab_stop(true)
+                        .on_change(move |checked, _, cx| {
+                            let _ = weak.update(cx, |view, cx| {
+                                let result = cx
+                                    .global_mut::<crate::voice_preferences::VoicePreferences>()
+                                    .set_hold_to_talk(*checked);
+                                view.notice = result.err().map(|error| {
+                                    (ActionId::Dictate, format!("Could not save Hold to talk: {error}"))
+                                });
+                                cx.notify();
+                            });
+                        }),
+                ),
+            false,
+        )
 }
 
 fn render_shortcut_groups(

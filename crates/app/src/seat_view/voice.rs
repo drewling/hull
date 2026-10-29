@@ -50,6 +50,24 @@ pub(super) struct SeatVoiceContext {
 }
 
 impl SeatView {
+    pub(super) fn toggle_voice_capture(&mut self, cx: &mut Context<Self>) {
+        let control_state = match self.voice_state {
+            SeatVoiceState::Idle => VoiceControlState::Ready,
+            SeatVoiceState::Starting => VoiceControlState::Starting,
+            SeatVoiceState::CancellingStart => VoiceControlState::Cancelling,
+            SeatVoiceState::Recording { .. } => VoiceControlState::Recording,
+            SeatVoiceState::Transcribing { .. } => VoiceControlState::Transcribing,
+            SeatVoiceState::Draft => VoiceControlState::Draft,
+            SeatVoiceState::Failed => VoiceControlState::Failed,
+        };
+        match crate::voice_controls::voice_toggle_action(control_state) {
+            crate::voice_controls::VoiceToggleAction::Start => self.begin_voice_capture(cx),
+            crate::voice_controls::VoiceToggleAction::Cancel => self.cancel_voice_capture(cx),
+            crate::voice_controls::VoiceToggleAction::Stop => self.stop_voice_capture(cx),
+            crate::voice_controls::VoiceToggleAction::Ignore => {}
+        }
+    }
+
     pub(super) fn voice_presentation(
         &self,
         cx: &Context<Self>,
@@ -66,10 +84,17 @@ impl SeatView {
             ),
             SeatVoiceState::Recording { started, .. } => {
                 let seconds = started.elapsed().as_secs().min(MAX_RECORDING.as_secs());
-                (
-                    VoiceControlState::Recording,
-                    Some(format!("Recording · {seconds:02}s")),
-                )
+                let status = if self.dictate_hold_active {
+                    let remaining = MAX_RECORDING.as_secs().saturating_sub(seconds);
+                    if remaining <= 5 {
+                        format!("Listening. {remaining}s left")
+                    } else {
+                        "Listening. Release to insert.".to_owned()
+                    }
+                } else {
+                    "Listening. Click to stop.".to_owned()
+                };
+                (VoiceControlState::Recording, Some(status))
             }
             SeatVoiceState::Transcribing { .. } => (
                 VoiceControlState::Transcribing,
@@ -208,6 +233,7 @@ impl SeatView {
         let Some(attempt) = self.voice_context.as_ref().map(|context| context.attempt) else {
             return;
         };
+        self.dictate_hold_active = false;
         self.voice_state = SeatVoiceState::Transcribing { session };
         let data = self.data.clone();
         let window = self.window_handle;
@@ -361,6 +387,9 @@ impl SeatView {
                             _ => return false,
                         };
                         if started.elapsed() >= MAX_RECORDING {
+                            this.composer_notice = Some(
+                                "Stopped at 30 seconds. Dictate again to continue.".to_owned(),
+                            );
                             this.stop_voice_capture(app);
                             return false;
                         }

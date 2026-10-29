@@ -1,7 +1,10 @@
 use crate::keymap::{self, ActionId, KeymapState};
 use gpui::{Context, Window};
 
-use super::{NewWorkComposer, voice::VoiceState};
+use super::NewWorkComposer;
+#[cfg(target_os = "macos")]
+use super::voice::VoiceState;
+#[cfg(target_os = "macos")]
 use crate::voice_controls::{VoiceControlState, VoiceToggleAction, voice_toggle_action};
 
 pub(super) fn matches_start_work_press_enter(
@@ -24,6 +27,7 @@ pub(super) fn matches_start_work_press_enter(
         && !modifiers.function
 }
 
+#[cfg(target_os = "macos")]
 pub(super) fn voice_capture_active(state: VoiceState) -> bool {
     matches!(
         state,
@@ -35,6 +39,51 @@ pub(super) fn voice_capture_active(state: VoiceState) -> bool {
 }
 
 impl NewWorkComposer {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn release_hold_to_talk(&mut self, cx: &mut Context<Self>) {
+        self.dictate_key_pending = false;
+        self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
+        if self.dictate_hold_active {
+            self.dictate_hold_active = false;
+            self.toggle_voice_capture(cx);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn handle_dictate_key_up(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.dictate_key_pending {
+            self.dictate_key_pending = false;
+            self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
+            self.toggle_voice_capture(cx);
+            true
+        } else if self.dictate_hold_active {
+            self.dictate_hold_active = false;
+            self.toggle_voice_capture(cx);
+            true
+        } else {
+            false
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn toggle_voice_capture(&mut self, cx: &mut Context<Self>) {
+        let control_state = match self.voice_state {
+            VoiceState::Idle => VoiceControlState::Ready,
+            VoiceState::Starting => VoiceControlState::Starting,
+            VoiceState::CancellingStart => VoiceControlState::Cancelling,
+            VoiceState::Recording { .. } => VoiceControlState::Recording,
+            VoiceState::Transcribing { .. } => VoiceControlState::Transcribing,
+            VoiceState::Draft => VoiceControlState::Draft,
+            VoiceState::Failed => VoiceControlState::Failed,
+        };
+        match voice_toggle_action(control_state) {
+            VoiceToggleAction::Start => self.begin_voice_capture(cx),
+            VoiceToggleAction::Cancel => self.cancel_voice_capture(cx),
+            VoiceToggleAction::Stop => self.stop_voice_capture(cx),
+            VoiceToggleAction::Ignore => {}
+        }
+    }
+
     fn handle_start_work_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -53,6 +102,7 @@ impl NewWorkComposer {
         }
     }
 
+    #[cfg(target_os = "macos")]
     pub(super) fn handle_capture_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -64,22 +114,33 @@ impl NewWorkComposer {
             .try_global::<KeymapState>()
             .is_some_and(|state| keymap::matches_state(event, ActionId::Dictate, state));
         if dictate {
-            if !event.is_held {
-                let control_state = match self.voice_state {
-                    VoiceState::Idle => VoiceControlState::Ready,
-                    VoiceState::Starting => VoiceControlState::Starting,
-                    VoiceState::CancellingStart => VoiceControlState::Cancelling,
-                    VoiceState::Recording { .. } => VoiceControlState::Recording,
-                    VoiceState::Transcribing { .. } => VoiceControlState::Transcribing,
-                    VoiceState::Draft => VoiceControlState::Draft,
-                    VoiceState::Failed => VoiceControlState::Failed,
-                };
-                match voice_toggle_action(control_state) {
-                    VoiceToggleAction::Start => self.begin_voice_capture(cx),
-                    VoiceToggleAction::Cancel => self.cancel_voice_capture(cx),
-                    VoiceToggleAction::Stop => self.stop_voice_capture(cx),
-                    VoiceToggleAction::Ignore => {}
-                }
+            if event.is_held {
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
+            if cx
+                .try_global::<crate::voice_preferences::VoicePreferences>()
+                .is_none_or(|preferences| preferences.hold_to_talk)
+            {
+                self.dictate_key_pending = true;
+                self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
+                let generation = self.dictate_key_generation;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.dictate_key_pending && this.dictate_key_generation == generation {
+                            this.dictate_key_pending = false;
+                            this.dictate_hold_active = true;
+                            this.begin_voice_capture(cx);
+                        }
+                    });
+                })
+                .detach();
+            } else {
+                self.toggle_voice_capture(cx);
             }
             window.prevent_default();
             cx.stop_propagation();
@@ -100,8 +161,14 @@ impl NewWorkComposer {
 
         let key = event.keystroke.key.as_str();
         if key.eq_ignore_ascii_case("escape") {
-            if voice_active {
-                self.cancel_voice_capture(cx);
+            if voice_active || self.dictate_key_pending {
+                if voice_active {
+                    self.status.routine_notice = Some("Dictation discarded".to_owned());
+                    self.cancel_voice_capture(cx);
+                } else {
+                    self.dictate_key_pending = false;
+                    self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
+                }
             } else {
                 self.close(window, cx);
             }
@@ -111,7 +178,7 @@ impl NewWorkComposer {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use std::time::Instant;
 

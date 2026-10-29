@@ -164,6 +164,12 @@ pub(crate) struct NewWorkComposer {
     voice_draft_text: Option<String>,
     #[cfg(target_os = "macos")]
     voice_draft_edited: bool,
+    #[cfg(target_os = "macos")]
+    dictate_key_pending: bool,
+    #[cfg(target_os = "macos")]
+    dictate_hold_active: bool,
+    #[cfg(target_os = "macos")]
+    dictate_key_generation: u64,
 }
 
 impl NewWorkComposer {
@@ -472,6 +478,12 @@ impl NewWorkComposer {
             voice_draft_text: None,
             #[cfg(target_os = "macos")]
             voice_draft_edited: false,
+            #[cfg(target_os = "macos")]
+            dictate_key_pending: false,
+            #[cfg(target_os = "macos")]
+            dictate_hold_active: false,
+            #[cfg(target_os = "macos")]
+            dictate_key_generation: 0,
         };
         if load_projects {
             composer.select_project(
@@ -535,7 +547,12 @@ impl NewWorkComposer {
 
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(target_os = "macos")]
-        self.invalidate_voice(cx);
+        {
+            self.dictate_key_pending = false;
+            self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
+            self.dictate_hold_active = false;
+            self.invalidate_voice(cx);
+        }
         self.open = false;
         self.status.error = None;
         let _ = self.shell.update(cx, |shell, cx| {
@@ -637,6 +654,48 @@ impl NewWorkComposer {
             voice_cancel: None,
             #[cfg(not(target_os = "macos"))]
             voice_discard: None,
+            #[cfg(target_os = "macos")]
+            voice_hold_press: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                if cx
+                    .try_global::<crate::voice_preferences::VoicePreferences>()
+                    .is_none_or(|preferences| preferences.hold_to_talk)
+                    && !this.dictate_key_pending
+                {
+                    this.dictate_key_pending = true;
+                    this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
+                    let generation = this.dictate_key_generation;
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            if this.dictate_key_pending && this.dictate_key_generation == generation
+                            {
+                                this.dictate_key_pending = false;
+                                this.dictate_hold_active = true;
+                                this.begin_voice_capture(cx);
+                            }
+                        });
+                    })
+                    .detach();
+                }
+            }))),
+            #[cfg(target_os = "macos")]
+            voice_hold_release: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                if this.dictate_key_pending {
+                    this.dictate_key_pending = false;
+                    this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
+                }
+                if this.dictate_hold_active {
+                    this.dictate_hold_active = false;
+                    this.toggle_voice_capture(cx);
+                }
+            }))),
+            #[cfg(not(target_os = "macos"))]
+            voice_hold_press: None,
+            #[cfg(not(target_os = "macos"))]
+            voice_hold_release: None,
+            #[cfg(target_os = "macos")]
             capture_key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
                 this.handle_capture_key_down(event, window, cx);
             }))),
@@ -691,7 +750,9 @@ impl Render for NewWorkComposer {
                 .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice: None,
             error: model_picker.error.clone().or(presentation.error),
-            notice: model_picker.notice(),
+            notice: model_picker
+                .notice()
+                .or_else(|| self.status.routine_notice.clone()),
             send_disabled_reason: model_picker
                 .submission_blocker()
                 .map(str::to_owned)
