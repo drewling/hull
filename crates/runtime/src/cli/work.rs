@@ -172,6 +172,22 @@ pub(super) async fn work_status(
     }))
 }
 
+pub(super) async fn task_input(
+    runtime: &Runtime,
+    default_project: ProjectId,
+    project: Option<&str>,
+    task: &str,
+) -> Result<Value, CliError> {
+    let project = selected_project(runtime, default_project, project).await?;
+    let task = parse_id::<TaskId>(task, "task")?;
+    let input = runtime.task_execution_input(project, task).await?;
+    Ok(json!({
+        "project": project,
+        "task": task,
+        "messages": input.messages,
+    }))
+}
+
 async fn selected_project(
     runtime: &Runtime,
     default_project: ProjectId,

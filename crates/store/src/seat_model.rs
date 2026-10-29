@@ -182,7 +182,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     if version > super::CURRENT_SCHEMA_VERSION {
         return Err(StoreError::MalformedRecord);
     }
-    if version < 37 {
+    if version < 38 {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
         for (name, definition) in [
             ("model_route_current_json", "TEXT"),
@@ -202,7 +202,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
                 ))?;
             }
         }
-        transaction.execute_batch("PRAGMA user_version=37;")?;
+        transaction.execute_batch("PRAGMA user_version=38;")?;
         transaction.commit()?;
     }
     Ok(())

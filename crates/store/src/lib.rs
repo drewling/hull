@@ -180,11 +180,12 @@ pub(crate) use wake_commands::{
     WakeClaimCommandReceipt, parse_wake_failure, parse_wake_stop_reason,
 };
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
+pub use work_creation::CreateTaskWithInput;
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 37;
+pub const CURRENT_SCHEMA_VERSION: i64 = 38;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -277,6 +278,8 @@ pub enum StoreError {
     WorkNotFound,
     #[error("task has no executable work input")]
     WorkExecutionInputNotFound,
+    #[error("task input is not eligible for retry")]
+    TaskInputNotRetryable,
     #[error("work execution input is not authorized for this actor")]
     WorkExecutionInputNotAuthorized,
     #[error("work execution input is invalid for the requested project")]

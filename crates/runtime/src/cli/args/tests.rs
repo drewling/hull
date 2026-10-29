@@ -119,6 +119,39 @@ fn parser_accepts_seat_undo_command() {
 }
 
 #[test]
+fn parser_accepts_task_input_and_same_task_retry_commands() {
+    assert_eq!(
+        parse_args(&[
+            "task".into(),
+            "input".into(),
+            "task-id".into(),
+            "--project".into(),
+            "project-id".into(),
+        ])
+        .unwrap()
+        .command,
+        CliCommand::TaskInput {
+            task: "task-id".into(),
+            project: Some("project-id".into()),
+        }
+    );
+    assert_eq!(
+        parse_args(&[
+            "seat".into(),
+            "seat-id".into(),
+            "retry".into(),
+            "task-id".into(),
+        ])
+        .unwrap()
+        .command,
+        CliCommand::SeatRetry {
+            seat: "seat-id".into(),
+            task: "task-id".into(),
+        }
+    );
+}
+
+#[test]
 fn parser_accepts_explicit_voice_model_install_command() {
     assert_eq!(
         parse_args(&["voice".into(), "install".into()])
