@@ -10,7 +10,7 @@ The Runtime now exposes an explicit next-admission observation for the existing 
 
 The existing New Work and seat composer chips share a cached, anchored menu and the Runtime selection facade. Current and next-turn routes remain separate, saves use the observed revision, and selection events refresh both surfaces. Disabled and stale routes stay visible without an activation handler. Save failures do not retain an old selection as saved truth. Local credential observations never authorize a turn.
 
-The mounted menu keyboard regression passes, including selection preservation across redraw, disabled-route nonactivation and focus restoration. Strict App Clippy passed on October 29. The full App suite reached 368 passed, one failed and one ignored: the existing New Work Tab test omitted the newly enabled Model stop. Its expectation now includes Model, but the corrected suite is not yet rerun. Native light/dark picker captures, final review and real-provider acceptance remain outstanding.
+At `9aad8097`, strict App Clippy and the full suite passed (369 tests, one ignored). The mounted menu regression covers selection preservation across redraw, disabled-route nonactivation and focus restoration; the New Work Tab test includes the enabled Model stop. Native light/dark captures on October 29 showed configured and unavailable routes, but also exposed status and detail text overflowing the menu. The wrapping correction awaits validation and recapture. Final review and real-provider acceptance remain outstanding.
 
 ## Next, in order
 

@@ -7,6 +7,22 @@ use gpui_component::menu::PopupMenuItem;
 use super::{ModelChoiceListener, ModelPickerChoice};
 use crate::theme::{META_SIZE, Theme, spacing};
 
+pub(super) fn status_item(status: String, theme: &Theme) -> PopupMenuItem {
+    let text_muted = theme.text_muted;
+    PopupMenuItem::element(move |_, _| {
+        div()
+            .flex_1()
+            .min_w_0()
+            .whitespace_normal()
+            .py(px(spacing::XS))
+            .text_size(px(META_SIZE))
+            .text_color(text_muted)
+            .aria_label(status.clone())
+            .child(status.clone())
+    })
+    .disabled(true)
+}
+
 pub(super) fn choice_item(
     choice: ModelPickerChoice,
     handler: Option<ModelChoiceListener>,
@@ -25,12 +41,16 @@ pub(super) fn choice_item(
         div()
             .id(accessible_label.clone())
             .flex()
+            .flex_1()
+            .min_w_0()
             .flex_col()
+            .whitespace_normal()
             .py(px(spacing::XS))
             .aria_label(accessible_label.clone())
             .child(label.clone())
             .child(
                 div()
+                    .min_w_0()
                     .text_size(px(META_SIZE))
                     .text_color(text_muted)
                     .child(detail.clone()),
