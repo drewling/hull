@@ -109,7 +109,7 @@ fn slash_help_pipe_is_local_with_truthful_discovery_and_no_work_creation() {
     assert_eq!(review["description"], "Project review");
     assert_eq!(review["scope"], "project");
     assert_eq!(review["shadowed_sources"].as_array().unwrap().len(), 1);
-    assert!(!value["diagnostics"].as_array().unwrap().is_empty());
+    assert_ne!(value["diagnostics"].as_array().unwrap().len(), 0);
     assert!(!succeeded(&output).contains("SECRET BODY NOT HELP"));
     let before = durable_counts(root.path());
     assert_eq!((before.0, before.1, before.2), (0, 0, 0));
