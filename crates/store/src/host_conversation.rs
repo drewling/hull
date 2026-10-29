@@ -22,6 +22,20 @@ pub struct HostConversationTurn {
 }
 
 impl Store {
+    /// Converts any turn left pending by a process exit into an explicit uncertain outcome.
+    pub fn recover_pending_host_conversation_turns(&self) -> Result<usize, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let recovered = transaction.execute(
+                "UPDATE host_conversation_turns SET state='uncertain' WHERE state='pending'",
+                [],
+            )?;
+            transaction.commit()?;
+            Ok(recovered)
+        })
+    }
+
     /// Persists one host conversation turn before provider dispatch. Replaying the same command
     /// and text returns its existing state; reusing a command ID for different text fails.
     pub fn begin_host_conversation_turn(
@@ -264,19 +278,28 @@ mod tests {
         store
             .complete_host_conversation_turn(command_id, "Hello!")
             .expect("complete host turn");
+        let interrupted_command = CommandId::new();
+        store
+            .begin_host_conversation_turn(interrupted_command, "Interrupted")
+            .expect("admit interrupted turn");
         drop(store);
 
         let reopened = Store::open(&path).expect("reopen Store");
+        assert_eq!(
+            reopened.recover_pending_host_conversation_turns().unwrap(),
+            1
+        );
         let (replayed, is_new) = reopened
             .begin_host_conversation_turn(command_id, "Hello Hull")
             .expect("replay same command");
         assert!(!is_new);
         assert_eq!(replayed.state, HostConversationTurnState::Completed);
         assert_eq!(replayed.assistant_text.as_deref(), Some("Hello!"));
-        assert_eq!(
-            reopened.host_conversation_history().unwrap(),
-            vec![replayed]
-        );
+        let history = reopened.host_conversation_history().unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0], replayed);
+        assert_eq!(history[1].command_id, interrupted_command);
+        assert_eq!(history[1].state, HostConversationTurnState::Uncertain);
         assert!(matches!(
             reopened.begin_host_conversation_turn(command_id, "different text"),
             Err(StoreError::CommandPayloadConflict)
