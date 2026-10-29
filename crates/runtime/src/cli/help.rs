@@ -89,6 +89,10 @@ fn availability(kind: CommandKind, name: &str) -> (&'static str, &'static str) {
             "operation",
             "Requires an existing conversation and configured model; delivery controls apply",
         ),
+        (CommandKind::BuiltIn, "compact-retry") => (
+            "operation",
+            "Requires the original saved command ID; preserves its payload and does not blindly replay uncertain effects",
+        ),
         (CommandKind::BuiltIn, "undo") => (
             "unavailable",
             "Slash dispatch is not implemented; use hull seat SEAT_ID undo",

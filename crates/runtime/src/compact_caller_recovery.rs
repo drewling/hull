@@ -71,6 +71,8 @@ impl Runtime {
                 media_type: Some("application/json".to_owned()),
             },
         };
+        self.reconcile_project_startup(input.project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
+            .await?;
         let operation = self.begin_project_operation(input.project).await?;
         let reference = operation.reference();
         let root = self.inner.artifact_root.clone();
@@ -136,6 +138,8 @@ impl Runtime {
     ) -> Result<CompactContextInput, RuntimeError> {
         authorize(context, project)?;
         let _runtime_operation = self.begin_public_operation()?;
+        self.reconcile_project_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
+            .await?;
         let operation = self.begin_project_operation(project).await?;
         let reference = operation.reference();
         let result = async {
