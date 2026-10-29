@@ -77,26 +77,9 @@ pub(crate) async fn complete_work(
     let project = context.run.scope.project();
     let command_id = CommandId::from_uuid(call.id().as_uuid());
     let fence = context.run.owner;
-    let replay_context = context.clone();
-    let replay_result = arguments.result.clone();
-    let replay_evidence = arguments.evidence.clone();
-    match runtime
-        .store_call(move |store| {
-            store.replay_work_outcome(hull_store::WorkOutcomeReplayInput {
-                command_id,
-                scope: &replay_context.run.scope,
-                task,
-                run: replay_context.run.run,
-                attempt: replay_context.attempt,
-                fence,
-                result: &replay_result,
-                evidence: &replay_evidence,
-            })
-        })
-        .await
-    {
-        Ok(Some(_)) => return completion_success(task),
-        Ok(None) => {}
+    match replay_completion(runtime, &context, command_id, &arguments).await {
+        Ok(true) => return completion_success(task),
+        Ok(false) => {}
         Err(error) => return command_failure(error),
     }
     let snapshot = match runtime
@@ -153,6 +136,32 @@ pub(crate) async fn complete_work(
         Ok(_) => completion_success(task),
         Err(error) => command_failure(error),
     }
+}
+
+async fn replay_completion(
+    runtime: &Runtime,
+    context: &ToolExecutionContext,
+    command_id: CommandId,
+    arguments: &CompleteWorkArguments,
+) -> Result<bool, RuntimeError> {
+    let context = context.clone();
+    let result = arguments.result.clone();
+    let evidence = arguments.evidence.clone();
+    runtime
+        .store_call(move |store| {
+            store.replay_work_outcome(hull_store::WorkOutcomeReplayInput {
+                command_id,
+                scope: &context.run.scope,
+                task: context.run.task,
+                run: context.run.run,
+                attempt: context.attempt,
+                fence: context.run.owner,
+                result: &result,
+                evidence: &evidence,
+            })
+        })
+        .await
+        .map(|receipt| receipt.is_some())
 }
 
 fn completion_success(task: TaskId) -> ToolOutcome {
