@@ -37,6 +37,7 @@ impl Runtime {
                 from_owner,
                 to_owner,
                 fence,
+                context,
             } => {
                 let project = self
                     .store_call(move |store| store.project_for_queue_item(source))
@@ -44,8 +45,8 @@ impl Runtime {
                 self.reconcile_project_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
                     .await?;
                 self.store_call(move |store| {
-                    store.handoff(
-                        command_id, task, source, successor, from_owner, to_owner, fence,
+                    store.handoff_with_context(
+                        command_id, task, source, successor, from_owner, to_owner, fence, &context,
                     )
                 })
                 .await
@@ -284,7 +285,7 @@ impl Runtime {
         .await
     }
 
-    async fn verify_work_artifacts(
+    pub(super) async fn verify_work_artifacts(
         &self,
         project_hint: ProjectId,
         task: TaskId,
