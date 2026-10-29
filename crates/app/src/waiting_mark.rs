@@ -19,6 +19,7 @@ pub(crate) fn waiting_mark(size: f32, theme: &Theme, muted: bool) -> impl IntoEl
     } else {
         theme.text.into()
     };
+    let static_ink: Hsla = theme.text.into();
     let size = if size <= 0.0 {
         WAITING_MARK_INLINE_SIZE
     } else {
@@ -41,7 +42,11 @@ pub(crate) fn waiting_mark(size: f32, theme: &Theme, muted: bool) -> impl IntoEl
                 } else {
                     REDUCED_MOTION_OPACITY
                 };
-                crate::loader_two::paint(bounds, [alpha; 4], None, cell_size, 1.0, window, ink);
+                // Muted ink at 60% fell below 3:1 on the light surface. Preserve
+                // the reduced-motion opacity with primary ink instead.
+                crate::loader_two::paint(
+                    bounds, [alpha; 4], None, cell_size, 1.0, window, static_ink,
+                );
                 return;
             }
 
