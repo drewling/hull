@@ -1,6 +1,6 @@
 //! Model rows retain the exact saved route target rather than inferring a model.
 use gpui::{Styled, div, prelude::*, px};
-use gpui_component::{Disableable, menu::PopupMenuItem};
+use gpui_component::menu::PopupMenuItem;
 
 use super::{ModelChoiceListener, ModelPickerChoice};
 use crate::theme::{META_SIZE, Theme, spacing};
@@ -20,6 +20,7 @@ pub(super) fn choice_item(
     let accessible_label = format!("{label}, {detail}");
     let item = PopupMenuItem::element(move |_, _| {
         div()
+            .id(accessible_label.clone())
             .flex()
             .flex_col()
             .py(px(spacing::XS))
