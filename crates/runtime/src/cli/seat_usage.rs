@@ -3,6 +3,7 @@
 use super::{CliCommand, CliError, Runtime, json_error, parse_id};
 use hull_core::{ProjectId, SeatId};
 use serde_json::{Value, json};
+use std::fmt::Write as _;
 
 const DISCLOSURE: &str = "Recorded reports only, not complete per-turn accounting. Historical cache-field presence is unknown: recorded zero does not prove reported zero. Input counter semantics differ by provider. Recorded cost is an API-equivalent estimate, not an invoice or subscription charge. No cache hit rate or savings inferred. Empty reports do not mean zero usage. Local bootstrap may create project identity/metadata, but creates no work and contacts no provider.";
 
@@ -59,25 +60,35 @@ pub(super) async fn inspect(
         page.revision
     );
     for record in &page.records {
-        text.push_str(&format!(
-            "\nProvider: {} | Model: {} | Catalog: {}\nRun: {} | Attempt: {} | Report: {}\nStatus: {:?}\nRecorded tokens: {}\nRecorded estimated cost: {}\n",
-            record.route.provider, record.route.model,
-            record.route.price_catalog_revision.as_deref().unwrap_or("unknown"),
-            record.run, record.attempt, record.report_key, record.status,
+        let _ = writeln!(
+            text,
+            "\nProvider: {} | Model: {} | Catalog: {}\nRun: {} | Attempt: {} | Report: {}\nStatus: {:?}\nRecorded tokens: {}\nRecorded estimated cost: {}",
+            record.route.provider,
+            record.route.model,
+            record
+                .route
+                .price_catalog_revision
+                .as_deref()
+                .unwrap_or("unknown"),
+            record.run,
+            record.attempt,
+            record.report_key,
+            record.status,
             serde_json::to_string(&record.tokens).map_err(json_error)?,
             serde_json::to_string(&record.cost).map_err(json_error)?,
-        ));
+        );
     }
     if page.records.is_empty() {
         text.push_str("No recorded usage reports on this page.\n");
     }
     if let Some(cursor) = &page.next_cursor {
-        text.push_str(&format!(
-            "\nMore records. Continue with --after '{}'\n",
+        let _ = writeln!(
+            text,
+            "\nMore records. Continue with --after '{}'",
             serde_json::to_string(cursor)
                 .map_err(json_error)?
                 .replace('\'', "'\\''")
-        ));
+        );
     } else {
         text.push_str("\nEnd of recorded reports at this revision.\n");
     }
