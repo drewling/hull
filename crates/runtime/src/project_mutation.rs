@@ -88,10 +88,27 @@ impl Runtime {
         let prepare_root = root.clone();
         let prepare_path = path.clone();
         let prepare_bytes = bytes.clone();
-        let prepared = self
-            .store_call(move |store| {
+        let command_id = hull_core::CommandId::new();
+        let prepared = if capture.undo_unavailable_on_install {
+            self.store_call(move |store| {
+                store.prepare_staged_write_for_mutation_round(
+                    command_id,
+                    prepare_root,
+                    project,
+                    run,
+                    prepare_path,
+                    install_expected_hash,
+                    &prepare_bytes,
+                    fence,
+                    &operation,
+                    tool_round,
+                )
+            })
+            .await
+        } else {
+            self.store_call(move |store| {
                 store.prepare_staged_write(
-                    hull_core::CommandId::new(),
+                    command_id,
                     prepare_root,
                     project,
                     run,
@@ -102,7 +119,8 @@ impl Runtime {
                     &operation,
                 )
             })
-            .await;
+            .await
+        };
         let prepared = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {

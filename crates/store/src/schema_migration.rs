@@ -490,5 +490,31 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     handoff_context::migrate(connection)?;
     run_handoff_fence::migrate(connection)?;
     run_attempt_pointer::migrate(connection)?;
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 36 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let has_staged_writes: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master
+                            WHERE type='table' AND name='staged_writes')",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_staged_writes {
+            let has_undo_marker: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('staged_writes')
+                                WHERE name='undo_unavailable_round_id')",
+                [],
+                |row| row.get(0),
+            )?;
+            if !has_undo_marker {
+                transaction.execute_batch(
+                    "ALTER TABLE staged_writes ADD COLUMN undo_unavailable_round_id INTEGER
+                         REFERENCES project_mutation_rounds(id);",
+                )?;
+            }
+        }
+        transaction.execute_batch("PRAGMA user_version=37;")?;
+        transaction.commit()?;
+    }
     Ok(())
 }
