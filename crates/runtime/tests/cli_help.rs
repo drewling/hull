@@ -11,7 +11,7 @@ use std::{
 };
 use tempfile::TempDir;
 
-fn command(root: &Path) -> Command {
+pub(super) fn command(root: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_hull"));
     command
         .current_dir(root.join("project"))
@@ -20,7 +20,7 @@ fn command(root: &Path) -> Command {
     command
 }
 
-fn fixture() -> TempDir {
+pub(super) fn fixture() -> TempDir {
     let root = TempDir::new().unwrap();
     for directory in [
         "project/.agents/commands",
@@ -60,7 +60,7 @@ fn fixture() -> TempDir {
     root
 }
 
-fn succeeded(output: &Output) -> &str {
+pub(super) fn succeeded(output: &Output) -> &str {
     assert!(
         output.status.success(),
         "{}",
@@ -70,7 +70,7 @@ fn succeeded(output: &Output) -> &str {
     std::str::from_utf8(&output.stdout).unwrap()
 }
 
-fn durable_counts(root: &Path) -> (i64, i64, i64, i64) {
+pub(super) fn durable_counts(root: &Path) -> (i64, i64, i64, i64) {
     let connection = rusqlite::Connection::open(root.join("data/hull.sqlite")).unwrap();
     connection.query_row(
         "SELECT (SELECT count(*) FROM seats),(SELECT count(*) FROM tasks),(SELECT count(*) FROM runs),(SELECT count(*) FROM events)",
@@ -96,7 +96,7 @@ fn slash_help_pipe_is_local_with_truthful_discovery_and_no_work_creation() {
     assert_eq!(help["kind"], "built_in");
     assert_eq!(help["availability"], "local");
     assert_eq!(help["shadowed_sources"].as_array().unwrap().len(), 1);
-    for name in ["init", "clear", "model", "undo"] {
+    for name in ["clear", "model", "undo"] {
         assert_eq!(
             entries.iter().find(|entry| entry["name"] == name).unwrap()["availability"],
             "unavailable"
@@ -199,19 +199,28 @@ async fn slash_help_seat_requires_project_ownership_but_not_model_or_delivery() 
     assert_eq!(value["operation"], "help");
     assert_eq!(value["seat"], seat);
     assert!(value.get("run").is_none());
+    let preview = command(root.path())
+        .args(["seat", &seat, "send", "/init", "--json"])
+        .output()
+        .unwrap();
+    let preview: Value = serde_json::from_str(succeeded(&preview)).unwrap();
+    assert_eq!(preview["operation"], "init_preview");
+    assert_eq!(preview["instruction_written"], false);
     for seat in [
         foreign_seat.to_string(),
         SeatId::new().to_string(),
         "invalid-seat".into(),
     ] {
-        let output = command(root.path())
-            .args(["seat", &seat, "send", "/help", "--json"])
-            .output()
-            .unwrap();
-        assert!(!output.status.success());
-        assert_eq!(output.stdout, b"");
+        for operation in ["/help", "/init"] {
+            let output = command(root.path())
+                .args(["seat", &seat, "send", operation, "--json"])
+                .output()
+                .unwrap();
+            assert!(!output.status.success());
+            assert_eq!(output.stdout, b"");
+        }
     }
-    for prompt in ["/help unexpected", "/help 'unterminated"] {
+    for prompt in ["/help unexpected", "/help 'unterminated", "/init --apply"] {
         let output = command(root.path())
             .args(["seat", &seat, "send", prompt])
             .output()
