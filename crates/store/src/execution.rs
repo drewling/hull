@@ -376,6 +376,9 @@ impl Store {
             {
                 return Err(StoreError::InvalidTransition);
             }
+            if completed_outcome_source {
+                super::run_state::ensure_no_unsettled_effects(&transaction, run)?;
+            }
             if handed_off_source || completed_outcome_source {
                 let another_running_attempt: bool = transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND attempt_id!=?2 AND state='running')",
