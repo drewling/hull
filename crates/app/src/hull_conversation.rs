@@ -138,6 +138,13 @@ impl HullConversationView {
         self.cancellation = Some(cancellation.clone());
         self.sending = true;
         self.error = None;
+        self.turns.push(HostConversationTurn {
+            command_id: command,
+            user_text: text.clone(),
+            assistant_text: None,
+            state: HostConversationTurnState::Pending,
+            failure: None,
+        });
         let controller = self.controller.clone();
         self.send_task = Some(cx.spawn(async move |this, cx| {
             let result = controller.send(command, text, cancellation).await;
@@ -179,7 +186,10 @@ impl HullConversationView {
                     self.turns.push(turn);
                 }
             }
-            Err(error) => self.error = Some(format!("Hull could not send that message: {error}")),
+            Err(error) => {
+                self.turns.retain(|turn| turn.command_id != command);
+                self.error = Some(format!("Hull could not send that message: {error}"));
+            }
         }
         cx.notify();
     }
