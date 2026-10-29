@@ -25,6 +25,37 @@ async fn create_prompt_project(
 }
 
 #[tokio::test]
+async fn prompt_context_finds_seats_beyond_roster_limit_without_cross_project_access() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(directory.path());
+    let (project, _) = create_prompt_project(&runtime, Some(directory.path().to_path_buf())).await;
+    for _ in 0..500 {
+        create_test_seat(&runtime, project, SeatId::new()).await;
+    }
+    let target = SeatId::new();
+    create_test_seat(&runtime, project, target).await;
+    let roster = runtime.project_roster(project, 500).await.unwrap();
+    assert!(roster.has_more);
+    assert!(!roster.seats.iter().any(|seat| seat.id == target));
+    let projection = runtime
+        .prompt_context(project, target, PromptContextOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(projection.seat_role_metadata, "worker");
+
+    let (other_project, _) =
+        create_prompt_project(&runtime, Some(directory.path().to_path_buf())).await;
+    let denied = runtime
+        .prompt_context(other_project, target, PromptContextOptions::default())
+        .await;
+    assert!(matches!(
+        denied,
+        Err(RuntimeError::PromptContextSeatUnavailable)
+    ));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn prompt_context_projects_effective_global_and_project_layers_without_provider_calls() {
     let runtime_root = tempfile::tempdir().unwrap();
     let project_root = runtime_root.path().join("project");
