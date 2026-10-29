@@ -11,6 +11,9 @@ use tokio_util::sync::CancellationToken;
 
 const MAX_REQUEST_BYTES: usize = 64 * 1024;
 
+#[cfg(all(test, unix))]
+mod tests;
+
 // Never derive Debug: guidance is private user input, not diagnostic metadata.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
