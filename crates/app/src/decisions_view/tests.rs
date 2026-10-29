@@ -729,7 +729,7 @@ fn inbox_tab_moves_through_dictate_and_snooze_undo_in_both_directions() {
 #[gpui::test]
 #[allow(
     clippy::too_many_lines,
-    reason = "Exercises the rendered Snooze Undo focus, timeout pause, and keyboard activation path."
+    reason = "Exercises mounted Inbox focus, modified voice activation, timeout pause, and Snooze Undo behavior."
 )]
 fn snooze_undo_and_dictate_share_mounted_keyboard_focus_cycle(test_cx: &mut gpui::TestAppContext) {
     use crate::shell::runtime_data::RuntimeProjectData;
@@ -892,6 +892,50 @@ fn snooze_undo_and_dictate_share_mounted_keyboard_focus_cycle(test_cx: &mut gpui
             );
         });
     }
+
+    // Modified activation must pass through the focused Dictate button. Cmd+Enter
+    // is a user-configurable Inbox action here, not an implicit mic activation.
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.voice_focus_handle.focus(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    for chord in ["shift-space", "cmd-space"] {
+        window.simulate_keystrokes(chord);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.update(|window, cx| {
+            let view = view.read(cx);
+            assert!(
+                matches!(view.inbox_voice.state, super::voice::VoiceState::Idle),
+                "modified {chord} must not activate Dictate"
+            );
+            assert!(
+                view.voice_focus_handle.is_focused(window),
+                "modified {chord} must leave Dictate focused"
+            );
+        });
+    }
+    window.simulate_keystrokes("cmd-enter");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(
+            view.state.selected().map(|snapshot| snapshot.request.id),
+            Some(following_id),
+            "custom Cmd+Enter must dispatch while Dictate is focused"
+        );
+        assert!(
+            matches!(view.inbox_voice.state, super::voice::VoiceState::Idle),
+            "custom Cmd+Enter must not start Dictate"
+        );
+    });
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.snooze_undo_focus_handle.focus(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
 
     window.update(|window, cx| {
         view.update(cx, |view, _cx| {
