@@ -6,7 +6,7 @@
 use crate::{ProviderEvent, ProviderRequest, Runtime, RuntimeError};
 use futures_util::StreamExt;
 use hull_core::{AttemptId, CommandId, ContentBlock, Message, MessageId, Role, RunId};
-use hull_store::{HostConversationTurn, HostConversationTurnState};
+use hull_store::{HostConversationDraft, HostConversationTurn, HostConversationTurnState};
 use tokio_util::sync::CancellationToken;
 
 const HOST_SYSTEM_PROMPT: &str = "You are Hull, the app-wide assistant. You can have a general conversation, but you cannot access projects, files, seats, or tools from this conversation. Do not claim to have taken project actions.";
@@ -22,6 +22,22 @@ pub struct HostConversationSubmission {
 }
 
 impl Runtime {
+    pub async fn host_conversation_draft(&self) -> Result<HostConversationDraft, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(|store| store.host_conversation_draft())
+            .await
+    }
+
+    pub async fn save_host_conversation_draft(
+        &self,
+        revision: u64,
+        text: String,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.save_host_conversation_draft(revision, &text))
+            .await
+    }
+
     /// Loads the host-only transcript without creating or selecting a project context.
     pub async fn host_conversation_history(
         &self,

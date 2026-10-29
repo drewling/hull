@@ -4,6 +4,12 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 pub const MAX_HOST_CONVERSATION_TEXT_BYTES: usize = 64 * 1024;
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct HostConversationDraft {
+    pub revision: u64,
+    pub text: String,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HostConversationTurnState {
     Pending,
@@ -22,6 +28,48 @@ pub struct HostConversationTurn {
 }
 
 impl Store {
+    pub fn host_conversation_draft(&self) -> Result<HostConversationDraft, StoreError> {
+        self.with_connection(|connection| {
+            Ok(connection
+                .query_row(
+                    "SELECT revision,text FROM host_conversation_draft WHERE singleton=1",
+                    [],
+                    |row| {
+                        let revision: i64 = row.get(0)?;
+                        Ok(HostConversationDraft {
+                            revision: u64::try_from(revision).map_err(|_| {
+                                rusqlite::Error::IntegralValueOutOfRange(0, revision)
+                            })?,
+                            text: row.get(1)?,
+                        })
+                    },
+                )
+                .optional()?
+                .unwrap_or_default())
+        })
+    }
+
+    /// Revision ordering prevents a delayed asynchronous save from replacing a newer draft.
+    pub fn save_host_conversation_draft(
+        &self,
+        revision: u64,
+        text: &str,
+    ) -> Result<(), StoreError> {
+        if revision == 0 || text.len() > MAX_HOST_CONVERSATION_TEXT_BYTES {
+            return Err(StoreError::InvalidHostConversation);
+        }
+        let revision = i64::try_from(revision).map_err(|_| StoreError::InvalidHostConversation)?;
+        self.with_connection(|connection| {
+            connection.execute(
+                "INSERT INTO host_conversation_draft(singleton,revision,text) VALUES (1,?1,?2)
+                 ON CONFLICT(singleton) DO UPDATE SET revision=excluded.revision,text=excluded.text
+                 WHERE excluded.revision>host_conversation_draft.revision",
+                params![revision, text],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Converts any turn left pending by a process exit into an explicit uncertain outcome.
     pub fn recover_pending_host_conversation_turns(&self) -> Result<usize, StoreError> {
         self.with_connection(|connection| {
@@ -262,6 +310,34 @@ fn parse_state(value: &str) -> Result<HostConversationTurnState, StoreError> {
 mod tests {
     use super::*;
     use crate::Store;
+
+    #[test]
+    fn draft_survives_reopen_and_older_saves_cannot_replace_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("draft.sqlite3");
+        let store = Store::open(&path).unwrap();
+        store
+            .save_host_conversation_draft(1, "first draft")
+            .unwrap();
+        store
+            .save_host_conversation_draft(3, "latest draft\n")
+            .unwrap();
+        store
+            .save_host_conversation_draft(2, "delayed draft")
+            .unwrap();
+        drop(store);
+
+        let reopened = Store::open(&path).unwrap();
+        assert_eq!(
+            reopened.host_conversation_draft().unwrap(),
+            HostConversationDraft {
+                revision: 3,
+                text: "latest draft\n".into(),
+            }
+        );
+        reopened.save_host_conversation_draft(4, "").unwrap();
+        assert!(reopened.host_conversation_draft().unwrap().text.is_empty());
+    }
 
     #[test]
     fn host_turn_is_durable_and_command_replay_never_admits_twice() {

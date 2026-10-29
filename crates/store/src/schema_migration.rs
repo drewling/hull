@@ -536,6 +536,11 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
                     OR (state='failed' AND assistant_text IS NULL AND failure IS NOT NULL)
                     OR (state IN ('pending','uncertain') AND assistant_text IS NULL AND failure IS NULL))
              );
+             CREATE TABLE host_conversation_draft(
+                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                 revision INTEGER NOT NULL CHECK(revision>0),
+                 text TEXT NOT NULL
+             );
              PRAGMA user_version=39;",
         )?;
         transaction.commit()?;
