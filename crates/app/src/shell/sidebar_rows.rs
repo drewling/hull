@@ -17,15 +17,16 @@ pub(super) fn project_switcher_header(
     switcher_menu: Rc<RefCell<Option<Entity<PopupMenu>>>>,
 ) -> AnyElement {
     let compact = sidebar_width <= SIDEBAR_RAIL_WIDTH;
-    let trigger_width = if compact {
-        SIDEBAR_RAIL_WIDTH
+    let trigger_inset = if compact {
+        (SIDEBAR_RAIL_WIDTH - crate::sidebar::RAIL_BUTTON) / 2.0
     } else {
-        sidebar_width - crate::theme::SIDEBAR_HEADER_INSET_X * 2.0
+        crate::theme::SIDEBAR_HEADER_INSET_X
     };
+    let trigger_width = sidebar_width - trigger_inset * 2.0;
     let menu_width = if compact {
-        (SIDEBAR_WIDTH - 16.0).min(360.0)
+        (SIDEBAR_WIDTH - 8.0).min(360.0)
     } else {
-        (sidebar_width - 8.0).min(360.0)
+        trigger_width.min(360.0)
     };
     let project_names = projects
         .iter()
@@ -37,13 +38,11 @@ pub(super) fn project_switcher_header(
         .ghost()
         .w(px(trigger_width))
         .h(px(crate::theme::SIDEBAR_HEADER_HEIGHT))
-        .mx(px(crate::theme::SIDEBAR_HEADER_INSET_X))
+        .mx(px(trigger_inset))
         .mt(px(8.))
         .mb(px(4.))
         .px(px(0.))
-        .when(compact, |this| {
-            this.w(px(SIDEBAR_RAIL_WIDTH)).mx(px(0.)).justify_center()
-        })
+        .when(compact, gpui::Styled::justify_center)
         .when(compact, |this| this.px(px(0.)))
         .rounded(px(crate::theme::CONTROL_RADIUS))
         .justify_start()
