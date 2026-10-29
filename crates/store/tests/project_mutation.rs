@@ -1,8 +1,9 @@
 use hull_core::{
-    CommandId, ContentHash, OwnerFence, ProjectId, ProjectRelativePath, QueueItemId, RunContext,
-    RunId, RunState, Scope, SeatId, SourceRevision, TaskId, Timestamp,
+    AttemptId, AttemptRouteSnapshot, AttemptState, CommandId, ContentHash, OwnerFence, ProjectId,
+    ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SourceRevision,
+    TaskId, Timestamp,
 };
-use hull_store::{ProjectMutationAfterImage, ProjectMutationSnapshotState, Store, StoreError};
+use hull_store::{ProjectMutationAfterImage, ProjectMutationSnapshotState, Store};
 use tempfile::TempDir;
 
 fn create_project_and_run(
@@ -51,6 +52,72 @@ fn create_project_and_run(
         .begin_run(CommandId::new(), run.clone(), &operation.as_ref())
         .unwrap();
     (fence, run, operation)
+}
+
+fn complete_test_run(
+    store: &Store,
+    run: &RunContext,
+    fence: OwnerFence,
+    operation: hull_store::ProjectOperationPermit,
+) {
+    let attempt = AttemptId::new();
+    operation.bind_generation(run.run, attempt).unwrap();
+    store
+        .start_attempt(
+            CommandId::new(),
+            run.run,
+            attempt,
+            AttemptRouteSnapshot {
+                provider: "fixture".into(),
+                route: "fixture-route".into(),
+                model: "fixture-model".into(),
+                source_revision: run.sources[0].clone(),
+                credential_ref: None,
+            },
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    store
+        .transition_attempt(
+            CommandId::new(),
+            run.run,
+            attempt,
+            AttemptState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    store
+        .transition_run(
+            CommandId::new(),
+            run.run,
+            RunState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    operation.complete_generation(store).unwrap();
+}
+
+fn finish_run_without_attempt(
+    store: &Store,
+    run: RunId,
+    fence: OwnerFence,
+    operation: hull_store::ProjectOperationPermit,
+) {
+    store
+        .transition_run(
+            CommandId::new(),
+            run,
+            RunState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    operation
+        .complete_rejected_run_admission(store, run, AttemptId::new())
+        .unwrap();
 }
 
 #[test]
@@ -112,7 +179,7 @@ fn multiple_file_before_images_are_retained_for_the_same_tool_round() {
 }
 
 #[test]
-fn installed_before_images_survive_store_reopen_and_retention_marks_evictions() {
+fn installed_before_images_survive_store_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project_root = directory.path().join("project");
@@ -120,134 +187,149 @@ fn installed_before_images_survive_store_reopen_and_retention_marks_evictions() 
     std::fs::write(project_root.join("notes.txt"), b"before").unwrap();
     let project = ProjectId::new();
     let owner = SeatId::new();
-    let run;
-    let operation;
-    let fence;
-    {
-        let store = Store::open(&database).unwrap();
-        (fence, run, operation) = create_project_and_run(&store, owner, project);
-        let path = ProjectRelativePath::new("notes.txt").unwrap();
-        let capture = store
+    let store = Store::open(&database).unwrap();
+    let (fence, run, operation) = create_project_and_run(&store, owner, project);
+    let path = ProjectRelativePath::new("notes.txt").unwrap();
+    let capture = store
+        .capture_project_mutation_before(&project_root, project, run.run, owner, 1, &path, fence)
+        .unwrap();
+    assert!(capture.snapshot_available);
+    assert!(capture.newly_captured);
+    assert_eq!(capture.observed_hash, Some(ContentHash::sha256(b"before")));
+    store
+        .complete_project_mutation_snapshot(
+            project,
+            run.run,
+            owner,
+            1,
+            &path,
+            &ContentHash::sha256(b"after"),
+            fence,
+        )
+        .unwrap();
+    assert!(
+        !store
+            .project_mutation_history_evicted(owner, fence)
+            .unwrap()
+    );
+    finish_run_without_attempt(&store, run.run, fence, operation);
+    drop(store);
+
+    let reopened = Store::open(&database).unwrap();
+    let snapshots = reopened
+        .project_mutation_snapshots(project, run.run, owner, 1, fence)
+        .unwrap();
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(snapshots[0].before_bytes.as_deref(), Some(&b"before"[..]));
+    assert_eq!(snapshots[0].after_hash, Some(ContentHash::sha256(b"after")));
+    assert_eq!(snapshots[0].state, ProjectMutationSnapshotState::Installed);
+}
+
+#[test]
+fn retention_marks_evictions_across_tool_rounds() {
+    let directory = TempDir::new().unwrap();
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::write(project_root.join("notes.txt"), b"before").unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let (fence, run, operation) = create_project_and_run(&store, owner, project);
+
+    for tool_round in 1..=51 {
+        store
             .capture_project_mutation_before(
                 &project_root,
                 project,
                 run.run,
                 owner,
-                1,
-                &path,
+                tool_round,
+                &ProjectRelativePath::new("notes.txt").unwrap(),
                 fence,
             )
             .unwrap();
-        assert!(capture.snapshot_available);
-        assert!(capture.newly_captured);
-        assert_eq!(capture.observed_hash, Some(ContentHash::sha256(b"before")));
-        store
-            .complete_project_mutation_snapshot(
-                project,
-                run.run,
-                owner,
-                1,
-                &path,
-                &ContentHash::sha256(b"after"),
-                fence,
-            )
-            .unwrap();
-        let evicted = store
-            .project_mutation_history_evicted(owner, fence)
-            .unwrap();
-        assert!(!evicted);
     }
-    {
-        drop(operation);
-        let store = Store::open(&database).unwrap();
-        let operation = store.begin_project_operation(project).unwrap();
-        let snapshots = store
+    assert_eq!(
+        store
             .project_mutation_snapshots(project, run.run, owner, 1, fence)
-            .unwrap();
-        assert_eq!(snapshots.len(), 1);
-        assert_eq!(snapshots[0].before_bytes.as_deref(), Some(&b"before"[..]));
-        assert_eq!(snapshots[0].after_hash, Some(ContentHash::sha256(b"after")));
-        assert_eq!(snapshots[0].state, ProjectMutationSnapshotState::Installed);
-
-        for tool_round in 2..=51 {
-            store
-                .capture_project_mutation_before(
-                    &project_root,
-                    project,
-                    run.run,
-                    owner,
-                    tool_round,
-                    &ProjectRelativePath::new("notes.txt").unwrap(),
-                    fence,
-                )
-                .unwrap();
-        }
-        assert_eq!(
-            store
-                .project_mutation_snapshots(project, run.run, owner, 1, fence)
-                .unwrap(),
-            Vec::new()
-        );
-        let retained = store
-            .project_mutation_snapshots(project, run.run, owner, 2, fence)
-            .unwrap();
-        assert_eq!(retained.len(), 1);
-        assert_eq!(retained[0].state, ProjectMutationSnapshotState::Pending);
-        assert!(
-            store
-                .project_mutation_history_evicted(owner, fence)
-                .unwrap()
-        );
+            .unwrap(),
+        Vec::new()
+    );
+    let retained = store
+        .project_mutation_snapshots(project, run.run, owner, 2, fence)
+        .unwrap();
+    assert_eq!(retained.len(), 1);
+    assert_eq!(retained[0].state, ProjectMutationSnapshotState::Pending);
+    assert!(
         store
-            .transition_run(
-                CommandId::new(),
-                run.run,
-                RunState::Completed,
-                fence,
-                &operation.as_ref(),
-            )
-            .unwrap();
-        let retained_after_completion = store
-            .project_mutation_snapshots(project, run.run, owner, 2, fence)
-            .unwrap();
-        assert_eq!(retained_after_completion.len(), 1);
-        assert_eq!(
-            retained_after_completion[0].state,
-            ProjectMutationSnapshotState::Pending
-        );
-    }
+            .project_mutation_history_evicted(owner, fence)
+            .unwrap()
+    );
+    finish_run_without_attempt(&store, run.run, fence, operation);
 }
 
 #[test]
-fn oversized_before_image_is_refused_before_snapshot_or_mutation() {
+fn oversized_before_image_marks_undo_unavailable_without_blocking_capture() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project_root = directory.path().join("project");
     std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::write(project_root.join("small.txt"), b"small before image").unwrap();
     let oversized = vec![b'x'; 8 * 1024 * 1024 + 1];
     std::fs::write(project_root.join("large.txt"), &oversized).unwrap();
     let store = Store::open(&database).unwrap();
     let project = ProjectId::new();
     let owner = SeatId::new();
-    let (fence, run, _operation) = create_project_and_run(&store, owner, project);
+    let (fence, run, operation) = create_project_and_run(&store, owner, project);
+    let small_capture = store
+        .capture_project_mutation_before(
+            &project_root,
+            project,
+            run.run,
+            owner,
+            1,
+            &ProjectRelativePath::new("small.txt").unwrap(),
+            fence,
+        )
+        .unwrap();
+    assert!(small_capture.snapshot_available);
 
-    let result = store.capture_project_mutation_before(
-        &project_root,
-        project,
-        run.run,
-        owner,
-        1,
-        &ProjectRelativePath::new("large.txt").unwrap(),
-        fence,
-    );
+    let capture = store
+        .capture_project_mutation_before(
+            &project_root,
+            project,
+            run.run,
+            owner,
+            1,
+            &ProjectRelativePath::new("large.txt").unwrap(),
+            fence,
+        )
+        .unwrap();
 
-    assert!(matches!(
-        result,
-        Err(StoreError::ProjectMutationFileTooLarge)
-    ));
+    assert_eq!(capture.observed_hash, Some(ContentHash::sha256(&oversized)));
+    assert!(!capture.newly_captured);
+    assert!(!capture.snapshot_available);
+    let command = CommandId::new();
+    store
+        .prepare_staged_write(
+            command,
+            &project_root,
+            project,
+            run.run,
+            ProjectRelativePath::new("large.txt").unwrap(),
+            capture.observed_hash,
+            b"replacement",
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    let record = store
+        .install_staged_write(&project_root, command, fence, &operation.as_ref())
+        .unwrap();
+    assert_eq!(record.status, hull_core::FileWriteStatus::Installed);
     assert_eq!(
         std::fs::read(project_root.join("large.txt")).unwrap(),
-        oversized
+        b"replacement"
     );
     assert_eq!(
         store
@@ -255,6 +337,34 @@ fn oversized_before_image_is_refused_before_snapshot_or_mutation() {
             .unwrap()
             .len(),
         0
+    );
+    assert!(
+        !store
+            .project_mutation_history_evicted(owner, fence)
+            .unwrap()
+    );
+    assert_eq!(
+        store
+            .project_mutation_rounds_for_undo(project, owner)
+            .unwrap()
+            .len(),
+        0
+    );
+    complete_test_run(&store, &run, fence, operation);
+    drop(store);
+    let reopened = Store::open(&database).unwrap();
+    assert_eq!(
+        reopened
+            .project_mutation_rounds_for_undo(project, owner)
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        reopened
+            .project_mutation_snapshots(project, run.run, owner, 1, fence)
+            .unwrap(),
+        Vec::new()
     );
 }
 
