@@ -2327,6 +2327,9 @@ async fn tool_activity_is_pending_until_authorized_dispatch_and_finishes_with_ru
     let task = TaskId::new();
     let run = RunId::new();
     let attempt = AttemptId::new();
+    let command_id = CommandId::new();
+    let message_id = MessageId::new();
+    let scope = Scope::new(project, None, None).unwrap();
     create_project_and_task(&runtime, project, seat, task).await;
     let mut activity = runtime
         .prepare_tool_activity(run, attempt)
@@ -2338,13 +2341,13 @@ async fn tool_activity_is_pending_until_authorized_dispatch_and_finishes_with_ru
         tokio::spawn(async move {
             runtime
                 .submit(generate_command(
-                    CommandId::new(),
+                    command_id,
                     run,
                     attempt,
                     task,
-                    Scope::new(project, None, None).unwrap(),
+                    scope.clone(),
                     seat,
-                    MessageId::new(),
+                    message_id,
                     "run the tool",
                     Some(64),
                 ))
@@ -2365,6 +2368,23 @@ async fn tool_activity_is_pending_until_authorized_dispatch_and_finishes_with_ru
     })
     .await
     .expect("active tool state published");
+    assert_eq!(activity.snapshot().active_call_count, 1);
+
+    runtime
+        .submit(generate_command(
+            command_id,
+            run,
+            attempt,
+            task,
+            scope,
+            seat,
+            message_id,
+            "run the tool",
+            Some(64),
+        ))
+        .await
+        .expect("concurrent exact replay returns the admitted receipt");
+    assert_eq!(activity.snapshot().phase, ToolActivityPhase::Active);
     assert_eq!(activity.snapshot().active_call_count, 1);
 
     release_tool.notify_one();
