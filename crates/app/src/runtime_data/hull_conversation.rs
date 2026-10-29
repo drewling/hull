@@ -1,5 +1,6 @@
 use hull_runtime::{
-    CommandId, HostConversationSubmission, HostConversationTurn, Runtime, RuntimeError,
+    CommandId, HostConversationDraft, HostConversationSubmission, HostConversationTurn, Runtime,
+    RuntimeError,
 };
 use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
@@ -22,6 +23,26 @@ impl HullConversationController {
             .spawn(async move { runtime.host_conversation_history().await })
             .await
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
+    }
+
+    pub(crate) async fn load_draft(&self) -> Result<HostConversationDraft, RuntimeError> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.host_conversation_draft().await })
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+    }
+
+    pub(crate) fn save_draft(
+        &self,
+        revision: u64,
+        text: String,
+    ) -> impl std::future::Future<Output = Result<(), RuntimeError>> + Send + 'static {
+        let runtime = self.runtime.clone();
+        let task = self
+            .executor
+            .spawn(async move { runtime.save_host_conversation_draft(revision, text).await });
+        async move { task.await.map_err(|_| RuntimeError::StoreWorkerFailed)? }
     }
 
     /// Marks interrupted host turns uncertain. Call once when the shared host runtime starts.
