@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     App, ClickEvent, Entity, FocusHandle, Focusable, RenderOnce, Styled, Window, div, prelude::*,
@@ -9,6 +9,7 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     input::{IndentInline, OutdentInline, Textarea, TextareaState},
 };
+use hull_core::SeatModelTarget;
 
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::theme::{
@@ -17,6 +18,9 @@ use crate::theme::{
     spacing,
 };
 use crate::waiting_mark::waiting_mark;
+
+mod model_chip;
+mod model_menu;
 
 const MIN_LINES: usize = 3;
 const MAX_LINES: usize = 10;
@@ -54,11 +58,24 @@ fn progress_indicator(progress: String, theme: &Theme) -> impl IntoElement {
 
 pub(crate) type Listener = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub(crate) type KeyListener = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
+pub(crate) type ModelMenuState = Rc<RefCell<Option<Entity<model_menu::ModelMenu>>>>;
+pub(crate) type ModelChoiceListener = Rc<dyn Fn(&SeatModelTarget, &mut Window, &mut App)>;
+pub(crate) type ModelMenuOpenListener = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
+
+#[derive(Clone)]
+pub(crate) struct ModelPickerChoice {
+    pub label: String,
+    pub detail: String,
+    pub target: Option<SeatModelTarget>,
+    pub selected: bool,
+    pub disabled_reason: Option<String>,
+}
 
 #[derive(Clone)]
 pub(crate) struct ComposerPillFocusHandles {
     pub project: FocusHandle,
     pub seat: FocusHandle,
+    pub model: FocusHandle,
     pub voice: FocusHandle,
     pub voice_cancel: FocusHandle,
     pub voice_stop: FocusHandle,
@@ -138,6 +155,10 @@ pub(crate) struct ComposerPillProps {
     pub project: String,
     pub seat: String,
     pub model: String,
+    pub model_choices: Vec<ModelPickerChoice>,
+    pub model_menu_open: bool,
+    pub model_menu: ModelMenuState,
+    pub model_menu_status: Option<String>,
     pub recovery_notice: Option<ComposerRecoveryNotice>,
     pub error: Option<String>,
     pub notice: Option<String>,
@@ -158,6 +179,8 @@ pub(crate) struct ComposerPillHandlers {
     pub project: Option<Listener>,
     pub seat: Option<Listener>,
     pub model: Option<Listener>,
+    pub model_choice: Option<ModelChoiceListener>,
+    pub model_menu_open: Option<ModelMenuOpenListener>,
     pub schedule: Option<Listener>,
     pub schedule_key: Option<KeyListener>,
     pub routine: Option<Listener>,
@@ -496,15 +519,20 @@ impl ComposerPill {
                 window,
                 theme,
             ))
-            .child(Self::chip(
-                id("model"),
-                self.props.model.clone(),
-                IconName::Cpu,
-                model_handler,
-                None,
-                window,
-                theme,
-            ));
+            .child(if self.props.model_picker_enabled {
+                self.model_chip(window, theme)
+            } else {
+                Self::chip(
+                    id("model"),
+                    self.props.model.clone(),
+                    IconName::Cpu,
+                    model_handler,
+                    None,
+                    window,
+                    theme,
+                )
+                .into_any_element()
+            });
         let actions = div()
             .flex()
             .flex_wrap()
@@ -748,6 +776,9 @@ impl ComposerPill {
         }
         if self.handlers.seat.is_some() {
             order.push(self.props.focus_handles.seat.clone());
+        }
+        if self.props.model_picker_enabled && self.handlers.model_menu_open.is_some() {
+            order.push(self.props.focus_handles.model.clone());
         }
         match self.voice_state {
             VoiceControlState::Hidden | VoiceControlState::Cancelling => {}
