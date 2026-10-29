@@ -26,7 +26,6 @@ async fn cli_send_reports_missing_oauth_profile_without_partial_answer() {
         for directory in [&data, &home, &project_root] {
             fs::create_dir(directory).unwrap();
         }
-        fs::write(project_root.join("request.txt"), "isolated request source").unwrap();
         fs::write(
             data.join("provider-routes.json"),
             json!({
@@ -96,16 +95,7 @@ async fn cli_send_reports_missing_oauth_profile_without_partial_answer() {
                 .unwrap()
         };
         let seat_text = seat.to_string();
-        let output = invoke(&[
-            "seat",
-            &seat_text,
-            "send",
-            "--route",
-            "main",
-            "--source",
-            "request.txt",
-            "hi",
-        ]);
+        let output = invoke(&["seat", &seat_text, "send", "--route", "main", "hi"]);
         assert_missing_profile(&output);
         let store = Store::open(data.join("hull.sqlite")).unwrap();
         let events = store
