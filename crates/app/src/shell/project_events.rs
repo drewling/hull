@@ -337,6 +337,17 @@ impl AppShell {
 
         self.refresh_inbox_for_project_events(*project, &page.events, window, cx);
 
+        if let Some(view) = &self.seat_view {
+            view.update(cx, |view, cx| {
+                view.refresh_model_selection(&page.events, cx)
+            });
+        }
+        if let Some(composer) = &self.new_work {
+            composer.update(cx, |composer, cx| {
+                composer.refresh_model_selection(&page.events, cx);
+            });
+        }
+
         let selected_seat = self.selected_index.and_then(|index| {
             let selected_id = self.snapshot.seats.get(index)?.id.as_str();
             self.runtime_seats

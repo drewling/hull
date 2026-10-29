@@ -364,6 +364,15 @@ impl SeatView {
         });
     }
 
+    pub(crate) fn refresh_model_selection(
+        &mut self,
+        events: &[hull_core::EventEnvelope],
+        cx: &mut Context<Self>,
+    ) {
+        self.model_picker
+            .update(cx, |picker, cx| picker.refresh_for_events(events, cx));
+    }
+
     pub(crate) fn apply_todo_plan(
         &mut self,
         target: SeatViewTarget,
