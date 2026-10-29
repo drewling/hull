@@ -571,16 +571,20 @@ fn inbox_tab_moves_between_selected_row_choices_and_answer_editor() {
         InboxTabTarget::Choices
     );
     assert_eq!(
-        inbox_tab_target(false, InboxFocusStop::Editor, true),
+        inbox_tab_target(true, InboxFocusStop::Choices, true),
         InboxTabTarget::Row
     );
     assert_eq!(
-        inbox_tab_target(true, InboxFocusStop::Choices, true),
+        inbox_tab_target(false, InboxFocusStop::Editor, true),
         InboxTabTarget::Row
     );
     assert_eq!(
         inbox_tab_target(false, InboxFocusStop::Row, false),
         InboxTabTarget::Editor
+    );
+    assert_eq!(
+        inbox_tab_target(true, InboxFocusStop::Editor, false),
+        InboxTabTarget::Row
     );
     assert_eq!(
         inbox_tab_target(false, InboxFocusStop::Other, true),
@@ -980,7 +984,7 @@ fn inbox_tabs_follow_the_native_tab_order_and_wrap(test_cx: &mut gpui::TestAppCo
     let stops = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let stops_for_window = stops.clone();
     let (_root, window) = test_cx.add_window_view(move |window, cx| {
-        let focus_stops = INBOX_TAB_ORDER
+        let focus_stops = INBOX_FOCUS_ORDER
             .iter()
             .map(|label| (*label, cx.focus_handle().tab_stop(true)))
             .collect::<Vec<_>>();
