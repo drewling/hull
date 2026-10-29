@@ -1,6 +1,6 @@
 //! Prompt-only history compaction helpers. Durable transcript messages are never rewritten here.
 
-use crate::{ContextSourceCause, Runtime, RuntimeError};
+use crate::{Runtime, RuntimeError};
 use hull_core::{
     AttemptId, CheckpointInvalidationReason, CommandId, ContentBlock, ContentHash, Generation,
     Message, MessageId, OwnerFence, ProjectId, ProjectRelativePath, Role, RunId, SeatId, Timestamp,
@@ -845,49 +845,6 @@ impl Runtime {
             manual_admissions,
             revision,
         }))
-    }
-
-    pub(super) async fn project_agents_context(
-        &self,
-        project: hull_core::ProjectId,
-    ) -> Result<Option<Message>, RuntimeError> {
-        let roster = self.project_roster(project, 1).await?;
-        let Some(root) = roster.project.root else {
-            return Ok(None);
-        };
-        let canonical_root = match tokio::fs::canonicalize(&root).await {
-            Ok(root) => root,
-            Err(error) => {
-                return Err(RuntimeError::ContextSourceUnavailableCause(
-                    ContextSourceCause::new(error),
-                ));
-            }
-        };
-        let source = canonical_root.join("AGENTS.md");
-        let canonical_source = match tokio::fs::canonicalize(&source).await {
-            Ok(path) => path,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => {
-                return Err(RuntimeError::ContextSourceUnavailableCause(
-                    ContextSourceCause::new(error),
-                ));
-            }
-        };
-        if !canonical_source.starts_with(&canonical_root) {
-            return Err(RuntimeError::ContextSourceUnavailable);
-        }
-        let text = tokio::fs::read_to_string(canonical_source)
-            .await
-            .map_err(|error| {
-                RuntimeError::ContextSourceUnavailableCause(ContextSourceCause::new(error))
-            })?;
-        Ok(Some(Message::new(
-            MessageId::new(),
-            Role::System,
-            vec![ContentBlock::Text {
-                text: format!("Current project instructions from AGENTS.md:\n{text}"),
-            }],
-        )))
     }
 
     pub(super) async fn summarize_history_prefix(
