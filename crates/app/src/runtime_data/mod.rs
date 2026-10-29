@@ -1,4 +1,5 @@
 mod bootstrap;
+mod hull_conversation;
 mod project_events;
 pub(crate) use bootstrap::AnswerSubmissionError;
 pub(crate) use bootstrap::ProjectHomeTodo;
@@ -22,4 +23,5 @@ pub use bootstrap::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
     RuntimeProjectData,
 };
+pub(crate) use hull_conversation::HullConversationController;
 pub(crate) use project_events::valid_project_event_page;
