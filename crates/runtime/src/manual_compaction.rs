@@ -185,7 +185,10 @@ impl Runtime {
         let source = self.capture_compaction_source(input, operation).await?;
         let history = self
             .load_transcript_records(source.transcript_records().to_vec())
-            .await?;
+            .await?
+            .into_iter()
+            .filter(|message| !crate::prompt_context::is_instruction_warning(message))
+            .collect::<Vec<_>>();
         if history.is_empty() {
             return Err(RuntimeError::ContextCompactionUnavailable);
         }

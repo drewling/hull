@@ -101,10 +101,6 @@ pub enum RuntimeError {
     ContextSourceUnavailableCause(#[source] ContextSourceCause),
     #[error("the requested project seat is unavailable for prompt inspection")]
     PromptContextSeatUnavailable,
-    #[error(
-        "generation stopped before provider dispatch because instruction files exceed the combined 32768-byte limit. Shorten the files and retry. {0}"
-    )]
-    PromptInstructionsTruncated(String),
     #[error("instruction source must be a regular file no larger than 1048576 bytes: {0:?}")]
     PromptInstructionSourceLimit(std::path::PathBuf),
     #[error("seat turn limit must be greater than zero")]

@@ -972,10 +972,12 @@ impl Runtime {
         &self,
         input: generation_payload::GenerateInnerInput,
     ) -> Result<GenerateOutcome, RuntimeError> {
-        let activation = match generation_activation::activate(self, input).await? {
+        let mut activation = match generation_activation::activate(self, input).await? {
             generation_activation::ActivationResult::Handled(outcome) => return Ok(outcome),
             generation_activation::ActivationResult::Started(activation) => *activation,
         };
+        let prompt_messages =
+            prompt_context::prepare_generation_instructions(self, &mut activation).await?;
         let generation_activation::GenerationActivation {
             _tool_activity,
             run,
@@ -1010,13 +1012,6 @@ impl Runtime {
             operation: operation_owner,
         } = activation;
         let operation_ref = operation_owner.reference();
-        let prompt_messages = self
-            .prompt_instruction_messages(
-                scope.project(),
-                owner,
-                has_tools && tool_dispatch != ToolDispatchMode::Disabled,
-            )
-            .await?;
 
         let prior_hook_calls = hook_runtime::hook_audit_call_ids(&transcript_history);
         let hooks_already_ran = !prior_hook_calls.is_empty();
