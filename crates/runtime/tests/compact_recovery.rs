@@ -120,6 +120,17 @@ async fn explicit_compact_retry_reuses_saved_identity_after_runtime_restart() {
         })
         .await
         .unwrap();
+    runtime
+        .set_seat_delivery_policy(
+            CommandId::new(),
+            project,
+            seat,
+            None,
+            0,
+            DeliveryPolicy::Automatic,
+        )
+        .await
+        .unwrap();
 
     send(
         &runtime,
