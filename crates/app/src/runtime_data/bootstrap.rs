@@ -1,5 +1,7 @@
 #[path = "decisions.rs"]
 mod decisions;
+#[path = "model_picker.rs"]
+pub(crate) mod model_picker;
 #[path = "new_work.rs"]
 pub(crate) mod new_work;
 #[path = "bootstrap/portable_project.rs"]
@@ -408,7 +410,6 @@ pub struct RuntimeProjectData {
 }
 
 pub(crate) struct DefaultRoutePresentation {
-    pub model: Option<String>,
     pub disabled_reason: Option<String>,
 }
 
@@ -971,12 +972,10 @@ impl RuntimeProjectData {
         let settings = self.current_route_settings();
         match settings.and_then(|settings| Self::resolve_default_route_with_settings(&settings)) {
             Ok(route) => DefaultRoutePresentation {
-                model: Some(route.model),
                 disabled_reason: (!route.has_credential_metadata)
                     .then(|| sign_in_reason(route.provider_name)),
             },
             Err(reason) => DefaultRoutePresentation {
-                model: None,
                 disabled_reason: Some(reason),
             },
         }

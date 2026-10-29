@@ -36,7 +36,8 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Separate the project-home working/idle separator from the next status dot (comment 6406982407; also in PROGRESS item 5). #581, ui-impl-2, UI.
 - Capture or manually verify the project-home status-chip tooltip (comment 6406982407). #581, ui-impl-2, UI.
 - Replace the project-home role-first Seats list with the task-title-led wrapping chip strip (comment 6406982407; PROGRESS item 5). #581, ui-impl-2, UI.
-- Inbox reverse Tab wrap and Refresh keyboard activation remain unverified. Native light/dark captures at `261b0aed` show forward Tab reaching options and the answer editor; retain the remaining keyboard acceptance scope (comment 6407780079). #589, ui-impl-2, UI.
+- Inbox Refresh keyboard activation remains unverified. Native light/dark captures at `261b0aed` show forward Tab reaching options and the answer editor; the bounded `11552ec3` native sequence shows Shift-Tab from the selected row reaching choices. Retain the unreached Refresh acceptance scope (comment 6407780079). #589, ui-impl-2, UI.
+- Model picker unavailable saved row: consider normal text ink for the saved disabled row and shorten its explanation to "No host default route configured". Designer accepted the visual fit at `11552ec3`; these are non-blocking follow-ups for the picker PR. ui-impl-2, UI.
 - Match the Routines Run now pill and adjacent overflow button heights at 900 wide (comment 6408005105). #596, ui-impl-2, UI.
 - Finish remaining raw Routines sizes, including editor widths; the page-frame 64/24/32 token fixes are already closed by #623. #596, ui-impl, UI.
 - Resume catalog integration after the quality pass: uncapped Anthropic still defaults to 4096; document unknown-model fallback/logging, OpenAI no-cap coverage and the separately authorized Haiku proof. #597, core-qa, not UI.

@@ -19,6 +19,44 @@ use crate::{
 use super::{CONTROL_CHIP_WIDTH, ControlPresentation, SeatView, control_send_feedback};
 
 impl SeatView {
+    fn composer_handlers(cx: &mut Context<Self>) -> ComposerPillHandlers {
+        ComposerPillHandlers {
+            model_choice: Some(std::rc::Rc::new(cx.listener(
+                |this, target: &hull_core::SeatModelTarget, _, cx| {
+                    this.model_picker
+                        .update(cx, |picker, cx| picker.select(target.clone(), cx));
+                },
+            ))),
+            model_menu_open: Some(std::rc::Rc::new(cx.listener(|this, open: &bool, _, cx| {
+                this.model_picker
+                    .update(cx, |picker, cx| picker.set_open(*open, cx));
+            }))),
+            send: Some(std::rc::Rc::new(
+                cx.listener(|this, _, _, cx| this.send_message(cx)),
+            )),
+            ..ComposerPillHandlers::default()
+        }
+    }
+
+    fn sync_recovery_focus(
+        &mut self,
+        notice: Option<&ComposerRecoveryNotice>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let count = notice.map_or(0, |notice| notice.actions.len());
+        self.composer_focus_handles.recovery_actions = (0..count)
+            .map(|index| {
+                window
+                    .use_keyed_state(format!("seat-chat.recovery-action-{index}"), cx, |_, cx| {
+                        cx.focus_handle()
+                    })
+                    .read(cx)
+                    .clone()
+            })
+            .collect();
+    }
+
     fn control_action(&self, cx: &Context<Self>) -> Option<Button> {
         match self.control {
             ControlPresentation::YouHaveControl => Some(
@@ -236,26 +274,11 @@ impl Render for SeatView {
         );
         let feedback = control_send_feedback(self.control, is_active_task, &self.seat.display_name);
         let recovery_notice = self.recovery_notice(cx);
-        self.composer_focus_handles.recovery_actions = recovery_notice
-            .as_ref()
-            .map(|notice| {
-                notice
-                    .actions
-                    .iter()
-                    .enumerate()
-                    .map(|(index, _)| {
-                        window
-                            .use_keyed_state(
-                                format!("seat-chat.recovery-action-{index}"),
-                                cx,
-                                |_, cx| cx.focus_handle(),
-                            )
-                            .read(cx)
-                            .clone()
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        self.sync_recovery_focus(recovery_notice.as_ref(), window, cx);
+        self.model_picker.update(cx, |picker, cx| {
+            picker.set_target(self.data.clone(), Some(self.target.seat), cx);
+        });
+        let model_picker = self.model_picker.read(cx);
         let composer = ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
             editor: self.editor.clone(),
@@ -268,36 +291,46 @@ impl Render for SeatView {
             routine_selected: false,
             project: self.data.project_name().to_owned(),
             seat: self.seat.display_name.clone(),
-            model: self.model_label().unwrap_or("Model unavailable").to_owned(),
+            model: model_picker.label(),
+            model_choices: model_picker.choices(),
+            model_menu_open: model_picker.open,
+            model_menu: model_picker.menu.clone(),
+            model_menu_status: model_picker
+                .error
+                .clone()
+                .or_else(|| model_picker.status.clone())
+                .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice,
             error: self
                 .control_error
                 .clone()
                 .or(feedback.inline_notice)
-                .or_else(|| self.composer_error.clone()),
-            send_disabled_reason: feedback.disabled_reason.or_else(|| {
-                self.provider_recovery
-                    .as_ref()
-                    .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
-                    .map(|recovery| recovery.message.clone())
-            }),
-            notice: self.composer_notice.clone(),
+                .or_else(|| self.composer_error.clone())
+                .or_else(|| model_picker.error.clone()),
+            send_disabled_reason: model_picker
+                .submission_blocker()
+                .map(str::to_owned)
+                .or(feedback.disabled_reason)
+                .or_else(|| {
+                    self.provider_recovery
+                        .as_ref()
+                        .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
+                        .map(|recovery| recovery.message.clone())
+                }),
+            notice: self
+                .composer_notice
+                .clone()
+                .or_else(|| model_picker.notice()),
             progress: None,
             sending: self.composer_sending,
-            model_picker_enabled: false,
+            model_picker_enabled: true,
             theme: self.theme,
             schedule_focus: self.schedule_focus.clone(),
             routine_focus: self.schedule_focus.clone(),
             focus_handles: self.composer_focus_handles.clone(),
             focus_mode: ComposerFocusMode::Inline,
         })
-        .handlers(ComposerPillHandlers {
-            send: Some(std::rc::Rc::new(cx.listener(|this, _, window, cx| {
-                let _ = window;
-                this.send_message(cx);
-            }))),
-            ..Default::default()
-        });
+        .handlers(Self::composer_handlers(cx));
         let context = self.render_prompt_context(cx);
         let held_count = match self.seat.delivery.held_delivery_count {
             ViewAvailability::Available(count) if count > 0 => Some(count),
