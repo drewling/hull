@@ -235,6 +235,45 @@ mod tests {
 
     struct FailingProvider(Arc<AtomicUsize>);
 
+    #[tokio::test]
+    async fn unconfigured_host_chat_retains_input_without_requiring_a_project() {
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(
+            hull_store::Store::open(directory.path().join("store.sqlite")).unwrap(),
+            directory.path().join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        runtime
+            .save_host_conversation_draft(1, "Keep my draft".into())
+            .await
+            .unwrap();
+        let command = CommandId::new();
+        let submission = runtime
+            .send_host_conversation_message(
+                command,
+                "Keep my draft".into(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(submission.turn.state, HostConversationTurnState::Failed);
+        assert_eq!(
+            submission.turn.failure.as_deref(),
+            Some(NO_PROVIDER_FAILURE)
+        );
+        assert_eq!(
+            runtime.host_conversation_history().await.unwrap(),
+            vec![submission.turn]
+        );
+        assert_eq!(
+            runtime.host_conversation_draft().await.unwrap().text,
+            "Keep my draft"
+        );
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
     impl Provider for FailingProvider {
         fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
             [Capability::Streaming].into_iter().collect()
