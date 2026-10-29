@@ -4,7 +4,8 @@ use serde_json::Value;
 use std::{collections::BTreeSet, fs, path::Path};
 use tokio_util::sync::CancellationToken;
 
-#[cfg(unix)]
+// macOS rejects these filename bytes before the search can inspect them.
+#[cfg(target_os = "linux")]
 #[test]
 fn unrepresentable_paths_fail_instead_of_aliasing_cursor_names() {
     use std::{ffi::OsString, os::unix::ffi::OsStringExt};
