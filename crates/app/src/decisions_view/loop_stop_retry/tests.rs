@@ -57,7 +57,7 @@ fn rejected_run_retry_preserves_exact_request_and_unanswered_draft(cx: &mut gpui
             );
             view.row_focus_handle.focus(window, cx);
             cx.notify();
-        })
+        });
     });
     window.update(|window, cx| window.draw(cx).clear(cx));
     window.simulate_keystrokes("secondary-shift-r");
@@ -77,7 +77,7 @@ fn rejected_run_retry_preserves_exact_request_and_unanswered_draft(cx: &mut gpui
             assert_eq!(view.state.draft, "Keep my answer draft");
             assert!(view.state.pending_answer.is_none());
             view.row_focus_handle.focus(window, cx);
-        })
+        });
     });
     window.simulate_keystrokes("secondary-shift-r");
     window.update(|_, cx| {
