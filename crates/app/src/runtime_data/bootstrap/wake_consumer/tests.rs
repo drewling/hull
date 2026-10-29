@@ -306,15 +306,41 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
             .contains("primary-root-only")
     );
 
+    let due_before_unavailable_scan = runtime
+        .pending_wakes_due(project, runtime.scheduler_now().unwrap(), 8)
+        .await
+        .unwrap();
+    assert_eq!(due_before_unavailable_scan.len(), 2);
+    let (unavailable_stop_tx, mut unavailable_stop_rx) = oneshot::channel();
+    let (unavailable_outcome, unavailable_report) = scan_due_wakes(
+        &runtime,
+        project,
+        "app-wake-acceptance",
+        None,
+        None,
+        runtime.scheduler_now().unwrap(),
+        1,
+        &mut unavailable_stop_rx,
+    )
+    .await
+    .unwrap();
+    assert_eq!(unavailable_outcome, ScanOutcome::Complete);
+    assert_eq!(unavailable_report.receipts.len(), 0);
+    let due_after_unavailable_scan = runtime
+        .pending_wakes_due(project, runtime.scheduler_now().unwrap(), 8)
+        .await
+        .unwrap();
+    assert_eq!(due_after_unavailable_scan, due_before_unavailable_scan);
+    drop(unavailable_stop_tx);
+
     let (stopped_tx, mut stopped_rx) = oneshot::channel();
     stopped_tx.send(()).unwrap();
     let (stopped, stopped_report) = scan_due_wakes(
         &runtime,
         project,
         "app-wake-acceptance",
-        route_id.clone(),
-        route_source.clone(),
-        Some(hull_runtime::ProviderRequestDefaults::default()),
+        Some(route_id.clone()),
+        Some(route_source.clone()),
         runtime.scheduler_now().unwrap(),
         1,
         &mut stopped_rx,
@@ -330,9 +356,8 @@ async fn host_consumer_pages_and_executes_lead_delegations() {
         &runtime,
         project,
         "app-wake-acceptance",
-        route_id,
-        route_source,
-        Some(hull_runtime::ProviderRequestDefaults::default()),
+        Some(route_id),
+        Some(route_source),
         scan_now,
         1,
         &mut stop_rx,
@@ -649,8 +674,8 @@ async fn restarted_host_discovers_and_delivers_secondary_project_wakes() {
                 dispatch_now.as_utc()
                     + chrono::Duration::seconds(hull_runtime::WAKE_OWNER_LEASE_SECONDS),
             ),
-            route: route_id.clone(),
-            route_source: route_settings.route_source.clone().unwrap(),
+            route: Some(route_id.clone()),
+            route_source: route_settings.route_source.clone(),
             effort: None,
             max_output_tokens: None,
         })
