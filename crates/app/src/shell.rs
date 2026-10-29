@@ -81,10 +81,12 @@ mod project_lead_recovery;
 mod project_list_events;
 mod project_recently_done_rendering;
 mod seat_control_feedback;
+mod sidebar_group_rows;
 mod sidebar_keyboard;
 mod sidebar_overlay_rendering;
 mod sidebar_rendering;
 mod sidebar_rows;
+mod sidebar_tree_state;
 use crate::routines_view::RoutinesView;
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
 use crate::user_model_view::UserModelView;
@@ -315,6 +317,16 @@ impl AppShell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
         if cx.try_global::<KeymapState>().is_none() {
             cx.set_global(KeymapState::load());
+        }
+        if cx
+            .try_global::<sidebar_tree_state::SidebarTreeState>()
+            .is_none()
+        {
+            let path = cx
+                .global::<KeymapState>()
+                .file_path
+                .with_file_name("sidebar.json");
+            cx.set_global(sidebar_tree_state::SidebarTreeState::load(path));
         }
         let snapshot = launch
             .fixture

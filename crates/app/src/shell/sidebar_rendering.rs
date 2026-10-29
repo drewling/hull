@@ -1345,10 +1345,24 @@ fn seats_sidebar_section(
     use crate::project_home::ProjectHomeSection;
 
     let all_seats = seats.iter().cloned().enumerate().collect::<Vec<_>>();
-    let mut rows = vec![
-        sidebar_tree_group_heading("Seats", seat_question_count(home, &all_seats), theme)
-            .into_any_element(),
-    ];
+    let (seats_header, seats_open, seats_focus) = roster_group_row(
+        window,
+        cx,
+        format!("{}/seats", home.project),
+        "Seats",
+        seat_question_count(home, &all_seats),
+        1,
+        true,
+        theme,
+        shell,
+        &selection.project_tree_focus,
+        traversal,
+        scroll_start,
+    );
+    let mut rows = vec![seats_header];
+    if !seats_open {
+        return rows;
+    }
     match (&home.pods, &home.seats) {
         (_, ProjectHomeSection::Failed(_)) => {
             rows.push(super::sidebar_rows::seats_retry_row(theme, shell));
@@ -1392,15 +1406,28 @@ fn seats_sidebar_section(
                     if grouped.is_empty() {
                         continue;
                     }
-                    rows.push(
-                        sidebar_tree_group_heading_at_depth(
-                            &pod.name,
-                            seat_question_count(home, &grouped),
-                            theme,
-                            2,
-                        )
-                        .into_any_element(),
+                    let count = seat_question_count(home, &grouped);
+                    let selected = grouped
+                        .iter()
+                        .any(|(index, _)| selection.selected_index == Some(*index));
+                    let (heading, open, _focus) = roster_group_row(
+                        window,
+                        cx,
+                        format!("{}/pod/{}", home.project, pod.id),
+                        &pod.name,
+                        count,
+                        2,
+                        selected || count.is_some_and(|count| count > 0),
+                        theme,
+                        shell,
+                        &seats_focus,
+                        traversal,
+                        scroll_start + rows.len(),
                     );
+                    rows.push(heading);
+                    if !open {
+                        continue;
+                    }
                     register_sidebar_seat_targets(
                         window,
                         cx,
@@ -1430,15 +1457,28 @@ fn seats_sidebar_section(
                     })
                     .collect::<Vec<_>>();
                 if !ungrouped.is_empty() {
-                    rows.push(
-                        sidebar_tree_group_heading_at_depth(
-                            "Ungrouped",
-                            seat_question_count(home, &ungrouped),
-                            theme,
-                            2,
-                        )
-                        .into_any_element(),
+                    let count = seat_question_count(home, &ungrouped);
+                    let selected = ungrouped
+                        .iter()
+                        .any(|(index, _)| selection.selected_index == Some(*index));
+                    let (heading, open, _focus) = roster_group_row(
+                        window,
+                        cx,
+                        format!("{}/ungrouped", home.project),
+                        "Ungrouped",
+                        count,
+                        2,
+                        selected || count.is_some_and(|count| count > 0),
+                        theme,
+                        shell,
+                        &seats_focus,
+                        traversal,
+                        scroll_start + rows.len(),
                     );
+                    rows.push(heading);
+                    if !open {
+                        return rows;
+                    }
                     register_sidebar_seat_targets(
                         window,
                         cx,
@@ -1478,6 +1518,47 @@ fn seats_sidebar_section(
         }
     }
     rows
+}
+
+#[allow(clippy::too_many_arguments)]
+fn roster_group_row(
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
+    key: String,
+    label: &str,
+    count: Option<usize>,
+    depth: u16,
+    default_open: bool,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+    parent: &gpui::FocusHandle,
+    traversal: &SidebarKeyboardTraversal,
+    scroll_index: usize,
+) -> (AnyElement, bool, gpui::FocusHandle) {
+    let open = cx
+        .global::<super::sidebar_tree_state::SidebarTreeState>()
+        .is_open(&key, default_open);
+    let focus = window
+        .use_keyed_state(format!("sidebar-group-focus-{key}"), cx, |_, cx| {
+            cx.focus_handle()
+        })
+        .read(cx)
+        .clone();
+    traversal.register(focus.clone(), scroll_index, key.clone());
+    let row = super::sidebar_group_rows::render(
+        super::sidebar_group_rows::GroupRow {
+            key,
+            label,
+            count,
+            depth,
+            open,
+            focus: &focus,
+            parent,
+        },
+        theme,
+        shell,
+    );
+    (row, open, focus)
 }
 
 fn register_sidebar_seat_targets(
