@@ -7,7 +7,11 @@
 //! `HULL_OFFSCREEN_SCENARIO` (scenario file), `HULL_OFFSCREEN_OUT` (output directory) and
 //! `HULL_OFFSCREEN_SIZE` (`WxH` in points, default 1280x800).
 
-use std::{path::PathBuf, time::Duration};
+use std::{
+    fmt::Write as _,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, KeyDownEvent, KeyUpEvent, Keystroke,
@@ -26,6 +30,7 @@ pub struct OffscreenCapture {
     steps: Vec<Step>,
     out: PathBuf,
     pub size: Size<Pixels>,
+    loader: Option<crate::transcript::capture::LoaderCapture>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -41,6 +46,8 @@ enum Step {
     Press(Point<Pixels>),
     Release(Point<Pixels>),
     Shot(String),
+    /// Five seconds of renderer samples, with measured durations for ffconcat playback.
+    Record(String),
 }
 
 impl OffscreenCapture {
@@ -66,7 +73,19 @@ impl OffscreenCapture {
         let steps = parse_scenario(&text)?;
         std::fs::create_dir_all(&out)
             .map_err(|error| format!("cannot create {}: {error}", out.display()))?;
-        Ok(Some(Self { steps, out, size }))
+        let loader = crate::transcript::capture::LoaderCapture::from_env()?;
+        Ok(Some(Self {
+            steps,
+            out,
+            size,
+            loader,
+        }))
+    }
+
+    pub fn configure(&self, cx: &mut App) {
+        if let Some(loader) = self.loader {
+            cx.set_global(loader);
+        }
     }
 
     /// Plays the scenario on `window`, then quits. Exits 1 on the first failed step.
@@ -93,6 +112,7 @@ impl OffscreenCapture {
         for step in &self.steps {
             match step {
                 Step::Sleep(duration) => cx.background_executor().timer(*duration).await,
+                Step::Record(name) => self.record(name, window, cx).await?,
                 Step::Shot(name) => {
                     cx.background_executor().timer(BEFORE_SHOT).await;
                     let path = self.out.join(format!("{name}.png"));
@@ -119,6 +139,58 @@ impl OffscreenCapture {
                 }
             }
         }
+        Ok(())
+    }
+
+    async fn record(
+        &self,
+        name: &str,
+        window: AnyWindowHandle,
+        cx: &mut AsyncApp,
+    ) -> Result<(), String> {
+        let directory = self.out.join(name);
+        std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        let start = Instant::now();
+        let mut samples = Vec::new();
+        while start.elapsed() < Duration::from_secs(5) {
+            let sampled_at = start.elapsed();
+            let image = cx
+                .update_window(window, |_, window, cx| {
+                    next_frame(window, cx);
+                    window.render_to_image()
+                })
+                .map_err(|error| error.to_string())?
+                .map_err(|error| error.to_string())?;
+            let filename = format!("frame-{:04}.png", samples.len());
+            image
+                .save(directory.join(&filename))
+                .map_err(|error| error.to_string())?;
+            samples.push((filename, sampled_at));
+            let remaining = Duration::from_secs_f64(1.0 / 30.0)
+                .saturating_sub(start.elapsed().saturating_sub(sampled_at));
+            cx.background_executor().timer(remaining).await;
+        }
+        let end = start.elapsed();
+        let mut manifest = String::from("ffconcat version 1.0\n");
+        for (index, (filename, at)) in samples.iter().enumerate() {
+            let next = samples.get(index + 1).map_or(end, |(_, at)| *at);
+            let _ = writeln!(
+                manifest,
+                "file '{filename}'\nduration {:.6}",
+                next.saturating_sub(*at).as_secs_f64()
+            );
+        }
+        if let Some((filename, _)) = samples.last() {
+            let _ = writeln!(manifest, "file '{filename}'");
+        }
+        let path = directory.join("frames.ffconcat");
+        std::fs::write(&path, manifest).map_err(|error| error.to_string())?;
+        println!(
+            "{} ({} renderer samples, {:.3}s; not a native interaction recording)",
+            path.display(),
+            samples.len(),
+            end.as_secs_f64()
+        );
         Ok(())
     }
 }
@@ -196,7 +268,7 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
         }
         Step::Press(position) => mouse_down(window, *position, cx),
         Step::Release(position) => mouse_up(window, *position, cx),
-        Step::Sleep(_) | Step::Shot(_) => {}
+        Step::Sleep(_) | Step::Shot(_) | Step::Record(_) => {}
     }
 }
 
@@ -261,6 +333,10 @@ fn parse_scenario(text: &str) -> Result<Vec<Step>, String> {
         let at = |error: String| format!("scenario line {}: {error}", index + 1);
         if let Some(name) = line.strip_prefix("shot ") {
             steps.push(Step::Shot(name.trim().to_owned()));
+            continue;
+        }
+        if let Some(name) = line.strip_prefix("record ") {
+            steps.push(Step::Record(name.trim().to_owned()));
             continue;
         }
         // `keys` joins a multi-word `text:` line back into one string.
@@ -365,5 +441,9 @@ mod tests {
             Step::Scroll(point(px(20.), px(30.)), point(px(0.), px(240.)))
         );
         assert!(parse_scenario("sleep:soon").is_err());
+        assert_eq!(
+            parse_scenario("record loader-SIMULATED").unwrap(),
+            vec![Step::Record("loader-SIMULATED".into())]
+        );
     }
 }
