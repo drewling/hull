@@ -1,7 +1,7 @@
 use super::{
     Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, ProjectId, ProjectOperationRef,
-    Scope, SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, Store,
-    StoreError, TransactionBehavior, append_event, next_aggregate_version, payload_hash,
+    Scope, SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SourceRevision,
+    Store, StoreError, TransactionBehavior, append_event, next_aggregate_version, payload_hash,
     replay_receipt, save_receipt,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -195,17 +195,22 @@ fn load_selection_from_connection(
     let Some((current, pending, revision, outcome)) = row else {
         return Err(StoreError::SeatNotFound);
     };
+    let current: Option<SeatModelRoute> = current
+        .map(|json| serde_json::from_str(&json))
+        .transpose()?;
+    let pending: Option<SeatModelRoute> = pending
+        .map(|json| serde_json::from_str(&json))
+        .transpose()?;
+    if let Some(route) = current.as_ref().or(pending.as_ref()) {
+        validate_route(route)?;
+    }
     Ok(SeatModelSelection {
         project,
         seat,
         revision: u64::try_from(revision)
             .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-        current: current
-            .map(|json| serde_json::from_str(&json))
-            .transpose()?,
-        pending: pending
-            .map(|json| serde_json::from_str(&json))
-            .transpose()?,
+        current,
+        pending,
         outcome: outcome
             .map(|text| serde_json::from_value(serde_json::Value::String(text)))
             .transpose()?,
@@ -483,6 +488,15 @@ fn current_event_cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempfile::TempDir;
+
+    fn route(name: &str) -> SeatModelRoute {
+        let source = hull_core::SourceRevision::new(
+            hull_core::ProjectRelativePath::new("hull-cli/provider-routes.json").unwrap(),
+            hull_core::ContentHash::sha256(b"routes configuration v1"),
+        );
+        SeatModelRoute::new(name, source).unwrap()
+    }
 
     #[test]
     fn route_identifier_rejects_empty_control_and_unbounded_values() {
@@ -493,5 +507,86 @@ mod tests {
         assert!(SeatModelRoute::new("  ", source.clone()).is_err());
         assert!(SeatModelRoute::new("route\nname", source.clone()).is_err());
         assert!(SeatModelRoute::new("x".repeat(129), source).is_err());
+    }
+
+    #[test]
+    fn idle_selection_persists_and_command_replay_returns_original_result_after_reopen() {
+        let directory = TempDir::new().unwrap();
+        let database = directory.path().join("hull.sqlite3");
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let command = CommandId::new();
+        let target = route("fast");
+        let store = Store::open(&database).unwrap();
+        store
+            .create_project(CommandId::new(), project, "Selection test")
+            .unwrap();
+        store
+            .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+            .unwrap();
+        let initial = store.seat_model_selection(project, seat).unwrap();
+        assert_eq!(initial.revision, 0);
+        assert_eq!(initial.current, None);
+        assert_eq!(initial.pending, None);
+
+        let operation = store.begin_project_operation(project).unwrap();
+        let first = store
+            .request_seat_model_change(
+                command,
+                project,
+                seat,
+                initial.revision,
+                target.clone(),
+                &operation.as_ref(),
+            )
+            .unwrap();
+        assert_eq!(first.selection.revision, 1);
+        assert_eq!(first.selection.current, Some(target.clone()));
+        assert_eq!(first.selection.pending, None);
+        assert_eq!(
+            first.selection.outcome,
+            Some(SeatModelSelectionOutcome::Applied)
+        );
+        operation.complete_without_generation(&store).unwrap();
+        drop(store);
+
+        let reopened = Store::open(&database).unwrap();
+        if let crate::RecoveryStart::Lease(lease) =
+            reopened.begin_project_recovery(project).unwrap()
+        {
+            reopened.finish_project_recovery(lease).unwrap();
+        }
+        assert_eq!(
+            reopened.seat_model_selection(project, seat).unwrap(),
+            first.selection
+        );
+        let operation = reopened.begin_project_operation(project).unwrap();
+        let replay = reopened
+            .request_seat_model_change(
+                command,
+                project,
+                seat,
+                initial.revision,
+                target,
+                &operation.as_ref(),
+            )
+            .unwrap();
+        assert_eq!(replay, first);
+        operation.complete_without_generation(&reopened).unwrap();
+        let conflict_operation = reopened.begin_project_operation(project).unwrap();
+        assert!(matches!(
+            reopened.request_seat_model_change(
+                command,
+                project,
+                seat,
+                initial.revision,
+                route("slow"),
+                &conflict_operation.as_ref(),
+            ),
+            Err(StoreError::CommandPayloadConflict)
+        ));
+        conflict_operation
+            .complete_without_generation(&reopened)
+            .unwrap();
     }
 }
