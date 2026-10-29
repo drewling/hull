@@ -178,6 +178,29 @@ impl Render for HullConversationView {
                     .text_color(theme.text_muted)
                     .child("Start a conversation with Hull."),
             );
+            for (id, prompt) in [
+                ("hull-example-capabilities", "What can you help me with?"),
+                ("hull-example-general", "Help me think through an idea."),
+                ("hull-example-explain", "Explain a topic I am learning."),
+            ] {
+                let value = prompt.to_owned();
+                messages = messages.child(Button::new(id).label(prompt).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.editor.update(cx, |editor, editor_cx| {
+                            editor.set_value(value.clone(), window, editor_cx);
+                        });
+                        this.focus_composer(window, cx);
+                    },
+                )));
+            }
+        } else if self.loading {
+            messages = messages.child(
+                div()
+                    .w_full()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Loading conversation…"),
+            );
         }
         let error = self.error.clone();
         div()
