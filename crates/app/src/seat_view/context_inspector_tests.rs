@@ -125,7 +125,7 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
             "Keep my unsent draft"
         );
         assert!(!view.read(cx).composer_sending);
-        assert_truncated_preview(&panel.read(cx), window);
+        assert_truncated_preview(panel.read(cx), window);
     });
     window.simulate_keystrokes("down right");
     window.update(|_, cx| {
