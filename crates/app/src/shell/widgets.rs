@@ -271,8 +271,7 @@ pub(super) fn sidebar(
             theme,
             selection,
             shell,
-            switcher,
-            conversation_row,
+            (switcher, conversation_row),
         );
     }
 
@@ -647,8 +646,7 @@ pub(super) fn narrow_sidebar(
     theme: &Theme,
     selection: &SidebarSelection,
     shell: gpui::WeakEntity<AppShell>,
-    switcher: AnyElement,
-    conversation_row: AnyElement,
+    (switcher, conversation_row): (AnyElement, AnyElement),
 ) -> gpui::Div {
     let SidebarSelection {
         rail_index,

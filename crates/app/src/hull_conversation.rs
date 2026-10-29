@@ -1,5 +1,7 @@
 //! Host-scoped plain-text chat with durable turns and no project capabilities.
 
+mod composer;
+
 use gpui::{
     Context, Entity, FocusHandle, Focusable, Render, Subscription, Task, Window, div, prelude::*,
     px,
@@ -131,7 +133,7 @@ impl HullConversationView {
                         this.turns = turns;
                         this.unread = false;
                         this.draft_revision = draft.revision;
-                        this.draft_text = draft.text.clone();
+                        this.draft_text.clone_from(&draft.text);
                         let editor = this.editor.clone();
                         let _ = this.window_handle.update(cx, |_, window, cx| {
                             editor
@@ -162,7 +164,7 @@ impl HullConversationView {
             return;
         };
         self.draft_revision = revision;
-        self.draft_text = text.clone();
+        self.draft_text.clone_from(&text);
         let save = self.controller.save_draft(revision, text);
         self.draft_save_task = Some(cx.spawn(async move |this, cx| {
             let result = save.await;
@@ -182,7 +184,7 @@ impl HullConversationView {
         if self.sending || self.history_load != HistoryLoad::Ready {
             return;
         }
-        let submitted_draft = self.editor.read(cx).value().to_owned();
+        let submitted_draft = self.editor.read(cx).value().clone();
         let text = submitted_draft.trim().to_owned();
         if text.is_empty() {
             return;
@@ -203,7 +205,7 @@ impl HullConversationView {
         self.send_task = Some(cx.spawn(async move |this, cx| {
             let result = controller.send(command, text, cancellation).await;
             let _ = this.update(cx, |this, cx| {
-                this.apply_submission(result, command, &submitted_draft, cx)
+                this.apply_submission(result, command, &submitted_draft, cx);
             });
         }));
         cx.notify();
@@ -256,12 +258,8 @@ impl HullConversationView {
     }
 }
 
-impl Render for HullConversationView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::for_appearance(
-            crate::theme::effective_appearance(window.appearance()),
-            false,
-        );
+impl HullConversationView {
+    fn render_messages(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let mut messages = div().w_full().flex().flex_col().gap(px(spacing::LG));
         for turn in &self.turns {
             messages = messages.child(
@@ -310,14 +308,17 @@ impl Render for HullConversationView {
                     .child("Loading conversation…"),
             );
         }
-        let error = self.error.clone();
-        let editor_text = self.editor.read(cx).value().to_owned();
-        let estimated_lines = editor_text
-            .lines()
-            .map(|line| line.chars().count().max(1).div_ceil(APPROX_CHARS_PER_LINE))
-            .sum::<usize>()
-            .clamp(MIN_COMPOSER_LINES, MAX_COMPOSER_LINES);
-        let editor_height = estimated_lines as f32 * HULL_CHAT_COMPOSER_LINE_HEIGHT;
+        messages
+    }
+}
+
+impl Render for HullConversationView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::for_appearance(
+            crate::theme::effective_appearance(window.appearance()),
+            false,
+        );
+        let messages = self.render_messages(&theme, cx);
         div()
             .id("hull-conversation")
             .size_full()
@@ -357,88 +358,12 @@ impl Render for HullConversationView {
                             .gap(px(spacing::LG))
                             .when(
                                 self.turns.is_empty() && self.history_load == HistoryLoad::Ready,
-                                |content| content.justify_center(),
+                                gpui::Styled::justify_center,
                             )
                             .child(messages),
                     ),
             )
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(CHAT_COLUMN_MAX_WIDTH))
-                    .px(px(spacing::LG))
-                    .pb(px(spacing::XL))
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::SM))
-                    .when_some(error, |this, text| {
-                        this.child(
-                            div()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.status_error)
-                                .child(text),
-                        )
-                    })
-                    .when(self.history_load == HistoryLoad::Failed, |content| {
-                        content.child(
-                            Button::new("hull-chat-retry-load")
-                                .label("Retry loading")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.history_load = HistoryLoad::Loading;
-                                    this.error = None;
-                                    this.load_task = Some(this.startup_load(cx));
-                                    cx.notify();
-                                })),
-                        )
-                    })
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child(CHAT_ONLY_COPY),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .border_1()
-                            .border_color(theme.border)
-                            .rounded(px(SURFACE_RADIUS))
-                            .bg(theme.raised)
-                            .p(px(spacing::SM))
-                            .child(
-                                Textarea::new(&self.editor)
-                                    .w_full()
-                                    .disabled(self.history_load != HistoryLoad::Ready)
-                                    .h(px(editor_height))
-                                    .text_size(px(COMPOSER_INPUT_SIZE))
-                                    .appearance(false)
-                                    .bordered(false),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(px(META_SIZE))
-                                    .text_color(theme.text_muted)
-                                    .child("Enter to send · Shift+Enter for a new line"),
-                            )
-                            .child(
-                                Button::new("hull-chat-send")
-                                    .label(if self.sending { "Sending…" } else { "Send" })
-                                    .primary()
-                                    .small()
-                                    .disabled(
-                                        self.sending || self.history_load != HistoryLoad::Ready,
-                                    )
-                                    .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
-                            ),
-                    ),
-            )
+            .child(self.render_composer(&theme, cx))
     }
 }
 
