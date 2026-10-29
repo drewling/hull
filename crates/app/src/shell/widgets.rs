@@ -3,7 +3,6 @@ use super::sidebar_rendering::project_list_rows;
 use super::*;
 use gpui::StatefulInteractiveElement;
 use gpui::uniform_list;
-use gpui_component::scroll::ScrollableElement;
 
 #[derive(Clone, Copy)]
 pub(super) enum SidebarOverlayAnchor {
