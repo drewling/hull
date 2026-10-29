@@ -22,6 +22,8 @@ use std::{
 };
 use uuid::Uuid;
 
+#[path = "entry_recovery_tests.rs"]
+mod entry_recovery_tests;
 #[path = "fixtures.rs"]
 mod fixtures;
 #[path = "model_selection_tests.rs"]
@@ -840,13 +842,22 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     let root = std::env::temp_dir().join(format!("hull-project-list-{}", Uuid::now_v7()));
     let workspace = root.join("workspace");
     fs::create_dir_all(&workspace).expect("workspace folder exists");
+    let commands = workspace.join(".agents/commands");
+    fs::create_dir_all(&commands).expect("command folder exists");
+    let command_name = format!("project-scope-{}", Uuid::now_v7());
+    fs::write(
+        commands.join(format!("{command_name}.md")),
+        "Review $ARGUMENTS",
+    )
+    .expect("project command exists");
     let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
     let data = host.data();
     let listed = block_on_without_tokio(data.load_projects(0, 10));
     assert_eq!(listed.offset, 0);
     let initial = listed.result.unwrap().projects;
-    assert_eq!(initial.len(), 1);
-    assert_eq!(initial[0].root, None);
+    assert_eq!(initial, [] as [hull_runtime::ProjectListItem; 0]);
+    assert!(host.selected_project_data().is_none());
+    assert!(!root.join("project-id").exists());
 
     let project = ProjectId::new();
     let command = RuntimeCommand::CreateProject {
@@ -860,7 +871,7 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     let listed: ProjectListLoadOutcome = block_on_without_tokio(data.load_projects(0, 10));
     let projects = listed.result.unwrap().projects;
     let selected_item = projects.iter().find(|item| item.id == project).unwrap();
-    assert_eq!(projects.len(), 2);
+    assert_eq!(projects.len(), 1);
     assert_eq!(
         selected_item.root.as_deref(),
         Some(fs::canonicalize(&workspace).unwrap().as_path())
@@ -869,6 +880,38 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     let selected = data.for_project(project, selected_item.name.clone());
     assert_eq!(selected.project(), project);
     assert_eq!(selected.project_name(), "Selected workspace");
+    let selected_registry = block_on_without_tokio(selected.discover_commands())
+        .expect("selected project commands load");
+    assert_eq!(
+        selected_registry.project_root(),
+        Some(fs::canonicalize(&workspace).unwrap().as_path())
+    );
+    assert!(
+        selected_registry
+            .entries()
+            .iter()
+            .any(|entry| entry.name == command_name)
+    );
+    // Empty-host startup has no project adapter. Exercise an explicitly persisted rootless
+    // project instead, retaining the regression that it cannot borrow the selected folder.
+    let rootless_project = ProjectId::new();
+    block_on_without_tokio(data.submit_project_command(RuntimeCommand::CreateProject {
+        command_id: CommandId::new(),
+        project: rootless_project,
+        name: "Rootless project".into(),
+        root: None,
+    }))
+    .expect("explicit rootless project creation succeeds");
+    let rootless = data.for_project(rootless_project, "Rootless project");
+    let rootless_registry = block_on_without_tokio(rootless.discover_commands())
+        .expect("rootless project commands load");
+    assert_eq!(rootless_registry.project_root(), None);
+    assert!(
+        !rootless_registry
+            .entries()
+            .iter()
+            .any(|entry| entry.name == command_name)
+    );
     let selection = ProjectSelection::new(project, CommandId::new());
     let loaded = block_on_without_tokio(selected.load_project(selection));
     let seats = loaded
@@ -878,11 +921,88 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     assert_eq!(seats.len(), 1);
     assert_eq!(seats[0].display_name, "Lead");
 
+    drop(rootless);
     drop(selected);
     drop(data);
     host.shutdown_and_join();
     drop(host);
     fs::remove_dir_all(root).expect("database is closed before cleanup");
+}
+
+#[test]
+fn empty_host_preserves_chat_draft_without_creating_a_project() {
+    let root = tempfile::tempdir().expect("isolated host directory");
+    let mut host = RuntimeHost::start_at(root.path().to_path_buf()).expect("empty host starts");
+    assert!(host.selected_project_data().is_none());
+    assert!(!root.path().join("project-id").exists());
+    let projects = block_on_without_tokio(host.data().load_projects(0, 10));
+    assert_eq!(
+        projects.result.unwrap().projects,
+        [] as [hull_runtime::ProjectListItem; 0]
+    );
+    let chat = host.hull_conversation_controller();
+    assert_eq!(
+        block_on_without_tokio(chat.load()).unwrap(),
+        [] as [hull_runtime::HostConversationTurn; 0]
+    );
+    // Admission and spawning are eager: dropping the returned future must not lose a draft
+    // when the window closes and the host immediately drains its admitted operations.
+    drop(chat.save_draft(1, "Independent host draft".into()));
+    drop(chat);
+    host.shutdown_and_join();
+    drop(host);
+
+    let mut reopened = RuntimeHost::start_at(root.path().to_path_buf()).expect("host restarts");
+    assert!(reopened.selected_project_data().is_none());
+    let chat = reopened.hull_conversation_controller();
+    assert_eq!(
+        block_on_without_tokio(chat.load_draft()).unwrap().text,
+        "Independent host draft"
+    );
+    let projects = block_on_without_tokio(reopened.data().load_projects(0, 10));
+    assert_eq!(
+        projects.result.unwrap().projects,
+        [] as [hull_runtime::ProjectListItem; 0]
+    );
+    assert!(!root.path().join("project-id").exists());
+    drop(chat);
+    reopened.shutdown_and_join();
+}
+
+#[test]
+fn broken_selected_project_mcp_leaves_host_chat_available() {
+    let root = tempfile::tempdir().expect("isolated host directory");
+    let mut first = RuntimeHost::start_at(root.path().to_path_buf()).expect("host starts");
+    let project = super::test_support::create_host_project(&first).project();
+    fs::write(root.path().join("test-project/.mcp.json"), "{").unwrap();
+    first.shutdown_and_join();
+    drop(first);
+
+    let mut host =
+        RuntimeHost::start_at(root.path().to_path_buf()).expect("bad MCP cannot block host");
+    let selected = host
+        .selected_project_data()
+        .expect("valid saved selection retained");
+    assert_eq!(selected.project(), project);
+    let contexts = selected.project_contexts.clone();
+    let result = block_on_without_tokio(
+        selected
+            .executor
+            .spawn(async move { contexts.ensure(project).await }),
+    );
+    assert!(
+        result.unwrap().is_err(),
+        "explicit project context fails closed"
+    );
+    let chat = host.hull_conversation_controller();
+    block_on_without_tokio(chat.save_draft(1, "Host still available".into())).unwrap();
+    assert_eq!(
+        block_on_without_tokio(chat.load_draft()).unwrap().text,
+        "Host still available"
+    );
+    drop(chat);
+    drop(selected);
+    host.shutdown_and_join();
 }
 
 #[test]
@@ -945,7 +1065,7 @@ fn shared_read_admission_is_bounded_under_concurrent_callers() {
 fn busy_read_keeps_the_original_selection_token() {
     let root = std::env::temp_dir().join(format!("hull-u2b-busy-{}", Uuid::now_v7()));
     let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
-    let data = host.data();
+    let data = super::test_support::create_host_project(&host);
     let guards: Vec<_> = (0..MAX_ACTIVE_READS)
         .map(|_| match data.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
@@ -987,20 +1107,38 @@ fn capacity_waiter_wakes_and_shutdown_closes_before_drain() {
         .expect("test executor starts");
 
     runtime.block_on(async {
+        let cancelled_tracker = tracker.clone();
+        let cancelled = tokio::spawn(async move { cancelled_tracker.wait_for_capacity().await });
+        tokio::task::yield_now().await;
+        assert!(!cancelled.is_finished());
+        cancelled.abort();
+        assert!(cancelled.await.unwrap_err().is_cancelled());
+
         let waiting_tracker = tracker.clone();
         let waiter = tokio::spawn(async move { waiting_tracker.wait_for_capacity().await });
         tokio::task::yield_now().await;
         assert!(!waiter.is_finished());
         drop(guards.pop());
         assert!(waiter.await.expect("capacity waiter completes"));
+        // Capacity released before registration must not require another notification.
+        assert!(tracker.wait_for_capacity().await);
 
         let ReadAdmission::Acquired(guard) = tracker.begin() else {
             panic!("read slot should be available after release");
         };
+        let waiting_tracker = tracker.clone();
+        let stopped_waiter = tokio::spawn(async move { waiting_tracker.wait_for_capacity().await });
+        tokio::task::yield_now().await;
+        assert!(!stopped_waiter.is_finished());
         let closing_tracker = tracker.clone();
         let closer = tokio::spawn(async move { closing_tracker.close_and_drain().await });
         tokio::task::yield_now().await;
         assert!(matches!(tracker.begin(), ReadAdmission::Closed));
+        assert!(
+            !stopped_waiter
+                .await
+                .expect("shutdown wakes capacity waiters")
+        );
         assert!(!closer.is_finished());
         drop(guard);
         drop(guards);
@@ -1024,7 +1162,7 @@ fn old_project_reads_are_stale_after_switch_and_reselect() {
 fn real_sqlite_snapshot_runs_from_a_non_tokio_executor_and_drains_on_shutdown() {
     let root = std::env::temp_dir().join(format!("hull-u2b-{}", Uuid::now_v7()));
     let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
-    let data = host.data();
+    let data = super::test_support::create_host_project(&host);
     let selection = ProjectSelection::new(data.project(), CommandId::new());
     let loaded = block_on_without_tokio(data.load_project(selection));
     assert!(loaded.result.is_ok());

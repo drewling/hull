@@ -260,40 +260,7 @@ impl AppShell {
             .text_size(px(BODY_SIZE))
             .font_family(".AppleSystemUIFont");
 
-        if self.snapshot.screen == AppScreen::NoProject {
-            if layout.sidebar_visible {
-                let conversation_row = super::hull_conversation_sidebar::row(
-                    window,
-                    cx,
-                    layout.narrow,
-                    theme,
-                    self.destination == AppDestination::HullConversation,
-                    self.hull_conversation_unread,
-                    &cx.entity().downgrade(),
-                );
-                body = body.child(project_switcher_only(
-                    layout.sidebar_width,
-                    &self.snapshot,
-                    theme,
-                    project_switcher_header(
-                        self.snapshot.project_name.as_deref().unwrap_or("Hull"),
-                        &self.project_items,
-                        self.runtime_data.as_ref().map(RuntimeProjectData::project),
-                        layout.sidebar_width,
-                        self.project_command_task.is_some(),
-                        self.ui.switcher_open,
-                        focus.project_switcher,
-                        self.ui.appearance_override,
-                        self.ui.increase_contrast,
-                        theme,
-                        &cx.entity().downgrade(),
-                        self.switcher_menu.clone(),
-                    ),
-                    &self.provider_usage,
-                    conversation_row,
-                ));
-            }
-        } else if layout.sidebar_visible {
+        if layout.sidebar_visible {
             body = body.child(sidebar(
                 window,
                 cx,

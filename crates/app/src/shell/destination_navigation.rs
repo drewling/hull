@@ -41,6 +41,17 @@ pub(super) fn initial_destination(launch: &AppLaunch) -> AppDestination {
 }
 
 impl AppShell {
+    pub(super) fn host_runtime_data(&self) -> Option<super::runtime_data::RuntimeHostData> {
+        self.runtime_host
+            .as_ref()
+            .map(|host| host.data())
+            .or_else(|| {
+                self.runtime_data
+                    .as_ref()
+                    .map(super::RuntimeProjectData::host_data)
+            })
+    }
+
     pub(super) fn set_destination(&mut self, destination: AppDestination, cx: &mut Context<Self>) {
         if self.destination == AppDestination::HullConversation
             && destination != AppDestination::HullConversation

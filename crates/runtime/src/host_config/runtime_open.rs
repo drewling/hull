@@ -1,0 +1,257 @@
+//! Store/provider startup, separate from opt-in project tools and MCP.
+
+use super::{
+    HostProviderRouteSettings, HostProviderRoutes, OpenHostRuntime, OpenHostRuntimeError,
+    host_tool_registrations, load_host_provider_routes, load_project_mcp_servers,
+};
+use crate::{Runtime, RuntimeError};
+use hull_core::ProjectId;
+use hull_store::Store;
+use std::{fs, path::Path};
+
+/// Opens the host Store and configured provider routes without selecting a project.
+///
+/// No project identity, tools, MCP servers, or project hooks are installed. The caller must create
+/// the data directory first. Explicit project entry uses `Runtime::register_host_project_context`.
+///
+/// # Errors
+/// Returns an error if the Store or host provider configuration cannot be opened, or Runtime
+/// initialization fails.
+pub async fn open_project_free_host_runtime(
+    data_dir: &Path,
+) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
+    let store_path = data_dir.join("hull.sqlite");
+    let config_data_dir = data_dir.to_path_buf();
+    // Started blocking work cannot be aborted. Preserve the existing Store coordinator lifecycle:
+    // cancellation can leave startup finishing in the background until the blocking task returns.
+    let (store, host_routes) = tokio::task::spawn_blocking(move || {
+        let store = Store::open(store_path).map_err(OpenHostRuntimeError::Store)?;
+        let routes = load_host_provider_routes(&config_data_dir)
+            .map_err(OpenHostRuntimeError::ProviderConfig)?;
+        Ok::<_, OpenHostRuntimeError>((store, routes))
+    })
+    .await
+    .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
+    let route_settings = route_settings(&host_routes);
+    let runtime = Runtime::new_with_mcp_servers_and_hooks(
+        store,
+        data_dir.join("artifacts"),
+        host_routes.routes,
+        host_routes.providers,
+        Vec::new(),
+        Vec::new(),
+        None,
+    )
+    .await
+    .map_err(OpenHostRuntimeError::Runtime)?;
+    runtime
+        .set_initial_host_provider_route_settings(route_settings.clone())
+        .map_err(OpenHostRuntimeError::Runtime)?;
+    Ok(OpenHostRuntime {
+        runtime,
+        route_settings,
+    })
+}
+
+/// Opens the shared host Store and registers project-bound tools, hooks and MCP alongside providers.
+///
+/// The caller owns project identity and project creation. The data directory must already exist.
+/// Missing route configuration is valid and produces an empty route set; malformed configuration
+/// fails closed. Existing project-scoped CLI startup retains its fallback-root behavior.
+///
+/// # Errors
+/// Returns an error if the Store cannot be opened, configuration or project root is invalid, or
+/// Runtime initialization fails.
+pub async fn open_host_runtime(
+    data_dir: &Path,
+    project: ProjectId,
+    fallback_project_root: &Path,
+) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
+    let store_path = data_dir.join("hull.sqlite");
+    let fallback_project_root = fallback_project_root.to_path_buf();
+    // A started blocking task cannot be aborted when this future is dropped. Since Runtime has
+    // not been constructed yet, there is no Runtime worker drain tracking this Store open.
+    let (store, project_root) = tokio::task::spawn_blocking(move || {
+        let store = Store::open(store_path).map_err(OpenHostRuntimeError::Store)?;
+        let project_root = match store.project_roster(project, 1) {
+            Ok(roster) => roster
+                .project
+                .root
+                .unwrap_or_else(|| fallback_project_root.clone()),
+            Err(hull_store::StoreError::ProjectNotFound) => fallback_project_root,
+            Err(error) => return Err(OpenHostRuntimeError::Store(error)),
+        };
+        Ok((store, project_root))
+    })
+    .await
+    .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
+    let runtime_data_dir = data_dir.to_path_buf();
+    let config_data_dir = runtime_data_dir.clone();
+    let (project_root, host_routes) = tokio::task::spawn_blocking(move || {
+        let project_root =
+            fs::canonicalize(project_root).map_err(OpenHostRuntimeError::ProjectRoot)?;
+        if !project_root.is_dir() {
+            return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
+                "not a directory",
+            )));
+        }
+        let host_routes = load_host_provider_routes(&config_data_dir)
+            .map_err(OpenHostRuntimeError::ProviderConfig)?;
+        Ok::<_, OpenHostRuntimeError>((project_root, host_routes))
+    })
+    .await
+    .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
+    let route_settings = route_settings(&host_routes);
+    let tools = host_tool_registrations(project, &project_root, &runtime_data_dir);
+    let mcp_project_root = project_root.clone();
+    let servers =
+        tokio::task::spawn_blocking(move || load_project_mcp_servers(project, &mcp_project_root))
+            .await
+            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
+            .map_err(OpenHostRuntimeError::McpConfig)?;
+    let runtime = Runtime::new_with_mcp_servers_and_hooks(
+        store,
+        runtime_data_dir.join("artifacts"),
+        host_routes.routes,
+        host_routes.providers,
+        tools,
+        servers,
+        Some(crate::hooks::HookConfigPaths {
+            user_data_dir: runtime_data_dir,
+            project_root,
+        }),
+    )
+    .await
+    .map_err(OpenHostRuntimeError::Runtime)?;
+    runtime
+        .set_initial_host_provider_route_settings(route_settings.clone())
+        .map_err(OpenHostRuntimeError::Runtime)?;
+    runtime
+        .set_host_project(project)
+        .map_err(OpenHostRuntimeError::Runtime)?;
+    Ok(OpenHostRuntime {
+        runtime,
+        route_settings,
+    })
+}
+
+fn route_settings(routes: &HostProviderRoutes) -> HostProviderRouteSettings {
+    HostProviderRouteSettings {
+        default_route: routes.default_route.clone(),
+        route_source: routes.route_source.clone(),
+        request_defaults: routes.request_defaults.clone(),
+        configured_routes: routes.routes.iter().map(|route| route.id.clone()).collect(),
+        route_summaries: routes.route_summaries.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CommandId, RuntimeCommand, ShutdownMode};
+
+    #[tokio::test]
+    async fn project_free_host_reopens_draft_without_creating_a_project() {
+        let directory = tempfile::tempdir().unwrap();
+        let opened = open_project_free_host_runtime(directory.path())
+            .await
+            .unwrap();
+        assert_eq!(
+            opened.runtime.list_projects(0, 10).await.unwrap().projects,
+            [] as [crate::ProjectListItem; 0]
+        );
+        assert!(!directory.path().join("project-id").exists());
+        assert!(opened.runtime.inner.hook_config_paths.is_none());
+        opened
+            .runtime
+            .save_host_conversation_draft(1, "Unsent host draft".into())
+            .await
+            .unwrap();
+        opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        drop(opened);
+
+        let reopened = open_project_free_host_runtime(directory.path())
+            .await
+            .unwrap();
+        assert_eq!(
+            reopened
+                .runtime
+                .host_conversation_draft()
+                .await
+                .unwrap()
+                .text,
+            "Unsent host draft"
+        );
+        assert_eq!(
+            reopened
+                .runtime
+                .list_projects(0, 10)
+                .await
+                .unwrap()
+                .projects,
+            [] as [crate::ProjectListItem; 0]
+        );
+        reopened
+            .runtime
+            .shutdown(ShutdownMode::Drain)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn broken_project_mcp_does_not_block_host_but_explicit_entry_fails() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path().join("data");
+        let project_root = directory.path().join("project");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&project_root).unwrap();
+        fs::write(project_root.join(".mcp.json"), "{").unwrap();
+        let project = ProjectId::new();
+        let opened = open_project_free_host_runtime(&data_dir).await.unwrap();
+        opened
+            .runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Broken project".into(),
+                root: Some(project_root.clone()),
+            })
+            .await
+            .unwrap();
+        opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        drop(opened);
+
+        let reopened = open_project_free_host_runtime(&data_dir).await.unwrap();
+        assert!(matches!(
+            reopened
+                .runtime
+                .register_host_project_context(&data_dir, project)
+                .await,
+            Err(OpenHostRuntimeError::McpConfig(_))
+        ));
+        reopened
+            .runtime
+            .save_host_conversation_draft(1, "Host remains available".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            reopened
+                .runtime
+                .host_conversation_draft()
+                .await
+                .unwrap()
+                .text,
+            "Host remains available"
+        );
+        reopened
+            .runtime
+            .shutdown(ShutdownMode::Drain)
+            .await
+            .unwrap();
+        drop(reopened);
+        assert!(matches!(
+            open_host_runtime(&data_dir, project, &project_root).await,
+            Err(OpenHostRuntimeError::McpConfig(_))
+        ));
+    }
+}

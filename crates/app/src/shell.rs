@@ -73,6 +73,7 @@ mod destination_navigation;
 mod palette_interactions;
 mod palette_rendering;
 mod palette_rows;
+mod project_activation;
 mod project_active_work_rendering;
 mod project_events;
 mod project_home_age;
@@ -481,8 +482,11 @@ impl AppShell {
             let _ = this.update(cx, |shell, cx| {
                 shell.runtime_bootstrap_task = None;
                 if let Ok(host) = result {
-                    shell.runtime_data = Some(host.data());
+                    shell.runtime_data = host.selected_project_data();
                     shell.runtime_host = Some(host);
+                    if shell.runtime_data.is_none() {
+                        shell.set_destination(AppDestination::HullConversation, cx);
+                    }
                     shell.initialize_away(cx);
                     shell.request_project_list(cx);
                     shell.request_project_home_load(cx);
@@ -499,7 +503,7 @@ impl AppShell {
         if self.provider_usage_task.is_some() {
             return;
         }
-        let Some(data) = self.runtime_data.clone() else {
+        let Some(data) = self.host_runtime_data() else {
             return;
         };
         self.provider_usage_task = Some(cx.spawn(async move |this, cx| {
@@ -536,7 +540,7 @@ impl AppShell {
         if self.project_list_task.is_some() || self.project_list_refreshing {
             return;
         }
-        let Some(data) = self.runtime_data.clone() else {
+        let Some(data) = self.host_runtime_data() else {
             return;
         };
         self.inbox_count_epoch = self.inbox_count_epoch.wrapping_add(1);
@@ -591,7 +595,7 @@ impl AppShell {
         if self.project_command_task.is_some() {
             return;
         }
-        let Some(data) = self.runtime_data.clone() else {
+        let Some(data) = self.host_runtime_data() else {
             self.project_notice = Some("Runtime is not connected".to_owned());
             cx.notify();
             return;
@@ -670,32 +674,6 @@ impl AppShell {
         let prefix = characters.iter().take(16).collect::<String>();
         let suffix = characters.iter().rev().take(16).rev().collect::<String>();
         format!("{prefix}…{suffix}")
-    }
-
-    fn switch_project(&mut self, project: ProjectId, name: String, cx: &mut Context<Self>) {
-        if self
-            .runtime_data
-            .as_ref()
-            .is_some_and(|data| data.project() == project)
-        {
-            self.set_destination(AppDestination::ProjectHome, cx);
-            self.selected_index = None;
-            self.started_seat_to_select = None;
-            self.seat_view_target = None;
-            self.request_project_home_load(cx);
-            cx.notify();
-            return;
-        }
-        if let Some(data) = self.runtime_data.clone() {
-            self.reset_project_event_consumer();
-            self.runtime_data = Some(data.for_project(project, name));
-            self.set_destination(AppDestination::ProjectHome, cx);
-            self.selected_index = None;
-            self.started_seat_to_select = None;
-            self.seat_view_target = None;
-            self.request_project_home_load(cx);
-            cx.notify();
-        }
     }
 
     pub(super) fn open_project_scope(&mut self, scope: hull_core::Scope, cx: &mut Context<Self>) {
@@ -779,7 +757,7 @@ impl AppShell {
         select_created: Option<(ProjectId, String)>,
         cx: &mut Context<Self>,
     ) {
-        let Some(data) = self.runtime_data.clone() else {
+        let Some(data) = self.host_runtime_data() else {
             self.project_notice = Some("Runtime is not connected".to_owned());
             cx.notify();
             return;
@@ -788,21 +766,17 @@ impl AppShell {
             return;
         }
         self.project_notice = None;
+        let entry_generation = self.project_event_generation;
         let task = cx.spawn(async move |this, cx| {
             let result = data.submit_project_command(command).await;
             let _ = this.update(cx, |shell, cx| {
                 shell.project_command_task = None;
                 match result {
                     Ok(_) => {
-                        if let Some((project, name)) = select_created {
-                            shell.reset_project_event_consumer();
-                            if let Some(data) = shell.runtime_data.as_ref() {
-                                shell.runtime_data = Some(data.for_project(project, name));
-                            }
-                            shell.set_destination(AppDestination::ProjectHome, cx);
-                            shell.selected_index = None;
-                            shell.seat_view_target = None;
-                            shell.request_project_home_load(cx);
+                        if let Some((project, name)) = select_created
+                            && shell.project_event_generation == entry_generation
+                        {
+                            shell.switch_project(project, name, cx);
                         }
                         shell.request_project_list(cx);
                     }
@@ -823,6 +797,7 @@ impl AppShell {
         outcome: ProjectListSnapshotLoadOutcome,
         cx: &mut Context<Self>,
     ) {
+        let completed_initial_load = outcome.offset == 0 && outcome.result.is_ok();
         self.project_list_loading = false;
         let mut should_refresh_inbox_count = false;
         let mut snapshot_cursor = None;
@@ -843,11 +818,18 @@ impl AppShell {
             self.project_list_error = true;
             self.inbox_count = crate::decisions::InboxCountState::Failed;
         }
+        if completed_initial_load
+            && self.runtime_data.is_none()
+            && self.destination == AppDestination::HullConversation
+            && self.snapshot.screen == AppScreen::Loading
+        {
+            self.snapshot = AppSnapshot::no_project();
+        }
         drop(self.project_list_task.take());
         if should_refresh_inbox_count {
             self.refresh_inbox_count(cx);
         }
-        if let (Some(cursor), Some(data)) = (snapshot_cursor, self.runtime_data.clone())
+        if let (Some(cursor), Some(data)) = (snapshot_cursor, self.host_runtime_data())
             && self.project_list_event_task.is_none()
         {
             self.start_project_list_event_consumer(data, cursor, cx);
@@ -889,7 +871,12 @@ impl AppShell {
 
     fn finish_project_load(&mut self, outcome: ProjectLoadOutcome, cx: &mut Context<Self>) {
         self.load_in_flight = false;
-        if self.selection_epochs.is_current(outcome.selection) {
+        if self.selection_epochs.is_current(outcome.selection)
+            && self
+                .runtime_data
+                .as_ref()
+                .is_some_and(|data| data.project() == outcome.selection.project())
+        {
             if matches!(outcome.result, Err(ProjectLoadError::Busy)) {
                 self.wait_for_read_capacity(outcome.selection, cx);
             } else {
@@ -923,6 +910,9 @@ impl AppShell {
                     .selected_index
                     .unwrap_or(0)
                     .min(self.snapshot.seats.len().saturating_sub(1));
+                // Refresh the selected project's read-only sections after activation so
+                // lead provisioning or a safe context failure is visible on its home.
+                self.request_project_home_load(cx);
             }
         }
         drop(self.project_load_task.take());

@@ -42,6 +42,19 @@ struct PaletteActivationHarness {
     shell: gpui::Entity<super::AppShell>,
 }
 
+fn assert_rendered_accessibility_labels(window: &gpui::Window, expected: &[&str]) {
+    let labels = gpui_kit::base::test_support::snapshots(window)
+        .into_iter()
+        .filter_map(|snapshot| snapshot.label().map(str::to_owned))
+        .collect::<Vec<_>>();
+    for label in expected {
+        assert!(
+            labels.iter().any(|rendered| rendered == label),
+            "expected rendered accessibility label {label:?}, got {labels:?}"
+        );
+    }
+}
+
 fn new_shortcuts_shell(
     window: &mut gpui::Window,
     cx: &mut gpui::Context<PaletteActivationHarness>,
@@ -120,6 +133,221 @@ fn new_work_focus_restoration_returns_to_its_opener(test_cx: &mut gpui::TestAppC
             shell.restore_focus_after_new_work(window, cx);
         });
         assert!(opener.contains_focused(window, cx));
+    });
+}
+
+#[gpui::test]
+fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use hull_core::EventCursor;
+    use hull_runtime::{ProjectListItem, ProjectListPage, ProjectListSnapshot};
+
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(crate::fixtures::AppSnapshot::loading("Hull".to_owned())),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        });
+        PaletteActivationHarness { shell }
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, _| {
+            shell.destination = super::AppDestination::HullConversation;
+            shell.project_list_loading = true;
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.finish_project_list_load(
+                super::ProjectListSnapshotLoadOutcome {
+                    offset: 0,
+                    result: Err(super::ProjectLoadError::from(
+                        hull_runtime::RuntimeError::ShuttingDown,
+                    )),
+                },
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert_eq!(shell.snapshot.screen, AppScreen::Loading);
+        assert!(shell.project_list_error);
+        assert!(!shell.project_list_loading);
+    });
+    window.update(|window, _| {
+        assert_rendered_accessibility_labels(
+            window,
+            &["Inbox, count unknown", "Settings and shortcuts", "Retry"],
+        );
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.project_list_loading = true;
+            shell.finish_project_list_load(
+                super::ProjectListSnapshotLoadOutcome {
+                    offset: 0,
+                    result: Ok(ProjectListSnapshot {
+                        page: ProjectListPage {
+                            projects: Vec::new(),
+                            next_offset: None,
+                        },
+                        cursor: EventCursor::ZERO,
+                    }),
+                },
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert_eq!(shell.snapshot.screen, AppScreen::NoProject);
+        assert_eq!(shell.snapshot.project_name, None);
+        assert!(shell.snapshot.recent_projects.is_empty());
+        assert_eq!(shell.destination, super::AppDestination::HullConversation);
+        assert!(!shell.project_list_loading);
+        assert!(!shell.project_list_error);
+    });
+    window.update(|window, _| {
+        assert_rendered_accessibility_labels(window, &["Inbox", "Settings and shortcuts"]);
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.snapshot = crate::fixtures::AppSnapshot::loading("Hull".to_owned());
+            shell.project_list_loading = true;
+            shell.project_list_error = false;
+            shell.finish_project_list_load(
+                super::ProjectListSnapshotLoadOutcome {
+                    offset: 0,
+                    result: Ok(ProjectListSnapshot {
+                        page: ProjectListPage {
+                            projects: vec![ProjectListItem {
+                                id: hull_core::ProjectId::new(),
+                                name: "Existing project".to_owned(),
+                                root: None,
+                                created_at: None,
+                                order: 0,
+                                archived_at: None,
+                            }],
+                            next_offset: None,
+                        },
+                        cursor: EventCursor::ZERO,
+                    }),
+                },
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert_eq!(shell.snapshot.screen, AppScreen::NoProject);
+        assert_eq!(shell.project_items.len(), 1);
+        assert_eq!(shell.project_items[0].name, "Existing project");
+        assert_eq!(shell.destination, super::AppDestination::HullConversation);
+    });
+    window.update(|window, _| {
+        assert_rendered_accessibility_labels(
+            window,
+            &[
+                "Inbox",
+                "Settings and shortcuts",
+                "Project Existing project",
+            ],
+        );
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.project_list_loading = true;
+            shell.finish_project_list_load(
+                super::ProjectListSnapshotLoadOutcome {
+                    offset: 0,
+                    result: Err(super::ProjectLoadError::from(
+                        hull_runtime::RuntimeError::ShuttingDown,
+                    )),
+                },
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert_eq!(shell.snapshot.screen, AppScreen::NoProject);
+        assert!(shell.project_list_error);
+        assert!(!shell.project_list_loading);
+        assert_eq!(shell.project_items.len(), 1);
+    });
+    window.update(|window, _| {
+        assert_rendered_accessibility_labels(
+            window,
+            &[
+                "Inbox, count unknown",
+                "Settings and shortcuts",
+                "Retry",
+                "Project Existing project",
+            ],
+        );
+    });
+
+    window.simulate_resize(size(px(540.), px(480.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, _| {
+        assert_rendered_accessibility_labels(window, &["Inbox", "Settings and shortcuts"]);
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.project_list_loading = true;
+            shell.finish_project_list_load(
+                super::ProjectListSnapshotLoadOutcome {
+                    offset: 0,
+                    result: Ok(ProjectListSnapshot {
+                        page: ProjectListPage {
+                            projects: Vec::new(),
+                            next_offset: None,
+                        },
+                        cursor: EventCursor::ZERO,
+                    }),
+                },
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert_eq!(shell.snapshot.screen, AppScreen::NoProject);
+        assert!(shell.project_items.is_empty());
+        assert!(!shell.project_list_error);
+    });
+    window.update(|window, _| {
+        assert_rendered_accessibility_labels(window, &["Inbox", "Settings and shortcuts"]);
     });
 }
 
@@ -744,7 +972,7 @@ fn assert_work_plan_native_focus_traversal(
             gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
                 .any(|snapshot| {
-                    snapshot.label() == Some("Collapse work plan")
+                    snapshot.label() == Some("Expand work plan")
                         && snapshot.role() == Some(gpui::Role::Button)
                 })
         });
@@ -764,21 +992,21 @@ fn assert_work_plan_native_focus_traversal(
     test_cx.simulate_keystrokes("shift-tab");
     assert_focused_control(test_cx, "Refresh provider settings");
     test_cx.simulate_keystrokes("shift-tab");
-    assert_focused_control(test_cx, "Retry");
-    test_cx.simulate_keystrokes("shift-tab");
-    assert_focused_control(test_cx, "Collapse work plan");
-    activate_focused_control_with_space(test_cx);
-    assert_focused_control(test_cx, "Expand work plan");
-
-    test_cx.simulate_keystrokes("tab");
-    assert_focused_control(test_cx, "Retry");
+    assert_focused_control(test_cx, "Refresh");
     test_cx.simulate_keystrokes("shift-tab");
     assert_focused_control(test_cx, "Expand work plan");
     activate_focused_control_with_space(test_cx);
     assert_focused_control(test_cx, "Collapse work plan");
 
     test_cx.simulate_keystrokes("tab");
-    assert_focused_control(test_cx, "Retry");
+    assert_focused_control(test_cx, "Refresh");
+    test_cx.simulate_keystrokes("shift-tab");
+    assert_focused_control(test_cx, "Collapse work plan");
+    activate_focused_control_with_space(test_cx);
+    assert_focused_control(test_cx, "Expand work plan");
+
+    test_cx.simulate_keystrokes("tab");
+    assert_focused_control(test_cx, "Refresh");
     test_cx.simulate_keystrokes("tab");
     test_cx.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();

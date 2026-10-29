@@ -5,6 +5,215 @@ use crate::shell::{AppDestination, AppShell};
 use hull_core::{CommandId, ProjectId};
 use hull_runtime::{Runtime, Store};
 
+fn pump_host_until(
+    executor: &tokio::runtime::Runtime,
+    window: &mut gpui::VisualTestContext,
+    harness: &gpui::Entity<PaletteActivationHarness>,
+    ready: impl Fn(&AppShell) -> bool,
+) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        executor.block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        });
+        window.run_until_parked();
+        if window.update(|_, cx| ready(harness.read(cx).shell.read(cx))) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "host entry did not settle"
+        );
+    }
+}
+
+#[gpui::test]
+fn explicit_entry_ignores_stale_failure_and_keeps_failed_projects_readable(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(gpui_kit::init);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let host = crate::shell::runtime_data::RuntimeHost::with_test_executor(
+        root.path().to_path_buf(),
+        executor.handle().clone(),
+    )
+    .unwrap();
+    let broken = ProjectId::new();
+    let valid = ProjectId::new();
+    let folder = root.path().join("valid");
+    std::fs::create_dir(&folder).unwrap();
+    for (project, name, folder) in [(broken, "Rootless", None), (valid, "Valid", Some(folder))] {
+        executor
+            .block_on(host.data().submit_project_command(
+                hull_runtime::RuntimeCommand::CreateProject {
+                    command_id: CommandId::new(),
+                    project,
+                    name: name.into(),
+                    root: folder,
+                },
+            ))
+            .unwrap();
+    }
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let shell = new_shortcuts_shell(window, cx);
+        shell.update(cx, |shell, cx| {
+            shell.runtime_data = None;
+            shell.runtime_host = Some(host.clone());
+            shell.capture_mode = false;
+            shell.switch_project(broken, "Rootless".into(), cx);
+            shell.switch_project(valid, "Valid".into(), cx);
+        });
+        PaletteActivationHarness { shell }
+    });
+    pump_host_until(&executor, window, &harness, |shell| {
+        !shell.load_in_flight
+            && !shell.load_pending
+            && shell.project_home_task.is_none()
+            && shell.snapshot.seats.len() == 1
+    });
+    let lead = window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            let home = shell.project_home.as_ref().unwrap();
+            assert_eq!(home.project, valid);
+            assert_eq!(
+                home.recovery_issue, None,
+                "old rootless failure cannot replace Valid"
+            );
+            let lead = shell.snapshot.seats[0].id.clone();
+            shell.switch_project(valid, "Valid".into(), cx);
+            lead
+        })
+    });
+    pump_host_until(&executor, window, &harness, |shell| {
+        !shell.load_in_flight && shell.project_home_task.is_none()
+    });
+    window.update(|_, cx| {
+        harness.read(cx).shell.clone().update(cx, |shell, cx| {
+            assert_eq!(shell.snapshot.seats.len(), 1);
+            assert_eq!(
+                shell.snapshot.seats[0].id, lead,
+                "same-project entry is idempotent"
+            );
+            shell.switch_project(broken, "Rootless".into(), cx);
+        });
+    });
+    pump_host_until(&executor, window, &harness, |shell| {
+        !shell.load_in_flight && shell.project_home_task.is_none()
+    });
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        let home = shell.project_home.as_ref().unwrap();
+        assert_eq!(home.project, broken);
+        assert_eq!(
+            home.recovery_issue,
+            Some(crate::shell::runtime_data::ProjectRecoveryIssue::MissingRoot)
+        );
+        assert!(matches!(
+            home.metadata,
+            crate::project_home::ProjectHomeSection::Ready(_)
+        ));
+        assert!(
+            shell.snapshot.seats.is_empty(),
+            "failed activation cannot provision a lead"
+        );
+    });
+}
+
+#[gpui::test]
+fn project_free_host_keeps_hull_available_when_a_project_is_created(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(gpui_kit::init);
+    let root = tempfile::tempdir().expect("isolated host directory");
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test caller executor");
+    let host = crate::shell::runtime_data::RuntimeHost::with_test_executor(
+        root.path().to_path_buf(),
+        executor.handle().clone(),
+    )
+    .expect("project-free host starts");
+    assert!(host.selected_project_data().is_none());
+    assert_eq!(
+        executor
+            .block_on(host.data().load_projects(0, 10))
+            .result
+            .unwrap()
+            .projects,
+        [] as [hull_runtime::ProjectListItem; 0]
+    );
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let shell = new_shortcuts_shell(window, cx);
+        shell.update(cx, |shell, cx| {
+            shell.runtime_data = None;
+            shell.runtime_host = Some(host.clone());
+            shell.capture_mode = false;
+            shell.open_hull_conversation(window, cx);
+        });
+        PaletteActivationHarness { shell }
+    });
+    let view_id = window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(shell.destination == AppDestination::HullConversation);
+        assert!(shell.runtime_data.is_none());
+        shell.hull_conversation.as_ref().unwrap().entity_id()
+    });
+
+    let project = ProjectId::new();
+    let project_root = root.path().join("explicit-project");
+    std::fs::create_dir(&project_root).unwrap();
+    window.update(|_, cx| {
+        harness.read(cx).shell.clone().update(cx, |shell, cx| {
+            shell.submit_project_command(
+                hull_runtime::RuntimeCommand::CreateProject {
+                    command_id: CommandId::new(),
+                    project,
+                    name: "Explicit project".into(),
+                    root: Some(project_root),
+                },
+                Some((project, "Explicit project".into())),
+                cx,
+            );
+        });
+    });
+    pump_host_until(&executor, window, &harness, |shell| {
+        shell.project_command_task.is_none()
+            && !shell.load_in_flight
+            && shell.project_home_task.is_none()
+            && shell.snapshot.seats.len() == 1
+    });
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            assert_eq!(
+                shell.snapshot.seats.len(),
+                1,
+                "explicit entry provisions a lead"
+            );
+            assert!(shell.destination == AppDestination::ProjectHome);
+            assert_eq!(shell.runtime_data.as_ref().unwrap().project(), project);
+            assert!(std::sync::Arc::ptr_eq(
+                shell.runtime_host.as_ref().unwrap(),
+                &host
+            ));
+            shell.open_settings(window, cx);
+            shell.open_hull_conversation(window, cx);
+            assert!(shell.destination == AppDestination::HullConversation);
+            assert_eq!(shell.runtime_data.as_ref().unwrap().project(), project);
+            assert_eq!(
+                shell.hull_conversation.as_ref().unwrap().entity_id(),
+                view_id
+            );
+        });
+    });
+}
+
 #[gpui::test]
 fn hull_navigation_retains_view_project_and_composer_focus(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
