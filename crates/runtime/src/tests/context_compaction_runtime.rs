@@ -52,11 +52,16 @@ impl Provider for ManualSummaryProvider {
 
     fn stream(
         &self,
-        _request: ProviderRequest,
+        request: ProviderRequest,
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         let calls = self.calls.clone();
         Box::pin(async move {
+            assert!(request.messages().iter().all(|message| {
+                message.content().iter().all(|block| {
+                    !matches!(block, ContentBlock::Text { text } if text.contains("Hull instruction warning:"))
+                })
+            }), "display-only instruction warnings must not enter summary input");
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
             }
@@ -422,7 +427,7 @@ async fn seed_interrupted_compaction_run_with_history(
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
-async fn explicit_compaction_replays_receipt_and_loads_the_saved_summary() {
+async fn explicit_compaction_excludes_warnings_and_replays_the_saved_summary() {
     let root = tempfile::tempdir().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     let runtime = test_runtime_with(
@@ -525,7 +530,18 @@ async fn explicit_compaction_replays_receipt_and_loads_the_saved_summary() {
         )
     })
     .collect::<Vec<_>>();
-    for (index, message) in source_history.iter().cloned().enumerate() {
+    let mut durable_history = source_history.clone();
+    durable_history.insert(
+        1,
+        Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "Hull instruction warning: project instructions (AGENTS.md) was truncated at the combined 32 KiB instruction budget.".into(),
+            }],
+        ),
+    );
+    for (index, message) in durable_history.iter().cloned().enumerate() {
         runtime
             .persist_transcript(
                 project,
@@ -597,6 +613,12 @@ async fn explicit_compaction_replays_receipt_and_loads_the_saved_summary() {
     );
 
     let history = runtime.load_transcript_history(run).await.unwrap();
+    assert_eq!(
+        history, durable_history,
+        "compaction preserves the durable warning"
+    );
+    let history = generation_activation::transcript_without_builtin_prompt(&history);
+    assert_eq!(history, source_history);
     let operation = runtime.begin_project_operation(project).await.unwrap();
     let state = runtime
         .load_summary_candidate_for_generation(context_compaction::LoadSummaryCandidateRequest {
