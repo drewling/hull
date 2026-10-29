@@ -633,7 +633,9 @@ impl ComposerPill {
         render_voice_controls(&crate::voice_controls::VoiceControlProps {
             id_prefix: &id("voice"),
             state: self.voice_state,
-            status: self.voice_status.clone(),
+            status: (self.voice_state == VoiceControlState::Recording)
+                .then(|| self.voice_status.clone())
+                .flatten(),
             disabled_reason: None,
             shortcut,
             handlers: &handlers,
@@ -784,6 +786,9 @@ impl ComposerPill {
             .chain(notice)
             .map(|message| {
                 div()
+                    .w_full()
+                    .min_w_0()
+                    .role(gpui::Role::Status)
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(message)
@@ -977,7 +982,13 @@ impl RenderOnce for ComposerPill {
             );
 
         pill = pill
-            .children(Self::status_messages(None, self.props.notice, &theme))
+            .children(Self::status_messages(
+                (self.voice_state != VoiceControlState::Recording)
+                    .then_some(self.voice_status)
+                    .flatten(),
+                self.props.notice,
+                &theme,
+            ))
             .child(toolbar);
         pill = pill.when_some(
             Self::error_view(
