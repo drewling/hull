@@ -6,6 +6,18 @@ use rusqlite::{OptionalExtension, Transaction, params};
 
 use super::{EffectRecord, EffectState, StoreError, parse_id, validate_fence};
 
+type RunTerminalRow = (
+    String,
+    String,
+    String,
+    String,
+    i64,
+    Option<String>,
+    Option<String>,
+);
+type RunRecoveryRow = (String, String, String, i64, String, Option<String>);
+type RunAttemptRow = (String, String, String, Option<String>, Option<String>);
+
 pub(super) fn load_unsettled_effects(
     transaction: &Transaction<'_>,
     run: RunId,
@@ -175,9 +187,9 @@ pub(super) fn validate_run_terminal_fence(
     fence: OwnerFence,
 ) -> Result<(ProjectId, bool), StoreError> {
     validate_fence(transaction, fence)?;
-    let row: Option<(String, String, String, String, i64, Option<String>)> = transaction
+    let row: Option<RunTerminalRow> = transaction
         .query_row(
-            "SELECT project_id,state,task_id,owner_seat,owner_generation,source_queue_item_id FROM runs WHERE id=?1",
+            "SELECT project_id,state,task_id,owner_seat,owner_generation,source_queue_item_id,current_attempt_id FROM runs WHERE id=?1",
             [run.to_string()],
             |row| {
                 Ok((
@@ -187,93 +199,213 @@ pub(super) fn validate_run_terminal_fence(
                     row.get(3)?,
                     row.get(4)?,
                     row.get(5)?,
+                    row.get(6)?,
                 ))
             },
         )
         .optional()?;
-    let Some((project, state, task, owner, generation, source_item)) = row else {
+    let Some((project, state, task, owner, generation, source_item, current_attempt)) = row else {
         return Err(StoreError::RunNotFound);
     };
     if state != "running" {
         return Err(StoreError::InvalidTransition);
     }
-    let persisted_fence = OwnerFence::new(
-        parse_id(&owner)?,
-        Generation::new(
-            u64::try_from(generation)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-        )
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-    );
-    if persisted_fence != fence {
+    let task_id = parse_id::<TaskId>(&task)?;
+    let handed_off =
+        validate_source_lineage(transaction, task_id, source_item.as_deref(), fence.seat)?;
+    if let Some(attempt) = current_attempt {
+        let (attempt_state, attempt_fence) = load_attempt_fence(transaction, run, &attempt)?;
+        if attempt_fence != fence {
+            return Err(StoreError::WrongOwner);
+        }
+        if attempt_state == "running" {
+            return Err(StoreError::InvalidTransition);
+        }
+        let has_running_attempt: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
+            [run.to_string()],
+            |row| row.get(0),
+        )?;
+        if has_running_attempt {
+            return Err(StoreError::InvalidTransition);
+        }
+        return Ok((parse_id(&project)?, handed_off));
+    }
+
+    let has_running_attempt: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
+        [run.to_string()],
+        |row| row.get(0),
+    )?;
+    if has_running_attempt {
+        return Err(StoreError::InvalidTransition);
+    }
+
+    let run_fence = persisted_run_fence(&owner, generation)?;
+    if run_fence != fence || handed_off {
         return Err(StoreError::WrongOwner);
     }
-    let task_id = parse_id::<TaskId>(&task)?;
-    let handed_off_source = match source_item.as_deref() {
-        Some(source_item) => {
-            source_item_was_handed_to_another_owner(transaction, task_id, source_item, fence.seat)?
-        }
-        None => false,
-    };
-    let current_item: Option<(String, String)> = transaction
-        .query_row(
-            "SELECT id,owner FROM queue_items WHERE task_id=?1 AND state='pending'",
-            [task.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    if handed_off_source {
-        return Ok((parse_id(&project)?, true));
-    }
-    let current_item_matches = current_item.as_ref().is_some_and(|(id, owner)| {
-        owner == &fence.seat.to_string()
-            && match source_item.as_deref() {
-                Some(source_item) => id == source_item,
-                None => false,
-            }
-    });
-    let legacy_owner_is_unambiguous = source_item.is_none()
-        && !task_has_handoff(transaction, task_id)?
-        && current_item
-            .as_ref()
-            .is_some_and(|(_, owner)| owner == &fence.seat.to_string());
-    if current_item_matches || legacy_owner_is_unambiguous {
-        return Ok((parse_id(&project)?, false));
-    }
-    Err(StoreError::WrongOwner)
+    Ok((parse_id(&project)?, false))
 }
 
 pub(super) fn validate_run_recovery_fence(
     transaction: &Transaction<'_>,
     run: RunId,
+    attempt: Option<hull_core::AttemptId>,
     fence: OwnerFence,
-) -> Result<(ProjectId, OwnerFence), StoreError> {
+) -> Result<ProjectId, StoreError> {
     validate_fence(transaction, fence)?;
-    let row: Option<(String, String, String, i64)> = transaction
+    let row: Option<RunRecoveryRow> = transaction
         .query_row(
-            "SELECT project_id,state,owner_seat,owner_generation FROM runs WHERE id=?1",
+            "SELECT project_id,state,owner_seat,owner_generation,task_id,current_attempt_id FROM runs WHERE id=?1",
             [run.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
         )
         .optional()?;
-    let Some((project, state, owner, generation)) = row else {
+    let Some((project, state, owner, _generation, task, current_attempt)) = row else {
         return Err(StoreError::RunNotFound);
     };
     if state != "running" {
         return Err(StoreError::InvalidTransition);
     }
-    let persisted_fence = OwnerFence::new(
-        parse_id(&owner)?,
-        Generation::new(
-            u64::try_from(generation)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-        )
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-    );
-    if persisted_fence.seat != fence.seat {
+    let persisted_owner = parse_id::<SeatId>(&owner)?;
+    if persisted_owner != fence.seat {
         return Err(StoreError::WrongOwner);
     }
-    Ok((parse_id(&project)?, persisted_fence))
+    let task_id = parse_id::<TaskId>(&task)?;
+    if let Some(current_attempt) = current_attempt {
+        let (attempt_state, attempt_fence) =
+            load_attempt_fence(transaction, run, &current_attempt)?;
+        if attempt_fence.seat != persisted_owner
+            || attempt_fence.seat != fence.seat
+            || match attempt {
+                Some(attempt) => {
+                    current_attempt != attempt.to_string() || attempt_state != "running"
+                }
+                None => attempt_state != "interrupted",
+            }
+        {
+            return Err(StoreError::WrongOwner);
+        }
+    } else if attempt.is_some() || task_has_handoff(transaction, task_id)? {
+        return Err(StoreError::WrongOwner);
+    }
+    parse_id(&project)
+}
+
+pub(super) fn validate_run_attempt_fence(
+    transaction: &Transaction<'_>,
+    run: RunId,
+    attempt: hull_core::AttemptId,
+    fence: OwnerFence,
+) -> Result<(ProjectId, bool), StoreError> {
+    validate_fence(transaction, fence)?;
+    let row: Option<RunAttemptRow> = transaction
+            .query_row(
+                "SELECT project_id,state,task_id,source_queue_item_id,current_attempt_id FROM runs WHERE id=?1",
+                [run.to_string()],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .optional()?;
+    let Some((project, state, task, source_item, current_attempt)) = row else {
+        return Err(StoreError::RunNotFound);
+    };
+    if state != "running" {
+        return Err(StoreError::InvalidTransition);
+    }
+    let (attempt_state, attempt_fence) =
+        load_attempt_fence(transaction, run, &attempt.to_string())?;
+    if attempt_state != "running" || attempt_fence != fence {
+        return Err(StoreError::WrongOwner);
+    }
+    if let Some(current_attempt) = current_attempt {
+        if current_attempt != attempt.to_string() {
+            return Err(StoreError::WrongOwner);
+        }
+    } else {
+        return Err(StoreError::WrongOwner);
+    }
+    let handed_off = validate_source_lineage(
+        transaction,
+        parse_id(&task)?,
+        source_item.as_deref(),
+        fence.seat,
+    )?;
+    Ok((parse_id(&project)?, handed_off))
+}
+
+fn validate_source_lineage(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+    source_item: Option<&str>,
+    owner: SeatId,
+) -> Result<bool, StoreError> {
+    if let Some(source_item) = source_item
+        && source_item_was_handed_to_another_owner(transaction, task, source_item, owner)?
+    {
+        return Ok(true);
+    }
+    let current_item: Option<(String, String)> = transaction
+        .query_row(
+            "SELECT id,owner FROM queue_items WHERE task_id=?1 AND state='pending'",
+            [task.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let matches_source = match source_item {
+        Some(source_item) => current_item.as_ref().is_some_and(|(id, current_owner)| {
+            id == source_item && current_owner == &owner.to_string()
+        }),
+        None => {
+            !task_has_handoff(transaction, task)?
+                && current_item
+                    .as_ref()
+                    .is_some_and(|(_, current_owner)| current_owner == &owner.to_string())
+        }
+    };
+    if matches_source {
+        Ok(false)
+    } else {
+        Err(StoreError::WrongOwner)
+    }
+}
+
+fn load_attempt_fence(
+    transaction: &Transaction<'_>,
+    run: RunId,
+    attempt: &str,
+) -> Result<(String, OwnerFence), StoreError> {
+    let row: Option<(String, String, i64)> = transaction
+        .query_row(
+            "SELECT state,owner_seat,owner_generation FROM attempts WHERE run_id=?1 AND attempt_id=?2",
+            params![run.to_string(), attempt],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((state, seat, generation)) = row else {
+        return Err(StoreError::AttemptNotFound);
+    };
+    let generation = u64::try_from(generation)
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    let generation = Generation::new(generation)
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    Ok((state, OwnerFence::new(parse_id(&seat)?, generation)))
+}
+
+fn persisted_run_fence(owner: &str, generation: i64) -> Result<OwnerFence, StoreError> {
+    let generation = u64::try_from(generation)
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    let generation = Generation::new(generation)
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    Ok(OwnerFence::new(parse_id(owner)?, generation))
 }
 
 fn source_item_was_handed_to_another_owner(
