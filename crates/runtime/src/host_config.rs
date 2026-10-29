@@ -161,14 +161,24 @@ pub async fn open_host_runtime(
     })
     .await
     .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
-    let project_root = fs::canonicalize(project_root).map_err(OpenHostRuntimeError::ProjectRoot)?;
-    if !project_root.is_dir() {
-        return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
-            "not a directory",
-        )));
-    }
-    let host_routes =
-        load_host_provider_routes(data_dir).map_err(OpenHostRuntimeError::ProviderConfig)?;
+    let runtime_data_dir = data_dir.to_path_buf();
+    let config_data_dir = runtime_data_dir.clone();
+    // This startup read is not cancellable once the blocking task starts. It has no side effects,
+    // and the Store coordinator lock remains governed by the existing Store::open lifecycle.
+    let (project_root, host_routes) = tokio::task::spawn_blocking(move || {
+        let project_root =
+            fs::canonicalize(project_root).map_err(OpenHostRuntimeError::ProjectRoot)?;
+        if !project_root.is_dir() {
+            return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
+                "not a directory",
+            )));
+        }
+        let host_routes = load_host_provider_routes(&config_data_dir)
+            .map_err(OpenHostRuntimeError::ProviderConfig)?;
+        Ok::<_, OpenHostRuntimeError>((project_root, host_routes))
+    })
+    .await
+    .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
     let route_settings = HostProviderRouteSettings {
         default_route: host_routes.default_route,
         route_source: host_routes.route_source,
@@ -180,7 +190,7 @@ pub async fn open_host_runtime(
             .collect(),
         route_summaries: host_routes.route_summaries,
     };
-    let tools = host_tool_registrations(project, &project_root, data_dir);
+    let tools = host_tool_registrations(project, &project_root, &runtime_data_dir);
     let mcp_project_root = project_root.clone();
     let servers =
         tokio::task::spawn_blocking(move || load_project_mcp_servers(project, &mcp_project_root))
@@ -189,13 +199,13 @@ pub async fn open_host_runtime(
             .map_err(OpenHostRuntimeError::McpConfig)?;
     let runtime = Runtime::new_with_mcp_servers_and_hooks(
         store,
-        data_dir.join("artifacts"),
+        runtime_data_dir.join("artifacts"),
         host_routes.routes,
         host_routes.providers,
         tools,
         servers,
         Some(crate::hooks::HookConfigPaths {
-            user_data_dir: data_dir.to_path_buf(),
+            user_data_dir: runtime_data_dir,
             project_root,
         }),
     )
@@ -498,6 +508,7 @@ fn host_tool_registrations_with_user_root(
     tools.push(ToolRegistration::project_rename_pod(project));
     tools.push(ToolRegistration::project_set_seat_pod(project));
     tools.push(ToolRegistration::project_delegate_work(project));
+    tools.push(ToolRegistration::project_handoff_work(project));
     tools.push(ToolRegistration::project_list_seats(project));
     tools.push(ToolRegistration::project_create_routine(project));
     tools
@@ -1215,6 +1226,26 @@ mod tests {
                 hull_store::StoreError::CoordinatorAlreadyRunning
             ))
         ));
+    }
+
+    #[tokio::test]
+    async fn host_runtime_preserves_invalid_route_config_and_releases_store_lock() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path().join("data");
+        let project_root = directory.path().join("project");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&project_root).unwrap();
+        fs::write(host_provider_routes_path(&data_dir), b"{").unwrap();
+
+        assert!(matches!(
+            crate::open_host_runtime(&data_dir, ProjectId::new(), &project_root).await,
+            Err(OpenHostRuntimeError::ProviderConfig(
+                HostProviderConfigError::InvalidJson(_)
+            ))
+        ));
+
+        let _store = hull_store::Store::open(data_dir.join("hull.sqlite"))
+            .expect("failed startup releases the Store coordinator lock");
     }
 
     #[tokio::test]

@@ -1,13 +1,9 @@
 use super::lifecycle::{self, IdleBlockers, IdleDecision, IdlePolicy};
-use super::{CommandReceipt, Runtime, RuntimeError, StartupSnapshot};
-use hull_core::{
-    AttemptState, CommandId, OwnerFence, ProjectId, RunState, SeatId, SourceRevision, Timestamp,
-};
+use super::{CommandReceipt, Runtime, RuntimeError};
+use hull_core::{CommandId, OwnerFence, ProjectId, SeatId, SourceRevision, Timestamp};
 use hull_store::{
     HumanControlLease, LifecyclePreconditions, OwnerLease, SeatLifecycleState, StoreError,
-    WakeState,
 };
-use std::collections::HashMap;
 
 impl Runtime {
     /// Reads an unexpired human-control lease for display or policy calculation only.
@@ -63,7 +59,7 @@ impl Runtime {
         }
     }
 
-    /// Evaluates and persists one seat idle transition from a complete startup snapshot.
+    /// Evaluates and persists one seat idle transition from a complete seat-scoped projection.
     ///
     /// Caller-supplied activity time must come from an authoritative Runtime activity observation.
     /// If no activity timestamp exists yet, the conservative result is Awake. The write uses the
@@ -71,11 +67,11 @@ impl Runtime {
     /// blockers in the same write transaction before persisting `Dormant`. When the decision is
     /// `Dormant`, the coordinator must stop owned work and then call `release_owner` with the same
     /// holder. These remain separate transactions, so a stale-fence failure requires reloading the
-    /// startup snapshot before taking further action.
+    /// startup projection before taking further action.
     ///
     /// # Errors
     ///
-    /// Returns a Store or blocking-worker error if the snapshot is over limit, ownership is stale,
+    /// Returns a Store or blocking-worker error if the active projection is over limit, ownership is stale,
     /// or the lifecycle revision changed during evaluation.
     #[allow(
         clippy::too_many_arguments,
@@ -100,14 +96,30 @@ impl Runtime {
         self.store_call(move |store| store.validate_owner(fence, now))
             .await?;
         let snapshot = self
-            .store_call(move |store| store.startup_snapshot(project, max_records))
+            .store_call(move |store| store.seat_idle_snapshot(project, seat, now, max_records))
             .await?;
-        let existing = snapshot.seats.iter().find(|record| record.seat == seat);
         let activity = latest_activity(
-            existing.map(|record| record.last_activity_utc),
+            snapshot
+                .seat
+                .as_ref()
+                .map(|record| record.last_activity_utc),
             last_activity_utc,
         );
-        let blockers = seat_idle_blockers(&snapshot, seat, now);
+        let blockers = IdleBlockers {
+            snapshot_complete: true,
+            active_runs: snapshot
+                .running_runs
+                .saturating_add(snapshot.running_attempts),
+            unsettled_effects: snapshot.unsettled_effects,
+            pending_obligations: snapshot.pending_obligations,
+            human_control_lease: snapshot.human_control_lease.as_ref().is_some_and(|lease| {
+                !lease.revoked
+                    && lease
+                        .expires_at
+                        .is_some_and(|expires_at| expires_at.as_utc() > now.as_utc())
+            }),
+            eligible_wakes: snapshot.eligible_wakes,
+        };
         let decision = lifecycle::decide_idle(now, policy, activity, blockers);
         let Some(activity) = activity else {
             return Ok(decision);
@@ -117,13 +129,12 @@ impl Runtime {
             IdleDecision::IdlePending { .. } => SeatLifecycleState::IdlePending,
             IdleDecision::Dormant => SeatLifecycleState::Dormant,
         };
-        let expected_revision = existing.map_or(0, |record| record.revision);
+        let expected_revision = snapshot.seat.as_ref().map_or(0, |record| record.revision);
         let expected_control_revision = snapshot
-            .human_control_leases
-            .iter()
-            .find(|record| record.seat == seat)
+            .human_control_lease
+            .as_ref()
             .map_or(0, |record| record.control_revision);
-        if existing.is_some_and(|record| {
+        if snapshot.seat.as_ref().is_some_and(|record| {
             record.state == state
                 && record.source_revision == source_revision
                 && record.last_activity_utc == activity
@@ -266,64 +277,5 @@ fn latest_activity(persisted: Option<Timestamp>, observed: Option<Timestamp>) ->
         }
         (Some(timestamp), None) | (None, Some(timestamp)) => Some(timestamp),
         (None, None) => None,
-    }
-}
-
-fn seat_idle_blockers(snapshot: &StartupSnapshot, seat: SeatId, now: Timestamp) -> IdleBlockers {
-    let mut run_owners = HashMap::with_capacity(snapshot.runs.len());
-    for record in &snapshot.runs {
-        run_owners.insert(record.context.run, record.context.owner.seat);
-    }
-
-    let running_runs = snapshot
-        .runs
-        .iter()
-        .filter(|record| record.context.owner.seat == seat && record.state == RunState::Running)
-        .count();
-    let running_attempts = snapshot
-        .attempts
-        .iter()
-        .filter(|record| record.owner.seat == seat && record.state == AttemptState::Running)
-        .count();
-    let unsettled_effects = snapshot
-        .unsettled_effects
-        .iter()
-        .filter(|effect| {
-            run_owners
-                .get(&effect.run)
-                .is_none_or(|owner| *owner == seat)
-        })
-        .count();
-    let pending_obligations = snapshot
-        .obligations
-        .iter()
-        .filter(|item| item.owner == seat)
-        .count();
-    let human_control_lease = snapshot.human_control_leases.iter().any(|lease| {
-        lease.seat == seat
-            && !lease.revoked
-            && lease
-                .expires_at
-                .is_some_and(|expires_at| expires_at.as_utc() > now.as_utc())
-    });
-    let eligible_wakes = snapshot
-        .wakes
-        .iter()
-        .filter(|wake| {
-            wake.target == seat
-                && wake.state == WakeState::Pending
-                && wake
-                    .next_attempt_at
-                    .is_none_or(|retry_at| retry_at.as_utc() <= now.as_utc())
-        })
-        .count();
-
-    IdleBlockers {
-        snapshot_complete: true,
-        active_runs: running_runs.saturating_add(running_attempts),
-        unsettled_effects,
-        pending_obligations,
-        human_control_lease,
-        eligible_wakes,
     }
 }

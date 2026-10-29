@@ -93,8 +93,7 @@ async fn scripted_shell_arguments(
     let arguments = match (script, invocation) {
         (Script::StartReadCancel, 0) => Some(serde_json::json!({
             "action": "start",
-            "command": "printf x >> launches.txt; printf 'ready\\n'; sleep 30 & wait",
-            "timeout_seconds": 60
+            "command": "printf x >> launches.txt; printf 'ready\\n'; sleep 30 & wait"
         })),
         (Script::StartReadCancel, 1) => {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;

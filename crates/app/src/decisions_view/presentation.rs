@@ -1,4 +1,5 @@
 use super::*;
+use gpui_component::IconName;
 
 pub(crate) fn option_button_label(option_label: &str, payload: &DecisionResponsePayload) -> String {
     match payload {
@@ -15,7 +16,51 @@ pub(crate) fn option_button_label(option_label: &str, payload: &DecisionResponse
 }
 
 impl DecisionsView {
-    fn render_header() -> gpui::Div {
+    fn render_snooze_toast(
+        &mut self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        let toast_text = self.notices.toast.as_ref()?.text.clone();
+        let mut toast_view = div()
+            .id("inbox-toast")
+            .absolute()
+            .bottom(px(spacing::XL + spacing::LG))
+            .right_4()
+            .px_3()
+            .py_2()
+            .flex()
+            .items_center()
+            .gap_3()
+            .bg(theme.raised)
+            .border_1()
+            .border_color(theme.border)
+            .shadow_md()
+            .text_size(px(META_SIZE))
+            .child(toast_text)
+            .on_hover(cx.listener(|this, hovered, _, _cx| {
+                if let Some(toast) = &mut this.notices.toast {
+                    toast.set_hovered(*hovered, Instant::now());
+                }
+            }));
+        if let Some(id) = self.snoozed_toast {
+            toast_view = toast_view.child(
+                Button::new("undo-snooze")
+                    .track_focus(&self.snooze_undo_focus_handle)
+                    .tab_stop(true)
+                    .accessibility_label("Undo snooze")
+                    .label("Undo")
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.undo_snooze(id, window, cx);
+                    })),
+            );
+        }
+        Some(toast_view)
+    }
+
+    fn render_header(cx: &mut Context<Self>) -> gpui::Div {
         div()
             .w_full()
             .h(px(PAGE_TITLE_LINE + spacing::SM * 2.))
@@ -23,7 +68,17 @@ impl DecisionsView {
             .py(px(spacing::SM))
             .flex()
             .items_center()
+            .justify_between()
             .child(div().text_size(px(PAGE_TITLE_SIZE)).child("Inbox"))
+            .child(
+                Button::new("refresh-inbox")
+                    .icon(IconName::RefreshCw)
+                    .small()
+                    .ghost()
+                    .accessibility_label("Refresh inbox")
+                    .tooltip("Refresh inbox")
+                    .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
+            )
     }
 
     fn render_tabs(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -51,10 +106,10 @@ impl DecisionsView {
             ),
             (
                 1,
-                INBOX_TAB_ORDER[1],
+                INBOX_FILTER_ORDER[1],
                 DecisionInboxFilter::InProgressElsewhere,
             ),
-            (2, INBOX_TAB_ORDER[2], DecisionInboxFilter::Answered),
+            (2, INBOX_FILTER_ORDER[2], DecisionInboxFilter::Answered),
         ] {
             let selected = self.state.filter == filter;
             tabs = tabs.child(
@@ -88,13 +143,6 @@ impl DecisionsView {
                     })),
             );
         }
-        tabs = tabs.child(div().flex_1()).child(
-            Button::new("refresh-inbox")
-                .label(INBOX_TAB_ORDER[3])
-                .small()
-                .ghost()
-                .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
-        );
         let keymap = cx.try_global::<crate::keymap::KeymapState>();
         let shortcut =
             |action| keymap.and_then(|keymap| crate::keymap::display_state_chord(action, keymap));
@@ -159,6 +207,7 @@ impl DecisionsView {
 
 impl Render for DecisionsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_snooze_undo_focus_tracking(window, cx);
         if self.editor_decision != self.state.selected {
             self.invalidate_answer_voice(cx);
             self.inbox_voice.target_id = hull_core::VoiceTargetId::new();
@@ -211,53 +260,59 @@ impl Render for DecisionsView {
             .bg(theme.bg)
             .text_color(theme.text)
             .text_size(px(BODY_SIZE))
-            .child(Self::render_header())
+            .child(Self::render_header(cx))
             .child(tabs)
             .when_some(self.state.answer_confirmation.as_ref(), |root, message| {
                 root.child(render_answer_confirmation(message, &theme))
             })
             .child(content);
-        if let Some(toast) = &self.notices.toast {
-            let mut toast_view = div()
-                .id("inbox-toast")
-                .absolute()
-                .bottom(px(spacing::XL + spacing::LG))
-                .right_4()
-                .px_3()
-                .py_2()
-                .flex()
-                .items_center()
-                .gap_3()
-                .bg(theme.raised)
-                .border_1()
-                .border_color(theme.border)
-                .shadow_md()
-                .text_size(px(META_SIZE))
-                .child(toast.text.clone())
-                .on_hover(cx.listener(|this, hovered, _, _cx| {
-                    if let Some(toast) = &mut this.notices.toast {
-                        toast.set_interaction(*hovered, false, Instant::now());
-                    }
-                }));
-            if let Some(id) = self.snoozed_toast {
-                toast_view = toast_view.child(
-                    Button::new("undo-snooze")
-                        .label("Undo")
-                        .small()
-                        .ghost()
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.undo_snooze(id, window, cx);
-                        })),
-                );
-            }
+        if let Some(toast_view) = self.render_snooze_toast(&theme, cx) {
             root = root.child(toast_view);
         }
-        root.track_focus(&self.focus_handle)
+        root.key_context("Inbox")
+            .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(|this, event, window, cx| {
                 if this.handle_inbox_key(event, window, cx) {
                     cx.stop_propagation();
                 }
             }))
+    }
+}
+
+impl DecisionsView {
+    fn ensure_snooze_undo_focus_tracking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Button owns its focus handle in keyed state beneath this toast ID.
+        // Keep that keyed state alive even while no toast is shown, and use
+        // that same handle for focus traversal and toast lifetime.
+        let snooze_undo_focus_handle = window
+            .with_id("inbox-toast", |window| {
+                window.with_id(std::any::type_name::<Button>(), |window| {
+                    window.use_keyed_state("undo-snooze", cx, |_, cx| cx.focus_handle())
+                })
+            })
+            .read(cx)
+            .clone();
+        if self.snooze_undo_focus_subscription.is_none() {
+            self.snooze_undo_focus_handle = snooze_undo_focus_handle;
+            self.snooze_undo_focus_subscription =
+                Some(
+                    cx.on_focus(&self.snooze_undo_focus_handle, window, |this, _, cx| {
+                        if let Some(toast) = &mut this.notices.toast {
+                            toast.set_focused(true, Instant::now());
+                            cx.notify();
+                        }
+                    }),
+                );
+            self.snooze_undo_blur_subscription =
+                Some(
+                    cx.on_blur(&self.snooze_undo_focus_handle, window, |this, _, cx| {
+                        if let Some(toast) = &mut this.notices.toast {
+                            toast.set_focused(false, Instant::now());
+                            cx.notify();
+                        }
+                    }),
+                );
+        }
     }
 }
 
