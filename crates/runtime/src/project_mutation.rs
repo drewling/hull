@@ -73,7 +73,6 @@ impl Runtime {
         let fence = context.fence();
         let seat = fence.seat;
         let tool_round = context.tool_round;
-        let operation = context.operation.clone();
         let capture_root = root.clone();
         let capture_path = path.clone();
         let capture = self
