@@ -17,7 +17,10 @@ pub(super) enum InboxKeyAction {
 pub(super) enum InboxTabTarget {
     Row,
     Choices,
+    Dictate,
+    VoiceStop,
     Editor,
+    SnoozeUndo,
     Unhandled,
 }
 
@@ -25,8 +28,17 @@ pub(super) enum InboxTabTarget {
 pub(super) enum InboxFocusStop {
     Row,
     Choices,
+    Dictate,
+    VoiceStop,
     Editor,
+    SnoozeUndo,
     Other,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct InboxTabStops {
+    pub(super) before_editor: Vec<InboxFocusStop>,
+    pub(super) after_editor: Vec<InboxFocusStop>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,21 +185,53 @@ pub(super) fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute 
 pub(super) fn inbox_tab_target(
     reverse: bool,
     current: InboxFocusStop,
-    has_choices: bool,
+    stops: &InboxTabStops,
 ) -> InboxTabTarget {
-    match (reverse, current, has_choices) {
-        (true, InboxFocusStop::Editor, true) | (false, InboxFocusStop::Row, true) => {
-            InboxTabTarget::Choices
-        }
-        (true, InboxFocusStop::Editor, false) | (true, InboxFocusStop::Choices, _) => {
-            InboxTabTarget::Row
-        }
-        (false, InboxFocusStop::Row, false) | (false, InboxFocusStop::Choices, _) => {
-            InboxTabTarget::Editor
-        }
-        (false, InboxFocusStop::Editor, _) => InboxTabTarget::Row,
-        _ => InboxTabTarget::Unhandled,
+    let mut order = vec![InboxFocusStop::Row];
+    order.extend(stops.before_editor.iter().copied());
+    order.push(InboxFocusStop::Editor);
+    order.extend(stops.after_editor.iter().copied());
+
+    let Some(index) = order.iter().position(|stop| *stop == current) else {
+        return InboxTabTarget::Unhandled;
+    };
+    if reverse && current == InboxFocusStop::Row {
+        return stops
+            .after_editor
+            .last()
+            .or_else(|| stops.before_editor.first())
+            .copied()
+            .map_or(InboxTabTarget::Unhandled, |stop| match stop {
+                InboxFocusStop::Row => InboxTabTarget::Row,
+                InboxFocusStop::Choices => InboxTabTarget::Choices,
+                InboxFocusStop::Dictate => InboxTabTarget::Dictate,
+                InboxFocusStop::VoiceStop => InboxTabTarget::VoiceStop,
+                InboxFocusStop::Editor => InboxTabTarget::Editor,
+                InboxFocusStop::SnoozeUndo => InboxTabTarget::SnoozeUndo,
+                InboxFocusStop::Other => InboxTabTarget::Unhandled,
+            });
     }
+    let target = if reverse {
+        index.checked_sub(1).map(|index| order[index])
+    } else {
+        order.get(index + 1).copied().or(Some(InboxFocusStop::Row))
+    };
+    match target {
+        Some(InboxFocusStop::Row) => InboxTabTarget::Row,
+        Some(InboxFocusStop::Choices) => InboxTabTarget::Choices,
+        Some(InboxFocusStop::Dictate) => InboxTabTarget::Dictate,
+        Some(InboxFocusStop::VoiceStop) => InboxTabTarget::VoiceStop,
+        Some(InboxFocusStop::Editor) => InboxTabTarget::Editor,
+        Some(InboxFocusStop::SnoozeUndo) => InboxTabTarget::SnoozeUndo,
+        Some(InboxFocusStop::Other) | None => InboxTabTarget::Unhandled,
+    }
+}
+
+pub(super) fn editor_tab_bindings() -> [gpui::KeyBinding; 2] {
+    [
+        gpui::KeyBinding::new("tab", gpui::NoAction, Some("Inbox > Input")),
+        gpui::KeyBinding::new("shift-tab", gpui::NoAction, Some("Inbox > Input")),
+    ]
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
