@@ -237,6 +237,19 @@ impl ProjectHomeModel {
         }
     }
 
+    pub(crate) fn visible_needs_you_rows(&self) -> Option<Vec<&NeedsYouRow>> {
+        match &self.needs_you {
+            ProjectHomeSection::Ready(needs_you) => Some(
+                needs_you
+                    .rows
+                    .iter()
+                    .filter(|row| !self.snoozed.contains(&row.decision.request.id))
+                    .collect(),
+            ),
+            ProjectHomeSection::Loading | ProjectHomeSection::Failed(_) => None,
+        }
+    }
+
     pub(crate) fn apply_recently_done(
         &mut self,
         result: Result<ProjectRecentlyDoneSnapshot, ProjectLoadError>,
@@ -844,6 +857,68 @@ mod tests {
 
         assert!(!home.apply_sections(stale, true));
         assert!(matches!(home.mission_tree, ProjectHomeSection::Loading));
+    }
+
+    #[test]
+    fn snoozed_decisions_are_removed_from_the_shared_needs_you_projection() {
+        let (first, _) = crate::decisions::tests::fixture();
+        let mut second = first.clone();
+        second.request.id = hull_core::DecisionId::new();
+        let first_id = first.request.id;
+        let selection =
+            ProjectSelection::new(first.request.scope.project(), hull_core::CommandId::new());
+        let mut home = ProjectHomeModel::new(selection, "Project");
+        home.needs_you = ProjectHomeSection::Ready(NeedsYouSection {
+            rows: vec![
+                NeedsYouRow {
+                    decision: first,
+                    requester_name: Some("Reviewer".to_owned()),
+                    waiting_seconds: 60,
+                },
+                NeedsYouRow {
+                    decision: second,
+                    requester_name: Some("Designer".to_owned()),
+                    waiting_seconds: 30,
+                },
+            ],
+            next: None,
+        });
+
+        home.snoozed.insert(first_id);
+
+        let visible = home.visible_needs_you_rows().expect("Needs you is loaded");
+        assert_eq!(visible.len(), 1);
+        assert_ne!(visible[0].decision.request.id, first_id);
+    }
+
+    #[test]
+    fn snoozing_every_loaded_needs_you_row_keeps_the_partial_page_marker() {
+        let (decision, _) = crate::decisions::tests::fixture();
+        let decision_id = decision.request.id;
+        let project = decision.request.scope.project();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let mut home = ProjectHomeModel::new(selection, "Project");
+        home.needs_you = ProjectHomeSection::Ready(NeedsYouSection {
+            rows: vec![NeedsYouRow {
+                decision,
+                requester_name: Some("Reviewer".to_owned()),
+                waiting_seconds: 60,
+            }],
+            next: Some(hull_runtime::DecisionInboxCursor {
+                actor: hull_core::Actor::User,
+                authorized_projects: vec![project],
+                filter: hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                high_water: hull_core::EventCursor::ZERO,
+                after: None,
+            }),
+        });
+        home.snoozed.insert(decision_id);
+
+        assert!(home.visible_needs_you_rows().unwrap().is_empty());
+        let ProjectHomeSection::Ready(needs_you) = &home.needs_you else {
+            panic!("Needs you page remains loaded");
+        };
+        assert!(needs_you.next.is_some());
     }
 
     fn snapshot(
