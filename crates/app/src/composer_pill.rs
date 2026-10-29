@@ -9,7 +9,6 @@ use gpui_component::{
     Disableable, Icon, IconName, Selectable, Sizable,
     button::{Button, ButtonVariants},
     input::{IndentInline, OutdentInline, Textarea, TextareaState},
-    menu::PopupMenu,
 };
 use hull_core::SeatModelTarget;
 
@@ -56,7 +55,7 @@ fn progress_indicator(progress: String, theme: &Theme) -> impl IntoElement {
 
 pub(crate) type Listener = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub(crate) type KeyListener = Rc<dyn Fn(&gpui::KeyDownEvent, &mut Window, &mut App)>;
-pub(crate) type ModelMenuState = Rc<RefCell<Option<Entity<PopupMenu>>>>;
+pub(crate) type ModelMenuState = Rc<RefCell<Option<Entity<model_menu::ModelMenu>>>>;
 pub(crate) type ModelChoiceListener = Rc<dyn Fn(&SeatModelTarget, &mut Window, &mut App)>;
 pub(crate) type ModelMenuOpenListener = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 

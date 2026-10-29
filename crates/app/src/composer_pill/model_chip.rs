@@ -3,7 +3,6 @@ use gpui::{Anchor, AnyElement, Focusable, Window, div, prelude::*, px};
 use gpui_component::{
     IconName, Sizable,
     button::{Button, ButtonVariants},
-    menu::{PopupMenu, PopupMenuItem},
     popover::Popover,
 };
 
@@ -65,32 +64,15 @@ impl ComposerPill {
                 if let Some(menu) = content_menu.borrow().clone() {
                     return menu;
                 }
-                let menu = PopupMenu::build(window, cx, {
-                    let choices = choices.clone();
-                    let handler = handler.clone();
-                    let status = status.clone();
-                    let action_focus = return_focus.clone();
-                    move |mut menu, _, _| {
-                        if let Some(status) = status {
-                            menu = menu.item(model_menu::status_item(status, &row_theme));
-                        }
-                        for choice in choices {
-                            menu = menu.item(model_menu::choice_item(
-                                choice,
-                                handler.clone(),
-                                &row_theme,
-                            ));
-                        }
-                        menu.separator()
-                            .item(
-                                PopupMenuItem::new("Open Settings")
-                                    .action(Box::new(crate::keymap::OpenSettings)),
-                            )
-                            .label("Applies to the next turn")
-                            .min_w(px(crate::theme::MODEL_MENU_MIN_WIDTH))
-                            .max_w(px(crate::theme::MODEL_MENU_MAX_WIDTH))
-                            .action_context(action_focus)
-                    }
+                let menu = cx.new(|cx| {
+                    model_menu::ModelMenu::new(
+                        choices.clone(),
+                        status.clone(),
+                        handler.clone(),
+                        return_focus.clone(),
+                        row_theme,
+                        cx,
+                    )
                 });
                 let focus_menu = menu.clone();
                 window.on_next_frame(move |window, cx| {
