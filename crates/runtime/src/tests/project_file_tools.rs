@@ -24,7 +24,7 @@ impl hull_providers::Provider for UndoAvailabilityProvider {
             let outcome = request
                 .messages()
                 .iter()
-                .flat_map(|message| message.content())
+                .flat_map(hull_core::Message::content)
                 .find_map(|block| match block {
                     ContentBlock::ToolResult(result) => Some(result.outcome().clone()),
                     _ => None,
