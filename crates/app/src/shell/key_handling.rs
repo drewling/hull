@@ -73,11 +73,15 @@ impl AppShell {
                 .new_work
                 .as_ref()
                 .is_none_or(|composer| !composer.read(cx).is_open());
-        if self.destination == AppDestination::Inbox {
-            let inbox_handles_escape = self
-                .inbox
-                .as_ref()
-                .is_some_and(|inbox| inbox.read(cx).shell_should_defer_escape());
+        if matches!(
+            self.destination,
+            AppDestination::Inbox | AppDestination::HullConversation
+        ) {
+            let inbox_handles_escape = self.destination == AppDestination::Inbox
+                && self
+                    .inbox
+                    .as_ref()
+                    .is_some_and(|inbox| inbox.read(cx).shell_should_defer_escape());
             if can_dismiss_import_notice && !inbox_handles_escape {
                 self.portable_import_notice = None;
                 window.prevent_default();
@@ -107,7 +111,7 @@ impl AppShell {
                 self.close_palette(window, cx);
             } else {
                 self.palette_notice = None;
-                self.remember_palette_focus();
+                self.remember_palette_focus(window, cx);
                 let selected_id = self
                     .selected_index
                     .and_then(|index| self.snapshot.seats.get(index))
@@ -576,7 +580,7 @@ impl AppShell {
                 }
                 self.selected_index = Some(self.rail_index);
                 self.started_seat_to_select = None;
-                self.destination = AppDestination::Seats;
+                self.set_destination(AppDestination::Seats, cx);
                 if !wide_mode {
                     focus_narrow_detail(&mut self.ui.roster);
                 }
