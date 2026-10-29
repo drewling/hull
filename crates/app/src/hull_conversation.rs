@@ -42,7 +42,6 @@ pub(crate) struct HullConversationView {
     send_task: Option<Task<()>>,
     cancellation: Option<CancellationToken>,
     window_handle: gpui::AnyWindowHandle,
-    theme: Theme,
     active: bool,
     unread: bool,
 }
@@ -65,7 +64,6 @@ impl HullConversationView {
             } => this.submit(cx),
             _ => {}
         });
-        let theme = Theme::for_appearance(window.appearance(), false);
         let mut view = Self {
             controller,
             editor,
@@ -79,7 +77,6 @@ impl HullConversationView {
             send_task: None,
             cancellation: None,
             window_handle: window.window_handle(),
-            theme,
             active: false,
             unread: false,
         };
@@ -196,8 +193,11 @@ impl HullConversationView {
 }
 
 impl Render for HullConversationView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = self.theme;
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::for_appearance(
+            crate::theme::effective_appearance(window.appearance()),
+            false,
+        );
         let mut messages = div().w_full().flex().flex_col().gap(px(spacing::LG));
         for turn in &self.turns {
             messages = messages.child(
