@@ -776,19 +776,16 @@ impl ComposerPill {
         )
     }
 
-    fn status_messages(
-        voice_status: Option<String>,
-        notice: Option<String>,
-        theme: &Theme,
-        id_prefix: &str,
-    ) -> Vec<gpui::AnyElement> {
-        voice_status
+    fn status_messages(&self, theme: &Theme) -> Vec<gpui::AnyElement> {
+        (self.voice_state != VoiceControlState::Recording)
+            .then(|| self.voice_status.clone())
+            .flatten()
             .into_iter()
-            .chain(notice)
+            .chain(self.props.notice.clone())
             .enumerate()
             .map(|(index, message)| {
                 div()
-                    .id(format!("{id_prefix}.status-{index}"))
+                    .id(format!("{}.status-{index}", self.props.id_prefix))
                     .w_full()
                     .min_w_0()
                     .role(gpui::Role::Status)
@@ -945,6 +942,7 @@ impl RenderOnce for ComposerPill {
             &self.props.focus_handles.recovery_actions,
             cx,
         );
+        let status_messages = self.status_messages(&theme);
         let recovery_notice = Self::recovery_notice_element(&self.props, &theme);
 
         let mut pill = div()
@@ -984,16 +982,7 @@ impl RenderOnce for ComposerPill {
                     .aria_label(self.props.input_label),
             );
 
-        pill = pill
-            .children(Self::status_messages(
-                (self.voice_state != VoiceControlState::Recording)
-                    .then_some(self.voice_status)
-                    .flatten(),
-                self.props.notice,
-                &theme,
-                &self.props.id_prefix,
-            ))
-            .child(toolbar);
+        pill = pill.children(status_messages).child(toolbar);
         pill = pill.when_some(
             Self::error_view(
                 self.props.error,
