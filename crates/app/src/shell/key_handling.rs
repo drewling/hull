@@ -298,7 +298,7 @@ impl AppShell {
         ) && self.destination == AppDestination::Seats
             && let Some(seat_view) = self.seat_view.as_ref()
             && seat_view.update(cx, |seat_view, cx| {
-                seat_view.handle_voice_key_up(&event.keystroke.key, window, cx)
+                seat_view.handle_voice_key_up(&event.keystroke.key, cx)
             })
         {
             window.prevent_default();
