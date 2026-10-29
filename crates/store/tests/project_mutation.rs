@@ -80,6 +80,39 @@ fn capture_mutation_rounds(
     }
 }
 
+fn capture_rounds_and_assert_history_evicted(
+    store: &Store,
+    project_root: &std::path::Path,
+    project: ProjectId,
+    run: RunId,
+    owner: SeatId,
+    fence: OwnerFence,
+    rounds: std::ops::RangeInclusive<u64>,
+) {
+    capture_mutation_rounds(store, project_root, project, run, owner, fence, rounds);
+    assert!(
+        store
+            .project_mutation_history_evicted(owner, fence)
+            .unwrap()
+    );
+}
+
+fn assert_no_round_snapshots(
+    store: &Store,
+    project: ProjectId,
+    run: RunId,
+    owner: SeatId,
+    tool_round: u64,
+    fence: OwnerFence,
+) {
+    assert_eq!(
+        store
+            .project_mutation_snapshots(project, run, owner, tool_round, fence)
+            .unwrap(),
+        Vec::new()
+    );
+}
+
 fn complete_test_run(
     store: &Store,
     run: &RunContext,
@@ -359,13 +392,7 @@ fn oversized_before_image_marks_undo_unavailable_without_blocking_capture() {
         std::fs::read(project_root.join("large.txt")).unwrap(),
         b"replacement"
     );
-    assert_eq!(
-        store
-            .project_mutation_snapshots(project, run.run, owner, 1, fence)
-            .unwrap()
-            .len(),
-        0
-    );
+    assert_no_round_snapshots(&store, project, run.run, owner, 1, fence);
     assert!(
         !store
             .project_mutation_history_evicted(owner, fence)
@@ -378,7 +405,7 @@ fn oversized_before_image_marks_undo_unavailable_without_blocking_capture() {
             .len(),
         0
     );
-    capture_mutation_rounds(
+    capture_rounds_and_assert_history_evicted(
         &store,
         &project_root,
         project,
@@ -386,11 +413,6 @@ fn oversized_before_image_marks_undo_unavailable_without_blocking_capture() {
         owner,
         fence,
         2..=52,
-    );
-    assert!(
-        store
-            .project_mutation_history_evicted(owner, fence)
-            .unwrap()
     );
     complete_test_run(&store, &run, fence, operation);
     drop(store);
@@ -566,11 +588,11 @@ fn rejected_oversized_write_allows_empty_round_cleanup() {
     store
         .discard_project_mutation_capture(project, run.run, owner, 1, &path, fence)
         .unwrap();
-    assert!(
+    assert_eq!(
         store
             .project_mutation_rounds_for_undo(project, owner)
-            .unwrap()
-            .is_empty()
+            .unwrap(),
+        Vec::new()
     );
     finish_run_without_attempt(&store, run.run, fence, operation);
 }
