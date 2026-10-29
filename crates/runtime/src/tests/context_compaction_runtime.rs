@@ -13,6 +13,7 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+#[path = "context_compaction_runtime/precompact.rs"]
 mod precompact;
 
 struct CountingCompactionProvider {

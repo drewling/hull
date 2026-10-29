@@ -365,9 +365,7 @@ pub(crate) fn post_tool_use_feedback(
     parse_additional_context(output)
 }
 
-pub(crate) fn pre_compact_context(
-    outcome: &ToolOutcome,
-) -> Result<Option<String>, &'static str> {
+pub(crate) fn pre_compact_context(outcome: &ToolOutcome) -> Result<Option<String>, &'static str> {
     // Unlike prompt and tool admission, compaction hooks cannot veto the operation.
     // Non-success and malformed output become diagnostics at the lifecycle boundary.
     parse_additional_context(parse_event_output(outcome, HookEvent::PreCompact)?)
