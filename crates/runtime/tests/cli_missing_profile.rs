@@ -56,11 +56,13 @@ fn cli_send_reports_missing_oauth_profile_without_partial_answer() {
         assert!(output.stdout.is_empty());
         assert!(!data.join("provider-auth.json").exists());
         assert!(!data.join("oauth-refresh-locks").exists());
-        let project_id: ProjectId = fs::read_to_string(data.join("project-id"))
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
+        let project_id = ProjectId::from_uuid(
+            fs::read_to_string(data.join("project-id"))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap(),
+        );
         let store = Store::open(data.join("hull.sqlite")).unwrap();
         let events = store
             .events_after(project_id, EventCursor::ZERO, 1000)
