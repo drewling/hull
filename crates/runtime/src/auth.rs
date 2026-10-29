@@ -8,6 +8,7 @@ use hull_providers::{
     adapters::{AnthropicOAuthSessionManager, OpenAiSiwcSessionManager},
 };
 use serde::{Deserialize, Serialize};
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     collections::BTreeMap,
     fs::{self, OpenOptions},
@@ -25,9 +26,12 @@ const AUTH_FILE: &str = "provider-auth.json";
 const AUTH_FILE_VERSION: u32 = 1;
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AuthProvider {
+    #[serde(rename = "openai")]
     OpenAi,
+    #[serde(rename = "anthropic")]
     Anthropic,
 }
 
@@ -57,6 +61,53 @@ pub struct AuthStatus {
     pub provider: AuthProvider,
     pub signed_in: bool,
     pub expires_at_unix_seconds: Option<u64>,
+}
+
+/// Safe outcome of inspecting one configured OAuth route's local credential state.
+///
+/// This is a local snapshot, not proof that a provider request will succeed. In particular, an
+/// expired access-token timestamp does not establish whether a refresh credential exists or can
+/// be used.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum OAuthCredentialObservationState {
+    NoSavedSession,
+    SavedSession {
+        access_token_expires_at_unix_seconds: u64,
+        access_token_expired: bool,
+    },
+    LookupUnavailable {
+        reason: CredentialLookupUnavailable,
+    },
+    Uninspectable {
+        reason: CredentialUninspectable,
+    },
+}
+
+/// Safe, non-secret reason a provider credential lookup could not complete.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialLookupUnavailable {
+    KeychainAccessDenied,
+    CredentialStateUnavailable,
+}
+
+/// Safe reason a route's credential state could not be classified.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialUninspectable {
+    InvalidRouteMetadata,
+    LocalMetadataUnavailable,
+    ProviderLookupUnavailable,
+}
+
+/// Route-identified local credential observation from an explicit status request.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct OAuthProfileCredentialObservation {
+    pub route_id: String,
+    pub provider: AuthProvider,
+    pub observed_at_unix_seconds: u64,
+    pub state: OAuthCredentialObservationState,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -428,6 +479,105 @@ pub async fn status(
     })
 }
 
+/// Observe local credential state for one explicitly identified OAuth route.
+///
+/// The lookup is read-only and never refreshes credentials or makes a provider request. Errors
+/// that can be safely classified are returned in the observation rather than aborting a status
+/// listing. The route and observation time travel with the result so callers can discard a stale
+/// snapshot after route configuration changes.
+pub async fn observe_oauth_profile_credentials(
+    data_dir: &Path,
+    provider: AuthProvider,
+    route_profile: &str,
+) -> OAuthProfileCredentialObservation {
+    let observed_at_unix_seconds = unix_time_seconds();
+    let safe_route_id = match profile_key(route_profile) {
+        Ok(route_profile) => route_profile.to_owned(),
+        Err(_) => "<invalid-route>".to_owned(),
+    };
+    let state = match credential_for_async(data_dir, provider, route_profile).await {
+        Ok(None) => OAuthCredentialObservationState::NoSavedSession,
+        Err(error) => classify_auth_error(&error),
+        Ok(Some(reference)) => {
+            let result = match provider {
+                AuthProvider::OpenAi => {
+                    let manager = OpenAiSiwcSessionManager::new_with_lock_root(
+                        data_dir.join("oauth-refresh-locks"),
+                    );
+                    match manager {
+                        Ok(manager) => manager
+                            .session_expires_at(&reference)
+                            .await
+                            .map_err(|error| error.is_keychain_denied()),
+                        Err(_) => Err(false),
+                    }
+                }
+                AuthProvider::Anthropic => {
+                    let manager = AnthropicOAuthSessionManager::new_with_lock_root(
+                        data_dir.join("oauth-refresh-locks"),
+                    );
+                    match manager {
+                        Ok(manager) => manager
+                            .session_expires_at(&reference)
+                            .await
+                            .map_err(|error| error.is_keychain_denied()),
+                        Err(_) => Err(false),
+                    }
+                }
+            };
+            match result {
+                Ok(None) => OAuthCredentialObservationState::NoSavedSession,
+                Ok(Some(expires_at)) => session_state(expires_at, observed_at_unix_seconds),
+                Err(keychain_denied) => classify_lookup_error(keychain_denied),
+            }
+        }
+    };
+    OAuthProfileCredentialObservation {
+        route_id: safe_route_id,
+        provider,
+        observed_at_unix_seconds,
+        state,
+    }
+}
+
+fn classify_auth_error(error: &AuthError) -> OAuthCredentialObservationState {
+    let reason = match error {
+        AuthError::ProfileNotConfigured
+        | AuthError::InvalidMetadata
+        | AuthError::InvalidMetadataJson(_) => CredentialUninspectable::InvalidRouteMetadata,
+        AuthError::MetadataIo | AuthError::MetadataIoCause(_) | AuthError::MetadataWorker(_) => {
+            CredentialUninspectable::LocalMetadataUnavailable
+        }
+        _ => CredentialUninspectable::ProviderLookupUnavailable,
+    };
+    OAuthCredentialObservationState::Uninspectable { reason }
+}
+
+fn classify_lookup_error(keychain_denied: bool) -> OAuthCredentialObservationState {
+    if keychain_denied {
+        OAuthCredentialObservationState::LookupUnavailable {
+            reason: CredentialLookupUnavailable::KeychainAccessDenied,
+        }
+    } else {
+        OAuthCredentialObservationState::LookupUnavailable {
+            reason: CredentialLookupUnavailable::CredentialStateUnavailable,
+        }
+    }
+}
+
+fn session_state(expires_at: u64, observed_at: u64) -> OAuthCredentialObservationState {
+    OAuthCredentialObservationState::SavedSession {
+        access_token_expires_at_unix_seconds: expires_at,
+        access_token_expired: expires_at <= observed_at,
+    }
+}
+
+fn unix_time_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs())
+}
+
 /// Sign out only the selected route profile and remove its opaque local reference.
 ///
 /// # Errors
@@ -498,9 +648,11 @@ fn launch_browser(url: &str) -> Result<bool, std::io::Error> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AuthCommand, AuthError, AuthProvider, credential_for, credential_for_async,
-        metadata_worker, open_browser_with, parse_args, read_metadata, remove_credential_async,
-        set_credential, set_credential_async,
+        AuthCommand, AuthError, AuthProvider, CredentialLookupUnavailable, CredentialUninspectable,
+        OAuthCredentialObservationState, OAuthProfileCredentialObservation, classify_auth_error,
+        classify_lookup_error, credential_for, credential_for_async, metadata_worker,
+        observe_oauth_profile_credentials, open_browser_with, parse_args, read_metadata,
+        remove_credential_async, session_state, set_credential, set_credential_async,
     };
     use hull_providers::CredentialRef;
 
@@ -515,6 +667,82 @@ mod tests {
             AuthProvider::parse("other"),
             Err(AuthError::UnsupportedProvider)
         ));
+    }
+
+    #[tokio::test]
+    async fn explicit_observation_reports_missing_session_with_route_identity() {
+        let directory = tempfile::tempdir().unwrap();
+        let observation =
+            observe_oauth_profile_credentials(directory.path(), AuthProvider::OpenAi, "route-a")
+                .await;
+
+        assert_eq!(observation.route_id, "route-a");
+        assert_eq!(observation.provider, AuthProvider::OpenAi);
+        assert!(observation.observed_at_unix_seconds > 0);
+        assert_eq!(
+            observation.state,
+            OAuthCredentialObservationState::NoSavedSession
+        );
+    }
+
+    #[test]
+    fn expired_access_token_does_not_claim_session_or_refresh_is_unusable() {
+        assert_eq!(
+            session_state(9, 10),
+            OAuthCredentialObservationState::SavedSession {
+                access_token_expires_at_unix_seconds: 9,
+                access_token_expired: true,
+            }
+        );
+        assert_eq!(
+            session_state(11, 10),
+            OAuthCredentialObservationState::SavedSession {
+                access_token_expires_at_unix_seconds: 11,
+                access_token_expired: false,
+            }
+        );
+    }
+
+    #[test]
+    fn credential_lookup_failures_keep_safe_distinctions() {
+        assert_eq!(
+            classify_lookup_error(true),
+            OAuthCredentialObservationState::LookupUnavailable {
+                reason: CredentialLookupUnavailable::KeychainAccessDenied,
+            }
+        );
+        assert_eq!(
+            classify_lookup_error(false),
+            OAuthCredentialObservationState::LookupUnavailable {
+                reason: CredentialLookupUnavailable::CredentialStateUnavailable,
+            }
+        );
+        assert_eq!(
+            classify_auth_error(&AuthError::InvalidMetadata),
+            OAuthCredentialObservationState::Uninspectable {
+                reason: CredentialUninspectable::InvalidRouteMetadata,
+            }
+        );
+    }
+
+    #[test]
+    fn observation_serialization_excludes_credentials_and_marks_expired_access_only() {
+        let observation = OAuthProfileCredentialObservation {
+            route_id: "route-a".to_owned(),
+            provider: AuthProvider::Anthropic,
+            observed_at_unix_seconds: 20,
+            state: session_state(19, 20),
+        };
+        let value = serde_json::to_value(observation).unwrap();
+        let text = value.to_string();
+
+        assert_eq!(value["route_id"], "route-a");
+        assert_eq!(value["observed_at_unix_seconds"], 20);
+        assert_eq!(value["state"]["state"], "saved_session");
+        assert_eq!(value["state"]["access_token_expired"], true);
+        assert!(!text.contains("refresh_token"));
+        assert!(!text.contains("opaque-client-ref"));
+        assert!(!text.contains("refresh-token-value"));
     }
 
     #[test]

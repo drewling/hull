@@ -1,15 +1,81 @@
 use super::{
     DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
     DecisionInboxFilter, DecisionInboxPage, DecisionModelProposalReceipt, DecisionOutboxCursor,
-    DecisionOutboxPage, DecisionRecord, ModelProposalReplayKey, canonical_projects, inbox_order,
-    load_decision_record, load_inbox_project, notification_for_event, proposal_from_receipt,
+    DecisionOutboxPage, DecisionRecord, ModelProposalReplayKey, canonical_projects,
+    load_decision_record, notification_for_event, proposal_from_receipt,
     resolve_read_proposal_status, validate_context_cursor, validate_event_after,
     validate_high_water, validate_history_after, validate_inbox_after, validate_page_limit,
     validate_read_context, validate_snapshot_scope,
 };
 use crate::{Store, StoreError};
 use hull_core::{Actor, DecisionId, EventCursor, EventEnvelope, ProjectId};
-use rusqlite::params;
+use rusqlite::{Transaction, params};
+
+fn load_inbox_candidates(
+    transaction: &Transaction<'_>,
+    projects: &[ProjectId],
+    actor: Actor,
+    filter: DecisionInboxFilter,
+    high_water: EventCursor,
+    after: Option<&DecisionInboxAfter>,
+    limit: usize,
+) -> Result<(Vec<hull_core::DecisionSnapshot>, bool), StoreError> {
+    let actor_json = serde_json::to_string(&actor)?;
+    let (state, holder) = match filter {
+        DecisionInboxFilter::WaitingOnYou => ("open", Some((actor_json.as_str(), true))),
+        DecisionInboxFilter::InProgressElsewhere => ("open", Some((actor_json.as_str(), false))),
+        DecisionInboxFilter::Answered => ("answered", None),
+    };
+    let (after_rank, after_created, after_id) = after.map_or((None, None, None), |after| {
+        (
+            Some(match after.urgency {
+                hull_core::DecisionUrgency::Urgent => 0,
+                hull_core::DecisionUrgency::Normal => 1,
+            }),
+            Some(after.created_at.as_utc().to_rfc3339()),
+            Some(after.decision.to_string()),
+        )
+    });
+    let project_ids = serde_json::to_string(projects)?;
+    let query_limit = i64::try_from(limit.saturating_add(1))
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let holder_json = holder.map(|(value, _)| value);
+    let holder_equal = holder.map_or(0, |(_, equal)| i64::from(equal));
+    let mut statement = transaction.prepare(
+        "SELECT snapshot_json FROM decision_snapshots d
+         WHERE d.project_id IN (SELECT value FROM json_each(?1)) AND d.cursor=(
+             SELECT MAX(d2.cursor) FROM decision_snapshots d2
+             WHERE d2.project_id=d.project_id AND d2.decision_id=d.decision_id AND d2.cursor<=?2
+         ) AND d.state=?3
+           AND (?4 IS NULL OR ((CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END)>?4
+             OR ((CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END)=?4 AND d.created_at>?5)
+             OR ((CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END)=?4 AND d.created_at=?5 AND d.decision_id>?6)))
+           AND (?7 IS NULL OR (?8=1 AND d.current_holder_json=?7) OR (?8=0 AND d.current_holder_json!=?7))
+         ORDER BY CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END,d.created_at,d.decision_id LIMIT ?9",
+    )?;
+    let rows = statement.query_map(
+        params![
+            project_ids,
+            i64::try_from(high_water.get())
+                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+            state,
+            after_rank,
+            after_created,
+            after_id,
+            holder_json,
+            holder_equal,
+            query_limit,
+        ],
+        |row| row.get::<_, String>(0),
+    )?;
+    let mut decisions = rows
+        .map(|row| serde_json::from_str(&row?).map_err(StoreError::from))
+        .collect::<Result<Vec<hull_core::DecisionSnapshot>, _>>()?;
+    drop(statement);
+    let has_more = decisions.len() > limit;
+    decisions.truncate(limit);
+    Ok((decisions, has_more))
+}
 
 impl Store {
     /// Reads an authorized decision snapshot and its creation/update cursors.
@@ -121,21 +187,15 @@ impl Store {
                 None => crate::current_cursor(&transaction)?,
             };
             let after = cursor.as_ref().and_then(|cursor| cursor.after.as_ref());
-            let mut decisions = Vec::new();
-            for project in &projects {
-                decisions.extend(load_inbox_project(
-                    &transaction,
-                    *project,
-                    actor,
-                    filter,
-                    high_water,
-                    after,
-                    limit.saturating_add(1),
-                )?);
-            }
-            decisions.sort_by(inbox_order);
-            let has_more = decisions.len() > limit;
-            decisions.truncate(limit);
+            let (mut decisions, has_more) = load_inbox_candidates(
+                &transaction,
+                &projects,
+                actor,
+                filter,
+                high_water,
+                after,
+                limit,
+            )?;
             for snapshot in &mut decisions {
                 resolve_read_proposal_status(&transaction, snapshot)?;
             }
