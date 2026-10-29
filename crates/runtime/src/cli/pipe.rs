@@ -271,6 +271,138 @@ async fn load_foreground_host_routes(
         .map_err(|error| CliError(format!("load host provider routes: {error}")))
 }
 
+async fn process_foreground_tick(
+    runtime: &Runtime,
+    project: ProjectId,
+    host_routes: &crate::HostProviderRoutes,
+    holder: &str,
+    source_revision: &SourceRevision,
+    idle_policy: crate::lifecycle::IdlePolicy,
+    wake_retry_after: &mut HashMap<crate::WakeId, tokio::time::Instant>,
+) -> Result<(), CliError> {
+    let now = runtime.scheduler_now()?;
+    let snapshot = runtime.startup_snapshot(project, STARTUP_LIMIT).await?;
+    let due_wakes = runtime
+        .pending_wakes_due(project, now, ROSTER_LIMIT)
+        .await?;
+    dispatch_due_foreground_wakes(
+        runtime,
+        project,
+        host_routes,
+        holder,
+        now,
+        due_wakes,
+        wake_retry_after,
+    )
+    .await?;
+    if idle_policy.enabled {
+        reconcile_foreground_idle_seats(
+            runtime,
+            project,
+            holder,
+            source_revision,
+            now,
+            idle_policy,
+            snapshot.seats,
+        )
+        .await;
+    }
+    Ok(())
+}
+
+async fn dispatch_due_foreground_wakes(
+    runtime: &Runtime,
+    project: ProjectId,
+    host_routes: &crate::HostProviderRoutes,
+    holder: &str,
+    now: Timestamp,
+    due_wakes: Vec<hull_store::WakeIntent>,
+    wake_retry_after: &mut HashMap<crate::WakeId, tokio::time::Instant>,
+) -> Result<(), CliError> {
+    let retry_check = tokio::time::Instant::now();
+    wake_retry_after.retain(|_, retry_after| *retry_after > retry_check);
+    for wake in due_wakes {
+        let wake_id = wake.id;
+        let retry_deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        if wake_is_in_retry_backoff(wake_retry_after, wake_id, tokio::time::Instant::now()) {
+            continue;
+        }
+        wake_retry_after.remove(&wake_id);
+        let expires_at = Timestamp::from_utc(
+            now.as_utc() + chrono::Duration::seconds(crate::OWNER_LEASE_SECONDS),
+        );
+        if let Err(error) = runtime
+            .dispatch_wake(crate::WakeDispatchInput {
+                project,
+                wake,
+                claim_command_id: CommandId::new(),
+                generate_command_id: CommandId::new(),
+                holder: holder.to_owned(),
+                now,
+                expires_at,
+                route: host_routes.default_route.clone(),
+                route_source: host_routes.route_source.clone(),
+                effort: None,
+                max_output_tokens: None,
+            })
+            .await
+        {
+            if error.is_revision_conflict()
+                || matches!(
+                    &error,
+                    crate::RuntimeError::Store(hull_store::StoreError::WakeAlreadyClaimed)
+                )
+            {
+                // Selection conflicts can leave the durable wake claimed. Cool down only this
+                // wake while servicing other work; the pending wake is retried after claim expiry.
+                tracing::debug!(%error, "wake dispatch will be retried after claim recovery");
+                wake_retry_after.insert(wake_id, retry_deadline);
+                continue;
+            }
+            return Err(error.into());
+        }
+    }
+    Ok(())
+}
+
+async fn reconcile_foreground_idle_seats(
+    runtime: &Runtime,
+    project: ProjectId,
+    holder: &str,
+    source_revision: &SourceRevision,
+    now: Timestamp,
+    idle_policy: crate::lifecycle::IdlePolicy,
+    seats: Vec<hull_store::SeatLifecycleRecord>,
+) {
+    for seat in seats {
+        let expires = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(30));
+        let Ok(lease) = runtime
+            .acquire_owner(project, seat.seat, holder.to_owned(), expires)
+            .await
+        else {
+            continue;
+        };
+        let decision = runtime
+            .reconcile_seat_idle(
+                CommandId::new(),
+                project,
+                seat.seat,
+                lease.fence,
+                source_revision.clone(),
+                now,
+                Some(seat.last_activity_utc),
+                idle_policy,
+                STARTUP_LIMIT,
+            )
+            .await;
+        if matches!(decision, Ok(crate::lifecycle::IdleDecision::Dormant)) {
+            let _ = runtime
+                .release_owner(project, lease.fence, holder.to_owned())
+                .await;
+        }
+    }
+}
+
 /// Runs the Runtime headlessly, reconsiders due wakes and lifecycle state, and shuts down cleanly
 /// when interrupted. A zero idle timeout leaves shutdown disabled.
 ///
@@ -298,96 +430,24 @@ pub async fn run_foreground(
         ),
     };
     let mut wake_retry_after = HashMap::new();
-    let run_result = 'run: loop {
+    let run_result = loop {
         match wait_for_foreground_tick_or_shutdown(tokio::signal::ctrl_c()).await {
             Ok(true) => {}
             Ok(false) => break Ok(()),
             Err(error) => break Err(error),
         }
-        let now = match runtime.scheduler_now() {
-            Ok(now) => now,
-            Err(error) => break Err(error.into()),
-        };
-        let snapshot = match runtime.startup_snapshot(project, STARTUP_LIMIT).await {
-            Ok(snapshot) => snapshot,
-            Err(error) => break Err(error.into()),
-        };
-        let due_wakes = match runtime.pending_wakes_due(project, now, ROSTER_LIMIT).await {
-            Ok(wakes) => wakes,
-            Err(error) => break Err(error.into()),
-        };
-        let retry_check = tokio::time::Instant::now();
-        wake_retry_after.retain(|_, retry_after| *retry_after > retry_check);
-        for wake in due_wakes {
-            let wake_id = wake.id;
-            let retry_deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-            if wake_is_in_retry_backoff(&wake_retry_after, wake_id, tokio::time::Instant::now()) {
-                continue;
-            }
-            wake_retry_after.remove(&wake_id);
-            let expires_at = Timestamp::from_utc(
-                now.as_utc() + chrono::Duration::seconds(crate::OWNER_LEASE_SECONDS),
-            );
-            if let Err(error) = runtime
-                .dispatch_wake(crate::WakeDispatchInput {
-                    project,
-                    wake,
-                    claim_command_id: CommandId::new(),
-                    generate_command_id: CommandId::new(),
-                    holder: holder.clone(),
-                    now,
-                    expires_at,
-                    route: host_routes.default_route.clone(),
-                    route_source: host_routes.route_source.clone(),
-                    effort: None,
-                    max_output_tokens: None,
-                })
-                .await
-            {
-                if error.is_revision_conflict()
-                    || matches!(
-                        &error,
-                        crate::RuntimeError::Store(hull_store::StoreError::WakeAlreadyClaimed)
-                    )
-                {
-                    // A stale selection can leave the durable wake claim in place. Back off this
-                    // wake while continuing to serve other work and signals. The pending wake is
-                    // retried after its claim naturally expires.
-                    tracing::debug!(%error, "wake dispatch will be retried after claim recovery");
-                    wake_retry_after.insert(wake_id, retry_deadline);
-                    continue;
-                }
-                break 'run Err(error.into());
-            }
-        }
-        if idle_policy.enabled {
-            for seat in snapshot.seats {
-                let expires = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(30));
-                let Ok(lease) = runtime
-                    .acquire_owner(project, seat.seat, holder.clone(), expires)
-                    .await
-                else {
-                    continue;
-                };
-                let decision = runtime
-                    .reconcile_seat_idle(
-                        CommandId::new(),
-                        project,
-                        seat.seat,
-                        lease.fence,
-                        source_revision.clone(),
-                        now,
-                        Some(seat.last_activity_utc),
-                        idle_policy,
-                        STARTUP_LIMIT,
-                    )
-                    .await;
-                if matches!(decision, Ok(crate::lifecycle::IdleDecision::Dormant)) {
-                    let _ = runtime
-                        .release_owner(project, lease.fence, holder.clone())
-                        .await;
-                }
-            }
+        if let Err(error) = process_foreground_tick(
+            runtime,
+            project,
+            &host_routes,
+            &holder,
+            &source_revision,
+            idle_policy,
+            &mut wake_retry_after,
+        )
+        .await
+        {
+            break Err(error);
         }
     };
     let shutdown = runtime.shutdown(ShutdownMode::Drain).await;
