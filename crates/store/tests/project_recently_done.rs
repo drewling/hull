@@ -119,6 +119,7 @@ fn recently_done_is_bounded_ordered_and_cursor_coherent() {
             && item.title.starts_with("Accepted task ")
             && item.accepted_outcome.starts_with("Accepted outcome ")
             && item.accepted_revision == 3
+            && item.completion.is_none()
     }));
     for adjacent in page.items.windows(2) {
         assert!(adjacent[0].accepted_at >= adjacent[1].accepted_at);
