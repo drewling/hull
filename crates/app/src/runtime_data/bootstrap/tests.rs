@@ -1107,20 +1107,38 @@ fn capacity_waiter_wakes_and_shutdown_closes_before_drain() {
         .expect("test executor starts");
 
     runtime.block_on(async {
+        let cancelled_tracker = tracker.clone();
+        let cancelled = tokio::spawn(async move { cancelled_tracker.wait_for_capacity().await });
+        tokio::task::yield_now().await;
+        assert!(!cancelled.is_finished());
+        cancelled.abort();
+        assert!(cancelled.await.unwrap_err().is_cancelled());
+
         let waiting_tracker = tracker.clone();
         let waiter = tokio::spawn(async move { waiting_tracker.wait_for_capacity().await });
         tokio::task::yield_now().await;
         assert!(!waiter.is_finished());
         drop(guards.pop());
         assert!(waiter.await.expect("capacity waiter completes"));
+        // Capacity released before registration must not require another notification.
+        assert!(tracker.wait_for_capacity().await);
 
         let ReadAdmission::Acquired(guard) = tracker.begin() else {
             panic!("read slot should be available after release");
         };
+        let waiting_tracker = tracker.clone();
+        let stopped_waiter = tokio::spawn(async move { waiting_tracker.wait_for_capacity().await });
+        tokio::task::yield_now().await;
+        assert!(!stopped_waiter.is_finished());
         let closing_tracker = tracker.clone();
         let closer = tokio::spawn(async move { closing_tracker.close_and_drain().await });
         tokio::task::yield_now().await;
         assert!(matches!(tracker.begin(), ReadAdmission::Closed));
+        assert!(
+            !stopped_waiter
+                .await
+                .expect("shutdown wakes capacity waiters")
+        );
         assert!(!closer.is_finished());
         drop(guard);
         drop(guards);

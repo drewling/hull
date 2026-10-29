@@ -15,6 +15,8 @@ use crate::{
     theme::{BODY_SIZE, CONTROL_RADIUS, META_SIZE, TODO_PLAN_SCROLL_MAX_HEIGHT, Theme, spacing},
 };
 
+mod loading;
+
 pub(crate) struct SeatTodoView {
     data: RuntimeProjectData,
     target: SeatViewTarget,
@@ -90,40 +92,6 @@ impl SeatTodoView {
             self.expanded = expanded;
         }
         cx.notify();
-    }
-
-    fn load(&mut self, cx: &mut Context<Self>) {
-        let data = self.data.clone();
-        let target = self.target;
-        self.load_generation = self.load_generation.wrapping_add(1);
-        let generation = self.load_generation;
-        self.state = TodoPlanLoadState::Loading;
-        self.cue_measure_scheduled = false;
-        self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.load_seat_todo_plan(target.seat).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.target != target || this.load_generation != generation {
-                    return;
-                }
-                this.apply_result(result);
-                this.load_task.take();
-                cx.notify();
-            });
-        }));
-        cx.notify();
-    }
-
-    fn apply_result(&mut self, result: Result<TodoPlan, ProjectLoadError>) {
-        self.state = match result {
-            Ok(plan) => {
-                self.expanded = !plan.items.is_empty();
-                TodoPlanLoadState::Ready(plan)
-            }
-            Err(error) => {
-                self.expanded = true;
-                TodoPlanLoadState::Failed(error)
-            }
-        };
     }
 
     fn render_header(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
