@@ -97,7 +97,7 @@ Ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, g
 ## Lessons (2026-10-23 reset)
 
 - Minutes, not hours. No padded deadlines and no waiting for slots. A seat that needs nothing starts now.
-- Fix concrete friction at its simplest existing seam. When a process improvement proves useful, update existing authoritative guidance and replace obsolete instructions. Timebox investigation, ship a cohesive fix and remove temporary scaffolding. Avoid duplicate processes, ledgers, gates or seats without a concrete need.
+- Fix concrete friction at the simplest existing seam. Try existing tools before adding support machinery, and reassess if it starts to exceed the task. Verify the real outcome, preserve owner data, remove temporary scaffolding, and update authoritative guidance only when an improvement proves useful. Avoid duplicate processes, ledgers, gates or seats without a concrete need.
 - Seats never wait on each other. If blocked, pick the next independent step.
 - Only the lead sends orders. One message, one owner, one outcome.
 - Process is build, check, one review, merge. Adding a gate needs Tayo's say-so. No other gates, status PRs, proof files or grade records.
