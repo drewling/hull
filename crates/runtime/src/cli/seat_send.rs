@@ -23,6 +23,10 @@ pub(super) async fn send(
     max_output_tokens_override: Option<u32>,
     persist_held_delivery: bool,
 ) -> Result<Value, CliError> {
+    if super::is_help_request(text) {
+        let seat = parse_id::<SeatId>(seat_id, "seat")?;
+        return super::help::dispatch(runtime, project, Some(seat), text).await;
+    }
     let compact = crate::commands::parse_compact_command(text)
         .map_err(|error| CliError(error.to_string()))?;
     let message = if compact.is_none() {
@@ -488,7 +492,7 @@ pub(super) async fn message_for_send(
         .ok_or_else(|| CliError("slash command could not be parsed".to_owned()))?;
     if invocation.entry.kind == crate::commands::CommandKind::BuiltIn {
         return Err(CliError(format!(
-            "built-in command /{} is available from the app command palette, not seat send",
+            "built-in command /{} is not supported by seat send; use /help for available CLI operations",
             invocation.entry.name
         )));
     }
