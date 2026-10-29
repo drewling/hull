@@ -1,4 +1,4 @@
-use super::*;
+use super::{AppDestination, AppShell, Context, ProjectId};
 
 impl AppShell {
     pub(super) fn switch_project(
