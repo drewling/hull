@@ -23,6 +23,10 @@ pub(super) async fn send(
     max_output_tokens_override: Option<u32>,
     persist_held_delivery: bool,
 ) -> Result<Value, CliError> {
+    if super::is_init_request(text) {
+        let seat = parse_id::<SeatId>(seat_id, "seat")?;
+        return super::init::dispatch(runtime, project, Some(seat), text).await;
+    }
     if super::is_help_request(text) {
         let seat = parse_id::<SeatId>(seat_id, "seat")?;
         return super::help::dispatch(runtime, project, Some(seat), text).await;
