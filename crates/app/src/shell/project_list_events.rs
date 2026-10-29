@@ -18,6 +18,43 @@ enum RefreshStart {
 }
 
 impl AppShell {
+    pub(super) fn refresh_inbox_count(&mut self, cx: &mut Context<Self>) {
+        self.inbox_count_epoch = self.inbox_count_epoch.wrapping_add(1);
+        let epoch = self.inbox_count_epoch;
+        drop(self.inbox_count_task.take());
+        self.inbox_count = crate::decisions::InboxCountState::Loading;
+        let Some(data) = self.runtime_data.clone() else {
+            self.inbox_count = crate::decisions::InboxCountState::Failed;
+            cx.notify();
+            return;
+        };
+
+        let task = cx.spawn(async move |this, cx| {
+            let result = match load_consistent_project_window(&data, None, EventCursor::ZERO).await
+            {
+                Ok(window) => Some(
+                    data.load_inbox_count(super::inbox_count_project_ids(&window.projects))
+                        .await
+                        .result,
+                ),
+                Err(_) => None,
+            };
+            let _ = this.update(cx, |shell, cx| {
+                if shell.inbox_count_epoch != epoch {
+                    return;
+                }
+                drop(shell.inbox_count_task.take());
+                shell.inbox_count = match result {
+                    Some(Ok(count)) => crate::decisions::InboxCountState::Ready(count),
+                    Some(Err(_)) | None => crate::decisions::InboxCountState::Failed,
+                };
+                cx.notify();
+            });
+        });
+        self.inbox_count_task = Some(task);
+        cx.notify();
+    }
+
     pub(super) fn start_project_list_event_consumer(
         &mut self,
         data: RuntimeProjectData,

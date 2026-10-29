@@ -936,7 +936,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn global_inbox_count_includes_projects_beyond_sidebar_page(
+    fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
         test_cx: &mut gpui::TestAppContext,
     ) {
         let root = tempfile::tempdir().expect("test data directory");
@@ -985,6 +985,19 @@ mod tests {
             "an incomplete sidebar must not publish a partial count"
         );
 
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            pump_runtime_window(&executor, window);
+            let count_state = window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count);
+            if count_state == crate::decisions::InboxCountState::Ready(1) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "initial full-membership count did not load, last state: {count_state:?}"
+            );
+        }
+
         for index in 1..105 {
             create_routed_decision(&executor, &runtime, project, &format!("Question {index}"));
         }
@@ -998,7 +1011,29 @@ mod tests {
             }
             assert!(
                 Instant::now() < deadline,
-                "global Inbox count did not refresh, last state: {count_state:?}"
+                "event refresh did not load all projects, last state: {count_state:?}"
+            );
+        }
+
+        window.update(|window, cx| {
+            let shell_entity = harness.read(cx).shell.clone();
+            shell_entity.update(cx, |shell, cx| shell.enter_inbox(window, cx));
+        });
+        assert_eq!(
+            window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count),
+            crate::decisions::InboxCountState::Loading,
+            "re-entering Inbox starts a fresh full-membership count"
+        );
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            pump_runtime_window(&executor, window);
+            let count_state = window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count);
+            if count_state == crate::decisions::InboxCountState::Ready(105) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "navigation refresh did not restore the full count, last state: {count_state:?}"
             );
         }
 

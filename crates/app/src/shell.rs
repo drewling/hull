@@ -683,38 +683,6 @@ impl AppShell {
         cx.notify();
     }
 
-    fn refresh_inbox_count(&mut self, cx: &mut Context<Self>) {
-        self.inbox_count_epoch = self.inbox_count_epoch.wrapping_add(1);
-        self.inbox_count = crate::decisions::InboxCountState::Loading;
-        if self.project_list_next_offset.is_some() {
-            cx.notify();
-            return;
-        }
-        let Some(data) = self.runtime_data.clone() else {
-            self.inbox_count = crate::decisions::InboxCountState::Failed;
-            cx.notify();
-            return;
-        };
-        let projects = inbox_count_project_ids(&self.project_items);
-        let epoch = self.inbox_count_epoch;
-        let task = cx.spawn(async move |this, cx| {
-            let outcome = data.load_inbox_count(projects).await;
-            let _ = this.update(cx, |shell, cx| {
-                if shell.inbox_count_epoch != epoch {
-                    return;
-                }
-                drop(shell.inbox_count_task.take());
-                shell.inbox_count = match outcome.result {
-                    Ok(count) => crate::decisions::InboxCountState::Ready(count),
-                    Err(_) => crate::decisions::InboxCountState::Failed,
-                };
-                cx.notify();
-            });
-        });
-        self.inbox_count_task = Some(task);
-        cx.notify();
-    }
-
     fn request_project_load(&mut self, cx: &mut Context<Self>) {
         if self.capture_mode {
             return;
