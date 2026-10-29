@@ -12,9 +12,10 @@ async fn paged_runtime_reads_never_create_or_retain_whole_file_edit_authority() 
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("text.txt"), "abcdefgh").unwrap();
     let project = ProjectId::new();
-    let runtime = Runtime::new(
+    let runtime = Runtime::new_with_tools(
         Store::open(directory.path().join("hull.sqlite")).unwrap(),
         directory.path().join("artifacts"),
+        Vec::new(),
         Vec::new(),
         vec![ToolRegistration::project_file_read(
             project,
