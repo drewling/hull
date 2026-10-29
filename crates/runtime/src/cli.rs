@@ -76,6 +76,11 @@ pub enum CliCommand {
     SeatTranscript {
         seat: String,
     },
+    SeatContext {
+        seat: String,
+        system_prompt: Option<String>,
+        append_system_prompt: Option<String>,
+    },
     SeatSend {
         seat: String,
         text: String,
@@ -352,12 +357,10 @@ pub async fn execute_with_cancellation(
             "run requires the foreground command runner".into(),
         )),
         CliCommand::Status => status(runtime, project).await,
-        CliCommand::Seats => {
-            let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-            serde_json::to_value(snapshot).map_err(json_error)
-        }
-        CliCommand::SeatTranscript { seat } => {
-            transcript::transcript(runtime, project, seat, cancellation).await
+        command @ (CliCommand::Seats
+        | CliCommand::SeatTranscript { .. }
+        | CliCommand::SeatContext { .. }) => {
+            execute_seat_read(runtime, project, command, cancellation).await
         }
         CliCommand::SeatSend {
             seat,
@@ -438,6 +441,42 @@ pub async fn execute_with_cancellation(
             ))
             .await
         }
+    }
+}
+
+async fn execute_seat_read(
+    runtime: &Runtime,
+    project: ProjectId,
+    command: &CliCommand,
+    cancellation: CancellationToken,
+) -> Result<Value, CliError> {
+    match command {
+        CliCommand::Seats => {
+            let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+            serde_json::to_value(snapshot).map_err(json_error)
+        }
+        CliCommand::SeatTranscript { seat } => {
+            transcript::transcript(runtime, project, seat, cancellation).await
+        }
+        CliCommand::SeatContext {
+            seat,
+            system_prompt,
+            append_system_prompt,
+        } => {
+            let seat = parse_id::<SeatId>(seat, "seat")?;
+            let snapshot = runtime
+                .prompt_context(
+                    project,
+                    seat,
+                    crate::PromptContextOptions {
+                        system_prompt: system_prompt.clone(),
+                        append_system_prompt: append_system_prompt.clone(),
+                    },
+                )
+                .await?;
+            serde_json::to_value(snapshot).map_err(json_error)
+        }
+        _ => Err(CliError("invalid seat inspection command".into())),
     }
 }
 
