@@ -430,6 +430,11 @@ mod tests {
         let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
         let data = super::super::test_support::create_host_project(&host);
         let selection = ProjectSelection::new(data.project(), CommandId::new());
+        // The empty host no longer creates a startup project or lead. Open this explicit
+        // project through the existing activation adapter before testing read-only sections.
+        block_on_without_tokio(data.load_project(selection))
+            .result
+            .expect("explicit project opens and provisions its lead");
         let outcome = block_on_without_tokio(data.load_project_home(selection));
         assert_eq!(outcome.selection, selection);
         let roster = outcome.roster.expect("project metadata loads");
