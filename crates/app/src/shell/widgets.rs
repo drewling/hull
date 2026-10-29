@@ -448,7 +448,7 @@ pub(super) fn settings_sidebar_row(
                         .justify_center()
                         .child(
                             Icon::new(IconName::Settings)
-                                .size(px(18.))
+                                .size(px(RAIL_ICON_SIZE))
                                 .text_color(theme.text_faint),
                         ),
                 )
@@ -771,7 +771,7 @@ pub(super) fn narrow_sidebar(
                         .tooltip("Settings and shortcuts")
                         .child(
                             Icon::new(IconName::Settings)
-                                .size(px(18.))
+                                .size(px(RAIL_ICON_SIZE))
                                 .text_color(theme.text_faint),
                         )
                         .on_click(move |_, window, cx| {
