@@ -20,6 +20,7 @@ use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
+use tokio::sync::oneshot;
 
 use gpui::{
     Context, Entity, FocusHandle, Focusable, Render, Subscription, Task, Window, actions, div,
@@ -267,9 +268,9 @@ impl DecisionsView {
             .state
             .selected()
             .filter(|snapshot| changed_decisions.contains(&snapshot.request.id))
-            .map(|snapshot| snapshot.clone());
+            .cloned();
         if let Some(snapshot) = selected {
-            self.reconcile_decision(snapshot, cx);
+            self.reconcile_decision(&snapshot, cx);
         }
         let confirmation = self.confirmation.take();
         let changed_confirmation = confirmation
@@ -286,6 +287,26 @@ impl DecisionsView {
         } else {
             self.confirmation = confirmation;
         }
+    }
+
+    pub(crate) fn refresh_external_projects(
+        &mut self,
+        changed_projects: &[ProjectId],
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<bool> {
+        if let Some(snapshot) = self
+            .state
+            .selected()
+            .filter(|snapshot| changed_projects.contains(&snapshot.request.scope.project()))
+            .cloned()
+        {
+            self.reconcile_decision(&snapshot, cx);
+        }
+        self.confirmation = None;
+        self.confirmation_focus = ConfirmationFocusState::Idle;
+        let (completion, receiver) = oneshot::channel();
+        self.reload_with_completion(false, Some(completion), cx);
+        receiver
     }
 
     #[cfg(test)]
@@ -343,10 +364,19 @@ impl DecisionsView {
     }
 
     fn reload(&mut self, append: bool, cx: &mut Context<Self>) {
+        self.reload_with_completion(append, None, cx);
+    }
+
+    fn reload_with_completion(
+        &mut self,
+        append: bool,
+        completion: Option<oneshot::Sender<bool>>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(snapshot) = self.state.selected().cloned()
             && self.state.needs_reconciliation(snapshot.request.id)
         {
-            self.reconcile_decision(snapshot, cx);
+            self.reconcile_decision(&snapshot, cx);
         }
         self.confirmation = None;
         let cursor = if append {
@@ -359,6 +389,7 @@ impl DecisionsView {
         let data = self.data.clone();
         let existing_projects = self.state.authorized_projects.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {
+            let mut completion = completion;
             let projects = if append {
                 Ok((existing_projects, HashMap::new()))
             } else {
@@ -367,18 +398,7 @@ impl DecisionsView {
             let (ids, project_names) = match projects {
                 Ok((ids, names)) => (ids, names),
                 Err(error) => {
-                    let _ = this.update(cx, |this, cx| {
-                        let accepted = this.state.finish_load(
-                            request,
-                            Err(read_error(&error).to_owned()),
-                            append,
-                        );
-                        if !accepted {
-                            return;
-                        }
-                        this.state.inbox_count = crate::decisions::InboxCountState::Failed;
-                        cx.notify();
-                    });
+                    Self::finish_failed_load(&this, cx, request, &error, append, &mut completion);
                     return;
                 }
             };
@@ -400,7 +420,9 @@ impl DecisionsView {
             } else {
                 Some(data.load_inbox_count(ids.clone()).await)
             };
-            let _ = this.update(cx, |this, cx| {
+            let load_succeeded = result.result.is_ok()
+                && count.as_ref().is_none_or(|outcome| outcome.result.is_ok());
+            let applied = this.update(cx, |this, cx| {
                 let disconnected = matches!(&result.result, Err(ProjectLoadError::ExecutorStopped));
                 let accepted = this.state.finish_load(
                     result.request,
@@ -408,7 +430,7 @@ impl DecisionsView {
                     append,
                 );
                 if !accepted {
-                    return;
+                    return false;
                 }
                 this.state.apply_load_metadata(
                     result.request,
@@ -443,14 +465,41 @@ impl DecisionsView {
                 }
                 this.refresh_history(cx);
                 cx.notify();
+                load_succeeded
             });
+            if let Some(completion) = completion.take() {
+                let _ = completion.send(applied.unwrap_or(false));
+            }
         }));
         cx.notify();
     }
 
+    fn finish_failed_load(
+        this: &gpui::WeakEntity<Self>,
+        cx: &mut gpui::AsyncApp,
+        request: CommandId,
+        error: &ProjectLoadError,
+        append: bool,
+        completion: &mut Option<oneshot::Sender<bool>>,
+    ) {
+        let _ = this.update(cx, |this, cx| {
+            let accepted =
+                this.state
+                    .finish_load(request, Err(read_error(error).to_owned()), append);
+            if !accepted {
+                return;
+            }
+            this.state.inbox_count = crate::decisions::InboxCountState::Failed;
+            cx.notify();
+        });
+        if let Some(completion) = completion.take() {
+            let _ = completion.send(false);
+        }
+    }
+
     fn reconcile_decision(
         &mut self,
-        snapshot: hull_core::DecisionSnapshot,
+        snapshot: &hull_core::DecisionSnapshot,
         cx: &mut Context<Self>,
     ) {
         let decision = snapshot.request.id;
