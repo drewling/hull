@@ -143,6 +143,16 @@ async fn explicit_compact_retry_reuses_saved_identity_after_runtime_restart() {
     .await
     .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let now = hull_core::Timestamp::now();
+    let _owner_lease = runtime
+        .acquire_owner(
+            project,
+            seat,
+            "compact-recovery-acceptance".into(),
+            hull_core::Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
+        )
+        .await
+        .unwrap();
 
     let first = send(
         &runtime,
