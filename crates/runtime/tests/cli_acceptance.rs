@@ -8,9 +8,9 @@ use std::{
 
 use futures_util::stream;
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, ContentHash, DeliveryPolicy, Message, MessageId, ProjectId,
-    ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
-    ViewAvailability,
+    AttemptId, CommandId, ContentBlock, ContentHash, DeliveryPolicy, EventCursor, Message,
+    MessageId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId,
+    SourceRevision, TaskId, ViewAvailability,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
@@ -319,6 +319,44 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         )
         .await
         .unwrap();
+    let before_invalid_source = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .next_cursor;
+    let invalid_source_command = parse_args(&[
+        "seat".into(),
+        seat_argument.clone(),
+        "send".into(),
+        "--route".into(),
+        "cli-test-route".into(),
+        "--source".into(),
+        format!("missing-route-source-{}.toml", CommandId::new()),
+        "Must fail before assignment".into(),
+        "--json".into(),
+    ])
+    .unwrap();
+    let invalid_source_error = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &invalid_source_command.command,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(invalid_source_error.contains("read route source"));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        runtime
+            .events_after(project, before_invalid_source)
+            .await
+            .unwrap()
+            .events,
+        Vec::new(),
+        "an unreadable explicit source must not record a task or assignment"
+    );
+
     let send_result = cli::execute(
         &runtime,
         project,

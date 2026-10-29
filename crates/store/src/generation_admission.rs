@@ -73,6 +73,10 @@ impl Store {
     ///
     /// A replay returns its original result before the selection is revalidated or changed.
     /// Callers set `selection.apply_pending` to false for a one-command route override.
+    ///
+    /// # Errors
+    /// Returns an error when command replay conflicts, the selection revision or route pin is
+    /// stale, the seat or operation is invalid, or transactional admission fails.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub fn admit_generate_with_seat_model(
         &self,

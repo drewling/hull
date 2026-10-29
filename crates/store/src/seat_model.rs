@@ -1,17 +1,21 @@
 use super::{
     Actor, AggregateId, CommandId, CommitReceipt, DomainEvent, ProjectId, ProjectOperationRef,
-    Scope, SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SourceRevision,
-    Store, StoreError, TransactionBehavior, append_event, next_aggregate_version, payload_hash,
-    replay_receipt, save_receipt,
+    Scope, SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget,
+    SourceRevision, Store, StoreError, TransactionBehavior, append_event, next_aggregate_version,
+    payload_hash, replay_receipt, save_receipt,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
+
+type PersistedSelectionRow = (Option<String>, Option<String>, i64, Option<String>);
 
 /// Route selection presented to a fresh Generate admission for transactional validation.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatModelAdmission {
     pub expected_revision: u64,
     pub route: SeatModelRoute,
+    /// Saved intent that resolved to `route` in the same Runtime registry snapshot.
+    pub target: SeatModelTarget,
     /// False for a one-command route override. Overrides never consume a pending selection.
     pub apply_pending: bool,
 }
@@ -25,6 +29,10 @@ pub struct SeatModelSelectionReceipt {
 
 impl Store {
     /// Reads the durable model selection for a seat. An absent row means the host default is used.
+    ///
+    /// # Errors
+    /// Returns `SeatNotFound` when the project does not contain the requested seat, or a database
+    /// and decoding error when the persisted selection cannot be read.
     pub fn seat_model_selection(
         &self,
         project: ProjectId,
@@ -33,8 +41,49 @@ impl Store {
         self.with_connection(|connection| load_selection(connection, project, seat))
     }
 
+    /// Replays an earlier seat model request without consulting current host route configuration.
+    ///
+    /// # Errors
+    /// Returns an error when the command ID was used with a different payload, the operation is
+    /// not authorized, or the persisted receipt cannot be decoded.
+    pub fn replay_seat_model_change(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        seat: SeatId,
+        expected_revision: u64,
+        target: &SeatModelTarget,
+        operation: &ProjectOperationRef,
+    ) -> Result<Option<SeatModelSelectionReceipt>, StoreError> {
+        if operation.project() != project {
+            return Err(StoreError::InvalidOperationPermit);
+        }
+        let _operation_use = operation.enter(self, project)?;
+        let command_hash = payload_hash(
+            "seat.model.selection.request.v1",
+            &(project, seat, expected_revision, target),
+        )?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let Some(receipt) =
+                replay_receipt::<CommitReceipt>(&transaction, command_id, &command_hash)?
+            else {
+                transaction.commit()?;
+                return Ok(None);
+            };
+            let selection = selection_from_command(&transaction, project, seat, command_id)?;
+            transaction.commit()?;
+            Ok(Some(SeatModelSelectionReceipt { receipt, selection }))
+        })
+    }
+
     /// Requests a route change with last-selection-wins semantics. A busy admitted turn stores
     /// the target as pending; an idle seat stores it as current for its next admission.
+    ///
+    /// # Errors
+    /// Returns an error when the operation is not authorized, the expected revision is stale, the
+    /// target is invalid, or the Store cannot persist the selection and its replay receipt.
     #[allow(clippy::too_many_lines)]
     pub fn request_seat_model_change(
         &self,
@@ -42,13 +91,13 @@ impl Store {
         project: ProjectId,
         seat: SeatId,
         expected_revision: u64,
-        target: SeatModelRoute,
+        target: SeatModelTarget,
         operation: &ProjectOperationRef,
     ) -> Result<SeatModelSelectionReceipt, StoreError> {
         if operation.project() != project {
             return Err(StoreError::InvalidOperationPermit);
         }
-        validate_route(&target)?;
+        validate_target(&target)?;
         let _operation_use = operation.enter(self, project)?;
         let command_hash = payload_hash(
             "seat.model.selection.request.v1",
@@ -70,7 +119,7 @@ impl Store {
                 return Err(StoreError::RevisionConflict);
             }
             let busy = seat_has_active_generation(&transaction, project, seat)?;
-            let same_as_current = current.current.as_ref() == Some(&target);
+            let same_as_current = current.current == target;
             let (next_current, next_pending, outcome) = if same_as_current {
                 (
                     current.current.clone(),
@@ -88,7 +137,7 @@ impl Store {
                     },
                 )
             } else {
-                (Some(target), None, SeatModelSelectionOutcome::Applied)
+                (target, None, SeatModelSelectionOutcome::Applied)
             };
             let revision = current
                 .revision
@@ -184,7 +233,7 @@ fn load_selection_from_connection(
     project: ProjectId,
     seat: SeatId,
 ) -> Result<SeatModelSelection, StoreError> {
-    let row: Option<(Option<String>, Option<String>, i64, Option<String>)> = connection
+    let row: Option<PersistedSelectionRow> = connection
         .query_row(
             "SELECT model_route_current_json,model_route_pending_json,model_route_revision,model_route_outcome
              FROM seats WHERE project_id=?1 AND id=?2",
@@ -195,14 +244,16 @@ fn load_selection_from_connection(
     let Some((current, pending, revision, outcome)) = row else {
         return Err(StoreError::SeatNotFound);
     };
-    let current: Option<SeatModelRoute> = current
+    let current: SeatModelTarget = current
+        .map(|json| serde_json::from_str(&json))
+        .transpose()?
+        .unwrap_or(SeatModelTarget::HostDefault);
+    let pending: Option<SeatModelTarget> = pending
         .map(|json| serde_json::from_str(&json))
         .transpose()?;
-    let pending: Option<SeatModelRoute> = pending
-        .map(|json| serde_json::from_str(&json))
-        .transpose()?;
-    if let Some(route) = current.as_ref().or(pending.as_ref()) {
-        validate_route(route)?;
+    validate_target(&current)?;
+    if let Some(target) = pending.as_ref() {
+        validate_target(target)?;
     }
     Ok(SeatModelSelection {
         project,
@@ -284,8 +335,13 @@ pub(super) fn validate_admission(
     if !admission.apply_pending {
         return Ok(());
     }
-    let selected = selection.pending.as_ref().or(selection.current.as_ref());
-    if selected.is_some_and(|selected| selected != &admission.route) {
+    let selected = selection.pending.as_ref().unwrap_or(&selection.current);
+    if selected != &admission.target {
+        return Err(StoreError::RevisionConflict);
+    }
+    if let SeatModelTarget::Explicit(route) = selected
+        && route != &admission.route
+    {
         return Err(StoreError::RevisionConflict);
     }
     Ok(())
@@ -295,6 +351,13 @@ fn validate_route(route: &SeatModelRoute) -> Result<(), StoreError> {
     SeatModelRoute::new(route.route_id.clone(), route.source_revision.clone())
         .map(|_| ())
         .map_err(|_| StoreError::InvalidSeatModelRoute)
+}
+
+fn validate_target(target: &SeatModelTarget) -> Result<(), StoreError> {
+    if let SeatModelTarget::Explicit(route) = target {
+        validate_route(route)?;
+    }
+    Ok(())
 }
 
 pub(super) fn apply_pending_for_admission(
@@ -311,7 +374,12 @@ pub(super) fn apply_pending_for_admission(
     let Some(pending) = selection.pending else {
         return Ok(());
     };
-    if pending != admission.route {
+    if pending != admission.target {
+        return Err(StoreError::RevisionConflict);
+    }
+    if let SeatModelTarget::Explicit(route) = &pending
+        && route != &admission.route
+    {
         return Err(StoreError::RevisionConflict);
     }
     let revision = selection
@@ -323,7 +391,7 @@ pub(super) fn apply_pending_for_admission(
         project,
         seat,
         revision,
-        Some(pending),
+        pending,
         None,
         SeatModelSelectionOutcome::Applied,
         command_id,
@@ -366,7 +434,7 @@ pub(super) fn apply_pending_at_turn_boundary(
         project,
         seat,
         revision,
-        Some(pending),
+        pending,
         None,
         SeatModelSelectionOutcome::Applied,
         CommandId::new(),
@@ -413,18 +481,19 @@ fn validate_seat(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn persist_selection(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,
     revision: u64,
-    current: Option<SeatModelRoute>,
-    pending: Option<SeatModelRoute>,
+    current: SeatModelTarget,
+    pending: Option<SeatModelTarget>,
     outcome: SeatModelSelectionOutcome,
     command_id: CommandId,
     actor: Actor,
 ) -> Result<(), StoreError> {
-    let current_json = current.as_ref().map(serde_json::to_string).transpose()?;
+    let current_json = Some(serde_json::to_string(&current)?);
     let pending_json = pending.as_ref().map(serde_json::to_string).transpose()?;
     let outcome_text = serde_json::to_value(outcome)?
         .as_str()
@@ -526,7 +595,7 @@ mod tests {
             .unwrap();
         let initial = store.seat_model_selection(project, seat).unwrap();
         assert_eq!(initial.revision, 0);
-        assert_eq!(initial.current, None);
+        assert_eq!(initial.current, SeatModelTarget::HostDefault);
         assert_eq!(initial.pending, None);
 
         let operation = store.begin_project_operation(project).unwrap();
@@ -536,12 +605,15 @@ mod tests {
                 project,
                 seat,
                 initial.revision,
-                target.clone(),
+                SeatModelTarget::Explicit(target.clone()),
                 &operation.as_ref(),
             )
             .unwrap();
         assert_eq!(first.selection.revision, 1);
-        assert_eq!(first.selection.current, Some(target.clone()));
+        assert_eq!(
+            first.selection.current,
+            SeatModelTarget::Explicit(target.clone())
+        );
         assert_eq!(first.selection.pending, None);
         assert_eq!(
             first.selection.outcome,
@@ -567,7 +639,7 @@ mod tests {
                 project,
                 seat,
                 initial.revision,
-                target,
+                SeatModelTarget::Explicit(target),
                 &operation.as_ref(),
             )
             .unwrap();
@@ -580,7 +652,7 @@ mod tests {
                 project,
                 seat,
                 initial.revision,
-                route("slow"),
+                SeatModelTarget::Explicit(route("slow")),
                 &conflict_operation.as_ref(),
             ),
             Err(StoreError::CommandPayloadConflict)
@@ -588,5 +660,71 @@ mod tests {
         conflict_operation
             .complete_without_generation(&reopened)
             .unwrap();
+    }
+
+    #[test]
+    fn pending_reset_to_host_default_is_applied_by_fresh_admission() {
+        let directory = TempDir::new().unwrap();
+        let store = Store::open(directory.path().join("pending-reset.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        store
+            .create_project(CommandId::new(), project, "Pending reset")
+            .unwrap();
+        store
+            .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+            .unwrap();
+
+        let selected = SeatModelTarget::Explicit(route("fast"));
+        store
+            .with_connection(|connection| {
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                persist_selection(
+                    &transaction,
+                    project,
+                    seat,
+                    1,
+                    selected,
+                    Some(SeatModelTarget::HostDefault),
+                    SeatModelSelectionOutcome::Pending,
+                    CommandId::new(),
+                    Actor::System,
+                )?;
+                transaction.commit()?;
+                Ok(())
+            })
+            .unwrap();
+
+        let pending = store.seat_model_selection(project, seat).unwrap();
+        assert_eq!(pending.current, SeatModelTarget::Explicit(route("fast")));
+        assert_eq!(pending.pending, Some(SeatModelTarget::HostDefault));
+
+        store
+            .with_connection(|connection| {
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                apply_pending_for_admission(
+                    &transaction,
+                    project,
+                    seat,
+                    &SeatModelAdmission {
+                        expected_revision: pending.revision,
+                        route: route("default"),
+                        target: SeatModelTarget::HostDefault,
+                        apply_pending: true,
+                    },
+                    CommandId::new(),
+                )?;
+                transaction.commit()?;
+                Ok(())
+            })
+            .unwrap();
+
+        let applied = store.seat_model_selection(project, seat).unwrap();
+        assert_eq!(applied.revision, pending.revision + 1);
+        assert_eq!(applied.current, SeatModelTarget::HostDefault);
+        assert_eq!(applied.pending, None);
+        assert_eq!(applied.outcome, Some(SeatModelSelectionOutcome::Applied));
     }
 }

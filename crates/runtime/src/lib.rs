@@ -56,6 +56,7 @@ mod runtime_control;
 mod runtime_error;
 mod runtime_lifecycle;
 mod runtime_read;
+pub mod seat_model;
 mod seat_view;
 mod shell;
 mod skill_tool;
@@ -88,6 +89,7 @@ pub use host_config::{
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, CommandId,
     EventCursor, LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode,
+    SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget,
     SetPresenceInput, UserModelId, WorkExecutionInputPin, WorkExecutionInputV1,
 };
 pub use hull_providers::{
@@ -114,6 +116,7 @@ pub use routines::RoutineNextRunPreview;
 pub use runtime_command::RuntimeCommand;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
 pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
+pub use seat_model::{SeatModelRouteStatus, SeatModelSelectionView, SeatModelUnavailableReason};
 pub use seat_view::{
     ControlLease, DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatControlAcquisition,
     SeatMessageDelivery, SeatMessageExecution, SubmitHeldDeliveryInput, TranscriptContentPage,
@@ -153,9 +156,9 @@ pub use hull_store::{
     ProjectRecentlyDonePage, ProjectRecord, ProjectRoster, ProposalTerminalTransition,
     RecoveryStart, RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput,
     RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
-    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatRecord, SeatTurnLimit,
-    SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure,
-    WakeIntent, WorkSnapshot,
+    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt,
+    SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store, StoreError,
+    UserModelSnapshot, WakeFailure, WakeIntent, WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;

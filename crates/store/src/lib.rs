@@ -1,5 +1,6 @@
 pub use hull_core::DecisionSnapshot;
 pub use hull_core::SeatLifecycleState;
+pub use hull_core::SeatModelTarget;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
