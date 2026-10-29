@@ -1,6 +1,7 @@
 use super::*;
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_generation() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -11,7 +12,7 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
         "hooks": {"PreCompact": [
             {"matcher": "manual", "hooks": [{"type": "command", "command": "touch manual-ran"}]},
             {"matcher": "auto", "hooks": [
-                {"type": "command", "command": "cat > hook-input; printf x >> hook-count; printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreCompact\",\"additionalContext\":\"PRESERVE_HOOK_GUIDANCE\"}}'"},
+                {"type": "command", "command": "cat > hook-input; printf x >> hook-count; printf '{}' > hooks.json; printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreCompact\",\"additionalContext\":\"PRESERVE_HOOK_GUIDANCE\"}}'"},
                 {"type": "command", "command": "exit 2"}
             ]}
         ]}
@@ -21,32 +22,48 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
     let tool_calls = Arc::new(AtomicUsize::new(0));
     let schema = serde_json::json!({"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false});
     let runtime = test_runtime_with_hooks_and_tools(
-        root.path(), &project_root, &user_data,
+        root.path(),
+        &project_root,
+        &user_data,
         Arc::new(CountingCompactionProvider {
-            calls: calls.clone(), count_mode: Arc::new(AtomicUsize::new(0)),
-            observed_requests: observed.clone(), context_window_call: None,
-            fixed_input_tokens: None, context_window_after_tool_start: false,
+            calls: calls.clone(),
+            count_mode: Arc::new(AtomicUsize::new(0)),
+            observed_requests: observed.clone(),
+            context_window_call: None,
+            fixed_input_tokens: None,
+            context_window_after_tool_start: false,
         }),
         vec![ToolRegistration::new(Arc::new(LargeOutputTool {
-            schema: ToolSchema { name: "echo".into(), version: 1,
-                schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema).unwrap()), schema },
+            schema: ToolSchema {
+                name: "echo".into(),
+                version: 1,
+                schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema).unwrap()),
+                schema,
+            },
             calls: tool_calls.clone(),
         }))],
-    ).await;
+    )
+    .await;
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    generate_with_compaction_fixture(&runtime, project, seat, task).await.unwrap();
+    generate_with_compaction_fixture(&runtime, project, seat, task)
+        .await
+        .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 3);
     assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(fs::read_to_string(project_root.join("hook-count")).unwrap(), "x");
+    assert_eq!(
+        fs::read_to_string(project_root.join("hook-count")).unwrap(),
+        "x"
+    );
     assert!(!project_root.join("manual-ran").exists());
-    let input: serde_json::Value = serde_json::from_slice(&fs::read(project_root.join("hook-input")).unwrap()).unwrap();
+    let input: serde_json::Value =
+        serde_json::from_slice(&fs::read(project_root.join("hook-input")).unwrap()).unwrap();
     assert_eq!(input["trigger"], "auto");
     assert_eq!(input["hook_event_name"], "PreCompact");
     assert!(input["custom_instructions"].is_null());
-    let run: RunId = input["session_id"].as_str().unwrap().parse().unwrap();
+    let run: RunId = serde_json::from_value(input["session_id"].clone()).unwrap();
     let history = runtime.load_transcript_history(run).await.unwrap();
     let audit = serde_json::to_string(&history).unwrap();
     assert!(audit.contains("hull_hook.PreCompactContext:"));
@@ -55,18 +72,49 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
     assert!(audit.contains(input["source_prefix_hash"].as_str().unwrap()));
     {
         let requests = observed.lock().unwrap();
-        assert!(serde_json::to_string(&requests[1]).unwrap().contains("PRESERVE_HOOK_GUIDANCE"));
-        assert!(!serde_json::to_string(&requests[2]).unwrap().contains("PRESERVE_HOOK_GUIDANCE"));
-        assert!(!serde_json::to_string(&requests[1]).unwrap().contains("hull_hook.PreCompact"));
+        assert!(
+            serde_json::to_string(&requests[1])
+                .unwrap()
+                .contains("PRESERVE_HOOK_GUIDANCE")
+        );
+        assert!(
+            !serde_json::to_string(&requests[2])
+                .unwrap()
+                .contains("PRESERVE_HOOK_GUIDANCE")
+        );
+        assert!(
+            !serde_json::to_string(&requests[1])
+                .unwrap()
+                .contains("hull_hook.PreCompact")
+        );
     }
     let hook_calls = crate::hook_runtime::hook_audit_call_ids(&history);
     let projected = crate::generation_activation::transcript_without_builtin_prompt(&history)
-        .into_iter().filter(|message| !crate::hook_runtime::is_hook_audit_message(message, &hook_calls)).collect::<Vec<_>>();
-    assert!(!serde_json::to_string(&projected).unwrap().contains("PRESERVE_HOOK_GUIDANCE"));
-    assert_eq!(runtime.context_checkpoint_references(project, seat).await.unwrap().len(), 1);
+        .into_iter()
+        .filter(|message| !crate::hook_runtime::is_hook_audit_message(message, &hook_calls))
+        .collect::<Vec<_>>();
+    assert!(
+        !serde_json::to_string(&projected)
+            .unwrap()
+            .contains("PRESERVE_HOOK_GUIDANCE")
+    );
+    assert_eq!(
+        runtime
+            .context_checkpoint_references(project, seat)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     let reopened = test_runtime(root.path());
-    assert_eq!(reopened.load_transcript_history(run).await.unwrap(), history);
-    assert_eq!(fs::read_to_string(project_root.join("hook-count")).unwrap(), "x");
+    assert_eq!(
+        reopened.load_transcript_history(run).await.unwrap(),
+        history
+    );
+    assert_eq!(
+        fs::read_to_string(project_root.join("hook-count")).unwrap(),
+        "x"
+    );
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
