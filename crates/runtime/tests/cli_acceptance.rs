@@ -1,5 +1,9 @@
+mod cli_help;
+
 use std::{
+    fs,
     path::Path,
+    process::Command,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -8,9 +12,9 @@ use std::{
 
 use futures_util::stream;
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, ContentHash, DeliveryPolicy, Message, MessageId, ProjectId,
-    ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
-    ViewAvailability,
+    AttemptId, CommandId, ContentBlock, ContentHash, DeliveryPolicy, EventCursor, Message,
+    MessageId, ProjectId, ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId,
+    SourceRevision, TaskId, ViewAvailability,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, Provider, ProviderError,
@@ -24,6 +28,28 @@ use hull_runtime::{
 use hull_store::Store;
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
+
+#[test]
+fn auth_status_fails_instead_of_reporting_signed_out_when_credential_metadata_is_unreadable() {
+    let scratch = TempDir::new().unwrap();
+    let data_dir = scratch.path().join("hull-data");
+    hull_runtime::initialize_host_provider_routes(&data_dir).unwrap();
+    fs::write(data_dir.join("provider-auth.json"), b"not json").unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_hull"))
+        .args(["auth", "status", "--json"])
+        .env("HULL_DATA_DIR", &data_dir)
+        .env("HOME", scratch.path().join("home"))
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    assert_eq!(output.stdout, b"");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("could not inspect OAuth credential status"));
+    assert!(!stderr.contains("not json"));
+    assert!(!stderr.contains("signed_in"));
+}
 
 struct ReplyProvider(Arc<AtomicUsize>);
 
@@ -319,6 +345,78 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         )
         .await
         .unwrap();
+    let before_unavailable_route = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .next_cursor;
+    let unavailable_route_command = parse_args(&[
+        "seat".into(),
+        seat_argument.clone(),
+        "send".into(),
+        "Must not create an orphan assignment".into(),
+        "--json".into(),
+    ])
+    .unwrap();
+    let unavailable_route_error = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &unavailable_route_command.command,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(unavailable_route_error.contains("selected route is unavailable"));
+    assert!(unavailable_route_error.contains("no task was created"));
+    assert_eq!(
+        runtime
+            .events_after(project, before_unavailable_route)
+            .await
+            .unwrap()
+            .events,
+        Vec::new(),
+        "an unavailable saved route must fail before task or queue-item creation"
+    );
+
+    let before_invalid_source = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .next_cursor;
+    let invalid_source_command = parse_args(&[
+        "seat".into(),
+        seat_argument.clone(),
+        "send".into(),
+        "--route".into(),
+        "cli-test-route".into(),
+        "--source".into(),
+        format!("missing-route-source-{}.toml", CommandId::new()),
+        "Must fail before assignment".into(),
+        "--json".into(),
+    ])
+    .unwrap();
+    let invalid_source_error = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &invalid_source_command.command,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(invalid_source_error.contains("read route source"));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        runtime
+            .events_after(project, before_invalid_source)
+            .await
+            .unwrap()
+            .events,
+        Vec::new(),
+        "an unreadable explicit source must not record a task or assignment"
+    );
+
     let send_result = cli::execute(
         &runtime,
         project,

@@ -86,10 +86,36 @@ impl AppShell {
         if self.handle_user_model_tab(&normalized_key, event, window, cx) {
             return;
         }
-        if self.destination == AppDestination::Inbox {
+        let can_dismiss_import_notice = normalized_key == "escape"
+            && !event.is_held
+            && self.portable_import_notice.is_some()
+            && !self.ui.roster.sidebar_overlay
+            && self
+                .new_work
+                .as_ref()
+                .is_none_or(|composer| !composer.read(cx).is_open());
+        if matches!(
+            self.destination,
+            AppDestination::Inbox | AppDestination::HullConversation
+        ) {
+            let inbox_handles_escape = self.destination == AppDestination::Inbox
+                && self
+                    .inbox
+                    .as_ref()
+                    .is_some_and(|inbox| inbox.read(cx).shell_should_defer_escape());
+            if can_dismiss_import_notice && !inbox_handles_escape {
+                self.portable_import_notice = None;
+                window.prevent_default();
+                cx.notify();
+            }
             return;
         }
         self.handle_roster_key_down(event, window, cx);
+        if can_dismiss_import_notice {
+            self.portable_import_notice = None;
+            window.prevent_default();
+            cx.notify();
+        }
     }
 
     pub(super) fn handle_named_shortcut(
@@ -106,7 +132,7 @@ impl AppShell {
                 self.close_palette(window, cx);
             } else {
                 self.palette_notice = None;
-                self.remember_palette_focus();
+                self.remember_palette_focus(window, cx);
                 let selected_id = self
                     .selected_index
                     .and_then(|index| self.snapshot.seats.get(index))
@@ -183,8 +209,7 @@ impl AppShell {
             .is_some_and(|state| keymap::matches_state(event, ActionId::OpenInbox, state))
             && !event.is_held
         {
-            self.destination = AppDestination::Inbox;
-            self.initialize_inbox(window, cx);
+            self.enter_inbox(window, cx);
             if let Some(inbox) = &self.inbox {
                 inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
             }
@@ -531,7 +556,8 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let key = event.keystroke.key.as_str();
+        let normalized_key = event.keystroke.key.to_ascii_lowercase();
+        let key = normalized_key.as_str();
         let wide_mode = window.bounds().size.width >= px(960.);
         match key {
             "up" | "down"
@@ -575,7 +601,7 @@ impl AppShell {
                 }
                 self.selected_index = Some(self.rail_index);
                 self.started_seat_to_select = None;
-                self.destination = AppDestination::Seats;
+                self.set_destination(AppDestination::Seats, cx);
                 if !wide_mode {
                     focus_narrow_detail(&mut self.ui.roster);
                 }

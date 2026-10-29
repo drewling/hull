@@ -81,6 +81,14 @@ pub(super) fn sidebar_overlay(
         SIDEBAR_WIDTH
     };
     let height = (window.bounds().size.height - px(top)).max(px(0.));
+    let focused_handle = selection
+        .overlay_focus
+        .as_ref()
+        .map(|(_, focus)| focus.clone());
+    let mut overlay_selection = selection.clone();
+    if !anchored_to_rail {
+        overlay_selection.overlay_focus = None;
+    }
     let content = sidebar(
         window,
         cx,
@@ -99,7 +107,7 @@ pub(super) fn sidebar_overlay(
         project_notice,
         inbox_count,
         theme,
-        selection,
+        &overlay_selection,
         shell,
         provider_usage,
         switcher,
@@ -141,13 +149,32 @@ pub(super) fn sidebar_overlay(
         .priority(1)
         .into_any_element()
     } else {
-        div()
-            .absolute()
-            .top(px(0.))
-            .left(px(0.))
-            .h_full()
-            .child(panel)
-            .into_any_element()
+        let mut overlay = div().absolute().top(px(0.)).left(px(0.)).h_full();
+        if let Some(focus_handle) = focused_handle {
+            let escape_shell = shell.clone();
+            overlay = overlay
+                .track_focus(&focus_handle)
+                .tab_stop(true)
+                .capture_key_down(move |event, window, cx| {
+                    if event.keystroke.key.eq_ignore_ascii_case("escape") && !event.is_held {
+                        let handled = escape_shell
+                            .update(cx, |shell, cx| {
+                                if shell.ui.roster.sidebar_overlay {
+                                    shell.handle_roster_key_down(event, window, cx);
+                                    true
+                                } else {
+                                    false
+                                }
+                            })
+                            .unwrap_or(false);
+                        if handled {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    }
+                });
+        }
+        overlay.child(panel).into_any_element()
     }
 }
 
@@ -155,26 +182,19 @@ pub(super) fn fixture_appearance(system_appearance: WindowAppearance) -> WindowA
     crate::theme::effective_appearance(system_appearance)
 }
 
-pub(super) fn palette_footer(
-    palette: &PaletteState,
-    notice: Option<&str>,
-    theme: &Theme,
-) -> impl IntoElement {
-    let footer_status = notice.map_or_else(
-        || match palette.selected_result() {
-            Some(result) => match &result.availability {
-                Availability::Unavailable(_) => "Unavailable".to_owned(),
-                Availability::Available => match &result.id {
-                    PaletteResultId::Seat(_) => "Open".to_owned(),
-                    PaletteResultId::PromptCommand(_) => "Use".to_owned(),
-                    PaletteResultId::Command(PaletteCommandId::ClearSearch) => "Clear".to_owned(),
-                    PaletteResultId::Command(_) => "Run".to_owned(),
-                },
+pub(super) fn palette_footer(palette: &PaletteState, theme: &Theme) -> impl IntoElement {
+    let footer_status = match palette.selected_result() {
+        Some(result) => match &result.availability {
+            Availability::Unavailable(_) => "Unavailable".to_owned(),
+            Availability::Available => match &result.id {
+                PaletteResultId::Seat(_) => "Open".to_owned(),
+                PaletteResultId::PromptCommand(_) => "Use".to_owned(),
+                PaletteResultId::Command(PaletteCommandId::ClearSearch) => "Clear".to_owned(),
+                PaletteResultId::Command(_) => "Run".to_owned(),
             },
-            None => "Run".to_owned(),
         },
-        str::to_owned,
-    );
+        None => "Run".to_owned(),
+    };
     let result_count = palette.result_count();
     let count_label = if result_count == 1 {
         "1 result".to_owned()
@@ -183,6 +203,7 @@ pub(super) fn palette_footer(
     };
     div()
         .h(px(32.0))
+        .flex_shrink_0()
         .w_full()
         .px(px(11.0))
         .flex()
@@ -207,6 +228,20 @@ pub(super) fn palette_footer(
                 .child("Close"),
         )
         .child(count_label)
+}
+
+pub(super) fn palette_notice(notice: &str, theme: &Theme) -> impl IntoElement {
+    div()
+        .w_full()
+        .flex_shrink_0()
+        .px(px(spacing::SM))
+        .py(px(spacing::XS))
+        .border_t_1()
+        .border_color(theme.border)
+        .text_size(px(LABEL_SIZE))
+        .text_color(theme.text_faint)
+        .whitespace_normal()
+        .child(notice.to_owned())
 }
 
 pub(super) fn truncate_palette_query(query: &str, max_chars: usize) -> String {
@@ -287,13 +322,29 @@ pub(super) fn sidebar(
         .border_r_1()
         .border_color(theme.border);
 
+    let conversation_row = super::hull_conversation_sidebar::row(
+        window,
+        cx,
+        narrow,
+        theme,
+        selection.destination == AppDestination::HullConversation,
+        selection.hull_conversation_unread,
+        shell,
+    );
     if narrow {
         let project_home = selected_project
             .and_then(|project| project_home.filter(|home| home.project == project));
-        return narrow_sidebar(snapshot, project_home, theme, selection, shell, switcher);
+        return narrow_sidebar(
+            snapshot,
+            project_home,
+            theme,
+            selection,
+            shell,
+            (switcher, conversation_row),
+        );
     }
 
-    sidebar = sidebar.child(switcher);
+    sidebar = sidebar.child(switcher).child(conversation_row);
 
     if snapshot.screen == AppScreen::Loading {
         sidebar = sidebar
@@ -472,6 +523,7 @@ pub(super) fn sidebar_seat_roster(
         rail_index: selection.rail_index,
         keyboard_navigation_active: selection.keyboard_navigation_active,
         selected_index: selection.selected_index,
+        hull_conversation_unread: selection.hull_conversation_unread,
         overlay_focus: selection.overlay_focus.clone(),
         project_rail_focus: selection.project_rail_focus.clone(),
         project_tree_focus: selection.project_tree_focus.clone(),
@@ -537,7 +589,7 @@ pub(super) fn sidebar_seat_roster(
                             shell.selected_index = Some(seat_index);
                             shell.started_seat_to_select = None;
                             shell.rail_index = seat_index;
-                            shell.destination = AppDestination::Seats;
+                            shell.set_destination(AppDestination::Seats, cx);
                             cx.notify();
                         });
                     },
@@ -667,26 +719,15 @@ pub(super) fn visible_inbox_count(count: crate::decisions::InboxCountState) -> O
     }
 }
 
-pub(super) fn displayed_inbox_count(
-    count: crate::decisions::InboxCountState,
-    snoozed_count: usize,
-) -> crate::decisions::InboxCountState {
-    match count {
-        crate::decisions::InboxCountState::Ready(count) => {
-            crate::decisions::InboxCountState::Ready(count.saturating_sub(snoozed_count))
-        }
-        other => other,
-    }
-}
-
 pub(super) fn narrow_sidebar(
     snapshot: &AppSnapshot,
     project_home: Option<&crate::project_home::ProjectHomeModel>,
     theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
-    switcher: AnyElement,
+    header: (AnyElement, AnyElement),
 ) -> gpui::Div {
+    let (switcher, conversation_row) = header;
     let destination = selection.destination;
     let theme = *theme;
     let needs_you_badge = project_home.and_then(|home| match &home.needs_you {
@@ -720,6 +761,7 @@ pub(super) fn narrow_sidebar(
         .border_r_1()
         .border_color(theme.border)
         .child(switcher)
+        .child(conversation_row)
         .child(rail_inbox_button(
             &theme,
             destination == AppDestination::Inbox,
@@ -887,7 +929,7 @@ pub(super) fn rail_seat_row(
             let _ = shell.update(cx, |shell, cx| {
                 shell.selected_index = Some(index);
                 shell.rail_index = index;
-                shell.destination = AppDestination::Seats;
+                shell.set_destination(AppDestination::Seats, cx);
                 cx.notify();
             });
         })

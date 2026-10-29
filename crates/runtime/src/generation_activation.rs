@@ -22,6 +22,7 @@ pub(super) enum ActivationResult {
 }
 
 pub(super) struct GenerationActivation {
+    pub(super) _tool_activity: crate::tool_activity::ToolActivityRunGuard,
     pub(super) run: RunId,
     pub(super) attempt: AttemptId,
     pub(super) scope: Scope,
@@ -147,6 +148,8 @@ async fn activate_prepared(
         },
     )
     .await?;
+    runtime.inner.tool_activity.set_attempt(run, attempt);
+    let tool_activity = runtime.inner.tool_activity.finish_guard(run);
     let _ = runtime.inner.admitted.send(RunAdmitted {
         project: scope.project(),
         task,
@@ -166,6 +169,7 @@ async fn activate_prepared(
     )?;
 
     Ok(ActivationResult::Started(Box::new(GenerationActivation {
+        _tool_activity: tool_activity,
         run,
         attempt,
         scope,
@@ -233,6 +237,7 @@ pub(super) fn transcript_without_builtin_prompt(transcript_history: &[Message]) 
     transcript_history
         .iter()
         .filter(|message| !is_default_seat_system_message(message))
+        .filter(|message| !crate::prompt_context::is_instruction_warning(message))
         .cloned()
         .collect()
 }
@@ -461,7 +466,20 @@ mod tests {
             }],
         );
 
-        let history = [legacy.clone(), mixed_system.clone(), mixed_user.clone()];
+        let warning = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "Hull instruction warning: project instructions (AGENTS.md) was truncated."
+                    .into(),
+            }],
+        );
+        let history = [
+            legacy.clone(),
+            mixed_system.clone(),
+            mixed_user.clone(),
+            warning,
+        ];
         let (current, persisted) = default_system_message(&history);
         let projected = transcript_without_builtin_prompt(&history);
 

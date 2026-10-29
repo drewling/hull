@@ -11,13 +11,18 @@ Reset 2026-10-23 21:23Z: every order, PR, branch, queue item, deadline or plan i
 
 ## Open nits
 
+- Sidebar scroll viewport can expose a thin partially scrolled glyph under Inbox (`19eff6cd`, compact light/dark). Keyboard targets and footer remain visible; designer classified this as nonblocking. Improve the top edge without changing scroll indices. Owner: ui-impl, UI.
+
+- Portable import notice (#838): designer accepted the native import outcome on October 29. On the next notice-component touch, align its edges with the content column or use a flush banner; make Dismiss a compact right-aligned ghost button with hover/focus styling rather than a separate loose text row. Light-mode observation only, not a dark verdict.
+
 Parked review and design follow-ups. One line each: item, PR it came from, owner, UI or not. UI items go to slice 11. Non-UI items fold into the next PR that touches the file. Delete the line in the PR that fixes it. The reviewer keeps this list current.
 
+- Reuse the shared ComposerPill when host Hull chat gains authorized project routing; the initial chat-only composer intentionally has no project chips or microphone. Host conversation increment, core-impl-3 and ui-impl, UI.
+- Hull chat: align example chevrons, capture example hover/focus, and add inline Settings recovery for no-provider errors. Designer accepted light/dark empty and failed states at a05e21fb; these are nonblocking polish follow-ups, not proof of a real reply. core-impl-3, UI.
 - Separate the project-home Recently done accepted-work subset from other finished outcomes until Runtime has truthful durable status and result evidence. #800, design-architect, not UI.
 - Define a typed Runtime credential-resolution outcome before Project Home distinguishes credential blockers from other recovery states. Follow-up to #828, main-lead, not UI.
 - Shortcuts: native-window confirmation of click-away cancellation is still pending; the rendered GPUI regression now covers the pointer path. #672, ui-impl-2, UI.
-- Improve the learned evidence Show all/Show fewer focus ring against selected-card grey: use the full-strength shared focus-ring token at 2px, matching Inbox Reject/Accept, with no local color. Consider an optional chevron on Show all at the same time. #846, ui-impl-2, UI.
-- Reduce the learned Priorities selected-card tint so the focus ring is the strongest signal: keep tint on the header/evidence block only or use the hover token. This is shared selected-row styling; coordinate with its theme owner and do not fork the learned-screen style. #846, ui-impl-2, UI.
+- Consider an optional chevron on the learned evidence Show all control. #846 follow-up, ui-impl-2, UI.
 
 - README `learned.png` shows capture-seed text ("intentionally long capture example", "In review situation N"). The seed text is fixed in #478, so retake the image. #476, design-designer, not UI.
 - README `composer.png` shows a "Model unavailable" chip. Consider a signed-in capture. #476, design-designer, not UI.
@@ -31,15 +36,14 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Separate the project-home working/idle separator from the next status dot (comment 6406982407; also in PROGRESS item 5). #581, ui-impl-2, UI.
 - Capture or manually verify the project-home status-chip tooltip (comment 6406982407). #581, ui-impl-2, UI.
 - Replace the project-home role-first Seats list with the task-title-led wrapping chip strip (comment 6406982407; PROGRESS item 5). #581, ui-impl-2, UI.
-- Inbox Tab/Shift-Tab must reach the answer editor and options from a focused question row (comment 6407780079). #589, ui-impl-2, UI.
-- Move Inbox Refresh into the screen header's right slot as a ghost icon button with a tooltip (comment 6407780079). #589, ui-impl-2, UI.
+- Inbox Refresh keyboard activation remains unverified. Native light/dark captures at `261b0aed` show forward Tab reaching options and the answer editor; the bounded `11552ec3` native sequence shows Shift-Tab from the selected row reaching choices. Retain the unreached Refresh acceptance scope (comment 6407780079). #589, ui-impl-2, UI.
+- Model picker unavailable saved row: consider normal text ink for the saved disabled row and shorten its explanation to "No host default route configured". Designer accepted the visual fit at `11552ec3`; these are non-blocking follow-ups for the picker PR. ui-impl-2, UI.
 - Match the Routines Run now pill and adjacent overflow button heights at 900 wide (comment 6408005105). #596, ui-impl-2, UI.
 - Finish remaining raw Routines sizes, including editor widths; the page-frame 64/24/32 token fixes are already closed by #623. #596, ui-impl, UI.
 - Resume catalog integration after the quality pass: uncapped Anthropic still defaults to 4096; document unknown-model fallback/logging, OpenAI no-cap coverage and the separately authorized Haiku proof. #597, core-qa, not UI.
 - Remove duplicate first-load transcript messages: Loading transcript plus Loading transcript entries (comment 6409682153). #599, ui-impl, UI.
 - Closed by #657: the malformed-keymap state shows one Open keymap file action, in the error banner (offscreen before/after capture in #657). #621, design-designer, UI.
 - Visually verify routine-editor and delete-dialog token changes; #622 checked them by diff only because its capture click did not open the editor. #622, design-designer, UI.
-- Adopt shared list stepping in Shortcuts, without treating local text editing as a command binding. #635, ui-impl-2, UI.
 - Adopt shared list rows/stepping/age formatting in What Hull has learned where still hand-rolled. #635, ui-impl, UI.
 - Replace remaining hand-rolled shell focus-cycle/seat-index clamps with the scoped shared navigation helpers. #635, ui-impl-2, UI.
 - Extend shared loading/empty/error states to project home and seat view; Inbox now adopts the shared states, while #643 is Routines-only. #635/#643, ui-impl, UI.

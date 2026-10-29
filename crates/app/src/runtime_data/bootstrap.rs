@@ -1,7 +1,11 @@
 #[path = "decisions.rs"]
 mod decisions;
+#[path = "model_picker.rs"]
+pub(crate) mod model_picker;
 #[path = "new_work.rs"]
 pub(crate) mod new_work;
+#[path = "bootstrap/portable_project.rs"]
+mod portable_project;
 #[path = "bootstrap/project_contexts.rs"]
 mod project_contexts;
 #[path = "project_home.rs"]
@@ -13,6 +17,9 @@ pub(crate) mod routines;
 mod runtime_host;
 #[path = "seat_control.rs"]
 mod seat_control;
+#[cfg(test)]
+#[path = "bootstrap/test_support.rs"]
+pub(crate) mod test_support;
 #[path = "todo.rs"]
 pub(crate) mod todo;
 #[path = "transcript.rs"]
@@ -25,6 +32,7 @@ mod wake_consumer;
 #[path = "bootstrap/work_start_error.rs"]
 mod work_start_error;
 pub(crate) use decisions::{AnswerSubmissionError, InboxCountOutcome, ProposalTransitionError};
+pub(crate) use portable_project::PortableProjectFolderOutcome;
 pub(crate) use project_home::{ProjectHomeLoadOutcome, ProjectHomeTodo};
 pub use runtime_host::RuntimeHost;
 pub(crate) use seat_control::SeatControlRequest;
@@ -79,6 +87,7 @@ pub(crate) struct StartedRun {
     pub owner: SeatId,
     pub run: RunId,
     pub attempt: AttemptId,
+    pub tool_activity: Option<hull_runtime::ToolActivitySubscription>,
     pub provisional: broadcast::Receiver<ProvisionalOutput>,
     pub completion: oneshot::Receiver<Result<CommandReceipt, RuntimeError>>,
 }
@@ -399,7 +408,6 @@ pub struct RuntimeProjectData {
 }
 
 pub(crate) struct DefaultRoutePresentation {
-    pub model: Option<String>,
     pub disabled_reason: Option<String>,
 }
 
@@ -796,6 +804,7 @@ impl RuntimeProjectData {
         })?;
         let run = RunId::new();
         let attempt = AttemptId::new();
+        let tool_activity = self.runtime.prepare_tool_activity(run, attempt).ok();
         let provisional = self.runtime.subscribe_provisional();
         let runtime = self.runtime.clone();
         let input = DeliverSeatMessageInput {
@@ -840,6 +849,7 @@ impl RuntimeProjectData {
             owner: seat.seat,
             run,
             attempt,
+            tool_activity,
             provisional,
             completion,
         }))
@@ -960,12 +970,10 @@ impl RuntimeProjectData {
         let settings = self.current_route_settings();
         match settings.and_then(|settings| Self::resolve_default_route_with_settings(&settings)) {
             Ok(route) => DefaultRoutePresentation {
-                model: Some(route.model),
                 disabled_reason: (!route.has_credential_metadata)
                     .then(|| sign_in_reason(route.provider_name)),
             },
             Err(reason) => DefaultRoutePresentation {
-                model: None,
                 disabled_reason: Some(reason),
             },
         }
@@ -1202,6 +1210,21 @@ impl RuntimeProjectData {
         self.run_on_executor(async move {
             runtime
                 .project_list_changes_after(cursor)
+                .await
+                .map_err(ProjectLoadError::from)
+        })
+        .await
+    }
+
+    pub(crate) async fn project_list_changes_through(
+        &self,
+        cursor: EventCursor,
+        high_water: EventCursor,
+    ) -> Result<ProjectListChangePage, ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        self.run_on_executor(async move {
+            runtime
+                .project_list_changes_through(cursor, high_water)
                 .await
                 .map_err(ProjectLoadError::from)
         })
@@ -1519,6 +1542,7 @@ impl RuntimeProjectData {
         let owner = plan.create.owner;
         let run = plan.run;
         let attempt = plan.attempt;
+        let tool_activity = runtime.prepare_tool_activity(run, attempt).ok();
         let message = plan.authored_message.clone();
         let (completion_tx, mut completion) = oneshot::channel();
         let generate = RuntimeCommand::Generate {
@@ -1543,7 +1567,7 @@ impl RuntimeProjectData {
             tokio::select! {
                 event = admitted.recv() => match event {
                     Ok(event) if event.project == project && event.task == task && event.run == run && event.attempt == attempt && event.owner == owner => {
-                        return Ok(StartedRun { project, task, owner, run, attempt, provisional, completion });
+                        return Ok(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion });
                     }
                     Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
                     Err(broadcast::error::RecvError::Closed) => return Err(WorkStartError::safe(
@@ -1566,7 +1590,7 @@ impl RuntimeProjectData {
                     if receipt_confirms_run || has_matching_admission(&mut admitted, project, task, run, attempt, owner) {
                         let (completion_tx, completion) = oneshot::channel();
                         let _ = completion_tx.send(result);
-                        return Ok(StartedRun { project, task, owner, run, attempt, provisional, completion });
+                        return Ok(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion });
                     }
                     match result {
                         Err(error) => return Err(WorkStartError::runtime(

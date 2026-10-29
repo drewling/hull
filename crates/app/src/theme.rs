@@ -243,6 +243,7 @@ pub const SEAT_ROW_HEIGHT: f32 = crate::sidebar::ROW_HEIGHT;
 pub const PROJECT_LIST_ROW_HEIGHT: f32 = 28.0;
 pub const SIDEBAR_TREE_VIEWPORT_TOP_INSET: f32 = 8.0;
 pub const SIDEBAR_TREE_VIEWPORT_BOTTOM_INSET: f32 = 44.0;
+pub const SIDEBAR_NAV_ICON_SIZE: f32 = 14.0;
 pub const SIDEBAR_HEADER_HEIGHT: f32 = 28.0;
 pub const SIDEBAR_HEADER_INSET_X: f32 = 12.0;
 // The button's text side bearing contributes 1 px to the measured visual gap.
@@ -300,12 +301,21 @@ pub const PROJECT_COUNT_BADGE_RAIL_OFFSET: f32 = 6.0;
 pub const PROJECT_COUNT_BADGE_RING_WIDTH: f32 = 2.0;
 /// The coloured status dot in chips and rows.
 pub const STATUS_DOT_SIZE: f32 = 6.0;
+/// Loader 2 slots preserve the same footprint across active waiting states.
+pub const WAITING_MARK_INLINE_SIZE: f32 = 16.0;
+pub const TRANSCRIPT_STATUS_ROW_HEIGHT: f32 = 36.0;
+pub const WAITING_MARK_HERO_SIZE: f32 = 48.0;
 /// The seat chat column (seat-view spec: centred, max 720).
 pub const CHAT_COLUMN_MAX_WIDTH: f32 = 720.0;
+/// Multiline host-chat input line height, paired with `COMPOSER_INPUT_SIZE`.
+pub const HULL_CHAT_COMPOSER_LINE_HEIGHT: f32 = 20.0;
 /// The composer pill.
 pub const COMPOSER_MAX_WIDTH: f32 = 640.0;
+pub const MODEL_MENU_MAX_WIDTH: f32 = 360.0;
 /// The command palette search field.
 pub const PALETTE_SEARCH_HEIGHT: f32 = 44.0;
+/// Room for the wrapped incomplete-discovery notice above the palette legend.
+pub const PALETTE_NOTICE_RESERVE_HEIGHT: f32 = 64.0;
 /// Confirm and small form dialogs.
 pub const DIALOG_WIDTH: f32 = 420.0;
 

@@ -282,8 +282,7 @@ impl AppShell {
         self.close_palette(window, cx);
         match command {
             PaletteCommandId::OpenInbox => {
-                self.destination = AppDestination::Inbox;
-                self.initialize_inbox(window, cx);
+                self.enter_inbox(window, cx);
                 if let Some(inbox) = &self.inbox {
                     inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
                 }
@@ -346,7 +345,7 @@ impl AppShell {
                 .map(|seat| (seat.project, seat.seat))
         });
         self.close_palette(window, cx);
-        self.destination = AppDestination::Seats;
+        self.set_destination(AppDestination::Seats, cx);
         let Some((project, seat)) = selected else {
             self.palette_notice = Some("Select a seat first".to_owned());
             cx.notify();
@@ -374,7 +373,7 @@ impl AppShell {
             .selected_index
             .is_some_and(|index| index < self.snapshot.seats.len())
         {
-            self.destination = AppDestination::Seats;
+            self.set_destination(AppDestination::Seats, cx);
             cx.notify();
         }
     }

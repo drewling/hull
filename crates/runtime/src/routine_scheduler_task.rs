@@ -227,12 +227,13 @@ async fn scan_and_fire(
     if !enabled {
         return Ok(None);
     }
-    let resync = resync_deadline(now).expect("bounded resynchronization deadline");
-    Ok(Some(
-        earliest
-            .filter(|due| *due > now)
-            .map_or(resync, |due| due.min(resync)),
-    ))
+    // A host clock can reach the timestamp range boundary. Keep any representable due
+    // deadline; otherwise wait for edits or shutdown rather than panicking or spinning.
+    Ok(earliest
+        .filter(|due| *due > now)
+        .into_iter()
+        .chain(resync_deadline(now))
+        .min())
 }
 
 fn resync_deadline(now: Timestamp) -> Option<Timestamp> {

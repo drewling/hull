@@ -1,10 +1,21 @@
 use super::{
-    Actor, AggregateId, CommandId, CommitReceipt, CreateMissionInput, CreateSliceInput,
-    CreateWorkInput, DomainEvent, ProjectId, QueueItemId, Scope, SeatId, Store, StoreError, TaskId,
-    append_event, payload_hash, replay_receipt, save_receipt, validate_project_exists,
-    validate_scope_parents, validate_seat_membership,
+    Actor, AggregateId, ArtifactRef, CommandId, CommitReceipt, CreateMissionInput,
+    CreateSliceInput, CreateWorkInput, DomainEvent, ProjectId, QueueItemId, Scope, SeatId, Store,
+    StoreError, TaskId, append_event, parse_id, payload_hash, replay_receipt, save_receipt,
+    validate_project_exists, validate_scope_parents, validate_seat_membership,
 };
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
+
+/// Input for atomically creating a task, its first obligation, and its pinned user message.
+pub struct CreateTaskWithInput {
+    pub command_id: CommandId,
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub title: String,
+    pub queue_item: QueueItemId,
+    pub owner: SeatId,
+    pub input: ArtifactRef,
+}
 
 impl Store {
     /// Creates a mission in a project and records its event and receipt atomically.
@@ -297,4 +308,213 @@ impl Store {
             Ok(receipt)
         })
     }
+
+    /// Creates a project-scoped task, its first queue obligation, and its exact input pin in one
+    /// transaction. The artifact itself must already be durable and is verified by Runtime before
+    /// this method is called.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the replay payload conflicts, the project or artifact scope is
+    /// invalid, or any database or serialization operation fails.
+    pub fn create_task_with_input(
+        &self,
+        input: CreateTaskWithInput,
+    ) -> Result<CommitReceipt, StoreError> {
+        let CreateTaskWithInput {
+            command_id,
+            project,
+            task,
+            title,
+            queue_item,
+            owner,
+            input,
+        } = input;
+        let payload_hash = payload_hash(
+            "create_task_with_input_v1",
+            &(project, task, &title, queue_item, owner, &input),
+        )?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                return Ok(receipt);
+            }
+            validate_task_input_artifact(project, &input)?;
+            validate_project_exists(&transaction, project)?;
+            let scope = Scope::new(project, None, None)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            validate_scope_parents(&transaction, &scope)?;
+            validate_seat_membership(&transaction, project, owner)?;
+            transaction.execute(
+                "INSERT INTO tasks(id, project_id, title) VALUES (?1, ?2, ?3)",
+                params![task.to_string(), project.to_string(), title],
+            )?;
+            transaction.execute(
+                "INSERT INTO queue_items(id, task_id, owner, state) VALUES (?1, ?2, ?3, 'pending')",
+                params![queue_item.to_string(), task.to_string(), owner.to_string()],
+            )?;
+            transaction.execute(
+                "INSERT INTO work_execution_inputs(task_id,project_id,revision,artifact_json)
+                 VALUES(?1,?2,1,?3)",
+                params![
+                    task.to_string(),
+                    project.to_string(),
+                    serde_json::to_string(&input)?
+                ],
+            )?;
+            let created = append_event(
+                &transaction,
+                &scope,
+                AggregateId::Task(task),
+                1,
+                command_id,
+                Actor::User,
+                DomainEvent::TaskCreated {
+                    task,
+                    title: title.clone(),
+                },
+            )?;
+            append_event(
+                &transaction,
+                &scope,
+                AggregateId::QueueItem(queue_item),
+                1,
+                command_id,
+                Actor::User,
+                DomainEvent::QueueItemCreated {
+                    task,
+                    item: queue_item,
+                    owner,
+                    predecessor: None,
+                },
+            )?;
+            let pinned = append_event(
+                &transaction,
+                &scope,
+                AggregateId::Task(task),
+                2,
+                command_id,
+                Actor::User,
+                DomainEvent::WorkExecutionInputPinned {
+                    task,
+                    revision: 1,
+                    artifact: input,
+                },
+            )?;
+            let receipt = CommitReceipt {
+                command_id,
+                first_cursor: Some(created),
+                last_cursor: Some(pinned),
+                task: Some(task),
+                queue_item: Some(queue_item),
+            };
+            save_receipt(&transaction, &payload_hash, &receipt)?;
+            transaction.commit()?;
+            Ok(receipt)
+        })
+    }
+
+    /// Returns the durable input artifact pinned to a task in the requested project.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::TaskNotFound`] or [`StoreError::ProjectNotFound`] when the task is
+    /// absent or belongs to another project, and a database or decoding error on corrupt state.
+    pub fn task_execution_input(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+    ) -> Result<Option<ArtifactRef>, StoreError> {
+        self.with_connection(|connection| {
+            let task_project: Option<String> = connection
+                .query_row(
+                    "SELECT project_id FROM tasks WHERE id=?1",
+                    [task.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let task_project = task_project.ok_or(StoreError::TaskNotFound)?;
+            if parse_id::<ProjectId>(&task_project)? != project {
+                return Err(StoreError::ProjectNotFound);
+            }
+            let artifact: Option<String> = connection
+                .query_row(
+                    "SELECT artifact_json FROM work_execution_inputs WHERE task_id=?1 AND project_id=?2",
+                    params![task.to_string(), project.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            artifact
+                .map(|artifact| serde_json::from_str(&artifact).map_err(StoreError::from))
+                .transpose()
+        })
+    }
+
+    /// Returns a pinned input only while its task has one unblocked pending obligation owned by
+    /// `owner` and no admitted run. This permits retry after a pre-admission failure without
+    /// replaying work that may already have reached a provider.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::TaskNotFound`] or [`StoreError::ProjectNotFound`] for an absent or
+    /// mis-scoped task, [`StoreError::TaskInputNotRetryable`] when the task is not safely retryable,
+    /// or a database/decoding error for corrupt state.
+    pub fn task_execution_input_for_retry(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+        owner: SeatId,
+    ) -> Result<ArtifactRef, StoreError> {
+        self.with_connection(|connection| {
+            let eligibility: Option<(String, i64, i64, bool)> = connection
+                .query_row(
+                    "SELECT t.project_id,
+                            (SELECT COUNT(*) FROM queue_items q WHERE q.task_id=t.id AND q.state='pending'),
+                            (SELECT COUNT(*) FROM queue_items q WHERE q.task_id=t.id AND q.state='pending' AND q.owner=?2 AND q.blocked_reason IS NULL),
+                            EXISTS(SELECT 1 FROM runs r WHERE r.task_id=t.id)
+                       FROM tasks t WHERE t.id=?1",
+                    params![task.to_string(), owner.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .optional()?;
+            let Some((task_project, pending_count, owned_pending_count, has_run)) = eligibility
+            else {
+                return Err(StoreError::TaskNotFound);
+            };
+            if parse_id::<ProjectId>(&task_project)? != project {
+                return Err(StoreError::ProjectNotFound);
+            }
+            if pending_count != 1 || owned_pending_count != 1 || has_run {
+                return Err(StoreError::TaskInputNotRetryable);
+            }
+            let artifact: Option<String> = connection
+                .query_row(
+                    "SELECT artifact_json FROM work_execution_inputs WHERE task_id=?1 AND project_id=?2",
+                    params![task.to_string(), project.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            artifact
+                .map(|artifact| serde_json::from_str(&artifact).map_err(StoreError::from))
+                .transpose()?
+                .ok_or(StoreError::WorkExecutionInputNotFound)
+        })
+    }
+}
+
+fn validate_task_input_artifact(project: ProjectId, input: &ArtifactRef) -> Result<(), StoreError> {
+    let artifact_path = input.path.as_str();
+    let project_namespace = project.to_string();
+    if artifact_path
+        .split_once('/')
+        .is_none_or(|(namespace, relative)| namespace != project_namespace || relative.is_empty())
+        || input
+            .media_type
+            .as_deref()
+            .is_some_and(|media_type| media_type != "application/json")
+    {
+        return Err(StoreError::InvalidWorkExecutionInput);
+    }
+    Ok(())
 }

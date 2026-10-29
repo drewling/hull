@@ -41,12 +41,16 @@ pub enum RuntimeError {
     ShuttingDown,
     #[error("run is not active in this Runtime")]
     RunNotActive,
+    #[error("tool activity is already observed for this run")]
+    ToolActivityAlreadyObserved,
     #[error("requested provider route is not configured")]
     UnknownRoute,
     #[error("configured route or adapter does not satisfy required capabilities")]
     UnsupportedCapability,
     #[error("provider route settings changed before generation admission")]
     ProviderRouteSettingsChanged,
+    #[error("the saved seat model route is unavailable or no longer matches host configuration")]
+    SeatModelRouteUnavailable,
     #[error("ordered provider route set is empty, duplicated, or exceeds the attempt bound")]
     InvalidRouteSet,
     #[error("provider proposed a tool call, but no matching tool is registered")]
@@ -95,6 +99,10 @@ pub enum RuntimeError {
     ContextSourceUnavailable,
     #[error("project instructions could not be read from the registered project root")]
     ContextSourceUnavailableCause(#[source] ContextSourceCause),
+    #[error("the requested project seat is unavailable for prompt inspection")]
+    PromptContextSeatUnavailable,
+    #[error("instruction source must be a regular file no larger than 1048576 bytes: {0:?}")]
+    PromptInstructionSourceLimit(std::path::PathBuf),
     #[error("seat turn limit must be greater than zero")]
     InvalidSeatTurnLimit,
     #[error("tool execution outcome is uncertain and requires reconciliation")]
@@ -129,6 +137,8 @@ pub enum RuntimeError {
     TerminalRejected,
     #[error("task execution input artifact is invalid or unsupported")]
     InvalidWorkExecutionInput,
+    #[error("task execution input predates retry-option pinning and cannot be retried safely")]
+    TaskRetryOptionsUnavailable,
     #[error("user-model import selection is invalid: {0}")]
     UserModelImport(#[source] crate::ImportParseError),
     #[error("user-model input or scope is invalid")]
