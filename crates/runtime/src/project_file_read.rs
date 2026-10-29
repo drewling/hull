@@ -10,6 +10,10 @@ use std::{
 use tokio::task::JoinError;
 use tokio_util::sync::CancellationToken;
 
+mod open;
+mod paging;
+use open::open as open_project_file;
+
 impl Runtime {
     pub(super) async fn project_file_read(
         &self,
@@ -32,6 +36,29 @@ impl Runtime {
                 .to_owned(),
         )
         .map_err(|_| RuntimeError::InvalidToolArguments)?;
+        if ["offset", "max_bytes", "version"]
+            .iter()
+            .any(|field| call.arguments().get(field).is_some())
+        {
+            // A page never establishes whole-file edit authority, even after prior pages.
+            crate::project_edit::invalidate_read(
+                self,
+                project,
+                context.owner.seat,
+                context.run,
+                relative.as_str(),
+            );
+            let request = match paging::Request::parse(call.arguments()) {
+                Ok(request) => request,
+                Err(error) => return Ok(error.outcome()),
+            };
+            return tokio::task::spawn_blocking(move || {
+                paging::read(&root, &relative, &request, &cancellation)
+                    .unwrap_or_else(|error| error.outcome())
+            })
+            .await
+            .map_err(project_read_worker_failure);
+        }
         let read_path = relative.clone();
         let text = tokio::task::spawn_blocking(move || read_project_text(&root, &read_path))
             .await
