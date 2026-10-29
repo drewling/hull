@@ -177,7 +177,7 @@ impl OffscreenCapture {
             let _ = writeln!(
                 manifest,
                 "file '{filename}'\nduration {:.6}",
-                (next - *at).as_secs_f64()
+                next.saturating_sub(*at).as_secs_f64()
             );
         }
         if let Some((filename, _)) = samples.last() {
