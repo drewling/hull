@@ -11,9 +11,7 @@ use keyboard::{
     named_inbox_key_action, proposal_action_is_available,
 };
 #[cfg(test)]
-use keyboard::{
-    InboxKeyContext, InboxTabTarget, inbox_key_action, inbox_tab_target, voice_capture_blocks_key,
-};
+use keyboard::{InboxKeyContext, inbox_key_action, voice_capture_blocks_key};
 
 pub(crate) fn inbox_editor_tab_bindings() -> [gpui::KeyBinding; 2] {
     keyboard::editor_tab_bindings()
