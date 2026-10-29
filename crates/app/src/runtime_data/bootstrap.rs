@@ -273,7 +273,7 @@ enum ReadAdmission {
     Closed,
 }
 
-struct ReadTracker {
+pub(super) struct ReadTracker {
     reads: Mutex<Reads>,
     changed: Notify,
 }
@@ -298,7 +298,7 @@ impl ReadTracker {
         })
     }
 
-    fn begin_operation(self: &Arc<Self>) -> Option<ReadGuard> {
+    pub(super) fn begin_operation(self: &Arc<Self>) -> Option<ReadGuard> {
         let mut reads = self
             .reads
             .lock()
@@ -363,7 +363,7 @@ impl ReadTracker {
     }
 }
 
-struct ReadGuard {
+pub(super) struct ReadGuard {
     tracker: Arc<ReadTracker>,
     foreground: bool,
 }

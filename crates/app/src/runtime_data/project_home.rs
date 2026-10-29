@@ -424,7 +424,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("hull-project-home-{}", Uuid::now_v7()));
         fs::create_dir_all(&root).unwrap();
         let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
-        let data = host.data();
+        let data = super::super::test_support::create_host_project(&host);
         let selection = ProjectSelection::new(data.project(), CommandId::new());
         let outcome = block_on_without_tokio(data.load_project_home(selection));
         assert_eq!(outcome.selection, selection);

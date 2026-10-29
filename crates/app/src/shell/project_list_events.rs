@@ -467,7 +467,7 @@ mod tests {
                 shell.destination = AppDestination::ProjectHome;
                 shell.project_items = initial.page.projects.clone();
                 shell.project_list_next_offset = initial.page.next_offset;
-                shell.start_project_list_event_consumer(data.clone(), initial_cursor, cx);
+                shell.start_project_list_event_consumer(data.host_data(), initial_cursor, cx);
             });
             ProjectListHarness { shell }
         });
@@ -550,7 +550,7 @@ mod tests {
                 shell.destination = AppDestination::ProjectHome;
                 shell.project_items = initial.page.projects.clone();
                 shell.project_list_next_offset = initial.page.next_offset;
-                shell.start_project_list_event_consumer(data.clone(), initial_cursor, cx);
+                shell.start_project_list_event_consumer(data.host_data(), initial_cursor, cx);
             });
             ProjectListHarness { shell }
         });

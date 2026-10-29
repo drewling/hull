@@ -159,9 +159,10 @@ impl RuntimeHost {
     }
 
     pub(crate) fn hull_conversation_controller(&self) -> super::super::HullConversationController {
-        super::super::HullConversationController::new(
+        super::super::HullConversationController::from_host(
             self.data.runtime.clone(),
             self.data.executor.clone(),
+            self.data.tracker.clone(),
         )
     }
 
