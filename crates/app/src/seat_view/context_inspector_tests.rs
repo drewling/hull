@@ -1,0 +1,181 @@
+use super::*;
+use crate::seat_view::SeatView;
+use gpui::{Entity, Render};
+use hull_core::{CommandId, ProjectId, SeatId};
+use hull_runtime::{Runtime, RuntimeCommand, Store};
+
+struct SeatHarness(Entity<SeatView>);
+impl Render for SeatHarness {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+fn preview_fixture(
+    root: &std::path::Path,
+    executor: &tokio::runtime::Runtime,
+) -> (
+    Runtime,
+    RuntimeProjectData,
+    SeatViewTarget,
+    hull_core::SeatView,
+) {
+    let runtime = Runtime::new(
+        Store::open(root.join("hull.sqlite")).unwrap(),
+        root.join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let project = ProjectId::new();
+    let seat_id = SeatId::new();
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Preview project".into(),
+            root: Some(root.to_owned()),
+        }))
+        .unwrap();
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat: seat_id,
+            name: "Builder".into(),
+            role: "implementer".into(),
+        }))
+        .unwrap();
+    let seat = executor
+        .block_on(runtime.seat_view_snapshot(project, 10))
+        .unwrap()
+        .seats
+        .remove(0);
+    let data = RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Preview project",
+    );
+    let target = SeatViewTarget {
+        project,
+        seat: seat_id,
+        epoch: 1,
+    };
+    (runtime, data, target, seat)
+}
+
+fn assert_truncated_preview(panel: &ContextInspector, window: &Window) {
+    let PreviewState::Ready(snapshot) = &panel.state else {
+        panic!("preview should be ready")
+    };
+    assert_eq!(snapshot.layers.first().unwrap().kind, PromptLayerKind::Base);
+    assert!(
+        snapshot
+            .layers
+            .iter()
+            .any(|layer| layer.kind == PromptLayerKind::ProjectInstructions && layer.truncated)
+    );
+    assert!(panel.focus.is_focused(window));
+}
+
+#[gpui::test]
+async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, target, seat) = preview_fixture(root.path(), &executor);
+    let instructions = root.path().join("AGENTS.md");
+    std::fs::write(
+        &instructions,
+        "x".repeat(hull_runtime::prompt_context::MAX_INSTRUCTION_BYTES + 1),
+    )
+    .unwrap();
+    let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        SeatHarness(
+            cx.new(|cx| SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx)),
+        )
+    });
+    let view = window.update(|_, cx| harness.read(cx).0.clone());
+    let panel = window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("Keep my unsent draft", window, cx);
+            });
+            view.open_prompt_context(window, cx);
+            view.context_inspector.clone().unwrap()
+        })
+    });
+    window
+        .condition(&panel, |panel, _| {
+            matches!(panel.state, PreviewState::Ready(_))
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(
+            view.read(cx).editor.read(cx).value(),
+            "Keep my unsent draft"
+        );
+        assert!(!view.read(cx).composer_sending);
+        assert_truncated_preview(panel.read(cx), window);
+    });
+    window.simulate_keystrokes("down right");
+    window.update(|_, cx| {
+        let panel = panel.read(cx);
+        assert_eq!(panel.selected, Some(1));
+        assert_eq!(panel.expanded, Some(1));
+    });
+    // Invalid UTF-8 is a real source read failure, not an injected UI state.
+    std::fs::write(&instructions, [0xff]).unwrap();
+    window.update(|_, cx| panel.update(cx, ContextInspector::load));
+    window
+        .condition(&panel, |panel, _| {
+            matches!(panel.state, PreviewState::Failed(_))
+        })
+        .await;
+    window.update(|_, cx| {
+        assert!(
+            matches!(&panel.read(cx).state, PreviewState::Failed(reason) if !reason.is_empty())
+        );
+    });
+    std::fs::write(&instructions, "Repaired instructions").unwrap();
+    window.update(|_, cx| panel.update(cx, ContextInspector::load));
+    window
+        .condition(&panel, |panel, _| {
+            matches!(panel.state, PreviewState::Ready(_))
+        })
+        .await;
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        assert!(!view.read(cx).context_open);
+        assert!(view.read(cx).editor.focus_handle(cx).is_focused(window));
+        assert_eq!(
+            view.read(cx).editor.read(cx).value(),
+            "Keep my unsent draft"
+        );
+    });
+    // The local command must remain usable with no configured provider route.
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor
+                .update(cx, |editor, cx| editor.set_value("/context", window, cx));
+            view.send_message(cx);
+        });
+    });
+    window.condition(&view, |view, _| view.context_open).await;
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).editor.read(cx).value(), "/context");
+        assert!(!view.read(cx).composer_sending);
+    });
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
