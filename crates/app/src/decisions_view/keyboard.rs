@@ -6,6 +6,98 @@ use gpui::{Context, Focusable, Window, px};
 use std::time::Instant;
 
 impl DecisionsView {
+    pub(super) fn handle_inbox_key_at_focus(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        forced_focus: Option<InboxFocusStop>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.handle_confirmation_key(event, window, cx) {
+            return true;
+        }
+        let keymap = cx.try_global::<crate::keymap::KeymapState>();
+        let named_action = named_inbox_key_action(event, keymap);
+        let key = event.keystroke.key.to_ascii_lowercase();
+        let editor_focused = self.editor.read(cx).focus_handle(cx).is_focused(window);
+        let choice_focused = self.choice_focus_handle.is_focused(window);
+        let row_focused = self.row_focus_handle.is_focused(window);
+        let snooze_undo_focused = self.snooze_undo_focus_handle.is_focused(window);
+        let focus = forced_focus.unwrap_or(if editor_focused {
+            InboxFocusStop::Editor
+        } else if choice_focused {
+            InboxFocusStop::Choices
+        } else if row_focused {
+            InboxFocusStop::Row
+        } else if snooze_undo_focused {
+            InboxFocusStop::SnoozeUndo
+        } else {
+            InboxFocusStop::Other
+        });
+        if self.handle_inbox_tab_key(event, focus, window, cx) {
+            return true;
+        }
+        // Native controls own plain activation keys. Keep Inbox commands on its
+        // root, rows, choices and editor, without stealing a focused button click.
+        let plain_activation = matches!(key.as_str(), "enter" | "return" | "space")
+            && !event.keystroke.modifiers.platform
+            && !event.keystroke.modifiers.control
+            && !event.keystroke.modifiers.alt
+            && !event.keystroke.modifiers.shift;
+        if focus == InboxFocusStop::Other
+            && !self.focus_handle.is_focused(window)
+            && window.focused(cx).is_some()
+            && plain_activation
+        {
+            return false;
+        }
+        if focus == InboxFocusStop::SnoozeUndo
+            && plain_activation
+            && let Some(id) = self
+                .snoozed_toast
+                .filter(|id| self.notices.toast.is_some() && self.state.snoozed.contains(id))
+        {
+            if !event.is_held {
+                self.undo_snooze(id, window, cx);
+            }
+            window.prevent_default();
+            return true;
+        }
+        let route = self.inbox_key_route_at_focus(named_action, focus, event, &key);
+        match route {
+            InboxKeyRoute::AnswerManual => {
+                self.answer_manual_draft(cx);
+                window.prevent_default();
+                true
+            }
+            InboxKeyRoute::AnswerChoice => {
+                self.answer_selected_choice(cx);
+                window.prevent_default();
+                true
+            }
+            InboxKeyRoute::Action(action) => self.dispatch_inbox_action(action, window, cx),
+            InboxKeyRoute::LocalChoice => detail::handle_choice_key(self, event, window, cx),
+            InboxKeyRoute::PassThrough => false,
+            InboxKeyRoute::Fallback => {
+                let context = InboxKeyContext {
+                    detail_open: self.detail_open,
+                    can_snooze: self.state.can_answer(),
+                    proposal_action: if self.current_proposal_is_actionable() {
+                        InboxActionAvailability::Available
+                    } else {
+                        InboxActionAvailability::Unavailable
+                    },
+                };
+                let action = if matches!(key.as_str(), "j" | "k" | "h" | "enter") {
+                    InboxKeyAction::Unhandled
+                } else {
+                    inbox_key_action(&key, context)
+                };
+                self.dispatch_inbox_action(action, window, cx)
+            }
+        }
+    }
+
     // Tab follows the visible detail, not the narrow-layout navigation flag.
     pub(super) fn handle_inbox_tab_key(
         &mut self,
