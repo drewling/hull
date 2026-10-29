@@ -46,7 +46,18 @@ impl AppShell {
                         break;
                     };
                     subscription = next_subscription;
-                    if page.changed_projects.is_empty() {
+                    let inbox_projects = page
+                        .changed_decision_projects
+                        .iter()
+                        .chain(page.changed_seat_name_projects.iter())
+                        .chain(page.changed_projects.iter())
+                        .copied()
+                        .collect::<std::collections::HashSet<_>>()
+                        .into_iter()
+                        .collect::<Vec<_>>();
+                    let mut inbox_projects = inbox_projects;
+                    inbox_projects.sort_unstable();
+                    if page.changed_projects.is_empty() && inbox_projects.is_empty() {
                         if !subscription.acknowledge(page.next_cursor) {
                             break;
                         }
@@ -54,20 +65,33 @@ impl AppShell {
                         continue;
                     }
 
-                    match refresh_project_list_after_page(&data, &this, cx, page.next_cursor).await
-                    {
-                        RefreshResult::Applied => {
+                    let project_list_result = if page.changed_projects.is_empty() {
+                        RefreshResult::Applied
+                    } else {
+                        refresh_project_list_after_page(&data, &this, cx, page.next_cursor).await
+                    };
+                    let inbox_result = if inbox_projects.is_empty() {
+                        RefreshResult::Applied
+                    } else if matches!(project_list_result, RefreshResult::Retry) {
+                        // A membership refresh failed, so the existing sidebar IDs are
+                        // not a trustworthy basis for the global Inbox count.
+                        RefreshResult::Retry
+                    } else {
+                        refresh_inbox_after_page(&data, &this, cx, &inbox_projects).await
+                    };
+                    match (project_list_result, inbox_result) {
+                        (RefreshResult::Applied, RefreshResult::Applied) => {
                             if !subscription.acknowledge(page.next_cursor) {
                                 break;
                             }
                             cursor = page.next_cursor;
                         }
-                        RefreshResult::Retry => {
+                        (RefreshResult::Stale, _) | (_, RefreshResult::Stale) => break 'consumer,
+                        _ => {
                             if data.wait_for_project_event_retry().await.is_err() {
                                 break 'consumer;
                             }
                         }
-                        RefreshResult::Stale => break 'consumer,
                     }
                 }
             }
@@ -75,6 +99,7 @@ impl AppShell {
     }
 }
 
+#[derive(Clone, Copy)]
 enum RefreshResult {
     Applied,
     Retry,
@@ -117,19 +142,68 @@ async fn refresh_project_list_after_page(
             shell.project_items = window.projects;
             shell.project_list_next_offset = window.next_offset;
             shell.project_list_error = false;
-            if shell.project_list_next_offset.is_none() {
-                shell.refresh_inbox_count(cx);
-            }
             cx.notify();
             RefreshResult::Applied
         } else {
             shell.project_list_error = true;
+            shell.inbox_count = crate::decisions::InboxCountState::Failed;
             cx.notify();
             RefreshResult::Retry
         }
     }) {
         Ok(result) => result,
         Err(_) => RefreshResult::Stale,
+    }
+}
+
+async fn refresh_inbox_after_page(
+    data: &RuntimeProjectData,
+    this: &gpui::WeakEntity<AppShell>,
+    cx: &mut gpui::AsyncApp,
+    changed_projects: &[hull_core::ProjectId],
+) -> RefreshResult {
+    let Ok((projects, epoch, inbox_refresh)) = this.update(cx, |shell, cx| {
+        shell.inbox_count_epoch = shell.inbox_count_epoch.wrapping_add(1);
+        let epoch = shell.inbox_count_epoch;
+        shell.inbox_count = crate::decisions::InboxCountState::Loading;
+        let projects = super::inbox_count_project_ids(&shell.project_items);
+        let inbox_refresh = shell.inbox.as_ref().map(|inbox| {
+            inbox.update(cx, |inbox, cx| {
+                inbox.refresh_external_projects(changed_projects, cx)
+            })
+        });
+        (projects, epoch, inbox_refresh)
+    }) else {
+        return RefreshResult::Stale;
+    };
+
+    let count = data.load_inbox_count(projects).await;
+    let count_succeeded = count.result.is_ok();
+    let applied = this.update(cx, |shell, cx| {
+        if shell.inbox_count_epoch != epoch {
+            return false;
+        }
+        shell.inbox_count = match count.result {
+            Ok(count) => crate::decisions::InboxCountState::Ready(count),
+            Err(_) => crate::decisions::InboxCountState::Failed,
+        };
+        cx.notify();
+        true
+    });
+    match applied {
+        Err(_) => return RefreshResult::Stale,
+        Ok(false) => return RefreshResult::Retry,
+        Ok(true) => {}
+    }
+
+    let view_succeeded = match inbox_refresh {
+        Some(refresh) => refresh.await.unwrap_or(false),
+        None => true,
+    };
+    if count_succeeded && view_succeeded {
+        RefreshResult::Applied
+    } else {
+        RefreshResult::Retry
     }
 }
 

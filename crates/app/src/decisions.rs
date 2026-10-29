@@ -284,7 +284,9 @@ impl InboxState {
         if request != self.request {
             return false;
         }
-        if !append {
+        if append {
+            self.seat_names.extend(seat_names);
+        } else {
             if let Some(names) = project_names {
                 self.project_names = names;
             }
@@ -295,8 +297,6 @@ impl InboxState {
             if let Some(count) = inbox_count {
                 self.inbox_count = count;
             }
-        } else {
-            self.seat_names.extend(seat_names);
         }
         true
     }
@@ -343,9 +343,9 @@ impl InboxState {
     pub fn can_answer(&self) -> bool {
         self.status == InboxStatus::Ready
             && self.pending_answer.is_none()
-            && !self
+            && self
                 .reconciling
-                .is_some_and(|(id, _)| self.selected == Some(id))
+                .is_none_or(|(id, _)| self.selected != Some(id))
             && !self
                 .selected
                 .is_some_and(|id| self.reconciliation_unknown.contains(&id))
@@ -377,9 +377,9 @@ impl InboxState {
 
     pub fn needs_reconciliation(&self, decision: DecisionId) -> bool {
         self.reconciliation_unknown.contains(&decision)
-            && !self
+            && self
                 .reconciling
-                .is_some_and(|(pending, _)| pending == decision)
+                .is_none_or(|(pending, _)| pending != decision)
     }
 
     pub fn finish_reconciliation(
@@ -867,7 +867,7 @@ pub(crate) mod tests {
                 .map(String::as_str),
             Some("Current project")
         );
-        assert!(state.authorized_projects.is_empty());
+        assert_eq!(state.authorized_projects, vec![]);
 
         assert!(state.apply_load_metadata(
             current_request,
