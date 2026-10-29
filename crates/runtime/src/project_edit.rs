@@ -12,6 +12,10 @@ use tokio_util::sync::CancellationToken;
 const MAX_READ_LEDGER_ENTRIES: usize = 4096;
 type ReadReceiptKey = (ProjectId, SeatId, RunId, u64, String);
 
+#[cfg(test)]
+#[path = "project_edit_read_pages_tests.rs"]
+mod read_pages_tests;
+
 #[derive(Default)]
 pub(super) struct ReadLedger {
     receipts: HashMap<ReadReceiptKey, ContentHash>,

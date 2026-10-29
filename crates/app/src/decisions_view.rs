@@ -134,6 +134,16 @@ pub(crate) struct DecisionsView {
 impl gpui::EventEmitter<InboxCountInvalidated> for DecisionsView {}
 
 impl DecisionsView {
+    pub(crate) fn shell_should_defer_escape(&self) -> bool {
+        self.detail_open || self.confirmation.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_detail_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.detail_open = true;
+        self.focus_handle.focus(window, cx);
+    }
+
     pub(crate) fn restore_session_snoozes(
         &mut self,
         snoozed: std::collections::HashSet<DecisionId>,
