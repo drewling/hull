@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CommitReceipt, StoreError};
 
-const MAX_PROJECT_CONTEXT: usize = 100;
+const MAX_PROJECT_CONTEXT: usize = 10_000;
 const MAX_DECISION_PAGE: usize = 100;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -210,8 +210,18 @@ fn validate_read_context(
     transaction: &Transaction<'_>,
     projects: &[ProjectId],
 ) -> Result<(), StoreError> {
-    for project in projects {
-        crate::validate_project_exists(transaction, *project)?;
+    let project_ids = serde_json::to_string(projects)?;
+    let found: i64 = transaction.query_row(
+        "SELECT COUNT(DISTINCT id) FROM projects WHERE id IN (
+            SELECT value FROM json_each(?1)
+        )",
+        [project_ids],
+        |row| row.get(0),
+    )?;
+    let found = usize::try_from(found)
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    if found != projects.len() {
+        return Err(StoreError::ProjectNotFound);
     }
     Ok(())
 }
@@ -763,77 +773,6 @@ fn validate_event_after(
     } else {
         Err(StoreError::InvalidDecisionCursor)
     }
-}
-
-fn load_inbox_project(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    actor: Actor,
-    filter: DecisionInboxFilter,
-    high_water: EventCursor,
-    after: Option<&DecisionInboxAfter>,
-    limit: usize,
-) -> Result<Vec<DecisionSnapshot>, StoreError> {
-    let actor_json = serde_json::to_string(&actor)?;
-    let (state, holder) = match filter {
-        DecisionInboxFilter::WaitingOnYou => ("open", Some((actor_json.as_str(), true))),
-        DecisionInboxFilter::InProgressElsewhere => ("open", Some((actor_json.as_str(), false))),
-        DecisionInboxFilter::Answered => ("answered", None),
-    };
-    let (after_rank, after_created, after_id) = after.map_or((None, None, None), |after| {
-        (
-            Some(urgency_rank(after.urgency)),
-            Some(after.created_at.as_utc().to_rfc3339()),
-            Some(after.decision.to_string()),
-        )
-    });
-    let query_limit = i64::try_from(limit)
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let mut statement = transaction.prepare(
-        "SELECT snapshot_json FROM decision_snapshots d
-         WHERE d.project_id=?1 AND d.cursor=(
-             SELECT MAX(d2.cursor) FROM decision_snapshots d2
-             WHERE d2.project_id=d.project_id AND d2.decision_id=d.decision_id AND d2.cursor<=?2
-         ) AND d.state=?3
-           AND (?4 IS NULL OR ((CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END)>?4
-             OR ((CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END)=?4 AND d.created_at>?5)
-             OR ((CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END)=?4 AND d.created_at=?5 AND d.decision_id>?6)))
-           AND (?7 IS NULL OR (?8=1 AND d.current_holder_json=?7) OR (?8=0 AND d.current_holder_json!=?7))
-         ORDER BY CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END,d.created_at,d.decision_id LIMIT ?9",
-    )?;
-    let holder_json = holder.map(|(value, _)| value);
-    let holder_equal = holder.map_or(0, |(_, equal)| i64::from(equal));
-    let rows = statement.query_map(
-        params![
-            project.to_string(),
-            i64::try_from(high_water.get())
-                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-            state,
-            after_rank,
-            after_created,
-            after_id,
-            holder_json,
-            holder_equal,
-            query_limit,
-        ],
-        |row| row.get::<_, String>(0),
-    )?;
-    rows.map(|row| serde_json::from_str(&row?).map_err(StoreError::from))
-        .collect()
-}
-
-fn urgency_rank(urgency: DecisionUrgency) -> i64 {
-    match urgency {
-        DecisionUrgency::Urgent => 0,
-        DecisionUrgency::Normal => 1,
-    }
-}
-
-fn inbox_order(left: &DecisionSnapshot, right: &DecisionSnapshot) -> std::cmp::Ordering {
-    urgency_rank(left.request.urgency)
-        .cmp(&urgency_rank(right.request.urgency))
-        .then_with(|| left.request.created_at.cmp(&right.request.created_at))
-        .then_with(|| left.request.id.cmp(&right.request.id))
 }
 
 fn notification_for_event(

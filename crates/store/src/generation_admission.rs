@@ -50,6 +50,15 @@ pub struct WakeGenerateAdmission {
     pub holder: String,
 }
 
+/// Optional delivery controls that must commit together with a seat-model selection.
+#[derive(Clone, Copy, Debug)]
+pub struct GenerateSeatModelControl<'a> {
+    pub selection: &'a super::SeatModelAdmission,
+    pub held: Option<&'a super::HeldGenerateAdmission>,
+    pub wake: Option<&'a WakeGenerateAdmission>,
+    pub seat_message: Option<&'a SeatMessageAdmissionInput>,
+}
+
 fn expect_generate_admission(
     admission: SeatMessageAdmission,
 ) -> Result<GenerateAdmission, StoreError> {
@@ -60,6 +69,54 @@ fn expect_generate_admission(
 }
 
 impl Store {
+    /// Admits a Generate command and applies a pending seat route in the same transaction.
+    ///
+    /// A replay returns its original result before the selection is revalidated or changed.
+    /// Callers set `selection.apply_pending` to false for a one-command route override.
+    ///
+    /// # Errors
+    /// Returns an error when command replay conflicts, the selection revision or route pin is
+    /// stale, the seat or operation is invalid, or transactional admission fails.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    pub fn admit_generate_with_seat_model(
+        &self,
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: &Scope,
+        sources: Vec<SourceRevision>,
+        owner: SeatId,
+        holder: &str,
+        expires_at: Timestamp,
+        control: GenerateSeatModelControl<'_>,
+        operation: &ProjectOperationRef,
+    ) -> Result<SeatMessageAdmission, StoreError> {
+        if let Some(message) = control.seat_message
+            && (message.source.actor != Actor::User || message.source.command != command_id)
+        {
+            return Err(StoreError::InvalidTransition);
+        }
+        self.admit_generate_inner(
+            command_id,
+            external_payload_hash,
+            run,
+            attempt,
+            task,
+            scope,
+            sources,
+            owner,
+            holder,
+            expires_at,
+            control.held,
+            control.wake,
+            control.seat_message,
+            operation,
+            Some(control.selection),
+        )
+    }
+
     /// Atomically admits a provider Generate command, pinning its source and acquiring owner
     /// generation only for the first matching command ID and versioned payload hash.
     ///
@@ -102,6 +159,7 @@ impl Store {
             None,
             None,
             operation,
+            None,
         )
         .and_then(expect_generate_admission)
     }
@@ -142,6 +200,7 @@ impl Store {
             Some(held),
             None,
             operation,
+            None,
         )
         .and_then(expect_generate_admission)
     }
@@ -185,6 +244,7 @@ impl Store {
             None,
             None,
             operation,
+            None,
         )
         .and_then(expect_generate_admission)
     }
@@ -228,6 +288,7 @@ impl Store {
             None,
             Some(message),
             operation,
+            None,
         )
     }
 
@@ -248,6 +309,7 @@ impl Store {
         wake: Option<&WakeGenerateAdmission>,
         seat_message: Option<&SeatMessageAdmissionInput>,
         operation: &ProjectOperationRef,
+        seat_model_admission: Option<&super::SeatModelAdmission>,
     ) -> Result<SeatMessageAdmission, StoreError> {
         if scope.project() != operation.project() {
             return Err(StoreError::InvalidOperationPermit);
@@ -531,6 +593,23 @@ impl Store {
         )?;
         if run_exists {
             return Err(StoreError::InvalidTransition);
+        }
+
+        if let Some(seat_model_admission) = seat_model_admission {
+            super::seat_model::validate_admission(
+                &transaction,
+                scope.project(),
+                owner,
+                seat_model_admission,
+                &sources,
+            )?;
+            super::seat_model::apply_pending_for_admission(
+                &transaction,
+                scope.project(),
+                owner,
+                seat_model_admission,
+                command_id,
+            )?;
         }
 
         let fence = if let Some(wake) = wake {

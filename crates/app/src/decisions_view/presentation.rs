@@ -1,4 +1,5 @@
 use super::*;
+use gpui_component::IconName;
 
 pub(crate) fn option_button_label(option_label: &str, payload: &DecisionResponsePayload) -> String {
     match payload {
@@ -59,7 +60,7 @@ impl DecisionsView {
         Some(toast_view)
     }
 
-    fn render_header() -> gpui::Div {
+    fn render_header(cx: &mut Context<Self>) -> gpui::Div {
         div()
             .w_full()
             .h(px(PAGE_TITLE_LINE + spacing::SM * 2.))
@@ -67,7 +68,17 @@ impl DecisionsView {
             .py(px(spacing::SM))
             .flex()
             .items_center()
+            .justify_between()
             .child(div().text_size(px(PAGE_TITLE_SIZE)).child("Inbox"))
+            .child(
+                Button::new("refresh-inbox")
+                    .icon(IconName::RefreshCw)
+                    .small()
+                    .ghost()
+                    .accessibility_label("Refresh inbox")
+                    .tooltip("Refresh inbox")
+                    .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
+            )
     }
 
     fn render_tabs(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -95,10 +106,10 @@ impl DecisionsView {
             ),
             (
                 1,
-                INBOX_TAB_ORDER[1],
+                INBOX_FILTER_ORDER[1],
                 DecisionInboxFilter::InProgressElsewhere,
             ),
-            (2, INBOX_TAB_ORDER[2], DecisionInboxFilter::Answered),
+            (2, INBOX_FILTER_ORDER[2], DecisionInboxFilter::Answered),
         ] {
             let selected = self.state.filter == filter;
             tabs = tabs.child(
@@ -132,13 +143,6 @@ impl DecisionsView {
                     })),
             );
         }
-        tabs = tabs.child(div().flex_1()).child(
-            Button::new("refresh-inbox")
-                .label(INBOX_TAB_ORDER[3])
-                .small()
-                .ghost()
-                .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
-        );
         let keymap = cx.try_global::<crate::keymap::KeymapState>();
         let shortcut =
             |action| keymap.and_then(|keymap| crate::keymap::display_state_chord(action, keymap));
@@ -256,7 +260,7 @@ impl Render for DecisionsView {
             .bg(theme.bg)
             .text_color(theme.text)
             .text_size(px(BODY_SIZE))
-            .child(Self::render_header())
+            .child(Self::render_header(cx))
             .child(tabs)
             .when_some(self.state.answer_confirmation.as_ref(), |root, message| {
                 root.child(render_answer_confirmation(message, &theme))

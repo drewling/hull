@@ -120,11 +120,7 @@ impl AppShell {
             .scope()
             .filter(|scope| scope.project() == data.project());
         let selection = ProjectSelection::new_with_scope(data.project(), scope, CommandId::new());
-        let snoozed = self
-            .project_home
-            .as_ref()
-            .map(|home| home.snoozed.clone())
-            .unwrap_or_default();
+        let snoozed = self.session_snoozed_decisions.clone();
         let mut home = ProjectHomeModel::new(selection, data.project_name().to_owned());
         home.snoozed = snoozed;
         self.project_home = Some(home);
@@ -933,6 +929,192 @@ mod tests {
         executor
             .block_on(runtime.shutdown(ShutdownMode::Drain))
             .expect("Runtime drains after Inbox event refresh");
+    }
+
+    #[gpui::test]
+    fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        let root = tempfile::tempdir().expect("test data directory");
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("Runtime executor starts");
+        let store = Store::open(root.path().join("hull.sqlite")).expect("test Store opens");
+        for index in 0..500 {
+            store
+                .create_project(
+                    CommandId::new(),
+                    ProjectId::new(),
+                    &format!("Filler {index:03}"),
+                )
+                .expect("filler project is persisted");
+        }
+        let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![])
+            .expect("Runtime starts");
+        let (project, _) = open_test_project(&executor, &runtime, root.path(), "Global Inbox");
+        create_routed_decision(&executor, &runtime, project, "First question");
+        let data = runtime_data(runtime.clone(), &executor, project, "Global Inbox");
+        test_cx.update(gpui_kit::init);
+        let (harness, window) = test_cx.add_window_view(shell_harness_view);
+
+        window.update(|_, cx| {
+            let shell_entity = harness.read(cx).shell.clone();
+            shell_entity.update(cx, |shell, cx| {
+                shell.runtime_data = Some(data.clone());
+                shell.destination = super::super::AppDestination::ProjectHome;
+                shell.request_project_list(cx);
+            });
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            pump_runtime_window(&executor, window);
+            let count_state = window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count);
+            if count_state == crate::decisions::InboxCountState::Ready(1) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "initial full-membership count did not load, last state: {count_state:?}"
+            );
+        }
+
+        window.update(|_, cx| {
+            let shell_entity = harness.read(cx).shell.clone();
+            let shell = shell_entity.read(cx);
+            assert!(shell.destination == super::super::AppDestination::ProjectHome);
+            assert!(shell.project_list_next_offset.is_some());
+            assert!(
+                shell.inbox.is_none(),
+                "startup must not initialize the Inbox view"
+            );
+            assert!(!shell.project_items.iter().any(|item| item.id == project));
+        });
+
+        for index in 1..105 {
+            create_routed_decision(&executor, &runtime, project, &format!("Question {index}"));
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            pump_runtime_window(&executor, window);
+            let count_state = window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count);
+            if count_state == crate::decisions::InboxCountState::Ready(105) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "event refresh did not load all projects, last state: {count_state:?}"
+            );
+        }
+
+        window.update(|window, cx| {
+            let shell_entity = harness.read(cx).shell.clone();
+            shell_entity.update(cx, |shell, cx| shell.enter_inbox(window, cx));
+        });
+        assert_eq!(
+            window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count),
+            crate::decisions::InboxCountState::Loading,
+            "re-entering Inbox starts a fresh full-membership count"
+        );
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            pump_runtime_window(&executor, window);
+            let count_state = window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count);
+            if count_state == crate::decisions::InboxCountState::Ready(105) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "navigation refresh did not restore the full count, last state: {count_state:?}"
+            );
+        }
+
+        window.update(|_, cx| {
+            let shell = harness.read(cx).shell.read(cx);
+            assert!(shell.destination == super::super::AppDestination::Inbox);
+            assert!(!shell.project_items.iter().any(|item| item.id == project));
+        });
+        executor
+            .block_on(runtime.shutdown(ShutdownMode::Drain))
+            .expect("Runtime drains after global Inbox refresh");
+    }
+
+    #[gpui::test]
+    fn snoozing_and_undo_update_project_home_session_rollup(test_cx: &mut gpui::TestAppContext) {
+        let root = tempfile::tempdir().expect("test data directory");
+        let (executor, runtime) = runtime_and_executor(root.path());
+        let (project, _) = open_test_project(&executor, &runtime, root.path(), "Snooze rollup");
+        let decision = create_routed_decision(&executor, &runtime, project, "Question");
+        let data = runtime_data(runtime.clone(), &executor, project, "Snooze rollup");
+        test_cx.update(gpui_kit::init);
+        let (harness, window) = test_cx.add_window_view(shell_harness_view);
+
+        window.update(|window, cx| {
+            let shell_entity = harness.read(cx).shell.clone();
+            shell_entity.update(cx, |shell, cx| {
+                shell.runtime_data = Some(data.clone());
+                shell.project_home = Some(crate::project_home::ProjectHomeModel::new(
+                    ProjectSelection::new(project, CommandId::new()),
+                    "Snooze rollup",
+                ));
+                shell.enter_inbox(window, cx);
+            });
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !mounted_inbox_contains(window, &harness, decision) {
+            pump_runtime_window(&executor, window);
+            assert!(
+                Instant::now() < deadline,
+                "mounted Inbox did not load the decision used for snooze Undo"
+            );
+        }
+
+        window.update(|_, cx| {
+            let shell_entity = harness.read(cx).shell.clone();
+            let inbox = shell_entity
+                .read(cx)
+                .inbox
+                .clone()
+                .expect("entering Inbox mounts its view");
+            inbox.update(cx, |inbox, cx| inbox.snooze_from_project_home(decision, cx));
+        });
+
+        window.update(|_, cx| {
+            let shell = harness.read(cx).shell.read(cx);
+            assert!(shell.session_snoozed_decisions.contains(&decision));
+            assert!(
+                shell
+                    .project_home
+                    .as_ref()
+                    .is_some_and(|home| home.snoozed.contains(&decision))
+            );
+        });
+
+        window.update(|window, cx| {
+            let shell_entity = harness.read(cx).shell.clone();
+            let inbox = shell_entity
+                .read(cx)
+                .inbox
+                .clone()
+                .expect("Inbox remains mounted");
+            inbox.update(cx, |inbox, cx| inbox.undo_snooze(decision, window, cx));
+        });
+        window.update(|_, cx| {
+            let shell = harness.read(cx).shell.read(cx);
+            assert!(!shell.session_snoozed_decisions.contains(&decision));
+            assert!(
+                shell
+                    .project_home
+                    .as_ref()
+                    .is_some_and(|home| !home.snoozed.contains(&decision))
+            );
+        });
+        executor
+            .block_on(runtime.shutdown(ShutdownMode::Drain))
+            .expect("Runtime drains after snooze rollup check");
     }
 
     #[test]
