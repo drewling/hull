@@ -20,13 +20,6 @@ pub struct AppLaunch {
     pub capture_retry_proposal: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum LaunchMode {
-    #[default]
-    App,
-    Loader2Demo,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProviderUsageFixture {
     Warning80,
@@ -55,14 +48,7 @@ impl ProviderUsageFixture {
 }
 
 impl AppLaunch {
-    #[cfg(test)]
     pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Self, String> {
-        Self::parse_with_mode(args).map(|(launch, _)| launch)
-    }
-
-    pub fn parse_with_mode(
-        args: impl IntoIterator<Item = OsString>,
-    ) -> Result<(Self, LaunchMode), String> {
         let mut args = args.into_iter();
         let mut fixture = None;
         let mut provider_usage_fixture = None;
@@ -71,14 +57,12 @@ impl AppLaunch {
         let mut capture_retry_proposal = false;
         let mut seat_count = None;
         let mut data_dir = None;
-        let mut mode = LaunchMode::App;
 
         while let Some(argument) = args.next() {
             let argument = argument
                 .into_string()
                 .map_err(|_| "Command-line options must be valid UTF-8".to_owned())?;
             match argument.as_str() {
-                "--demo-loader-2" => mode = LaunchMode::Loader2Demo,
                 "--capture-fixture" => {
                     let state = next_value(&mut args, "--capture-fixture")?;
                     fixture = Some(parse_screen(&state)?);
@@ -136,35 +120,22 @@ impl AppLaunch {
             return Err("--capture-retry-proposal requires --capture-decision".to_owned());
         }
         if let Some(data_dir) = &data_dir {
-            validate_scratch_dir(
-                data_dir,
-                fixture.is_some() || mode == LaunchMode::Loader2Demo,
-            )?;
+            validate_scratch_dir(data_dir, fixture.is_some())?;
         }
         if fixture.is_some() && data_dir.is_none() {
             return Err("--capture-fixture requires --data-dir".to_owned());
         }
-        if mode == LaunchMode::Loader2Demo && data_dir.is_none() {
-            return Err("--demo-loader-2 requires an isolated --data-dir".to_owned());
-        }
-        if mode == LaunchMode::Loader2Demo && fixture.is_some() {
-            return Err("--demo-loader-2 cannot be combined with --capture-fixture".to_owned());
-        }
-
         let fixture = fixture.map(|screen| {
             fixture_snapshot_with_seat_count(screen, seat_count.unwrap_or(DEFAULT_SEAT_COUNT))
         });
-        Ok((
-            Self {
-                data_dir,
-                fixture,
-                provider_usage_fixture,
-                capture_decision,
-                capture_answered,
-                capture_retry_proposal,
-            },
-            mode,
-        ))
+        Ok(Self {
+            data_dir,
+            fixture,
+            provider_usage_fixture,
+            capture_decision,
+            capture_answered,
+            capture_retry_proposal,
+        })
     }
 }
 
@@ -258,12 +229,12 @@ fn resolve_path(path: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn usage() -> &'static str {
-    "Usage: hull [--data-dir PATH] [--demo-loader-2] [--capture-decision UUID] [--capture-answered] [--capture-retry-proposal] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error] [--capture-usage-fixture 80|95] [--seat-count 1..1000]"
+    "Usage: hull [--data-dir PATH] [--capture-decision UUID] [--capture-answered] [--capture-retry-proposal] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error] [--capture-usage-fixture 80|95] [--seat-count 1..1000]"
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{AppLaunch, LaunchMode};
+    use super::AppLaunch;
     use crate::fixtures::AppScreen;
     use std::{ffi::OsString, fs, path::PathBuf};
     use uuid::Uuid;
@@ -317,48 +288,6 @@ mod tests {
     }
 
     #[test]
-    fn loader_demo_requires_a_separate_existing_scratch_directory() {
-        assert!(AppLaunch::parse_with_mode([OsString::from("--demo-loader-2")]).is_err());
-
-        let scratch = std::env::temp_dir().join(format!("hull-loader-demo-{}", Uuid::now_v7()));
-        fs::create_dir_all(&scratch).expect("create demo scratch directory");
-        let (launch, mode) = AppLaunch::parse_with_mode([
-            OsString::from("--demo-loader-2"),
-            OsString::from("--data-dir"),
-            OsString::from(&scratch),
-        ])
-        .expect("isolated demo launch");
-        assert_eq!(mode, LaunchMode::Loader2Demo);
-        assert_eq!(launch.data_dir, Some(scratch.clone()));
-        assert!(launch.fixture.is_none());
-
-        let conflict = AppLaunch::parse_with_mode([
-            OsString::from("--demo-loader-2"),
-            OsString::from("--capture-fixture"),
-            OsString::from("populated"),
-            OsString::from("--data-dir"),
-            OsString::from(&scratch),
-        ]);
-        assert!(conflict.is_err());
-        fs::remove_dir_all(scratch).expect("remove demo scratch directory");
-    }
-
-    #[test]
-    fn loader_demo_rejects_owner_application_support_as_its_data_dir() {
-        let home = std::env::var_os("HOME").expect("HOME exists");
-        let owner_data = PathBuf::from(home)
-            .join("Library/Application Support/Hull")
-            .join("demo");
-        assert!(
-            AppLaunch::parse_with_mode([
-                OsString::from("--demo-loader-2"),
-                OsString::from("--data-dir"),
-                OsString::from(owner_data),
-            ])
-            .is_err()
-        );
-    }
-
     #[test]
     fn proposal_capture_requires_runtime_data_and_targets_the_requested_decision() {
         let id = Uuid::now_v7();

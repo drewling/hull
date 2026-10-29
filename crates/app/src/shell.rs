@@ -943,6 +943,10 @@ fn fixture_increase_contrast(system_setting: bool) -> bool {
     )
 }
 
+pub(crate) fn current_increase_contrast() -> bool {
+    fixture_increase_contrast(system_increase_contrast_enabled())
+}
+
 fn increase_contrast_override(value: Option<&str>, fallback: bool) -> bool {
     match value {
         Some("1") => true,
