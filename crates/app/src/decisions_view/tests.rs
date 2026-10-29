@@ -1579,7 +1579,19 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
             "Shift-Tab must return to Refresh"
         );
     });
-    window.simulate_keystrokes("enter");
+    let enter = gpui::Keystroke::parse("enter").expect("Enter parses");
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx).confirmation.is_none(),
+            "Enter on Refresh must not invoke the selected question's Accept command"
+        );
+    });
     wait_for_status(window, crate::decisions::InboxStatus::Failed);
 
     let failed = window.update(|_, cx| {
