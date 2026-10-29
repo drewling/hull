@@ -2,6 +2,39 @@ use super::widgets::{SidebarOverlayAnchor, sidebar_overlay};
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+use gpui_component::scroll::ScrollableElement;
+
+pub(super) fn sidebar_panel(
+    content: AnyElement,
+    width: f32,
+    height: gpui::Pixels,
+    anchored_to_rail: bool,
+    theme: &Theme,
+) -> AnyElement {
+    let panel = div()
+        .w(px(width))
+        .pb(px(8.))
+        .bg(theme.surface)
+        .border_r_1()
+        .border_color(theme.border_strong);
+    if anchored_to_rail {
+        panel
+            .h(height)
+            .shadow_md()
+            .overflow_hidden()
+            .id("project-sidebar-flyout-scroll")
+            .child(content)
+            .into_any_element()
+    } else {
+        panel
+            .max_h_full()
+            .overflow_y_scrollbar()
+            .id("project-sidebar-flyout-scroll")
+            .child(content)
+            .into_any_element()
+    }
+}
+
 impl AppShell {
     pub(super) fn render_project_flyout(
         &self,

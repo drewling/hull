@@ -150,6 +150,10 @@ fn portable_import_capture_notice(capture_mode: bool) -> Option<PortableImportNo
 }
 
 #[derive(Clone)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "Read-only render snapshot of independent keyboard, unread, flyout and expansion flags."
+)]
 struct SidebarSelection {
     rail_index: usize,
     keyboard_navigation_active: bool,

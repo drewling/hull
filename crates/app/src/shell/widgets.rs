@@ -112,32 +112,13 @@ pub(super) fn sidebar_overlay(
         provider_usage,
         switcher,
     );
-    let panel = if anchored_to_rail {
-        div()
-            .w(px(width))
-            .h(height)
-            .pb(px(8.))
-            .bg(theme.surface)
-            .border_r_1()
-            .border_color(theme.border_strong)
-            .shadow_md()
-            .overflow_hidden()
-            .id("project-sidebar-flyout-scroll")
-            .child(content)
-            .into_any_element()
-    } else {
-        div()
-            .w(px(width))
-            .max_h_full()
-            .pb(px(8.))
-            .bg(theme.surface)
-            .border_r_1()
-            .border_color(theme.border_strong)
-            .overflow_y_scrollbar()
-            .id("project-sidebar-flyout-scroll")
-            .child(content)
-            .into_any_element()
-    };
+    let panel = super::sidebar_overlay_rendering::sidebar_panel(
+        content.into_any_element(),
+        width,
+        height,
+        anchored_to_rail,
+        theme,
+    );
 
     if anchored_to_rail {
         gpui::deferred(
