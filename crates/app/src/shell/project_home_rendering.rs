@@ -522,8 +522,7 @@ fn project_home_sections(
                         .ghost()
                         .on_click(move |_, window, cx| {
                             let _ = weak.update(cx, |shell, cx| {
-                                shell.destination = AppDestination::Inbox;
-                                shell.initialize_inbox(window, cx);
+                                shell.enter_inbox(window, cx);
                                 cx.notify();
                             });
                         }),

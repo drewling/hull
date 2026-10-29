@@ -2,7 +2,8 @@
 use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
 use crate::decisions::AnswerRejection;
 use hull_core::{
-    CommandId, DecisionId, EvidenceEpisode, EvidenceEpisodeId, ModelScope, ProjectId, UserModelId,
+    CommandId, DecisionId, DecisionSnapshot, EventCursor, EvidenceEpisode, EvidenceEpisodeId,
+    ModelScope, ProjectId, UserModelId,
 };
 use hull_runtime::{
     AnswerDecisionInput, CommitReceipt, DecisionHistoryCursor, DecisionHistoryPage,
@@ -131,6 +132,9 @@ impl RuntimeProjectData {
 
     /// Counts every waiting decision across the authorized project set, following bounded pages.
     pub async fn load_inbox_count(&self, projects: Vec<ProjectId>) -> InboxCountOutcome {
+        if projects.is_empty() {
+            return InboxCountOutcome { result: Ok(0) };
+        }
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
             ReadAdmission::Busy => {
@@ -181,6 +185,16 @@ impl RuntimeProjectData {
         filter: DecisionInboxFilter,
         cursor: Option<DecisionInboxCursor>,
     ) -> InboxLoadOutcome {
+        if projects.is_empty() {
+            return InboxLoadOutcome {
+                request,
+                result: Ok(DecisionInboxPage {
+                    decisions: Vec::new(),
+                    high_water: EventCursor::ZERO,
+                    next: None,
+                }),
+            };
+        }
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(g) => g,
             ReadAdmission::Busy => {
@@ -211,6 +225,30 @@ impl RuntimeProjectData {
             .and_then(|r| r.map_err(ProjectLoadError::from));
         InboxLoadOutcome { request, result }
     }
+
+    pub async fn load_decision_snapshot(
+        &self,
+        projects: Vec<ProjectId>,
+        project: ProjectId,
+        decision: DecisionId,
+    ) -> Result<Option<DecisionSnapshot>, ProjectLoadError> {
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
+            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
+        };
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                let context = DecisionReadContext::for_local_user(projects)?;
+                runtime.get_decision(&context, project, decision).await
+            })
+            .await
+            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)
+    }
+
     pub async fn load_decision_history(
         &self,
         projects: Vec<ProjectId>,
@@ -287,7 +325,7 @@ impl RuntimeProjectData {
     }
 }
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::tests::block_on_without_tokio;
     use super::super::{MAX_ACTIVE_READS, RuntimeHost};
     use super::*;
@@ -335,7 +373,7 @@ mod tests {
         }
     }
 
-    fn create_routed_question(data: &RuntimeProjectData) -> AnswerDecisionInput {
+    pub(crate) fn create_routed_question(data: &RuntimeProjectData) -> AnswerDecisionInput {
         use hull_core::*;
         use hull_runtime::{AdvanceDecisionRouteInput, CreateDecisionInput, CreateWorkInput};
         let runtime = data.runtime.clone();
@@ -543,7 +581,7 @@ mod tests {
             DecisionInboxFilter::WaitingOnYou,
             None,
         ));
-        assert!(matches!(invalid.result, Err(ProjectLoadError::Runtime(_))));
+        assert_eq!(invalid.result.unwrap().decisions, Vec::default());
         assert_eq!(
             block_on_without_tokio(data.load_decision_notifications(projects.clone(), None))
                 .unwrap()

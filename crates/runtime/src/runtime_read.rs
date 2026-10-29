@@ -1,11 +1,13 @@
 //! Runtime read projections and durable project event access.
 
+use hull_core::DecisionSnapshot;
+
 use super::{
     Actor, DecisionHistoryCursor, DecisionHistoryPage, DecisionId, DecisionInboxCursor,
     DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor, DecisionOutboxPage,
     DecisionReadContext, EventCursor, EventPage, ProjectEventSubscription, ProjectId,
     ProjectListPage, ProjectMissionSnapshot, ProjectRoster, RunId, Runtime, RuntimeError, SeatId,
-    SnapshotWithCursor,
+    SnapshotWithCursor, StoreError,
 };
 
 impl Runtime {
@@ -76,6 +78,33 @@ impl Runtime {
         let projects = context.authorized_projects.clone();
         self.store_call(move |store| {
             store.decision_inbox_page(Actor::User, &projects, filter, cursor, limit)
+        })
+        .await
+    }
+
+    /// Reads the current snapshot for one decision in a host-authorized project set.
+    ///
+    /// `Ok(None)` means the decision is missing or the project is outside the authorized set.
+    /// Other Store, worker-admission, and shutdown failures remain errors so callers can keep the
+    /// prior snapshot and report that its status is unknown.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Runtime or Store error if the read cannot be completed.
+    pub async fn get_decision(
+        &self,
+        context: &DecisionReadContext,
+        project: ProjectId,
+        decision: DecisionId,
+    ) -> Result<Option<DecisionSnapshot>, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let projects = context.authorized_projects.clone();
+        self.store_call(move |store| {
+            match store.get_decision(Actor::User, &projects, project, decision) {
+                Ok(record) => Ok(Some(record.snapshot)),
+                Err(StoreError::DecisionNotFound) => Ok(None),
+                Err(error) => Err(error),
+            }
         })
         .await
     }
