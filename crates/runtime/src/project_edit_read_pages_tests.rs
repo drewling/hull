@@ -1,5 +1,5 @@
 use super::take_read_hash;
-use crate::{Runtime, ShutdownMode, Store};
+use crate::{Runtime, ShutdownMode, Store, ToolRegistration};
 use hull_core::{
     ContentBlock, ContentHash, Generation, OwnerFence, ProjectId, RunContext, RunId, Scope, SeatId,
     TaskId, ToolCall, ToolCallId, ToolOutcome,
@@ -11,14 +11,17 @@ use tokio_util::sync::CancellationToken;
 async fn paged_runtime_reads_never_create_or_retain_whole_file_edit_authority() {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("text.txt"), "abcdefgh").unwrap();
+    let project = ProjectId::new();
     let runtime = Runtime::new(
         Store::open(directory.path().join("hull.sqlite")).unwrap(),
         directory.path().join("artifacts"),
         Vec::new(),
-        Vec::new(),
+        vec![ToolRegistration::project_file_read(
+            project,
+            directory.path(),
+        )],
     )
     .unwrap();
-    let project = ProjectId::new();
     let seat = SeatId::new();
     let run = RunId::new();
     let context = RunContext::new(
