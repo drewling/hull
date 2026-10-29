@@ -451,6 +451,8 @@ impl AppShell {
 
 #[cfg(test)]
 mod tests {
+    mod pod_membership;
+
     use super::{
         ProjectEventProgress, home_projection_covers_page, project_event_selection_is_current,
     };
