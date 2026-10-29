@@ -58,6 +58,7 @@ mod runtime_control;
 mod runtime_error;
 mod runtime_lifecycle;
 mod runtime_read;
+mod seat_credentials;
 pub mod seat_model;
 mod seat_view;
 mod shell;
@@ -119,6 +120,10 @@ pub use routines::RoutineNextRunPreview;
 pub use runtime_command::RuntimeCommand;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
 pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
+pub use seat_credentials::{
+    SeatModelCredentialObservation, SeatModelCredentialRoute, SeatModelCredentialStatus,
+    SeatModelCredentialUnknownReason,
+};
 pub use seat_model::{SeatModelRouteStatus, SeatModelSelectionView, SeatModelUnavailableReason};
 pub use seat_view::{
     ControlLease, DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatControlAcquisition,
