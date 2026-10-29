@@ -248,7 +248,9 @@ fn initialize_runtime(
     let route_settings = opened.route_settings;
     // A saved selection is optional UI state, not authority to create a project. An unavailable
     // selection must not prevent access to the host conversation or provider settings.
-    let selected_project = load_saved_project_id(root).and_then(|project| {
+    let saved_project = load_saved_project_id(root);
+    let saved_selection_present = saved_project.is_some();
+    let selected_project = saved_project.and_then(|project| {
         match tokio.block_on(runtime.project_roster(project, 1)) {
             Ok(roster) => Some((project, roster.project.name)),
             Err(hull_runtime::RuntimeError::Store(hull_runtime::StoreError::ProjectNotFound)) => {
@@ -265,6 +267,17 @@ fn initialize_runtime(
             }
         }
     });
+    let selection_resolution = match (saved_selection_present, selected_project.is_some()) {
+        (false, _) => "none",
+        (true, true) => "restored",
+        (true, false) => "unavailable",
+    };
+    tracing::info!(
+        saved_selection_present,
+        selected_project_restored = selected_project.is_some(),
+        selection_resolution,
+        "runtime host project selection resolved"
+    );
     tokio
         .block_on(async { runtime.start_routine_scheduler() })
         .map_err(|_| "Hull routine scheduler could not start".to_owned())?;

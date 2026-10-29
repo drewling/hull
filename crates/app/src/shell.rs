@@ -479,23 +479,40 @@ impl AppShell {
             let result = ready_rx
                 .await
                 .unwrap_or_else(|_| Err("Runtime bootstrap worker stopped".to_owned()));
-            let _ = this.update(cx, |shell, cx| {
-                shell.runtime_bootstrap_task = None;
-                if let Ok(host) = result {
-                    shell.runtime_data = host.selected_project_data();
-                    shell.runtime_host = Some(host);
-                    if shell.runtime_data.is_none() {
-                        shell.set_destination(AppDestination::HullConversation, cx);
+            let bootstrap_succeeded = result.is_ok();
+            let selected_project_restored = result
+                .as_ref()
+                .is_ok_and(|host| host.selected_project_data().is_some());
+            tracing::info!(
+                bootstrap_succeeded,
+                selected_project_restored,
+                "runtime host bootstrap completed"
+            );
+            if this
+                .update(cx, |shell, cx| {
+                    shell.runtime_bootstrap_task = None;
+                    if let Ok(host) = result {
+                        shell.runtime_data = host.selected_project_data();
+                        shell.runtime_host = Some(host);
+                        let selected_project_attached = shell.runtime_data.is_some();
+                        tracing::info!(selected_project_attached, "runtime host attached to shell");
+                        if shell.runtime_data.is_none() {
+                            shell.set_destination(AppDestination::HullConversation, cx);
+                        }
+                        shell.initialize_away(cx);
+                        shell.request_project_list(cx);
+                        shell.request_project_home_load(cx);
+                        shell.request_provider_usage_snapshot(cx);
+                    } else {
+                        tracing::warn!("runtime host bootstrap could not attach to the shell");
+                        shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
+                        cx.notify();
                     }
-                    shell.initialize_away(cx);
-                    shell.request_project_list(cx);
-                    shell.request_project_home_load(cx);
-                    shell.request_provider_usage_snapshot(cx);
-                } else {
-                    shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
-                    cx.notify();
-                }
-            });
+                })
+                .is_err()
+            {
+                tracing::warn!("runtime host bootstrap completion could not update the shell");
+            }
         }));
     }
 
@@ -537,10 +554,25 @@ impl AppShell {
     }
 
     fn request_project_page(&mut self, offset: usize, cx: &mut Context<Self>) {
-        if self.project_list_task.is_some() || self.project_list_refreshing {
+        if self.project_list_task.is_some() {
+            tracing::info!(
+                offset,
+                "project list request skipped because a task is active"
+            );
+            return;
+        }
+        if self.project_list_refreshing {
+            tracing::info!(
+                offset,
+                "project list request skipped because a refresh is active"
+            );
             return;
         }
         let Some(data) = self.host_runtime_data() else {
+            tracing::info!(
+                offset,
+                "project list request skipped because host data is unavailable"
+            );
             return;
         };
         let selected_project = self.runtime_data.as_ref().map(RuntimeProjectData::project);
