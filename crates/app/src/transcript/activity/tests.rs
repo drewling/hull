@@ -127,7 +127,7 @@ fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::
             );
             assert!(!view.tool_activity_active());
             assert!(!view.run_waiting());
-        })
+        });
     });
     window.update(|window, cx| window.draw(cx).clear(cx));
 }
