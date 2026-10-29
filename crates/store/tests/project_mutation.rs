@@ -3,7 +3,9 @@ use hull_core::{
     ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SourceRevision,
     TaskId, Timestamp,
 };
-use hull_store::{ProjectMutationAfterImage, ProjectMutationSnapshotState, Store};
+use hull_store::{
+    CURRENT_SCHEMA_VERSION, ProjectMutationAfterImage, ProjectMutationSnapshotState, Store,
+};
 use tempfile::TempDir;
 
 fn create_project_and_run(
@@ -309,9 +311,10 @@ fn oversized_before_image_marks_undo_unavailable_without_blocking_capture() {
     assert_eq!(capture.observed_hash, Some(ContentHash::sha256(&oversized)));
     assert!(!capture.newly_captured);
     assert!(!capture.snapshot_available);
+    assert!(capture.undo_unavailable_on_install);
     let command = CommandId::new();
     store
-        .prepare_staged_write(
+        .prepare_staged_write_for_mutation_round(
             command,
             &project_root,
             project,
@@ -321,6 +324,7 @@ fn oversized_before_image_marks_undo_unavailable_without_blocking_capture() {
             b"replacement",
             fence,
             &operation.as_ref(),
+            1,
         )
         .unwrap();
     let record = store
@@ -366,6 +370,155 @@ fn oversized_before_image_marks_undo_unavailable_without_blocking_capture() {
             .unwrap(),
         Vec::new()
     );
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This regression verifies the complete capture, install, conflict, and preserved-undo transaction sequence."
+)]
+fn rejected_oversized_write_preserves_prior_installed_undo_snapshot() {
+    let directory = TempDir::new().unwrap();
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::write(project_root.join("small.txt"), b"small before").unwrap();
+    std::fs::write(
+        project_root.join("large.txt"),
+        vec![b'x'; 8 * 1024 * 1024 + 1],
+    )
+    .unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let (fence, run, operation) = create_project_and_run(&store, owner, project);
+    let small_path = ProjectRelativePath::new("small.txt").unwrap();
+    store
+        .capture_project_mutation_before(
+            &project_root,
+            project,
+            run.run,
+            owner,
+            1,
+            &small_path,
+            fence,
+        )
+        .unwrap();
+    let small_write = store
+        .prepare_staged_write(
+            CommandId::new(),
+            &project_root,
+            project,
+            run.run,
+            small_path.clone(),
+            Some(ContentHash::sha256(b"small before")),
+            b"small after",
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    let small_record = store
+        .install_staged_write(
+            &project_root,
+            small_write.command_id,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    store
+        .complete_project_mutation_snapshot(
+            project,
+            run.run,
+            owner,
+            1,
+            &small_path,
+            &small_record.new_hash,
+            fence,
+        )
+        .unwrap();
+
+    let large_path = ProjectRelativePath::new("large.txt").unwrap();
+    let large_capture = store
+        .capture_project_mutation_before(
+            &project_root,
+            project,
+            run.run,
+            owner,
+            1,
+            &large_path,
+            fence,
+        )
+        .unwrap();
+    assert!(large_capture.undo_unavailable_on_install);
+    assert_eq!(
+        store
+            .project_mutation_snapshots(project, run.run, owner, 1, fence)
+            .unwrap()
+            .len(),
+        1
+    );
+    let large_write = store
+        .prepare_staged_write_for_mutation_round(
+            CommandId::new(),
+            &project_root,
+            project,
+            run.run,
+            large_path.clone(),
+            large_capture.observed_hash,
+            b"replacement",
+            fence,
+            &operation.as_ref(),
+            1,
+        )
+        .unwrap();
+    std::fs::write(project_root.join("large.txt"), b"human edit").unwrap();
+    let rejected = store
+        .install_staged_write(
+            &project_root,
+            large_write.command_id,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    assert_eq!(rejected.status, hull_core::FileWriteStatus::Conflict);
+    let snapshots = store
+        .project_mutation_snapshots(project, run.run, owner, 1, fence)
+        .unwrap();
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(snapshots[0].path, small_path);
+    assert_eq!(snapshots[0].state, ProjectMutationSnapshotState::Installed);
+    finish_run_without_attempt(&store, run.run, fence, operation);
+}
+
+#[test]
+fn schema_36_migrates_staged_writes_with_undo_marker() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    drop(Store::open(&database).unwrap());
+
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "ALTER TABLE staged_writes DROP COLUMN undo_unavailable_round_id;
+             PRAGMA user_version=36;",
+        )
+        .unwrap();
+    drop(connection);
+
+    drop(Store::open(&database).unwrap());
+    let migrated = rusqlite::Connection::open(&database).unwrap();
+    let version: i64 = migrated
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    let has_marker: bool = migrated
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('staged_writes')
+                            WHERE name='undo_unavailable_round_id')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, CURRENT_SCHEMA_VERSION);
+    assert!(has_marker);
 }
 
 #[test]
