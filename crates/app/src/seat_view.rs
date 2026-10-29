@@ -1,5 +1,6 @@
 //! Composed seat detail surface, independent of shell navigation.
 
+mod compact_recovery;
 mod context_inspector;
 #[cfg(test)]
 mod local_command_tests;
@@ -238,7 +239,8 @@ impl SeatView {
                 let text = editor_for_events.read(cx).value();
                 let text = text.trim();
                 // A local read-only command must not take control while it is typed.
-                let starts_local_preview = "/context".starts_with(text);
+                let starts_local_preview =
+                    "/context".starts_with(text) || compact_recovery::is_recovery_input(text);
                 if !text.is_empty()
                     && !starts_local_preview
                     && view.control == ControlPresentation::Observing
@@ -798,12 +800,19 @@ impl SeatView {
         if message.is_empty() || self.composer_sending {
             return;
         }
-        if let Some(reason) = self.model_picker.read(cx).submission_blocker() {
+        let recovery = compact_recovery::is_explicit_recovery(&message);
+        if let Some(reason) = self
+            .model_picker
+            .read(cx)
+            .submission_blocker()
+            .filter(|_| !recovery)
+        {
             self.composer_error = Some(reason.to_owned());
             cx.notify();
             return;
         }
-        if matches!(self.seat.current_task, ViewAvailability::Available(Some(_)))
+        if !recovery
+            && matches!(self.seat.current_task, ViewAvailability::Available(Some(_)))
             && self.control != ControlPresentation::YouHaveControl
         {
             return;
