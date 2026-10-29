@@ -24,6 +24,8 @@ mod hooks;
 pub mod host_config;
 pub mod lifecycle;
 mod loop_stop;
+mod loop_stop_retry;
+pub use loop_stop_retry::{InterruptedRunDecisionLink, RetryStoppedDecision};
 mod manual_compaction;
 mod presence;
 mod project_active_work;
