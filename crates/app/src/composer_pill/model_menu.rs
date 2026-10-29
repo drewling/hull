@@ -1,4 +1,6 @@
 //! Model rows retain the exact saved route target rather than inferring a model.
+#[cfg(test)]
+mod tests;
 use gpui::{Styled, div, prelude::*, px};
 use gpui_component::menu::PopupMenuItem;
 
@@ -35,6 +37,9 @@ pub(super) fn choice_item(
     })
     .checked(choice.selected)
     .disabled(disabled);
+    if disabled {
+        return item;
+    }
     if let (Some(target), Some(handler)) = (choice.target, handler) {
         item.on_click(move |_, window, cx| handler(&target, window, cx))
     } else {
