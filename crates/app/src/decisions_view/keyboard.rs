@@ -2,7 +2,6 @@
 
 use super::{DecisionsView, detail};
 use gpui::{Context, Focusable, Window};
-use std::time::Instant;
 
 impl DecisionsView {
     pub(super) fn handle_inbox_key_at_focus(
