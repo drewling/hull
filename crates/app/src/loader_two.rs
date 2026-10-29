@@ -8,10 +8,13 @@ const ROTATION: f32 = std::f32::consts::FRAC_PI_4;
 pub(super) fn paint(
     bounds: Bounds<gpui::Pixels>,
     trail: [f32; 4],
-    mover: Mover,
+    mover: Option<Mover>,
+    cell_size: f32,
+    mover_opacity: f32,
     window: &mut Window,
     color: Hsla,
 ) {
+    let scale = cell_size / CELL_SIZE;
     let origin_x = bounds.center().x;
     let origin_y = bounds.center().y;
     let trail_positions = [
@@ -29,9 +32,9 @@ pub(super) fn paint(
                 window,
                 origin_x,
                 origin_y,
-                x - CELL_SIZE,
-                y - CELL_SIZE,
-                CELL_SIZE,
+                (x - CELL_SIZE) * scale,
+                (y - CELL_SIZE) * scale,
+                cell_size,
                 1.0,
                 1.0,
                 shade,
@@ -39,21 +42,21 @@ pub(super) fn paint(
         }
     }
 
-    let left = mover.x - CELL_SIZE;
-    let top = mover.y - CELL_SIZE;
-    let mut mover_color = color;
-    mover_color.a *= 0.85;
-    paint_square(
-        window,
-        origin_x,
-        origin_y,
-        left,
-        top,
-        CELL_SIZE,
-        mover.flip_scale_x,
-        mover.flip_scale_y,
-        mover_color,
-    );
+    if let Some(mover) = mover {
+        let mut mover_color = color;
+        mover_color.a *= mover_opacity;
+        paint_square(
+            window,
+            origin_x,
+            origin_y,
+            (mover.x - CELL_SIZE) * scale,
+            (mover.y - CELL_SIZE) * scale,
+            cell_size,
+            mover.flip_scale_x,
+            mover.flip_scale_y,
+            mover_color,
+        );
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

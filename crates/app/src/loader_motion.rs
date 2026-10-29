@@ -1,6 +1,10 @@
-//! CSS-keyframe timing and projected 2D geometry for the Loader 2 study.
+//! CSS-keyframe timing and projected 2D geometry for Loader 2.
 
 pub(super) const CELL_SIZE: f32 = 24.0;
+pub(super) const ORBIT_SECONDS: f32 = 2.0;
+pub(super) const TRAIL_SECONDS: f32 = 4.0;
+pub(super) const MOVER_OPACITY: f32 = 0.85;
+pub(super) const REDUCED_MOTION_OPACITY: f32 = 0.6;
 const PI: f32 = std::f32::consts::PI;
 
 const TRAIL_KEYFRAMES: [(f32, [f32; 4]); 9] = [

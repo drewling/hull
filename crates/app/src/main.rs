@@ -13,9 +13,7 @@ mod hull_row;
 mod keymap;
 mod launch;
 mod list_nav;
-mod loader_demo;
 mod loader_motion;
-mod loader_one;
 mod loader_two;
 mod notices;
 #[cfg(feature = "offscreen-capture")]
@@ -32,36 +30,22 @@ mod sidebar;
 mod theme;
 mod transcript;
 mod user_model_view;
+mod waiting_mark;
 
 use about::AboutWindow;
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, IntoElement, KeyBinding, Menu, MenuItem,
-    ParentElement, Render, Styled, SystemMenuType, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, actions, div, point, px, size,
+    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, SystemMenuType, TitlebarOptions,
+    WindowBounds, WindowOptions, actions, point, px, size,
 };
-use launch::{AppLaunch, LaunchMode, usage};
+use launch::{AppLaunch, usage};
 use shell::AppShell;
 use theme::TITLEBAR_LIGHT_POSITION;
 
 actions!(hull_app, [ShowAbout, Quit]);
 
-enum AppRoot {
-    App(Entity<AppShell>),
-    LoaderDemo(Entity<loader_demo::LoaderDemo>),
-}
-
-impl Render for AppRoot {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        match self {
-            Self::App(shell) => div().size_full().child(shell.clone()),
-            Self::LoaderDemo(demo) => div().size_full().child(demo.clone()),
-        }
-    }
-}
-
 fn main() {
     hull_runtime::diagnostics::init();
-    let (launch, mode) = match AppLaunch::parse_with_mode(std::env::args_os().skip(1)) {
+    let launch = match AppLaunch::parse(std::env::args_os().skip(1)) {
         Ok(launch) => launch,
         Err(error) if error == usage() => {
             println!("{error}");
@@ -105,18 +89,11 @@ fn main() {
             }
             let bounds = Bounds::centered(None, window_size, cx);
             let window_launch = launch.clone();
-            let window_mode = mode;
             let window = match cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(TitlebarOptions {
-                        title: Some(
-                            match window_mode {
-                                LaunchMode::App => "Hull",
-                                LaunchMode::Loader2Demo => "Hull · Loader studies",
-                            }
-                            .into(),
-                        ),
+                        title: Some("Hull".into()),
                         appears_transparent: true,
                         traffic_light_position: Some(point(
                             px(TITLEBAR_LIGHT_POSITION),
@@ -127,16 +104,7 @@ fn main() {
                     show,
                     ..Default::default()
                 },
-                move |window, cx| {
-                    cx.new(|cx| match window_mode {
-                        LaunchMode::App => {
-                            AppRoot::App(cx.new(|cx| AppShell::new(window, cx, window_launch)))
-                        }
-                        LaunchMode::Loader2Demo => {
-                            AppRoot::LoaderDemo(cx.new(|_| loader_demo::LoaderDemo::new()))
-                        }
-                    })
-                },
+                move |window, cx| cx.new(|cx| AppShell::new(window, cx, window_launch)),
             ) {
                 Ok(window) => window,
                 Err(error) => {

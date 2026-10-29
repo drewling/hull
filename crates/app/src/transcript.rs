@@ -10,7 +10,7 @@ use gpui_component::{
     button::{Button, ButtonVariants},
 };
 use hull_core::{
-    ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TranscriptCursor,
+    AttemptId, ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TranscriptCursor,
     ViewAvailability,
 };
 use hull_runtime::{CommandReceipt, RuntimeError, TranscriptContentPage, TranscriptMessageBlock};
@@ -37,6 +37,7 @@ pub(crate) struct TranscriptView {
     data: RuntimeProjectData,
     target: SeatViewTarget,
     seat_name: String,
+    theme: Theme,
     run: Option<RunId>,
     history_lookup_allowed: bool,
     blocks: Vec<TranscriptMessageBlock>,
@@ -48,8 +49,13 @@ pub(crate) struct TranscriptView {
     error: Option<&'static str>,
     first_page_loaded: bool,
     provisional_text: String,
+    provisional_attempt: Option<AttemptId>,
     provisional_sequence: u64,
     stream_task: Option<Task<()>>,
+    active_run_waiting: bool,
+    tool_activity: Option<hull_runtime::ToolActivitySnapshot>,
+    tool_activity_task: Option<Task<()>>,
+    tool_activity_generation: u64,
     undo_phase: UndoPhase,
     undo_file_count: Option<usize>,
     undo_check_error: Option<String>,
@@ -90,6 +96,10 @@ impl TranscriptView {
             data,
             target,
             seat_name: seat.display_name.clone(),
+            theme: Theme::for_appearance(
+                crate::theme::effective_appearance(_window.appearance()),
+                crate::shell::current_increase_contrast(),
+            ),
             run,
             history_lookup_allowed,
             blocks: Vec::new(),
@@ -102,8 +112,13 @@ impl TranscriptView {
                 .then_some("Selected seat data does not match this transcript."),
             first_page_loaded: false,
             provisional_text: String::new(),
+            provisional_attempt: None,
             provisional_sequence: 0,
             stream_task: None,
+            active_run_waiting: false,
+            tool_activity: None,
+            tool_activity_task: None,
+            tool_activity_generation: 0,
             undo_phase: if history_lookup_allowed {
                 UndoPhase::Ready
             } else {
@@ -170,8 +185,13 @@ impl TranscriptView {
             (!selection_matches).then_some("Selected seat data does not match this transcript.");
         self.first_page_loaded = false;
         self.provisional_text.clear();
+        self.provisional_attempt = None;
         self.provisional_sequence = 0;
         self.stream_task = None;
+        self.active_run_waiting = false;
+        self.tool_activity = None;
+        self.tool_activity_task = None;
+        self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
         self.undo_task = None;
         self.undo_generation = self.undo_generation.wrapping_add(1);
         self.undo_result = None;
@@ -186,10 +206,23 @@ impl TranscriptView {
         cx.notify();
     }
 
+    pub(crate) fn set_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {
+        self.theme = *theme;
+        cx.notify();
+    }
+
     pub(crate) fn attach_started_run(&mut self, started: StartedRun, cx: &mut Context<Self>) {
         if started.project != self.target.project || started.owner != self.target.seat {
             return;
         }
+        let initial_activity = started
+            .tool_activity
+            .as_ref()
+            .map(|activity| activity.snapshot().clone())
+            .filter(|activity| activity.run == started.run);
+        let initial_attempt = initial_activity
+            .as_ref()
+            .map_or(started.attempt, |activity| activity.attempt);
         self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
         self.run = Some(started.run);
@@ -207,24 +240,122 @@ impl TranscriptView {
         self.error = None;
         self.first_page_loaded = false;
         self.provisional_text.clear();
+        self.provisional_attempt = Some(initial_attempt);
         self.provisional_sequence = 0;
+        self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
+        self.tool_activity_task = None;
+        self.tool_activity = initial_activity;
+        self.active_run_waiting = self
+            .tool_activity
+            .as_ref()
+            .is_some_and(|activity| activity.phase != hull_runtime::ToolActivityPhase::Finished);
         self.load_next_page(cx);
 
         let target = self.target;
         let run = started.run;
-        let attempt = started.attempt;
+        let activity_generation = self.tool_activity_generation;
+        let provisional_activity = started
+            .tool_activity
+            .as_ref()
+            .filter(|activity| activity.snapshot().run == run)
+            .map(|activity| activity.receiver_mut().clone());
+        if let Some(mut activity) = started.tool_activity {
+            let view_target = target;
+            self.tool_activity_task = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    if activity.receiver_mut().changed().await.is_err() {
+                        let _ = this.update(cx, |this, cx| {
+                            if this.target == view_target
+                                && this.run == Some(run)
+                                && this.tool_activity_generation == activity_generation
+                            {
+                                this.tool_activity = None;
+                                this.active_run_waiting = false;
+                                cx.notify();
+                            }
+                        });
+                        break;
+                    }
+                    let snapshot = activity.snapshot().clone();
+                    let terminal = snapshot.phase == hull_runtime::ToolActivityPhase::Finished;
+                    let mismatched_run = snapshot.run != run;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.target != view_target
+                            || this.run != Some(run)
+                            || this.tool_activity_generation != activity_generation
+                        {
+                            return;
+                        }
+                        if mismatched_run {
+                            this.tool_activity = None;
+                            this.active_run_waiting = false;
+                            cx.notify();
+                        } else if this
+                            .tool_activity
+                            .as_ref()
+                            .is_none_or(|current| snapshot.sequence > current.sequence)
+                        {
+                            if this
+                                .tool_activity
+                                .as_ref()
+                                .is_some_and(|current| current.attempt != snapshot.attempt)
+                            {
+                                if this.provisional_attempt != Some(snapshot.attempt) {
+                                    this.provisional_text.clear();
+                                }
+                                this.provisional_attempt = Some(snapshot.attempt);
+                            }
+                            this.active_run_waiting = snapshot.phase
+                                == hull_runtime::ToolActivityPhase::Pending
+                                && this.provisional_text.is_empty();
+                            this.tool_activity = (snapshot.phase
+                                != hull_runtime::ToolActivityPhase::Finished)
+                                .then_some(snapshot.clone());
+                            cx.notify();
+                        }
+                    });
+                    if terminal || mismatched_run {
+                        break;
+                    }
+                }
+            }));
+        }
         let mut provisional = started.provisional;
         let mut completion = started.completion;
         self.stream_task = Some(cx.spawn(async move |this, cx| loop {
             tokio::select! {
                 event = provisional.recv() => match event {
-                    Ok(event) if event.run == run && event.attempt == attempt => {
+                    Ok(event) => {
+                        let activity_attempt = provisional_activity.as_ref().and_then(|activity| {
+                            if activity.is_closed() {
+                                return None;
+                            }
+                            let snapshot = activity.borrow();
+                            (snapshot.run == run).then_some(snapshot.attempt)
+                        });
+                        if !provisional_event_matches_active_attempt(
+                            event.run == run,
+                            activity_attempt,
+                            event.attempt,
+                        ) {
+                            continue;
+                        }
                         let _ = this.update(cx, |this, cx| {
-                            if this.target != target || this.run != Some(run) || event.sequence <= this.provisional_sequence {
+                            if this.target != target || this.run != Some(run) {
+                                return;
+                            }
+                            if this.provisional_attempt != Some(event.attempt) {
+                                this.provisional_text.clear();
+                                this.provisional_attempt = Some(event.attempt);
+                            }
+                            if event.sequence <= this.provisional_sequence {
                                 return;
                             }
                             this.provisional_sequence = event.sequence;
                             this.provisional_text.push_str(&event.text);
+                            if !event.text.is_empty() {
+                                this.active_run_waiting = false;
+                            }
                             cx.notify();
                         });
                     }
@@ -235,6 +366,11 @@ impl TranscriptView {
                                 return;
                             }
                             this.provisional_text.clear();
+                            this.active_run_waiting = false;
+                            this.tool_activity = None;
+                            this.tool_activity_task = None;
+                            this.tool_activity_generation =
+                                this.tool_activity_generation.wrapping_add(1);
                             this.blocks.clear();
                             this.next_cursor = None;
                             this.first_page_loaded = false;
@@ -243,7 +379,20 @@ impl TranscriptView {
                             this.load_next_page(cx);
                         });
                     }
-                    Err(broadcast::error::RecvError::Closed) => break,
+                    Err(broadcast::error::RecvError::Closed) => {
+                        let _ = this.update(cx, |this, cx| {
+                            if this.target == target && this.run == Some(run) {
+                                this.active_run_waiting = false;
+                                this.provisional_attempt = None;
+                                this.tool_activity = None;
+                                this.tool_activity_task = None;
+                                this.tool_activity_generation =
+                                    this.tool_activity_generation.wrapping_add(1);
+                                cx.notify();
+                            }
+                        });
+                        break;
+                    },
                 },
                 result = &mut completion => {
                     let _result: Result<Result<CommandReceipt, RuntimeError>, _> = result;
@@ -251,7 +400,13 @@ impl TranscriptView {
                         if this.target != target || this.run != Some(run) {
                             return;
                         }
+                        this.active_run_waiting = false;
+                        this.tool_activity = None;
+                        this.tool_activity_task = None;
+                        this.tool_activity_generation =
+                            this.tool_activity_generation.wrapping_add(1);
                         this.provisional_text.clear();
+                        this.provisional_attempt = None;
                         this.blocks.clear();
                         this.next_cursor = None;
                         this.first_page_loaded = false;
@@ -374,6 +529,9 @@ impl TranscriptView {
     }
 
     fn page_label(&self) -> Option<String> {
+        if self.run_waiting() || self.tool_activity_active() {
+            return None;
+        }
         if !self.first_page_loaded {
             if self.run.is_none() && !self.loading {
                 return None;
@@ -390,8 +548,32 @@ impl TranscriptView {
         transcript_truncation_notice(self.next_cursor.is_some()).map(str::to_owned)
     }
 
+    fn run_waiting(&self) -> bool {
+        should_show_active_run_waiting(
+            self.run.is_some(),
+            self.active_run_waiting,
+            self.provisional_text.is_empty(),
+            self.tool_activity_active(),
+        )
+    }
+
+    fn tool_activity_active(&self) -> bool {
+        self.run.is_some_and(|run| {
+            self.tool_activity.as_ref().is_some_and(|activity| {
+                activity.run == run
+                    && activity.phase == hull_runtime::ToolActivityPhase::Active
+                    && activity.active_call_count > 0
+            })
+        })
+    }
+
     fn render_toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let run_waiting_with_content = self.run_waiting() && !self.blocks.is_empty();
+        let tool_activity_with_content = self.tool_activity_active()
+            && (!self.blocks.is_empty() || !self.provisional_text.is_empty());
         if self.page_label().is_none()
+            && !run_waiting_with_content
+            && !tool_activity_with_content
             && (self.list.is_following_tail() || self.blocks.is_empty())
             && self.next_cursor.is_none()
             && !self.loading
@@ -409,6 +591,42 @@ impl TranscriptView {
             .border_b_1()
             .border_color(theme.border)
             .child(div().flex_1());
+        if run_waiting_with_content {
+            toolbar = toolbar.child(
+                div()
+                    .id("transcript-run-waiting-status")
+                    .role(gpui::Role::Status)
+                    .flex()
+                    .items_center()
+                    .gap(px(crate::theme::spacing::ICON_GAP))
+                    .text_size(px(12.))
+                    .text_color(theme.text_muted)
+                    .child(crate::waiting_mark::waiting_mark(
+                        crate::theme::WAITING_MARK_INLINE_SIZE,
+                        theme,
+                        true,
+                    ))
+                    .child("Working"),
+            );
+        }
+        if tool_activity_with_content {
+            toolbar = toolbar.child(
+                div()
+                    .id("transcript-tool-activity-status")
+                    .role(gpui::Role::Status)
+                    .flex()
+                    .items_center()
+                    .gap(px(crate::theme::spacing::ICON_GAP))
+                    .text_size(px(12.))
+                    .text_color(theme.text_muted)
+                    .child(crate::waiting_mark::waiting_mark(
+                        crate::theme::WAITING_MARK_INLINE_SIZE,
+                        theme,
+                        true,
+                    ))
+                    .child("Using a tool"),
+            );
+        }
         if let Some(label) = self.page_label() {
             toolbar = toolbar.child(
                 div()
@@ -504,6 +722,48 @@ impl TranscriptView {
                     "No transcript is available because this seat has no current run."
                 }));
         }
+        if self.blocks.is_empty() && self.run_waiting() {
+            return div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .text_color(theme.text_muted)
+                .child(crate::waiting_mark::waiting_mark(
+                    crate::theme::WAITING_MARK_HERO_SIZE,
+                    theme,
+                    true,
+                ))
+                .child(
+                    div()
+                        .id("transcript-run-waiting-status")
+                        .role(gpui::Role::Status)
+                        .child("Working…"),
+                );
+        }
+        if self.blocks.is_empty() && self.tool_activity_active() {
+            return div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .text_color(theme.text_muted)
+                .child(crate::waiting_mark::waiting_mark(
+                    crate::theme::WAITING_MARK_HERO_SIZE,
+                    theme,
+                    true,
+                ))
+                .child(
+                    div()
+                        .id("transcript-tool-activity-status")
+                        .role(gpui::Role::Status)
+                        .child("Using a tool…"),
+                );
+        }
         if self.blocks.is_empty() && self.loading && self.provisional_text.is_empty() {
             return div()
                 .flex_1()
@@ -569,10 +829,7 @@ impl TranscriptView {
 
 impl Render for TranscriptView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::for_appearance(
-            crate::theme::effective_appearance(window.appearance()),
-            false,
-        );
+        let theme = self.theme;
         div()
             .id("transcript-view")
             .w_full()
@@ -599,6 +856,23 @@ fn current_run(seat: &RuntimeSeatView) -> Option<RunId> {
 
 fn known_no_current_run(seat: &RuntimeSeatView) -> bool {
     matches!(seat.current_run, ViewAvailability::Available(None))
+}
+
+fn should_show_active_run_waiting(
+    has_run: bool,
+    active_run_waiting: bool,
+    provisional_text_empty: bool,
+    tool_activity_active: bool,
+) -> bool {
+    has_run && active_run_waiting && provisional_text_empty && !tool_activity_active
+}
+
+fn provisional_event_matches_active_attempt(
+    event_run_matches: bool,
+    active_attempt: Option<AttemptId>,
+    event_attempt: AttemptId,
+) -> bool {
+    event_run_matches && active_attempt.is_none_or(|active| active == event_attempt)
 }
 
 fn selection_matches(
@@ -718,8 +992,11 @@ fn append_content(parts: &mut Vec<String>, content: &[ContentBlock]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{message_text, role_label, transcript_truncation_notice};
-    use hull_core::{ContentBlock, Message, MessageId, Role};
+    use super::{
+        message_text, provisional_event_matches_active_attempt, role_label,
+        should_show_active_run_waiting, transcript_truncation_notice,
+    };
+    use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role};
 
     #[test]
     fn transcript_text_keeps_multiline_content_and_marks_non_text_blocks() {
@@ -759,5 +1036,37 @@ mod tests {
             transcript_truncation_notice(true),
             Some("More transcript entries are available.")
         );
+    }
+
+    #[test]
+    fn active_run_mark_only_appears_before_output_during_an_active_run() {
+        assert!(should_show_active_run_waiting(true, true, true, false));
+        assert!(!should_show_active_run_waiting(false, true, true, false));
+        assert!(!should_show_active_run_waiting(true, false, true, false));
+        assert!(!should_show_active_run_waiting(true, true, false, false));
+        assert!(!should_show_active_run_waiting(true, true, true, true));
+    }
+
+    #[test]
+    fn stale_provisional_output_from_a_superseded_attempt_is_ignored() {
+        let earlier = AttemptId::new();
+        let current = AttemptId::new();
+
+        assert!(provisional_event_matches_active_attempt(
+            true,
+            Some(current),
+            current
+        ));
+        assert!(!provisional_event_matches_active_attempt(
+            true,
+            Some(current),
+            earlier
+        ));
+        assert!(provisional_event_matches_active_attempt(
+            true, None, earlier
+        ));
+        assert!(!provisional_event_matches_active_attempt(
+            false, None, current
+        ));
     }
 }
