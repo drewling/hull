@@ -1,0 +1,42 @@
+//! Model rows retain the exact saved route target rather than inferring a model.
+use gpui::{Styled, div, prelude::*, px};
+use gpui_component::{Disableable, menu::PopupMenuItem};
+
+use super::{ModelChoiceListener, ModelPickerChoice};
+use crate::theme::{META_SIZE, Theme, spacing};
+
+pub(super) fn choice_item(
+    choice: ModelPickerChoice,
+    handler: Option<ModelChoiceListener>,
+    theme: Theme,
+) -> PopupMenuItem {
+    let disabled = choice.disabled_reason.is_some() || choice.target.is_none();
+    let detail = choice
+        .disabled_reason
+        .map_or(choice.detail.clone(), |reason| {
+            format!("{} · {reason}", choice.detail)
+        });
+    let label = choice.label;
+    let accessible_label = format!("{label}, {detail}");
+    let item = PopupMenuItem::element(move |_, _| {
+        div()
+            .flex()
+            .flex_col()
+            .py(px(spacing::XS))
+            .aria_label(accessible_label.clone())
+            .child(label.clone())
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(detail.clone()),
+            )
+    })
+    .checked(choice.selected)
+    .disabled(disabled);
+    if let (Some(target), Some(handler)) = (choice.target, handler) {
+        item.on_click(move |_, window, cx| handler(&target, window, cx))
+    } else {
+        item
+    }
+}

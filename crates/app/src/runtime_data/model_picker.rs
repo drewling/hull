@@ -1,0 +1,210 @@
+//! Shared, project-scoped model selection for both composer surfaces.
+use gpui::{AppContext, Context, Entity};
+use hull_core::{SeatId, SeatModelTarget};
+use hull_runtime::{HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelectionView};
+
+use super::RuntimeProjectData;
+use crate::composer_pill::ModelPickerChoice;
+
+#[path = "model_picker/choices.rs"]
+mod choices;
+#[path = "model_picker/runtime.rs"]
+mod runtime;
+
+pub(crate) struct ModelPicker {
+    data: RuntimeProjectData,
+    seat: Option<SeatId>,
+    generation: u64,
+    selection: Option<SeatModelSelectionView>,
+    settings: Option<HostProviderRouteSettings>,
+    pub open: bool,
+    loading: bool,
+    saving: bool,
+    pub status: Option<String>,
+    pub error: Option<String>,
+}
+
+impl ModelPicker {
+    pub fn new(data: RuntimeProjectData) -> Self {
+        Self {
+            data,
+            seat: None,
+            generation: 0,
+            selection: None,
+            settings: None,
+            open: false,
+            loading: false,
+            saving: false,
+            status: Some("Choose an available seat to select its model.".to_owned()),
+            error: None,
+        }
+    }
+
+    pub fn set_target(
+        &mut self,
+        data: RuntimeProjectData,
+        seat: Option<SeatId>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.data.project() == data.project() && self.seat == seat {
+            return;
+        }
+        self.generation = self.generation.wrapping_add(1);
+        self.data = data;
+        self.seat = seat;
+        self.selection = None;
+        self.settings = None;
+        self.open = false;
+        self.saving = false;
+        self.error = None;
+        self.reload(cx);
+    }
+
+    pub fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.open = open;
+        if open && !self.saving {
+            self.reload(cx);
+        }
+        cx.notify();
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        let Some(seat) = self.seat else {
+            self.loading = false;
+            self.status = Some("Choose an available seat to select its model.".to_owned());
+            cx.notify();
+            return;
+        };
+        self.generation = self.generation.wrapping_add(1);
+        self.loading = true;
+        self.status = Some("Loading saved model selection…".to_owned());
+        self.error = None;
+        let generation = self.generation;
+        let data = self.data.clone();
+        cx.spawn(async move |this, cx| {
+            let selection = data.seat_model_selection(seat).await;
+            let settings = data.model_route_settings();
+            let _ = this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                this.loading = false;
+                match (selection, settings) {
+                    (Ok(selection), Ok(settings)) => {
+                        this.selection = Some(selection);
+                        this.settings = Some(settings);
+                        this.status = None;
+                    }
+                    (Err(error), _) | (_, Err(error)) => {
+                        this.selection = None;
+                        this.settings = None;
+                        this.error = Some(error);
+                        this.status = None;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn select(&mut self, target: SeatModelTarget, cx: &mut Context<Self>) {
+        if self.loading || self.saving {
+            return;
+        }
+        let (Some(seat), Some(selection)) = (self.seat, self.selection.as_ref()) else {
+            return;
+        };
+        let revision = selection.selection.revision;
+        let generation = self.generation;
+        let data = self.data.clone();
+        self.saving = true;
+        self.open = false;
+        self.error = None;
+        self.status = Some("Saving model for the next turn…".to_owned());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let saved = data.request_seat_model_change(seat, revision, target).await;
+            let result = match saved {
+                Ok(_) => data
+                    .seat_model_selection(seat)
+                    .await
+                    .map_err(|error| format!("Selection saved, but could not reload it: {error}")),
+                Err(error) => Err(format!("Model change failed: {error}")),
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                this.saving = false;
+                match result {
+                    Ok(selection) => {
+                        this.selection = Some(selection);
+                        this.status = Some("Saved for the next turn.".to_owned());
+                    }
+                    Err(error) => {
+                        this.error = Some(error);
+                        this.status = None;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn label(&self) -> String {
+        if self.loading && self.selection.is_none() {
+            return "Loading model…".to_owned();
+        }
+        let Some(selection) = &self.selection else {
+            return "Model unknown".to_owned();
+        };
+        route_label(&selection.selection.current, &selection.current_route)
+    }
+
+    pub fn notice(&self) -> Option<String> {
+        self.selection
+            .as_ref()
+            .and_then(|selection| {
+                let target = selection.selection.pending.as_ref()?;
+                Some(format!(
+                    "Next turn: {}",
+                    selection.pending_route.as_ref().map_or_else(
+                        || "Model unavailable".to_owned(),
+                        |route| route_label(target, route),
+                    )
+                ))
+            })
+            .or_else(|| self.status.clone())
+    }
+
+    pub fn choices(&self) -> Vec<ModelPickerChoice> {
+        let Some(settings) = &self.settings else {
+            return Vec::new();
+        };
+        let mut choices = choices::choices(settings, self.selection.as_ref());
+        if self.loading || self.saving || self.selection.is_none() {
+            for choice in &mut choices {
+                choice.disabled_reason = Some("Wait for the saved selection to load".to_owned());
+            }
+        }
+        choices
+    }
+}
+
+fn route_label(target: &SeatModelTarget, route: &SeatModelRouteStatus) -> String {
+    match (target, route) {
+        (_, SeatModelRouteStatus::Unavailable { .. }) => "Saved model unavailable".to_owned(),
+        (SeatModelTarget::HostDefault, SeatModelRouteStatus::Configured { model, .. }) => {
+            format!("Auto · {model}")
+        }
+        (SeatModelTarget::Explicit(_), SeatModelRouteStatus::Configured { model, .. }) => {
+            model.clone()
+        }
+    }
+}
+
+pub(crate) fn create(data: RuntimeProjectData, cx: &mut gpui::App) -> Entity<ModelPicker> {
+    cx.new(|_| ModelPicker::new(data))
+}
