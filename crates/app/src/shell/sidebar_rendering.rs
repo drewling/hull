@@ -1347,7 +1347,7 @@ fn seats_sidebar_section(
         format!("{}/seats", home.project),
         "Seats",
         seat_question_count(home, &all_seats),
-        1,
+        2,
         true,
         theme,
         shell,
@@ -1380,7 +1380,7 @@ fn seats_sidebar_section(
                 window,
                 cx,
                 &flat_seats,
-                2,
+                3,
                 theme,
                 selection,
                 shell,
@@ -1413,7 +1413,7 @@ fn seats_sidebar_section(
                         format!("{}/pod/{}", home.project, pod.id),
                         &pod.name,
                         count,
-                        2,
+                        3,
                         selected || count.is_some_and(|count| count > 0),
                         theme,
                         shell,
@@ -1434,7 +1434,7 @@ fn seats_sidebar_section(
                         &focus,
                     );
                     rows.extend(sidebar_seat_roster(
-                        window, cx, &grouped, 3, theme, selection, shell,
+                        window, cx, &grouped, 4, theme, selection, shell,
                     ));
                 }
                 let ungrouped = project_seats
@@ -1459,7 +1459,7 @@ fn seats_sidebar_section(
                         format!("{}/ungrouped", home.project),
                         "Ungrouped",
                         count,
-                        2,
+                        3,
                         selected || count.is_some_and(|count| count > 0),
                         theme,
                         shell,
@@ -1480,7 +1480,7 @@ fn seats_sidebar_section(
                         &focus,
                     );
                     rows.extend(sidebar_seat_roster(
-                        window, cx, &ungrouped, 3, theme, selection, shell,
+                        window, cx, &ungrouped, 4, theme, selection, shell,
                     ));
                 }
             } else if !seats.is_empty() {
@@ -1497,7 +1497,7 @@ fn seats_sidebar_section(
                     window,
                     cx,
                     &flat_seats,
-                    2,
+                    3,
                     theme,
                     selection,
                     shell,
