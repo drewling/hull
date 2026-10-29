@@ -103,6 +103,9 @@ pub(super) async fn prepare(
         complete_operation_without_generation(runtime, &mut input).await?;
         return Err(error);
     }
+    if input.use_seat_model_selection && input.seat_model_admission.is_some() {
+        apply_selected_route_request_defaults(&mut input, route_registry.as_ref());
+    }
 
     let mut routes = prepare_routes(
         runtime,
@@ -231,6 +234,7 @@ async fn prepare_selected_first_admission_with_retry(
         input.seat_model_admission = None;
         let mut registry = None;
         prepare_seat_model_selection(runtime, input, &mut registry).await?;
+        apply_selected_route_request_defaults(input, registry.as_ref());
         let selected_registry = registry
             .as_ref()
             .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
@@ -292,15 +296,6 @@ async fn prepare_seat_model_selection(
         .clone();
     let route = crate::seat_model::resolve_target_route(&registry, &target)?;
     let route_id = hull_providers::RouteId::from(route.route_id.as_str());
-    if let Some(settings) = registry.host_settings.as_ref()
-        && let Some((_, defaults)) = settings
-            .request_defaults
-            .iter()
-            .find(|(configured_route, _)| configured_route == &route_id)
-    {
-        input.effort = input.effort.or(defaults.effort);
-        input.max_output_tokens = input.max_output_tokens.or(defaults.max_output_tokens);
-    }
     input.route_id = route_id;
     input.route_source = route.source_revision.clone();
     input.seat_model_admission = Some(hull_store::SeatModelAdmission {
@@ -311,6 +306,23 @@ async fn prepare_seat_model_selection(
     });
     *route_registry = Some(registry);
     Ok(())
+}
+
+fn apply_selected_route_request_defaults(
+    input: &mut GenerateInnerInput,
+    route_registry: Option<&crate::RouteRegistry>,
+) {
+    let Some(settings) = route_registry.and_then(|registry| registry.host_settings.as_ref()) else {
+        return;
+    };
+    if let Some((_, defaults)) = settings
+        .request_defaults
+        .iter()
+        .find(|(configured_route, _)| configured_route.as_str() == input.route_id.as_str())
+    {
+        input.effort = input.effort.or(defaults.effort);
+        input.max_output_tokens = input.max_output_tokens.or(defaults.max_output_tokens);
+    }
 }
 
 async fn prepare_routes(
