@@ -14,5 +14,7 @@ Inbox Refresh now sits in the header's right slot as a ghost icon with a tooltip
 
 ## Next
 
+Loader 2 replaces the composer start spinner and renders truthful transcript Working/tool activity from the Runtime contract. At `34dc3074`, strict App Clippy and full tests passed in default (376 passed, one ignored) and offscreen-capture (377 passed, one ignored) builds. Designer and reviewer accepted simulated production-consumer light/dark, narrow, reduced-motion and finish geometry evidence in PR #864 comment 6496526452. Static contrast is above 3:1 in both themes and synthetic Finished preserves transcript position. These frames do not prove actual terminal projection/history refresh, composer-start visuals, native motion smoothness, or provider/tool execution. The isolated real `hi` attempt failed at the provider HTTP-response boundary. Normal integration of newer main retains Inbox editor Tab bindings in centralized startup setup; integration checks remain pending. PR #864 stays draft, with standalone demo and earlier rejected captures stale.
+
 1. Refresh the README screenshots for sidebar, Inbox, learned, and composer from the running app.
 2. Apply remaining radius-list items by owner, then run the Slice 11 click-through and review.
