@@ -1,5 +1,6 @@
 use std::{
     ops::Range,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -8,6 +9,51 @@ use hull_core::{VoiceCancellation, VoiceSessionId, VoiceTarget, VoiceUpdate};
 
 use super::NewWorkComposer;
 use crate::{shell::runtime_data::bootstrap::VoiceTaskError, voice_controls::VoiceControlState};
+
+pub(super) fn hold_press_handler(
+    cx: &mut Context<NewWorkComposer>,
+) -> crate::composer_pill::Listener {
+    Rc::new(cx.listener(|this, _, _, cx| {
+        if cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .is_none_or(|preferences| preferences.hold_to_talk)
+            && this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Idle
+        {
+            this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Pending;
+            this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
+            let generation = this.dictate_key_generation;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending
+                        && this.dictate_key_generation == generation
+                    {
+                        this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Holding;
+                        this.begin_voice_capture(cx);
+                    }
+                });
+            })
+            .detach();
+        }
+    }))
+}
+
+pub(super) fn hold_release_handler(
+    cx: &mut Context<NewWorkComposer>,
+) -> crate::composer_pill::Listener {
+    Rc::new(cx.listener(|this, _, _, cx| {
+        if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending {
+            this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
+            this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
+        }
+        if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Holding {
+            this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
+            this.toggle_voice_capture(cx);
+        }
+    }))
+}
 
 const MAX_RECORDING: Duration = Duration::from_secs(30);
 const MONITOR_INTERVAL: Duration = Duration::from_millis(250);
