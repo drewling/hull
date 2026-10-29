@@ -956,7 +956,8 @@ impl Store {
             return Err(StoreError::MalformedRecord);
         }
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let state: Option<String> = transaction
                 .query_row(
                     "SELECT state FROM staged_writes WHERE command_id=?1",
@@ -976,11 +977,7 @@ impl Store {
                 if fence != intent.owner_fence {
                     return Err(StoreError::WrongOwner);
                 }
-                ensure_no_project_human_control(
-                    &transaction,
-                    intent.project,
-                    Timestamp::now(),
-                )?;
+                ensure_no_project_human_control(&transaction, intent.project, Timestamp::now())?;
             } else {
                 validate_fence(&transaction, fence)?;
             }
@@ -993,7 +990,10 @@ impl Store {
                 conflict_reason,
             );
             transaction.execute(
-                "UPDATE staged_writes SET state='settled',status=?2,observed_hash=?3,conflict_reason=?4 WHERE command_id=?1 AND state='pending'",
+                "UPDATE staged_writes
+                    SET state='settled',status=?2,observed_hash=?3,conflict_reason=?4,
+                        undo_unavailable_round_id=NULL
+                  WHERE command_id=?1 AND state='pending'",
                 params![
                     intent.command_id.to_string(),
                     file_write_status_text(status),
