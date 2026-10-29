@@ -614,6 +614,8 @@ struct RuntimeInner {
     checkpoint_after_verify_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     wake_after_claim_hook: Mutex<Option<WakeAfterClaimHook>>,
+    #[cfg(test)]
+    cli_task_created_hook: Mutex<Option<CliTaskCreatedHook>>,
 }
 
 #[cfg(test)]
@@ -624,6 +626,9 @@ type WakeAfterClaimHook = Box<
         ) -> futures_util::future::BoxFuture<'static, ()>
         + Send,
 >;
+
+#[cfg(test)]
+type CliTaskCreatedHook = Box<dyn FnOnce(TaskId) + Send>;
 
 #[derive(Clone, Default)]
 pub(crate) struct RouteRegistry {
@@ -815,6 +820,7 @@ impl Runtime {
             | RuntimeCommand::RenamePod(_)
             | RuntimeCommand::SetSeatPod(_)
             | RuntimeCommand::CreateTask { .. }
+            | RuntimeCommand::CreateTaskWithInput { .. }
             | RuntimeCommand::SetWorkExecutionInput { .. }
             | RuntimeCommand::CreateDecision(_)
             | RuntimeCommand::AdvanceDecisionRoute(_)

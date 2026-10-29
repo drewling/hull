@@ -115,6 +115,14 @@ pub enum CliCommand {
         task: String,
         project: Option<String>,
     },
+    TaskInput {
+        task: String,
+        project: Option<String>,
+    },
+    SeatRetry {
+        seat: String,
+        task: String,
+    },
     RoutineCreate {
         definition: PathBuf,
     },
@@ -408,6 +416,9 @@ pub async fn execute_with_cancellation(
             task,
             project: selected,
         } => work::work_status(runtime, project, selected.as_deref(), task).await,
+        command @ (CliCommand::TaskInput { .. } | CliCommand::SeatRetry { .. }) => {
+            execute_task_recovery(runtime, project, command).await
+        }
         command @ (CliCommand::RoutineCreate { .. }
         | CliCommand::RoutineList
         | CliCommand::RoutinePause { .. }
@@ -427,6 +438,23 @@ pub async fn execute_with_cancellation(
             ))
             .await
         }
+    }
+}
+
+async fn execute_task_recovery(
+    runtime: &Runtime,
+    project: ProjectId,
+    command: &CliCommand,
+) -> Result<Value, CliError> {
+    match command {
+        CliCommand::TaskInput {
+            task,
+            project: selected,
+        } => work::task_input(runtime, project, selected.as_deref(), task).await,
+        CliCommand::SeatRetry { seat, task } => {
+            Box::pin(seat_send::retry(runtime, project, seat, task)).await
+        }
+        _ => Err(CliError("invalid task recovery command".into())),
     }
 }
 

@@ -278,8 +278,11 @@ pub(super) async fn send(
     let message = message.ok_or_else(|| CliError("seat message is unavailable".into()))?;
     let task = TaskId::new();
     let run = RunId::new();
-    runtime
-        .submit(RuntimeCommand::CreateTask {
+    let input = runtime
+        .write_task_execution_input_artifact(project, task, vec![message.clone()])
+        .await?;
+    if let Err(error) = runtime
+        .submit(RuntimeCommand::CreateTaskWithInput {
             command_id: command,
             project,
             task,
@@ -292,8 +295,14 @@ pub(super) async fn send(
                 .collect(),
             queue_item: hull_core::QueueItemId::new(),
             owner: seat_id,
+            input,
         })
-        .await?;
+        .await
+    {
+        return Err(CliError(format!(
+            "task creation outcome for {task} is unknown: {error}. Check `task input {task}` before resubmitting the message."
+        )));
+    }
     let scope = Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?;
     let generate_command = CommandId::new();
     if explicit_route_override {
@@ -315,7 +324,7 @@ pub(super) async fn send(
                 effort,
             })
             .await
-            .map_err(|error| generation_cli_error(error, task))?;
+            .map_err(|error| generation_cli_error(error, task, seat_id))?;
     } else {
         runtime
             .generate_with_seat_model_selection(
@@ -330,18 +339,49 @@ pub(super) async fn send(
                 effort,
             )
             .await
-            .map_err(|error| generation_cli_error(error, task))?;
+            .map_err(|error| generation_cli_error(error, task, seat_id))?;
     }
     Ok(json!({ "seat": seat_id, "task": task, "run": run, "held": false, "completed": true }))
 }
 
-fn generation_cli_error(error: crate::RuntimeError, task: TaskId) -> CliError {
+pub(super) async fn retry(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: &str,
+    task: &str,
+) -> Result<Value, CliError> {
+    let seat = parse_id::<SeatId>(seat, "seat")?;
+    let task = parse_id::<TaskId>(task, "task")?;
+    let input = runtime
+        .retryable_task_execution_input(project, task, seat)
+        .await?;
+    let run = RunId::new();
+    runtime
+        .generate_with_seat_model_selection(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?,
+            seat,
+            input.messages,
+            None,
+            None,
+        )
+        .await
+        .map_err(|error| generation_cli_error(error, task, seat))?;
+    Ok(json!({ "seat": seat, "task": task, "run": run, "retried": true }))
+}
+
+fn generation_cli_error(error: crate::RuntimeError, task: TaskId, seat: SeatId) -> CliError {
     match error {
         crate::RuntimeError::SeatModelRouteUnavailable
         | crate::RuntimeError::ProviderRouteSettingsChanged => CliError(format!(
-            "task {task} remains pending because its route changed or became unavailable before generation admission; no provider request was sent. The task title contains only the first line of the message, so resubmit the full message after correcting the route."
+            "task {task} was created with the full request saved. Its route changed or became unavailable before generation admission, so no provider request was sent. Inspect it with `task input {task}` and retry this same task with `seat {seat} retry {task}` after correcting the route."
         )),
-        error => CliError(error.to_string()),
+        error => CliError(format!(
+            "task {task} was created with the full request saved, but its execution outcome is unknown: {error}. Inspect it with `task input {task}` before deciding whether to retry."
+        )),
     }
 }
 
@@ -438,15 +478,18 @@ mod tests {
     }
 
     #[test]
-    fn route_change_error_identifies_pending_task_and_unpersisted_prompt() {
+    fn route_change_error_identifies_saved_task_input_and_same_task_retry() {
         let task = TaskId::new();
+        let seat = super::super::SeatId::new();
         let message =
-            generation_cli_error(crate::RuntimeError::SeatModelRouteUnavailable, task).to_string();
+            generation_cli_error(crate::RuntimeError::SeatModelRouteUnavailable, task, seat)
+                .to_string();
 
         assert!(message.contains(&task.to_string()));
-        assert!(message.contains("remains pending"));
+        assert!(message.contains("full request saved"));
         assert!(message.contains("no provider request was sent"));
-        assert!(message.contains("only the first line of the message"));
+        assert!(message.contains(&format!("task input {task}")));
+        assert!(message.contains(&format!("seat {seat} retry {task}")));
     }
 
     #[test]
@@ -455,9 +498,13 @@ mod tests {
         let message = generation_cli_error(
             crate::RuntimeError::Store(hull_store::StoreError::RevisionConflict),
             task,
+            super::super::SeatId::new(),
         )
         .to_string();
 
+        assert!(message.contains(&task.to_string()));
+        assert!(message.contains("full request saved"));
+        assert!(message.contains("execution outcome is unknown"));
         assert!(!message.contains("no provider request was sent"));
         assert!(!message.contains("remains pending"));
     }
