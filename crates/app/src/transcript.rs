@@ -300,11 +300,12 @@ impl TranscriptView {
                                 .as_ref()
                                 .is_some_and(|current| current.attempt != snapshot.attempt)
                             {
-                                if this.provisional_attempt != Some(snapshot.attempt) {
-                                    this.provisional_text.clear();
-                                }
-                                this.provisional_attempt = Some(snapshot.attempt);
-                                this.provisional_sequence = 0;
+                                apply_activity_attempt_change(
+                                    &mut this.provisional_text,
+                                    &mut this.provisional_attempt,
+                                    &mut this.provisional_sequence,
+                                    snapshot.attempt,
+                                );
                             }
                             this.active_run_waiting = snapshot.phase
                                 == hull_runtime::ToolActivityPhase::Pending
@@ -935,6 +936,19 @@ fn append_provisional_output(
     true
 }
 
+fn apply_activity_attempt_change(
+    text: &mut String,
+    displayed_attempt: &mut Option<AttemptId>,
+    last_sequence: &mut u64,
+    active_attempt: AttemptId,
+) {
+    if *displayed_attempt != Some(active_attempt) {
+        text.clear();
+    }
+    *displayed_attempt = Some(active_attempt);
+    *last_sequence = 0;
+}
+
 fn selection_matches(
     project: hull_core::ProjectId,
     target: SeatViewTarget,
@@ -1053,8 +1067,8 @@ fn append_content(parts: &mut Vec<String>, content: &[ContentBlock]) {
 #[cfg(test)]
 mod tests {
     use super::{
-        append_provisional_output, message_text, role_label, should_show_active_run_waiting,
-        transcript_truncation_notice,
+        append_provisional_output, apply_activity_attempt_change, message_text, role_label,
+        should_show_active_run_waiting, transcript_truncation_notice,
     };
     use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role};
 
@@ -1150,6 +1164,37 @@ mod tests {
             "wrong run",
         ));
         assert_eq!(text, "new attempt");
+    }
+
+    #[test]
+    fn activity_attempt_change_resets_sequence_before_new_stream_output() {
+        let earlier = AttemptId::new();
+        let current = AttemptId::new();
+        let mut text = "superseded output".to_owned();
+        let mut displayed_attempt = Some(earlier);
+        let mut last_sequence = 4;
+
+        apply_activity_attempt_change(
+            &mut text,
+            &mut displayed_attempt,
+            &mut last_sequence,
+            current,
+        );
+        assert!(text.is_empty());
+        assert_eq!(displayed_attempt, Some(current));
+        assert_eq!(last_sequence, 0);
+        assert!(append_provisional_output(
+            &mut text,
+            &mut displayed_attempt,
+            &mut last_sequence,
+            true,
+            Some(current),
+            current,
+            1,
+            "current output",
+        ));
+        assert_eq!(text, "current output");
+        assert_eq!(last_sequence, 1);
     }
 
     #[test]
