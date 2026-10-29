@@ -489,6 +489,45 @@ mod tests {
     };
     use hull_core::VoiceSessionId;
 
+    impl super::DecisionsView {
+        pub(crate) fn seed_active_voice_for_escape_test(
+            &mut self,
+            project: hull_core::ProjectId,
+            recording: bool,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> hull_core::VoiceCancellation {
+            let cancellation = hull_core::VoiceCancellation::new();
+            self.detail_open = false;
+            self.inbox_voice.context = Some(super::VoiceContext {
+                attempt: hull_core::VoiceTargetId::new(),
+                target: hull_core::VoiceTarget::decision_answer(
+                    project,
+                    None,
+                    None,
+                    self.inbox_voice.target_id,
+                    self.inbox_voice.revision,
+                    hull_core::DecisionId::new(),
+                    hull_core::DecisionRevision::FIRST,
+                ),
+                cancellation: cancellation.clone(),
+                selection: 0..0,
+                previous_text: String::new(),
+            });
+            self.inbox_voice.state = if recording {
+                VoiceState::Recording {
+                    session: VoiceSessionId::new(),
+                    started: std::time::Instant::now(),
+                }
+            } else {
+                VoiceState::Starting
+            };
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+            cancellation
+        }
+    }
+
     #[gpui::test]
     #[allow(
         clippy::too_many_lines,
