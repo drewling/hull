@@ -11,6 +11,7 @@ use gpui::{
 use gpui_component::{
     IconName, Sizable,
     button::{Button, ButtonVariants},
+    scroll::{Scrollbar, ScrollbarMode},
 };
 use hull_runtime::{PromptContextLayer, PromptContextSnapshot, PromptLayerKind, TokenMeasurement};
 
@@ -305,6 +306,7 @@ pub(super) fn with_context_control(
         .flex_col()
         .w_full()
         .max_w(px(theme::COMPOSER_MAX_WIDTH))
+        .gap(px(spacing::MD))
         .child(div().flex().justify_end().child(context))
         .child(composer)
 }
@@ -336,15 +338,18 @@ impl ContextInspector {
                     .child(
                         div()
                             .text_color(self.theme.status_error)
-                            .child(error.clone()),
+                            .child("Could not assemble preview"),
                     )
-                    .child(list_state::error_state(
-                        "retry-context",
-                        "Could not assemble preview",
-                        false,
-                        cx.listener(|this, _, _, cx| this.load(cx)),
-                        &self.theme,
-                    ))
+                    .child(div().text_color(self.theme.text_muted).child(error.clone()))
+                    .child(
+                        div().flex().child(
+                            Button::new("retry-context")
+                                .label("Retry")
+                                .small()
+                                .ghost()
+                                .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
+                        ),
+                    )
                     .into_any_element(),
             ],
             PreviewState::Ready(snapshot) if snapshot.layers.is_empty() => vec![
@@ -394,7 +399,7 @@ impl Render for ContextInspector {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .w(px(width))
-            .max_h(px(height))
+            .h(px(height))
             .flex()
             .flex_col()
             .gap(px(spacing::SM))
@@ -427,11 +432,19 @@ impl Render for ContextInspector {
             )
             .child(
                 div()
-                    .id("prompt-layers")
+                    .relative()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .children(body),
+                    .flex_1()
+                    .child(
+                        div()
+                            .id("prompt-layers")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .pr(px(spacing::MD))
+                            .children(body),
+                    )
+                    .child(Scrollbar::vertical(&self.scroll).mode(ScrollbarMode::Always)),
             )
             .child(
                 div()
