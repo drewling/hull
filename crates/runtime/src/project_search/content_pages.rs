@@ -143,7 +143,7 @@ pub(super) fn page(request: &Request<'_>) -> Result<String, PageError> {
             return Err(PageError::StaleCursor);
         }
         cursor.traversal = traversal.next_cursor;
-        return encode(Vec::new(), cursor, traversal.has_more);
+        return encode(Vec::new(), &cursor, traversal.has_more);
     };
     if cursor
         .file
@@ -158,7 +158,7 @@ pub(super) fn page(request: &Request<'_>) -> Result<String, PageError> {
         cursor.traversal = traversal.next_cursor;
     }
     let more = cursor.file.is_some() || cursor.traversal.is_some();
-    encode(segments, cursor, more)
+    encode(segments, &cursor, more)
 }
 
 fn parse_cursor(value: Option<&str>, scope: &str) -> Result<Cursor, PageError> {
@@ -183,9 +183,9 @@ fn parse_cursor(value: Option<&str>, scope: &str) -> Result<Cursor, PageError> {
     Ok(cursor)
 }
 
-fn encode(segments: Vec<Segment>, cursor: Cursor, more: bool) -> Result<String, PageError> {
+fn encode(segments: Vec<Segment>, cursor: &Cursor, more: bool) -> Result<String, PageError> {
     let next_cursor = more
-        .then(|| serde_json::to_string(&cursor))
+        .then(|| serde_json::to_string(cursor))
         .transpose()
         .map_err(|_| PageError::Failed)?;
     let page = Page {
@@ -195,7 +195,7 @@ fn encode(segments: Vec<Segment>, cursor: Cursor, more: bool) -> Result<String, 
         consistency: "Fresh traversal, not a snapshot. One file per page; empty pages can have continuation. Concurrent tree or ignore changes can skip or repeat files. File continuation requires the same observed content hash. has_more means unscanned scope, not known matches. Matching UTF-8 lines are segmented without truncation; context is not included.",
     };
     let text = serde_json::to_string(&page).map_err(|_| PageError::Failed)?;
-    if text.len() > 131072 {
+    if text.len() > 131_072 {
         return Err(PageError::Failed);
     }
     Ok(text)

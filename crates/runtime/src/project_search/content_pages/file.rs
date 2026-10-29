@@ -154,7 +154,7 @@ fn hash(file: &mut File, cancellation: &CancellationToken) -> Result<String, Pag
     file.rewind().map_err(|_| PageError::Failed)?;
     let mut reader = CancelReader { file, cancellation };
     let mut digest = Sha256::new();
-    let mut buffer = [0u8; 65536];
+    let mut buffer = vec![0u8; 65536];
     loop {
         let count = reader.read(&mut buffer).map_err(|_| {
             if cancellation.is_cancelled() {
