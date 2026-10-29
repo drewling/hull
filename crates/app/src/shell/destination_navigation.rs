@@ -130,7 +130,6 @@ impl AppShell {
             self.inbox_subscription = Some(cx.subscribe(
                 &inbox,
                 |shell, _inbox, event: &crate::decisions_view::InboxCountInvalidated, cx| {
-                    shell.inbox_snoozed_count = event.snoozed_count;
                     shell
                         .session_snoozed_decisions
                         .clone_from(&event.snoozed_decisions);

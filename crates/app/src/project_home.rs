@@ -891,6 +891,36 @@ mod tests {
         assert_ne!(visible[0].decision.request.id, first_id);
     }
 
+    #[test]
+    fn snoozing_every_loaded_needs_you_row_keeps_the_partial_page_marker() {
+        let (decision, _) = crate::decisions::tests::fixture();
+        let decision_id = decision.request.id;
+        let project = decision.request.scope.project();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let mut home = ProjectHomeModel::new(selection, "Project");
+        home.needs_you = ProjectHomeSection::Ready(NeedsYouSection {
+            rows: vec![NeedsYouRow {
+                decision,
+                requester_name: Some("Reviewer".to_owned()),
+                waiting_seconds: 60,
+            }],
+            next: Some(hull_runtime::DecisionInboxCursor {
+                actor: hull_core::Actor::User,
+                authorized_projects: vec![project],
+                filter: hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                high_water: hull_core::EventCursor::ZERO,
+                after: None,
+            }),
+        });
+        home.snoozed.insert(decision_id);
+
+        assert!(home.visible_needs_you_rows().unwrap().is_empty());
+        let ProjectHomeSection::Ready(needs_you) = &home.needs_you else {
+            panic!("Needs you page remains loaded");
+        };
+        assert!(needs_you.next.is_some());
+    }
+
     fn snapshot(
         project: ProjectId,
         cursor: hull_core::EventCursor,

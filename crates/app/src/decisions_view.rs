@@ -60,8 +60,7 @@ actions!(hull_inbox, [ShowInbox]);
 const INBOX_TAB_ORDER: [&str; 4] = ["Waiting on you", "Elsewhere", "Answered", "Refresh"];
 
 pub(crate) struct InboxCountInvalidated {
-    pub snoozed_count: usize,
-    pub snoozed_decisions: std::collections::HashSet<DecisionId>,
+    pub snoozed_decisions: HashSet<DecisionId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,7 +151,6 @@ impl DecisionsView {
                 Instant::now(),
             );
             cx.emit(InboxCountInvalidated {
-                snoozed_count: self.state.snoozed.len(),
                 snoozed_decisions: self.state.snoozed.clone(),
             });
             cx.notify();
@@ -423,6 +421,7 @@ impl DecisionsView {
         let filter = self.state.filter;
         let data = self.data.clone();
         let existing_projects = self.state.authorized_projects.clone();
+        let snoozed = self.state.snoozed.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let mut completion = completion;
             let projects = if append {
@@ -453,7 +452,7 @@ impl DecisionsView {
             let count = if append {
                 None
             } else {
-                Some(data.load_inbox_count(ids.clone()).await)
+                Some(data.load_inbox_count_excluding(ids.clone(), snoozed).await)
             };
             let load_succeeded = result.result.is_ok()
                 && count.as_ref().is_none_or(|outcome| outcome.result.is_ok());
@@ -567,7 +566,6 @@ impl DecisionsView {
                 Instant::now(),
             );
             cx.emit(InboxCountInvalidated {
-                snoozed_count: self.state.snoozed.len(),
                 snoozed_decisions: self.state.snoozed.clone(),
             });
             cx.notify();
@@ -585,7 +583,6 @@ impl DecisionsView {
             self.notices.toast = None;
             self.select(id, window, cx);
             cx.emit(InboxCountInvalidated {
-                snoozed_count: self.state.snoozed.len(),
                 snoozed_decisions: self.state.snoozed.clone(),
             });
             cx.notify();
@@ -1127,7 +1124,6 @@ impl DecisionsView {
                         this.notices
                             .confirm_action("Answer recorded", Instant::now());
                         cx.emit(InboxCountInvalidated {
-                            snoozed_count: this.state.snoozed.len(),
                             snoozed_decisions: this.state.snoozed.clone(),
                         });
                         this.reload(false, cx);

@@ -1085,7 +1085,6 @@ mod tests {
         window.update(|_, cx| {
             let shell = harness.read(cx).shell.read(cx);
             assert!(shell.session_snoozed_decisions.contains(&decision));
-            assert_eq!(shell.inbox_snoozed_count, 1);
             assert!(
                 shell
                     .project_home
@@ -1106,7 +1105,6 @@ mod tests {
         window.update(|_, cx| {
             let shell = harness.read(cx).shell.read(cx);
             assert!(!shell.session_snoozed_decisions.contains(&decision));
-            assert_eq!(shell.inbox_snoozed_count, 0);
             assert!(
                 shell
                     .project_home

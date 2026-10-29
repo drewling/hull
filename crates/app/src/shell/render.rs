@@ -2,9 +2,9 @@ use super::palette_rendering::app_shell_palette_overlay;
 use super::project_home_rendering::{project_home_view, project_scope_view};
 use super::seat_control_feedback;
 use super::widgets::{
-    detail_header, disconnected_banner, disconnected_banner_visible, displayed_inbox_count,
-    empty_state, fixture_appearance, main_region, new_work_started_notice, project_rename_overlay,
-    sidebar, sidebar_overlay,
+    detail_header, disconnected_banner, disconnected_banner_visible, empty_state,
+    fixture_appearance, main_region, new_work_started_notice, project_rename_overlay, sidebar,
+    sidebar_overlay,
 };
 use super::*;
 use crate::shortcuts_view::ShortcutsView;
@@ -284,7 +284,7 @@ impl AppShell {
                 self.project_command_task.is_some(),
                 self.project_menu,
                 self.project_notice.as_deref(),
-                displayed_inbox_count(self.inbox_count, self.inbox_snoozed_count),
+                self.inbox_count,
                 theme,
                 &SidebarSelection {
                     rail_index: self.rail_index,
@@ -341,7 +341,7 @@ impl AppShell {
                 self.project_command_task.is_some(),
                 self.project_menu,
                 self.project_notice.as_deref(),
-                displayed_inbox_count(self.inbox_count, self.inbox_snoozed_count),
+                self.inbox_count,
                 theme,
                 &SidebarSelection {
                     rail_index: self.rail_index,
