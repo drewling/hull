@@ -64,8 +64,8 @@ use helpers::{
 };
 use widgets::{
     consume_palette_enter_key_up, fixture_appearance, palette_footer, palette_notice,
-    projects_status, provider_usage_footer, sidebar_seat_roster, status_dot,
-    swallow_held_palette_enter, truncate_palette_query,
+    projects_status, sidebar_seat_roster, status_dot, swallow_held_palette_enter,
+    truncate_palette_query,
 };
 mod destination_navigation;
 mod palette_interactions;
