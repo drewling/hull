@@ -71,6 +71,7 @@ mod destination_navigation;
 mod palette_interactions;
 mod palette_rendering;
 mod palette_rows;
+mod project_activation;
 mod project_active_work_rendering;
 mod project_events;
 mod project_home_age;
@@ -636,32 +637,6 @@ impl AppShell {
         format!("{prefix}…{suffix}")
     }
 
-    fn switch_project(&mut self, project: ProjectId, name: String, cx: &mut Context<Self>) {
-        if self
-            .runtime_data
-            .as_ref()
-            .is_some_and(|data| data.project() == project)
-        {
-            self.set_destination(AppDestination::ProjectHome, cx);
-            self.selected_index = None;
-            self.started_seat_to_select = None;
-            self.seat_view_target = None;
-            self.request_project_home_load(cx);
-            cx.notify();
-            return;
-        }
-        if let Some(data) = self.host_runtime_data() {
-            self.reset_project_event_consumer();
-            self.runtime_data = Some(data.for_project(project, name));
-            self.set_destination(AppDestination::ProjectHome, cx);
-            self.selected_index = None;
-            self.started_seat_to_select = None;
-            self.seat_view_target = None;
-            self.request_project_home_load(cx);
-            cx.notify();
-        }
-    }
-
     pub(super) fn open_project_scope(&mut self, scope: hull_core::Scope, cx: &mut Context<Self>) {
         let scope_is_present = self.project_home.as_ref().is_some_and(|home| {
             home.project == scope.project()
@@ -752,21 +727,17 @@ impl AppShell {
             return;
         }
         self.project_notice = None;
+        let entry_generation = self.project_event_generation;
         let task = cx.spawn(async move |this, cx| {
             let result = data.submit_project_command(command).await;
             let _ = this.update(cx, |shell, cx| {
                 shell.project_command_task = None;
                 match result {
                     Ok(_) => {
-                        if let Some((project, name)) = select_created {
-                            shell.reset_project_event_consumer();
-                            if let Some(data) = shell.host_runtime_data() {
-                                shell.runtime_data = Some(data.for_project(project, name));
-                            }
-                            shell.set_destination(AppDestination::ProjectHome, cx);
-                            shell.selected_index = None;
-                            shell.seat_view_target = None;
-                            shell.request_project_home_load(cx);
+                        if let Some((project, name)) = select_created
+                            && shell.project_event_generation == entry_generation
+                        {
+                            shell.switch_project(project, name, cx);
                         }
                         shell.request_project_list(cx);
                     }
@@ -853,7 +824,12 @@ impl AppShell {
 
     fn finish_project_load(&mut self, outcome: ProjectLoadOutcome, cx: &mut Context<Self>) {
         self.load_in_flight = false;
-        if self.selection_epochs.is_current(outcome.selection) {
+        if self.selection_epochs.is_current(outcome.selection)
+            && self
+                .runtime_data
+                .as_ref()
+                .is_some_and(|data| data.project() == outcome.selection.project())
+        {
             if matches!(outcome.result, Err(ProjectLoadError::Busy)) {
                 self.wait_for_read_capacity(outcome.selection, cx);
             } else {
@@ -887,6 +863,9 @@ impl AppShell {
                     .selected_index
                     .unwrap_or(0)
                     .min(self.snapshot.seats.len().saturating_sub(1));
+                // Refresh the selected project's read-only sections after activation so
+                // lead provisioning or a safe context failure is visible on its home.
+                self.request_project_home_load(cx);
             }
         }
         drop(self.project_load_task.take());
