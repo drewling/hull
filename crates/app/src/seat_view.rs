@@ -1,5 +1,6 @@
 //! Composed seat detail surface, independent of shell navigation.
 
+mod context_inspector;
 mod presentation;
 mod provider_recovery;
 
@@ -115,6 +116,8 @@ pub(crate) struct SeatView {
     provider_recovery_busy: bool,
     provider_recovery_task: Option<Task<()>>,
     composer_notice: Option<String>,
+    context_inspector: Option<Entity<context_inspector::ContextInspector>>,
+    context_open: bool,
     theme: Theme,
 }
 
@@ -285,6 +288,8 @@ impl SeatView {
             provider_recovery_busy: false,
             provider_recovery_task: None,
             composer_notice: None,
+            context_inspector: None,
+            context_open: false,
             theme: *theme,
         }
     }
@@ -313,6 +318,8 @@ impl SeatView {
                     .as_ref()
                     .is_some_and(|recovery| recovery.blocks_send));
         if target_changed {
+            self.context_open = false;
+            self.context_inspector = None;
             self.target = target;
             self.control = ControlPresentation::Observing;
             self.control_error = None;
@@ -754,6 +761,16 @@ impl SeatView {
 
     fn send_message(&mut self, cx: &mut Context<Self>) {
         let message = self.editor.read(cx).value().trim().to_owned();
+        if message == "/context" {
+            let view = cx.entity();
+            let handle = self.window_handle;
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    view.update(cx, |this, cx| this.open_prompt_context(window, cx));
+                });
+            });
+            return;
+        }
         if message.is_empty() || self.composer_sending {
             return;
         }

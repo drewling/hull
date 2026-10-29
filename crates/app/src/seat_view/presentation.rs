@@ -298,6 +298,7 @@ impl Render for SeatView {
             }))),
             ..Default::default()
         });
+        let context = self.render_prompt_context(cx);
         let held_count = match self.seat.delivery.held_delivery_count {
             ViewAvailability::Available(count) if count > 0 => Some(count),
             _ => None,
@@ -320,7 +321,9 @@ impl Render for SeatView {
                     .justify_center()
                     .px(px(spacing::MD))
                     .py(px(spacing::SM))
-                    .child(composer),
+                    .child(super::context_inspector::with_context_control(
+                        context, composer,
+                    )),
             )
     }
 }
