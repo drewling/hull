@@ -55,7 +55,8 @@ impl AppShell {
             ),
             &self.provider_usage,
             SidebarOverlayAnchor::Rail,
-        );
+        )
+        .into_any_element();
         div()
             .absolute()
             .inset_0()
