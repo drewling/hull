@@ -16,6 +16,8 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Separate the project-home Recently done accepted-work subset from other finished outcomes until Runtime has truthful durable status and result evidence. #800, design-architect, not UI.
 - Define a typed Runtime credential-resolution outcome before Project Home distinguishes credential blockers from other recovery states. Follow-up to #828, main-lead, not UI.
 - Shortcuts: native-window confirmation of click-away cancellation is still pending; the rendered GPUI regression now covers the pointer path. #672, ui-impl-2, UI.
+- Improve the learned evidence Show all/Show fewer focus ring against selected-card grey: use the full-strength shared focus-ring token at 2px, matching Inbox Reject/Accept, with no local color. Consider an optional chevron on Show all at the same time. #846, ui-impl-2, UI.
+- Reduce the learned Priorities selected-card tint so the focus ring is the strongest signal: keep tint on the header/evidence block only or use the hover token. This is shared selected-row styling; coordinate with its theme owner and do not fork the learned-screen style. #846, ui-impl-2, UI.
 
 - README `learned.png` shows capture-seed text ("intentionally long capture example", "In review situation N"). The seed text is fixed in #478, so retake the image. #476, design-designer, not UI.
 - README `composer.png` shows a "Model unavailable" chip. Consider a signed-in capture. #476, design-designer, not UI.
@@ -33,9 +35,6 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Move Inbox Refresh into the screen header's right slot as a ghost icon button with a tooltip (comment 6407780079). #589, ui-impl-2, UI.
 - Match the Routines Run now pill and adjacent overflow button heights at 900 wide (comment 6408005105). #596, ui-impl-2, UI.
 - Finish remaining raw Routines sizes, including editor widths; the page-frame 64/24/32 token fixes are already closed by #623. #596, ui-impl, UI.
-- Give learned-screen Show all a padded CONTROL_HEIGHT_SM focus target (comment 6409080640). #596, ui-impl-2, UI.
-- Add Show fewer after expanding learned-screen evidence beyond three choices (comment 6409080640). #596, ui-impl-2, UI.
-- Tighten the learned-screen gap above the new-choice summary to the section-gap token (comment 6409080640). #596, ui-impl-2, UI.
 - Resume catalog integration after the quality pass: uncapped Anthropic still defaults to 4096; document unknown-model fallback/logging, OpenAI no-cap coverage and the separately authorized Haiku proof. #597, core-qa, not UI.
 - Remove duplicate first-load transcript messages: Loading transcript plus Loading transcript entries (comment 6409682153). #599, ui-impl, UI.
 - Closed by #657: the malformed-keymap state shows one Open keymap file action, in the error banner (offscreen before/after capture in #657). #621, design-designer, UI.
