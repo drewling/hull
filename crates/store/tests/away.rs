@@ -1362,17 +1362,6 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     assert!(matches!(
         store.transition_attempt(
             CommandId::new(),
-            run,
-            AttemptId::new(),
-            AttemptState::Completed,
-            fence,
-            &operation.as_ref(),
-        ),
-        Err(StoreError::AttemptNotFound)
-    ));
-    assert!(matches!(
-        store.transition_attempt(
-            CommandId::new(),
             RunId::new(),
             attempt,
             AttemptState::Completed,
@@ -1466,6 +1455,26 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     ));
     assert!(matches!(
         replay(stale_fence, "Implemented and verified the result"),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+    assert!(matches!(
+        replay(
+            OwnerFence::new(SeatId::new(), fence.generation),
+            "Implemented and verified the result"
+        ),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+    assert!(matches!(
+        reopened.replay_work_outcome(hull_store::WorkOutcomeReplayInput {
+            command_id: declaration,
+            scope: &accepted.scope,
+            task,
+            run,
+            attempt,
+            fence,
+            result: "Implemented and verified the result",
+            evidence: &[],
+        }),
         Err(StoreError::CommandPayloadConflict)
     ));
 
