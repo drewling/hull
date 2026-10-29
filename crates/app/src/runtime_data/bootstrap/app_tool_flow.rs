@@ -1,4 +1,4 @@
-use super::{RuntimeProjectData, WorkStartPlan};
+use super::{RuntimeHost, RuntimeProjectData, WorkStartPlan};
 use futures_util::stream;
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
@@ -420,4 +420,96 @@ async fn app_dispatched_seat_uses_shared_web_search_and_project_tools() {
     }
 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = temp.path().join("data");
+    let project_root = temp.path().join("project");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(&project_root).unwrap();
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let route_config = json!({
+        "default_route": "app-hook-proof",
+        "routes": [{
+            "id": "app-hook-proof",
+            "provider_id": "app-hook-proof-provider",
+            "provider": "openai",
+            "endpoint": format!("http://127.0.0.1:{port}/v1"),
+            "model": "fixture-model",
+            "auth": "api_key"
+        }]
+    });
+    fs::write(
+        data_dir.join("provider-routes.json"),
+        serde_json::to_vec(&route_config).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        project_root.join("hooks.json"),
+        r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"cat >/dev/null; exit 2"}]}]}}"#,
+    )
+    .unwrap();
+
+    let project = ProjectId::new();
+    let store = Store::open(data_dir.join("hull.sqlite")).unwrap();
+    store
+        .create_project_with_root(CommandId::new(), project, "App hook proof", &project_root)
+        .unwrap();
+    drop(store);
+    fs::write(data_dir.join("project-id"), project.as_uuid().to_string()).unwrap();
+
+    let mut host = RuntimeHost::start_at(data_dir).unwrap();
+    let data = host.data();
+    let run = RunId::new();
+    let task = TaskId::new();
+    let started = data
+        .start_work(WorkStartPlan {
+            create: CreateWorkInput {
+                command_id: CommandId::new(),
+                task,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: "Verify App hook veto".into(),
+                outcome: "A configured prompt hook prevents provider dispatch".into(),
+                done_condition: "The veto is recorded and no provider request is sent".into(),
+                first_obligation: QueueItemId::new(),
+                owner: SeatId::new(),
+                source_revision: None,
+            },
+            seat_request_id: CommandId::new(),
+            explicit_seat: None,
+            authored_message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Do not send this prompt to the provider.".into(),
+                }],
+            ),
+            pin_command: CommandId::new(),
+            run,
+            attempt: AttemptId::new(),
+            generate_command: CommandId::new(),
+        })
+        .await
+        .unwrap();
+    started.completion.await.unwrap().unwrap();
+
+    assert!(matches!(
+        listener.accept(),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+    ));
+    let transcript = data
+        .runtime
+        .transcript_content_page(project, run, None, 50, 64 * 1024)
+        .await
+        .unwrap();
+    let transcript_dump = format!("{:?}", transcript.blocks);
+    assert!(transcript_dump.contains("Prompt blocked by configured hook"));
+    assert!(transcript_dump.contains("hull_hook.UserPromptSubmitComplete: vetoed"));
+
+    host.shutdown_and_join();
 }
