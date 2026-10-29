@@ -5,7 +5,8 @@ use super::interaction::{
     correction_form_belongs_to_belief, correction_key_action, correction_key_chord,
     forget_confirmation_key_action, move_belief_selection, next_user_model_tab_stop,
     schedule_list_focus_restore, selected_belief_action, selected_belief_forget_evidence,
-    toggle_selected_belief_expansion, update_disabled_reason, update_key_action,
+    toggle_belief_evidence_visibility, toggle_selected_belief_expansion, update_disabled_reason,
+    update_key_action,
 };
 use gpui::{FocusHandle, IntoElement, Render, Window, div, prelude::*};
 use hull_core::{ModelDimension, ModelScope};
@@ -514,6 +515,29 @@ fn enter_expands_and_collapses_the_selected_belief_not_the_first_row() {
     assert_eq!(expanded, Some(rows[1].clone()));
     assert_eq!(
         toggle_selected_belief_expansion(&rows, Some(&selected), expanded.as_ref()),
+        None
+    );
+}
+
+#[test]
+fn evidence_expansion_switches_beliefs_and_show_fewer_restores_the_preview() {
+    let evidence = hull_core::EvidenceEpisodeId::new();
+    let first = BeliefRowId {
+        dimension: ModelDimension::Priorities,
+        condition: "condition".into(),
+        belief: "belief".into(),
+        supporting: vec![evidence],
+        counterexamples: Vec::new(),
+    };
+    let mut second = first.clone();
+    second.condition = "another condition".into();
+
+    let expanded = toggle_belief_evidence_visibility(None, &first);
+    assert_eq!(expanded, Some(first));
+    let switched = toggle_belief_evidence_visibility(expanded.as_ref(), &second);
+    assert_eq!(switched, Some(second.clone()));
+    assert_eq!(
+        toggle_belief_evidence_visibility(switched.as_ref(), &second),
         None
     );
 }
