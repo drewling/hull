@@ -504,6 +504,98 @@ fn loop_stop_lookup_rejects_terminal_runs_and_newer_attempts() {
     );
 }
 
+#[test]
+fn decision_retry_replays_after_a_later_stop_but_cannot_retry_that_stop() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (fence, run, prior_attempt, operation) = start_attempt(&store, project, owner);
+    let stop = loop_stop_input(project, owner, fence, run, prior_attempt);
+    store
+        .stop_run_with_decision(stop.clone(), &operation.as_ref())
+        .unwrap();
+    let pin = store
+        .interrupted_run_for_decision(project, stop.decision.id)
+        .unwrap()
+        .unwrap();
+    let route = store
+        .generation_retry_snapshot(project, run, prior_attempt)
+        .unwrap()
+        .latest_attempt
+        .unwrap()
+        .route;
+    release_owner(&store, project, fence, "replay-test-owner");
+    let fence = store
+        .acquire_owner(
+            owner,
+            "decision-retry",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            &operation.as_ref(),
+        )
+        .unwrap()
+        .fence;
+    let command = CommandId::new();
+    let attempt = AttemptId::new();
+    let payload = GeneratePayloadHashV1(ContentHash::sha256(b"explicit decision retry"));
+    let receipt = store
+        .admit_interrupted_generate_for_decision(
+            command,
+            &payload,
+            &pin,
+            attempt,
+            &route,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    let next_stop = loop_stop_input(project, owner, fence, run, attempt);
+    store
+        .stop_run_with_decision(next_stop, &operation.as_ref())
+        .unwrap();
+
+    assert_eq!(
+        store
+            .admit_interrupted_generate_for_decision(
+                command,
+                &payload,
+                &pin,
+                attempt,
+                &route,
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap(),
+        receipt
+    );
+    assert!(matches!(
+        store.admit_interrupted_generate_for_decision(
+            CommandId::new(),
+            &payload,
+            &pin,
+            AttemptId::new(),
+            &route,
+            fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::InvalidTransition)
+    ));
+    let mut wrong_pin = pin.clone();
+    wrong_pin.attempt = attempt;
+    assert!(matches!(
+        store.replay_generate_for_decision(command, &payload, &wrong_pin),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+    let reopened = open_store(&directory);
+    let replay = reopened
+        .replay_generate_for_decision(command, &payload, &pin)
+        .unwrap()
+        .unwrap();
+    assert_eq!(replay.receipt, receipt);
+    assert_eq!(replay.attempt, attempt);
+    assert_eq!(replay.context.run, run);
+}
+
 fn usage(project: ProjectId, owner: SeatId, run: RunId, attempt: AttemptId) -> UsageRecord {
     UsageRecord {
         report_key: "response-1".into(),

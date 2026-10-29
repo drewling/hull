@@ -7,8 +7,9 @@ use hull_core::{
 use rusqlite::{OptionalExtension, Transaction, params};
 
 /// Exact, still-current link between a user decision and the interrupted run it stopped.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct InterruptedRunDecisionLink {
+    pub decision: DecisionId,
     pub run: RunId,
     pub attempt: AttemptId,
     pub reason: RunStopReason,
@@ -32,30 +33,36 @@ impl Store {
     ) -> Result<Option<InterruptedRunDecisionLink>, StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
-            let record = match load_decision_record(&transaction, project, decision) {
-                Ok(record) => record,
-                Err(StoreError::DecisionNotFound) => {
-                    transaction.commit()?;
-                    return Ok(None);
-                }
-                Err(error) => return Err(error),
-            };
-            let events = load_stop_events(&transaction, project, record.created_cursor)?;
-            let mut link = match_stop_events(project, decision, &record, &events);
-            if let Some(candidate) = &link
-                && !is_current_interrupted_attempt(
-                    &transaction,
-                    project,
-                    record.snapshot.request.scope,
-                    candidate,
-                )?
-            {
-                link = None;
-            }
+            let link = load_current_link(&transaction, project, decision)?;
             transaction.commit()?;
             Ok(link)
         })
     }
+}
+
+pub(crate) fn load_current_link(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    decision: DecisionId,
+) -> Result<Option<InterruptedRunDecisionLink>, StoreError> {
+    let record = match load_decision_record(transaction, project, decision) {
+        Ok(record) => record,
+        Err(StoreError::DecisionNotFound) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let events = load_stop_events(transaction, project, record.created_cursor)?;
+    let link = match_stop_events(project, decision, &record, &events);
+    if let Some(candidate) = &link
+        && !is_current_interrupted_attempt(
+            transaction,
+            project,
+            record.snapshot.request.scope,
+            candidate,
+        )?
+    {
+        return Ok(None);
+    }
+    Ok(link)
 }
 
 fn load_stop_events(
@@ -168,6 +175,7 @@ fn match_stop_events(
         return None;
     }
     Some(InterruptedRunDecisionLink {
+        decision,
         run,
         attempt,
         reason,
