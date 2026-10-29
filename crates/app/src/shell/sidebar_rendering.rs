@@ -788,77 +788,79 @@ fn needs_you_sidebar_section(
         ProjectHomeSection::Failed(_) => {
             rows.push(sidebar_tree_status("Needs you unavailable", theme).into_any_element());
         }
-        ProjectHomeSection::Ready(needs_you) if needs_you.rows.is_empty() => {}
         ProjectHomeSection::Ready(needs_you) => {
-            let exact_count = needs_you.next.is_none().then_some(needs_you.rows.len());
-            rows.push(
-                sidebar_tree_group_heading("Needs you", exact_count, theme).into_any_element(),
-            );
-            for (index, row) in needs_you.rows.iter().take(5).enumerate() {
-                let row_scroll_index = scroll_index + rows.len();
-                let focus = window
-                    .use_keyed_state(
-                        format!("sidebar-needs-you-focus-{}", row.decision.request.id),
-                        cx,
-                        |_, cx| cx.focus_handle(),
-                    )
-                    .read(cx)
-                    .clone();
-                let position = traversal.register(
-                    focus.clone(),
-                    row_scroll_index,
-                    format!("needs-you:{}", row.decision.request.id),
-                );
+            let visible_rows = home.visible_needs_you_rows().unwrap_or_default();
+            if !visible_rows.is_empty() || needs_you.next.is_some() {
+                let exact_count = needs_you.next.is_none().then_some(visible_rows.len());
                 rows.push(
-                    needs_you_sidebar_row(
-                        window,
-                        cx,
-                        index,
-                        row,
-                        theme,
-                        shell,
-                        (scroll_handle, row_scroll_index),
-                        parent_focus,
-                        parent_scroll_index,
-                        traversal,
-                        position,
-                    )
-                    .into_any_element(),
+                    sidebar_tree_group_heading("Needs you", exact_count, theme).into_any_element(),
                 );
-            }
-            if needs_you.rows.len() > 5 || needs_you.next.is_some() {
-                let show_all_index = scroll_index + rows.len();
-                let show_all_focus = window
-                    .use_keyed_state("sidebar-needs-you-show-all-focus", cx, |_, cx| {
-                        cx.focus_handle()
-                    })
-                    .read(cx)
-                    .clone();
-                let show_all_position = traversal.register(
-                    show_all_focus.clone(),
-                    show_all_index,
-                    "needs-you-show-all",
-                );
-                rows.push(sidebar_keyboard::traversal_wrapper(
-                    crate::hull_row::HullRow::new("sidebar-needs-you-show-all-row", theme)
-                        .w_full()
-                        .h(px(SEAT_ROW_HEIGHT))
-                        .track_focus(&show_all_focus)
-                        .focusable()
-                        .keyboard_focused(show_all_focus.is_focused(window))
-                        .child(needs_you_show_all_button(
-                            needs_you.rows.len(),
-                            needs_you.next.is_some(),
+                for (index, row) in visible_rows.iter().take(5).enumerate() {
+                    let row_scroll_index = scroll_index + rows.len();
+                    let focus = window
+                        .use_keyed_state(
+                            format!("sidebar-needs-you-focus-{}", row.decision.request.id),
+                            cx,
+                            |_, cx| cx.focus_handle(),
+                        )
+                        .read(cx)
+                        .clone();
+                    let position = traversal.register(
+                        focus.clone(),
+                        row_scroll_index,
+                        format!("needs-you:{}", row.decision.request.id),
+                    );
+                    rows.push(
+                        needs_you_sidebar_row(
+                            window,
+                            cx,
+                            index,
+                            row,
                             theme,
                             shell,
-                        )),
-                    show_all_position,
-                    scroll_handle,
-                    traversal,
-                    parent_focus,
-                    parent_scroll_index,
-                    shell,
-                ));
+                            (scroll_handle, row_scroll_index),
+                            parent_focus,
+                            parent_scroll_index,
+                            traversal,
+                            position,
+                        )
+                        .into_any_element(),
+                    );
+                }
+                if visible_rows.len() > 5 || needs_you.next.is_some() {
+                    let show_all_index = scroll_index + rows.len();
+                    let show_all_focus = window
+                        .use_keyed_state("sidebar-needs-you-show-all-focus", cx, |_, cx| {
+                            cx.focus_handle()
+                        })
+                        .read(cx)
+                        .clone();
+                    let show_all_position = traversal.register(
+                        show_all_focus.clone(),
+                        show_all_index,
+                        "needs-you-show-all",
+                    );
+                    rows.push(sidebar_keyboard::traversal_wrapper(
+                        crate::hull_row::HullRow::new("sidebar-needs-you-show-all-row", theme)
+                            .w_full()
+                            .h(px(SEAT_ROW_HEIGHT))
+                            .track_focus(&show_all_focus)
+                            .focusable()
+                            .keyboard_focused(show_all_focus.is_focused(window))
+                            .child(needs_you_show_all_button(
+                                visible_rows.len(),
+                                needs_you.next.is_some(),
+                                theme,
+                                shell,
+                            )),
+                        show_all_position,
+                        scroll_handle,
+                        traversal,
+                        parent_focus,
+                        parent_scroll_index,
+                        shell,
+                    ));
+                }
             }
         }
     }

@@ -16,8 +16,7 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Separate the project-home Recently done accepted-work subset from other finished outcomes until Runtime has truthful durable status and result evidence. #800, design-architect, not UI.
 - Define a typed Runtime credential-resolution outcome before Project Home distinguishes credential blockers from other recovery states. Follow-up to #828, main-lead, not UI.
 - Shortcuts: native-window confirmation of click-away cancellation is still pending; the rendered GPUI regression now covers the pointer path. #672, ui-impl-2, UI.
-- Improve the learned evidence Show all/Show fewer focus ring against selected-card grey: use the full-strength shared focus-ring token at 2px, matching Inbox Reject/Accept, with no local color. Consider an optional chevron on Show all at the same time. #846, ui-impl-2, UI.
-- Reduce the learned Priorities selected-card tint so the focus ring is the strongest signal: keep tint on the header/evidence block only or use the hover token. This is shared selected-row styling; coordinate with its theme owner and do not fork the learned-screen style. #846, ui-impl-2, UI.
+- Consider an optional chevron on the learned evidence Show all control. #846 follow-up, ui-impl-2, UI.
 
 - README `learned.png` shows capture-seed text ("intentionally long capture example", "In review situation N"). The seed text is fixed in #478, so retake the image. #476, design-designer, not UI.
 - README `composer.png` shows a "Model unavailable" chip. Consider a signed-in capture. #476, design-designer, not UI.
@@ -39,7 +38,6 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Remove duplicate first-load transcript messages: Loading transcript plus Loading transcript entries (comment 6409682153). #599, ui-impl, UI.
 - Closed by #657: the malformed-keymap state shows one Open keymap file action, in the error banner (offscreen before/after capture in #657). #621, design-designer, UI.
 - Visually verify routine-editor and delete-dialog token changes; #622 checked them by diff only because its capture click did not open the editor. #622, design-designer, UI.
-- Adopt shared list stepping in Shortcuts, without treating local text editing as a command binding. #635, ui-impl-2, UI.
 - Adopt shared list rows/stepping/age formatting in What Hull has learned where still hand-rolled. #635, ui-impl, UI.
 - Replace remaining hand-rolled shell focus-cycle/seat-index clamps with the scoped shared navigation helpers. #635, ui-impl-2, UI.
 - Extend shared loading/empty/error states to project home and seat view; Inbox now adopts the shared states, while #643 is Routines-only. #635/#643, ui-impl, UI.

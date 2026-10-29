@@ -1,0 +1,52 @@
+use hull_runtime::{
+    CommandId, HostConversationSubmission, HostConversationTurn, Runtime, RuntimeError,
+};
+use tokio::runtime::Handle;
+use tokio_util::sync::CancellationToken;
+
+/// App-facing bridge for Hull's host-only conversation. It deliberately has no project argument.
+#[derive(Clone)]
+pub(crate) struct HullConversationController {
+    runtime: Runtime,
+    executor: Handle,
+}
+
+impl HullConversationController {
+    pub(crate) fn new(runtime: Runtime, executor: Handle) -> Self {
+        Self { runtime, executor }
+    }
+
+    pub(crate) async fn load(&self) -> Result<Vec<HostConversationTurn>, RuntimeError> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.host_conversation_history().await })
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+    }
+
+    /// Marks interrupted host turns uncertain. Call once when the shared host runtime starts.
+    pub(crate) async fn recover_after_restart(&self) -> Result<usize, RuntimeError> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.recover_host_conversation_after_restart().await })
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+    }
+
+    pub(crate) async fn send(
+        &self,
+        command_id: CommandId,
+        text: String,
+        cancellation: CancellationToken,
+    ) -> Result<HostConversationSubmission, RuntimeError> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                runtime
+                    .send_host_conversation_message(command_id, text, cancellation)
+                    .await
+            })
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+    }
+}

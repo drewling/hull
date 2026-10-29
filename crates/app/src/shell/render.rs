@@ -169,8 +169,7 @@ impl Render for AppShell {
         self.schedule_usable_shell_ready_signpost(window, cx);
         root.on_action(
             cx.listener(|this, _: &crate::decisions_view::ShowInbox, window, cx| {
-                this.destination = AppDestination::Inbox;
-                this.initialize_inbox(window, cx);
+                this.enter_inbox(window, cx);
                 if let Some(inbox) = &this.inbox {
                     inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
                 }
@@ -287,7 +286,7 @@ impl AppShell {
                 self.project_command_task.is_some(),
                 self.project_menu,
                 self.project_notice.as_deref(),
-                displayed_inbox_count(self.inbox_count, self.inbox_snoozed_count),
+                self.inbox_count,
                 theme,
                 &SidebarSelection {
                     rail_index: self.rail_index,
@@ -405,7 +404,7 @@ impl AppShell {
                 self.project_command_task.is_some(),
                 self.project_menu,
                 self.project_notice.as_deref(),
-                displayed_inbox_count(self.inbox_count, self.inbox_snoozed_count),
+                self.inbox_count,
                 theme,
                 &SidebarSelection {
                     rail_index: self.rail_index,
