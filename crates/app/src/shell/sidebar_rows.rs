@@ -17,16 +17,15 @@ pub(super) fn project_switcher_header(
     switcher_menu: Rc<RefCell<Option<Entity<PopupMenu>>>>,
 ) -> AnyElement {
     let compact = sidebar_width <= SIDEBAR_RAIL_WIDTH;
-    let trigger_inset = if compact {
-        (SIDEBAR_RAIL_WIDTH - crate::sidebar::RAIL_BUTTON) / 2.0
+    let trigger_width = if compact {
+        SIDEBAR_RAIL_WIDTH
     } else {
-        crate::theme::SIDEBAR_HEADER_INSET_X
+        sidebar_width - crate::theme::SIDEBAR_HEADER_INSET_X * 2.0
     };
-    let trigger_width = sidebar_width - trigger_inset * 2.0;
     let menu_width = if compact {
-        (SIDEBAR_WIDTH - 8.0).min(360.0)
+        (SIDEBAR_WIDTH - 16.0).min(360.0)
     } else {
-        trigger_width.min(360.0)
+        (sidebar_width - 8.0).min(360.0)
     };
     let project_names = projects
         .iter()
@@ -38,11 +37,13 @@ pub(super) fn project_switcher_header(
         .ghost()
         .w(px(trigger_width))
         .h(px(crate::theme::SIDEBAR_HEADER_HEIGHT))
-        .mx(px(trigger_inset))
+        .mx(px(crate::theme::SIDEBAR_HEADER_INSET_X))
         .mt(px(8.))
         .mb(px(4.))
         .px(px(0.))
-        .when(compact, gpui::Styled::justify_center)
+        .when(compact, |this| {
+            this.w(px(SIDEBAR_RAIL_WIDTH)).mx(px(0.)).justify_center()
+        })
         .when(compact, |this| this.px(px(0.)))
         .rounded(px(crate::theme::CONTROL_RADIUS))
         .justify_start()
@@ -309,11 +310,10 @@ pub(super) fn seat_row(
     let mut row = crate::hull_row::HullRow::new(("seat-row", index), theme)
         .selected(selected)
         .keyboard_focused(keyboard_focused)
-        .rounded(px(crate::theme::CONTROL_RADIUS))
         .accessibility_label(tooltip_text.clone())
         .tooltip(tooltip_text.clone())
         .h(px(if has_task { 44.0 } else { 28.0 }))
-        .pl(px(28.0))
+        .pl(px(48.0))
         .pr(px(8.0))
         .py_0()
         .items_center()
@@ -376,8 +376,8 @@ pub(super) fn seat_row(
                 }),
         )
         .on_click(on_click);
-    if let Some(focus_handle) = focus_handle {
-        row = row.track_focus(focus_handle).focusable();
+    if keyboard_focused && let Some(focus_handle) = focus_handle {
+        row = row.track_focus(focus_handle);
     }
     row
 }
@@ -439,7 +439,6 @@ pub(super) fn project_switcher_only(
     theme: &Theme,
     switcher: AnyElement,
     provider_usage: &[crate::provider_usage::ProviderUsage],
-    conversation_row: AnyElement,
 ) -> impl IntoElement {
     div()
         .w(px(width))
@@ -451,7 +450,6 @@ pub(super) fn project_switcher_only(
         .border_r_1()
         .border_color(theme.border)
         .child(switcher)
-        .child(conversation_row)
         .when(width > SIDEBAR_RAIL_WIDTH, |sidebar| {
             sidebar
                 .child(

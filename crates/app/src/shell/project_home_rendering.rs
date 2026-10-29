@@ -445,7 +445,6 @@ fn project_home_sections(
                     })
                     .read(cx)
                     .clone();
-                let row_focused = focus_handle.contains_focused(window, cx);
                 rows = rows.child(
                     h_flex()
                         .group(group_id.clone())
@@ -456,13 +455,13 @@ fn project_home_sections(
                         .items_center()
                         .gap(px(spacing::XS))
                         .px(px(spacing::MD))
+                        .border_1()
+                        .border_color(theme.border)
                         .when(index > 0, |this| {
                             this.border_t_1().border_color(theme.border)
                         })
-                        .when(row_focused, |style| {
-                            style
-                                .rounded(px(CONTROL_RADIUS))
-                                .shadow(vec![crate::hull_row::keyboard_focus_ring(theme)])
+                        .when(focus_handle.contains_focused(window, cx), |style| {
+                            style.border_color(theme.focus)
                         })
                         .child(
                             Button::new(("project-home-needs-you", index))
@@ -728,7 +727,7 @@ fn project_home_sections(
                                         {
                                             shell.selected_index = Some(index);
                                             shell.rail_index = index;
-                                            shell.set_destination(AppDestination::Seats, cx);
+                                            shell.destination = AppDestination::Seats;
                                         }
                                         cx.notify();
                                     });
@@ -927,7 +926,7 @@ fn project_home_seat_plan_row(
                         {
                             shell.selected_index = Some(index);
                             shell.rail_index = index;
-                            shell.set_destination(AppDestination::Seats, cx);
+                            shell.destination = AppDestination::Seats;
                         }
                         cx.notify();
                     });
