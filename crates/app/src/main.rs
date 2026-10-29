@@ -76,6 +76,7 @@ fn main() {
             gpui_kit::init(cx);
             cx.set_global(keymap::KeymapState::load());
             cx.bind_keys(routines_view::editor_tab_bindings());
+            cx.bind_keys(decisions_view::inbox_editor_tab_bindings());
             cx.bind_keys(transcript::undo_confirmation_tab_bindings());
             cx.on_action(show_about);
             cx.on_action(quit);

@@ -636,6 +636,8 @@ impl ComposerPill {
             handlers: &handlers,
             record_enabled: true,
             focus_handles: Some(&self.props.focus_handles),
+            action_focus: None,
+            stop_focus: None,
             theme,
             window: Some(window),
         })

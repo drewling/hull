@@ -255,7 +255,7 @@ impl DecisionsView {
             .overflow_hidden()
             .child(body);
         if self.state.can_answer() {
-            detail.child(self.render_answer_footer(theme, cx))
+            detail.child(self.render_answer_footer(window, theme, cx))
         } else {
             detail
         }
@@ -568,7 +568,12 @@ impl DecisionsView {
         cx.notify();
     }
 
-    fn render_answer_footer(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_answer_footer(
+        &self,
+        window: &Window,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let choice_selected = self.choice_selection.is_some_and(|(decision, index)| {
             self.state.selected().is_some_and(|snapshot| {
                 snapshot.request.id == decision
@@ -608,7 +613,7 @@ impl DecisionsView {
                     .items_center()
                     .gap_2()
                     .when(self.state.can_answer(), |actions| {
-                        actions.child(self.render_answer_voice_controls(theme, cx))
+                        actions.child(self.render_answer_voice_controls(window, theme, cx))
                     })
                     .child(
                         Button::new("answer-decision-footer")

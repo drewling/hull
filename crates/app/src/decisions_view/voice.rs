@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 use std::{ops::Range, rc::Rc};
 
-use gpui::{AppContext, Context, div, prelude::*};
+use gpui::{AppContext, Context, Window, div, prelude::*};
 use hull_core::{
     DraftRevision, VoiceCancellation, VoiceSessionId, VoiceTarget, VoiceTargetId, VoiceUpdate,
 };
@@ -63,6 +63,7 @@ pub(super) struct VoiceContext {
 impl DecisionsView {
     pub(super) fn render_answer_voice_controls(
         &self,
+        window: &Window,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -116,8 +117,10 @@ impl DecisionsView {
                 handlers: &handlers,
                 record_enabled: can_record,
                 focus_handles: None,
+                action_focus: Some(&self.voice_focus_handle),
+                stop_focus: Some(&self.voice_stop_focus_handle),
                 theme,
-                window: None,
+                window: Some(window),
             })
             .unwrap_or_else(|| div().into_any_element()),
         )

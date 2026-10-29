@@ -63,6 +63,8 @@ pub(crate) struct VoiceControlProps<'a> {
     pub handlers: &'a VoiceControlHandlers,
     pub record_enabled: bool,
     pub focus_handles: Option<&'a ComposerPillFocusHandles>,
+    pub action_focus: Option<&'a FocusHandle>,
+    pub stop_focus: Option<&'a FocusHandle>,
     pub theme: &'a Theme,
     pub window: Option<&'a Window>,
 }
@@ -136,6 +138,9 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         .when_some(active_handler, |button, handler| {
             button.on_click(move |event, window, cx| handler(event, window, cx))
         });
+    if let Some(focus) = spec.focus.as_ref() {
+        control = control.track_focus(focus);
+    }
     if let Some(color) = spec.icon_color {
         control = control.text_color(color);
     }
@@ -243,7 +248,10 @@ fn render_ready_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
             label: "Dictate",
             icon: IconName::Mic,
             handler: props.handlers.record.clone(),
-            focus: props.focus_handles.map(|handles| handles.voice.clone()),
+            focus: props
+                .action_focus
+                .cloned()
+                .or_else(|| props.focus_handles.map(|handles| handles.voice.clone())),
             tooltip: props
                 .disabled_reason
                 .clone()
@@ -266,9 +274,11 @@ fn render_cancel_control(props: &VoiceControlProps<'_>, recording: bool) -> Opti
             },
             icon: IconName::Close,
             handler: props.handlers.cancel.clone(),
-            focus: props
-                .focus_handles
-                .map(|handles| handles.voice_cancel.clone()),
+            focus: props.action_focus.cloned().or_else(|| {
+                props
+                    .focus_handles
+                    .map(|handles| handles.voice_cancel.clone())
+            }),
             tooltip: if recording {
                 "Cancel recording and discard captured audio".into()
             } else {
@@ -288,9 +298,11 @@ fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
             label: "Stop and transcribe",
             icon: IconName::Square,
             handler: props.handlers.stop.clone(),
-            focus: props
-                .focus_handles
-                .map(|handles| handles.voice_stop.clone()),
+            focus: props.stop_focus.cloned().or_else(|| {
+                props
+                    .focus_handles
+                    .map(|handles| handles.voice_stop.clone())
+            }),
             tooltip: "Stop and transcribe".into(),
             icon_color: Some(props.theme.accent),
             show_shortcut: false,
