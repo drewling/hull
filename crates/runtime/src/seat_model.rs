@@ -179,7 +179,7 @@ pub(crate) fn resolve_target_route(
     })
 }
 
-fn resolve_target_status(
+pub(crate) fn resolve_target_status(
     registry: &RouteRegistry,
     target: &SeatModelTarget,
 ) -> SeatModelRouteStatus {
