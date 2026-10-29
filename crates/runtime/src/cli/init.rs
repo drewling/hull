@@ -89,7 +89,7 @@ fn inspect_target(root: &Path, target: &Path) -> Result<Option<String>, CliError
         }
         Ok(_) => {}
     }
-    let relative = ProjectRelativePath::new("AGENTS.md".into())
+    let relative = ProjectRelativePath::new("AGENTS.md")
         .map_err(|_| CliError("invalid instruction target".into()))?;
     let file = crate::project_file_read::open_project_file(root, &relative).map_err(|_| {
         CliError(format!(
