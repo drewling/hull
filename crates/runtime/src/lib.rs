@@ -612,8 +612,17 @@ struct RuntimeInner {
     #[cfg(test)]
     checkpoint_after_verify_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
-    wake_after_claim_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    wake_after_claim_hook: Mutex<Option<WakeAfterClaimHook>>,
 }
+
+#[cfg(test)]
+type WakeAfterClaimHook = Box<
+    dyn FnOnce(
+            hull_store::ProjectOperationRef,
+            hull_core::OwnerFence,
+        ) -> futures_util::future::BoxFuture<'static, ()>
+        + Send,
+>;
 
 #[derive(Clone, Default)]
 pub(crate) struct RouteRegistry {

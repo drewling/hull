@@ -232,6 +232,13 @@ pub(super) fn toggle_selected_belief_expansion(
     (expanded != Some(row)).then(|| row.clone())
 }
 
+pub(super) fn toggle_belief_evidence_visibility(
+    current: Option<&BeliefRowId>,
+    row: &BeliefRowId,
+) -> Option<BeliefRowId> {
+    (current != Some(row)).then(|| row.clone())
+}
+
 #[derive(Clone, Eq, PartialEq)]
 pub(super) struct BeliefRowId {
     pub(super) dimension: ModelDimension,
