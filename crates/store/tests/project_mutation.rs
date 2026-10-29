@@ -56,6 +56,30 @@ fn create_project_and_run(
     (fence, run, operation)
 }
 
+fn capture_mutation_rounds(
+    store: &Store,
+    project_root: &std::path::Path,
+    project: ProjectId,
+    run: RunId,
+    owner: SeatId,
+    fence: OwnerFence,
+    rounds: std::ops::RangeInclusive<u64>,
+) {
+    for tool_round in rounds {
+        store
+            .capture_project_mutation_before(
+                project_root,
+                project,
+                run,
+                owner,
+                tool_round,
+                &ProjectRelativePath::new("small.txt").unwrap(),
+                fence,
+            )
+            .unwrap();
+    }
+}
+
 fn complete_test_run(
     store: &Store,
     run: &RunContext,
@@ -354,6 +378,20 @@ fn oversized_before_image_marks_undo_unavailable_without_blocking_capture() {
             .len(),
         0
     );
+    capture_mutation_rounds(
+        &store,
+        &project_root,
+        project,
+        run.run,
+        owner,
+        fence,
+        2..=52,
+    );
+    assert!(
+        store
+            .project_mutation_history_evicted(owner, fence)
+            .unwrap()
+    );
     complete_test_run(&store, &run, fence, operation);
     drop(store);
     let reopened = Store::open(&database).unwrap();
@@ -486,6 +524,54 @@ fn rejected_oversized_write_preserves_prior_installed_undo_snapshot() {
     assert_eq!(snapshots.len(), 1);
     assert_eq!(snapshots[0].path, small_path);
     assert_eq!(snapshots[0].state, ProjectMutationSnapshotState::Installed);
+    finish_run_without_attempt(&store, run.run, fence, operation);
+}
+
+#[test]
+fn rejected_oversized_write_allows_empty_round_cleanup() {
+    let directory = TempDir::new().unwrap();
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    let oversized = vec![b'x'; 8 * 1024 * 1024 + 1];
+    std::fs::write(project_root.join("large.txt"), &oversized).unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let (fence, run, operation) = create_project_and_run(&store, owner, project);
+    let path = ProjectRelativePath::new("large.txt").unwrap();
+    let capture = store
+        .capture_project_mutation_before(&project_root, project, run.run, owner, 1, &path, fence)
+        .unwrap();
+    assert!(capture.undo_unavailable_on_install);
+    let write = store
+        .prepare_staged_write_for_mutation_round(
+            CommandId::new(),
+            &project_root,
+            project,
+            run.run,
+            path.clone(),
+            capture.observed_hash,
+            b"replacement",
+            fence,
+            &operation.as_ref(),
+            1,
+        )
+        .unwrap();
+    std::fs::write(project_root.join("large.txt"), b"concurrent human edit").unwrap();
+    let rejected = store
+        .install_staged_write(&project_root, write.command_id, fence, &operation.as_ref())
+        .unwrap();
+    assert_eq!(rejected.status, hull_core::FileWriteStatus::Conflict);
+
+    store
+        .discard_project_mutation_capture(project, run.run, owner, 1, &path, fence)
+        .unwrap();
+    assert!(
+        store
+            .project_mutation_rounds_for_undo(project, owner)
+            .unwrap()
+            .is_empty()
+    );
     finish_run_without_attempt(&store, run.run, fence, operation);
 }
 
