@@ -247,7 +247,9 @@ impl HullConversationView {
             }
             Err(error) => {
                 self.turns.retain(|turn| turn.command_id != command);
-                self.error = Some(format!("Hull could not send that message: {error}"));
+                self.error = Some(format!(
+                    "Hull could not confirm this message's outcome: {error}. Your input is kept; it was not automatically resent."
+                ));
             }
         }
         cx.notify();
