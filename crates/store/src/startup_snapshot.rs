@@ -29,6 +29,40 @@ pub struct SeatIdleSnapshot {
 }
 
 impl Store {
+    /// Reads the current seat lifecycle rows without loading historical runs, attempts, or events.
+    ///
+    /// This is suitable for callers that only need to enumerate seats for per-seat reconciliation.
+    /// It returns the complete bounded roster or `LimitExceeded`, never a partial list.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid bound, a missing project, an oversized roster, or a failed
+    /// query or lifecycle record decode.
+    pub fn seat_lifecycle_records(
+        &self,
+        project: ProjectId,
+        max_records: usize,
+    ) -> Result<Vec<SeatLifecycleRecord>, StoreError> {
+        if max_records == 0 || max_records > 10_000 {
+            return Err(StoreError::LimitExceeded);
+        }
+        let query_limit = i64::try_from(max_records + 1)
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+        self.with_connection(|connection| {
+            let transaction = connection.unchecked_transaction()?;
+            let project_text = project.to_string();
+            ensure_project_exists(&transaction, &project_text)?;
+            let seats = load_seats(
+                &transaction,
+                project,
+                &project_text,
+                query_limit,
+                max_records,
+            )?;
+            transaction.commit()?;
+            Ok(seats)
+        })
+    }
+
     /// Reads only the state needed to decide whether one seat may become idle.
     ///
     /// The lifecycle row, control revision, blocker counts, and event cursor come from one SQLite
@@ -1098,10 +1132,50 @@ mod tests {
                 .iter()
                 .any(|record| record.context.run == new_run)
         );
+        assert_eq!(
+            fixture
+                .store
+                .run_record(fixture.project, new_run)
+                .unwrap()
+                .unwrap()
+                .context
+                .run,
+            new_run
+        );
+        assert_eq!(
+            fixture
+                .store
+                .latest_run_for_task(fixture.project, fixture.task)
+                .unwrap()
+                .unwrap()
+                .context
+                .run,
+            new_run
+        );
+        let missing_task = TaskId::new();
+        assert!(
+            fixture
+                .store
+                .latest_run_for_task(fixture.project, missing_task)
+                .unwrap()
+                .is_none()
+        );
+        let latest_runs = fixture
+            .store
+            .latest_runs_for_tasks(fixture.project, &[fixture.task, missing_task])
+            .unwrap();
+        assert_eq!(latest_runs.len(), 1);
+        assert_eq!(latest_runs[0].context.run, new_run);
         assert!(matches!(
             fixture.store.startup_snapshot(fixture.project, 10_000),
             Err(StoreError::LimitExceeded)
         ));
+        let lifecycle_records = fixture
+            .store
+            .seat_lifecycle_records(fixture.project, 1)
+            .unwrap();
+        assert_eq!(lifecycle_records.len(), 1);
+        assert_eq!(lifecycle_records[0].seat, fixture.owner.seat);
         let idle = fixture
             .store
             .seat_idle_snapshot(fixture.project, fixture.owner.seat, Timestamp::now(), 16)
