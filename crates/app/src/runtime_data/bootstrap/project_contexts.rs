@@ -234,7 +234,11 @@ impl ProjectRuntimeContexts {
         self.contexts.read().await.values().cloned().collect()
     }
 
-    async fn record_reconciliation(&self, project: ProjectId, issue: Option<ProjectRecoveryIssue>) {
+    pub(super) async fn record_reconciliation(
+        &self,
+        project: ProjectId,
+        issue: Option<ProjectRecoveryIssue>,
+    ) {
         let mut issues = self.recovery_issues.write().await;
         if let Some(issue) = issue {
             issues.insert(project, issue);

@@ -6,6 +6,7 @@ pub(crate) use bootstrap::ProjectHomeTodo;
 pub(crate) use bootstrap::ProposalTransitionError;
 pub(crate) use bootstrap::TodoPlanLoadState;
 pub(crate) use bootstrap::VoiceTaskError;
+pub(crate) use bootstrap::model_picker;
 pub(crate) use bootstrap::new_work;
 #[cfg(test)]
 pub(crate) use bootstrap::test_support;
