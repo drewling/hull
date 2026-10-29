@@ -33,9 +33,6 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Move Inbox Refresh into the screen header's right slot as a ghost icon button with a tooltip (comment 6407780079). #589, ui-impl-2, UI.
 - Match the Routines Run now pill and adjacent overflow button heights at 900 wide (comment 6408005105). #596, ui-impl-2, UI.
 - Finish remaining raw Routines sizes, including editor widths; the page-frame 64/24/32 token fixes are already closed by #623. #596, ui-impl, UI.
-- Give learned-screen Show all a padded CONTROL_HEIGHT_SM focus target (comment 6409080640). #596, ui-impl-2, UI.
-- Add Show fewer after expanding learned-screen evidence beyond three choices (comment 6409080640). #596, ui-impl-2, UI.
-- Tighten the learned-screen gap above the new-choice summary to the section-gap token (comment 6409080640). #596, ui-impl-2, UI.
 - Resume catalog integration after the quality pass: uncapped Anthropic still defaults to 4096; document unknown-model fallback/logging, OpenAI no-cap coverage and the separately authorized Haiku proof. #597, core-qa, not UI.
 - Remove duplicate first-load transcript messages: Loading transcript plus Loading transcript entries (comment 6409682153). #599, ui-impl, UI.
 - Closed by #657: the malformed-keymap state shows one Open keymap file action, in the error banner (offscreen before/after capture in #657). #621, design-designer, UI.
