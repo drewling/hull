@@ -890,11 +890,22 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
             .iter()
             .any(|entry| entry.name == command_name)
     );
-    let startup_registry =
-        block_on_without_tokio(data.discover_commands()).expect("rootless startup commands load");
-    assert_eq!(startup_registry.project_root(), None);
+    // Empty-host startup has no project adapter. Exercise an explicitly persisted rootless
+    // project instead, retaining the regression that it cannot borrow the selected folder.
+    let rootless_project = ProjectId::new();
+    block_on_without_tokio(data.submit_project_command(RuntimeCommand::CreateProject {
+        command_id: CommandId::new(),
+        project: rootless_project,
+        name: "Rootless project".into(),
+        root: None,
+    }))
+    .expect("explicit rootless project creation succeeds");
+    let rootless = data.for_project(rootless_project, "Rootless project");
+    let rootless_registry = block_on_without_tokio(rootless.discover_commands())
+        .expect("rootless project commands load");
+    assert_eq!(rootless_registry.project_root(), None);
     assert!(
-        !startup_registry
+        !rootless_registry
             .entries()
             .iter()
             .any(|entry| entry.name == command_name)
@@ -908,6 +919,7 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     assert_eq!(seats.len(), 1);
     assert_eq!(seats[0].display_name, "Lead");
 
+    drop(rootless);
     drop(selected);
     drop(data);
     host.shutdown_and_join();
