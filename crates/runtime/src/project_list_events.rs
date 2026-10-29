@@ -12,6 +12,7 @@ const EVENT_POLL_INTERVAL: Duration = Duration::from_millis(250);
 pub struct ProjectListEventSubscription {
     runtime: Runtime,
     cursor: EventCursor,
+    high_water: Option<EventCursor>,
     pending_page: Option<ProjectListChangePage>,
 }
 
@@ -20,6 +21,7 @@ impl ProjectListEventSubscription {
         Self {
             runtime,
             cursor,
+            high_water: None,
             pending_page: None,
         }
     }
@@ -32,8 +34,9 @@ impl ProjectListEventSubscription {
 
     /// Waits for the next bounded journal scan page.
     ///
-    /// A page with no `changed_projects` contains only unrelated events and may be acknowledged
-    /// immediately. Repeated calls before acknowledgement return the same page.
+    /// Pages include project-list, decision, and seat-name invalidations. When `has_more` is true,
+    /// subsequent pages retain the same finite `high_water`; repeated calls before acknowledgement
+    /// return the same page.
     ///
     /// # Errors
     ///
@@ -43,7 +46,13 @@ impl ProjectListEventSubscription {
             return Ok(page.clone());
         }
         loop {
-            let page = self.runtime.project_list_changes_after(self.cursor).await?;
+            let page = if let Some(high_water) = self.high_water {
+                self.runtime
+                    .project_list_changes_through(self.cursor, high_water)
+                    .await?
+            } else {
+                self.runtime.project_list_changes_after(self.cursor).await?
+            };
             if page.next_cursor > self.cursor {
                 self.pending_page = Some(page.clone());
                 return Ok(page);
@@ -61,6 +70,11 @@ impl ProjectListEventSubscription {
             .as_ref()
             .is_some_and(|page| page.next_cursor == cursor)
         {
+            self.high_water = self
+                .pending_page
+                .as_ref()
+                .filter(|page| page.has_more)
+                .map(|page| page.high_water);
             self.cursor = cursor;
             self.pending_page = None;
             true
@@ -71,7 +85,7 @@ impl ProjectListEventSubscription {
 }
 
 impl Runtime {
-    /// Reads one bounded project-list page with the shared-journal cursor observed atomically.
+    /// Reads one bounded project-list page with its shared-journal cursor observed atomically.
     ///
     /// Use the returned cursor to subscribe without missing project mutations committed between
     /// the snapshot and subscription.
@@ -90,7 +104,7 @@ impl Runtime {
             .await
     }
 
-    /// Scans the next bounded range of the shared journal for project-list mutations.
+    /// Starts a bounded scan of the shared journal and captures its finite high-water cursor.
     ///
     /// # Errors
     ///
@@ -102,6 +116,29 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         self.store_call(move |store| {
             store.project_list_changes_after(cursor, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE)
+        })
+        .await
+    }
+
+    /// Continues scanning through the high-water returned by an earlier change page.
+    ///
+    /// Keep the same `high_water` until the returned page has `has_more == false`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Store or Runtime error if the cursor is invalid or the scan cannot be completed.
+    pub async fn project_list_changes_through(
+        &self,
+        cursor: EventCursor,
+        high_water: EventCursor,
+    ) -> Result<ProjectListChangePage, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| {
+            store.project_list_changes_through(
+                cursor,
+                high_water,
+                MAX_PROJECT_LIST_CHANGE_PAGE_SIZE,
+            )
         })
         .await
     }
@@ -176,6 +213,7 @@ mod tests {
             .expect("durable journal changes are observed")
             .expect("project-list change page reads");
         assert_eq!(page.changed_projects, vec![added_project]);
+        assert_eq!(page.changed_seat_name_projects, vec![initial_project]);
         assert!(page.next_cursor > snapshot.cursor);
         assert_eq!(subscription.next_page().await.unwrap(), page);
         assert!(!subscription.acknowledge(snapshot.cursor));
