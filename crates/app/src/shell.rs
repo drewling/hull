@@ -652,7 +652,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.project_list_loading = false;
-        let mut count_is_complete = false;
+        let mut should_refresh_inbox_count = false;
         let mut snapshot_cursor = None;
         if let Ok(snapshot) = outcome.result {
             if outcome.offset == 0 {
@@ -666,13 +666,13 @@ impl AppShell {
             }
             self.project_list_next_offset = page.next_offset;
             self.project_list_error = false;
-            count_is_complete = self.project_list_next_offset.is_none();
+            should_refresh_inbox_count = outcome.offset == 0;
         } else {
             self.project_list_error = true;
             self.inbox_count = crate::decisions::InboxCountState::Failed;
         }
         drop(self.project_list_task.take());
-        if count_is_complete {
+        if should_refresh_inbox_count {
             self.refresh_inbox_count(cx);
         }
         if let (Some(cursor), Some(data)) = (snapshot_cursor, self.runtime_data.clone())
