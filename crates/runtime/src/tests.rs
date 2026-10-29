@@ -22,6 +22,8 @@ use tokio::sync::Notify;
 
 #[path = "tests/context_compaction_runtime.rs"]
 mod context_compaction_runtime;
+#[path = "tests/contextual_handoff.rs"]
+mod contextual_handoff;
 #[path = "tests/control_replay.rs"]
 mod control_replay;
 #[path = "tests/generation_routes.rs"]
@@ -42,6 +44,8 @@ mod project_write_invalid_root;
 mod repeated_tool_failure;
 #[path = "tests/skill_tool_fallback_root.rs"]
 mod skill_tool_fallback_root;
+#[path = "tests/startup_replacement_generation.rs"]
+mod startup_replacement_generation;
 #[path = "tests/team_composition.rs"]
 mod team_composition;
 #[path = "tests/tool_effects.rs"]
@@ -1386,121 +1390,6 @@ async fn runtime_startup_waits_for_shared_recovery_and_is_cancellable() {
     second_reconciliation.await.unwrap().unwrap();
     first_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     second_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-#[allow(clippy::too_many_lines)]
-async fn architect_recovery_allows_new_generation_without_stale_recovery_lease() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = test_runtime(root.path());
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let queue_item = QueueItemId::new();
-    let run = RunId::new();
-    let attempt = AttemptId::new();
-    runtime
-        .submit(RuntimeCommand::CreateProject {
-            command_id: CommandId::new(),
-            project,
-            name: "interrupted-recovery".into(),
-            root: Some(std::env::temp_dir()),
-        })
-        .await
-        .unwrap();
-    create_test_seat(&runtime, project, seat).await;
-    runtime
-        .submit(RuntimeCommand::CreateTask {
-            command_id: CommandId::new(),
-            project,
-            task,
-            title: "interrupted recovery".into(),
-            queue_item,
-            owner: seat,
-        })
-        .await
-        .unwrap();
-
-    let now = Timestamp::from_utc(chrono::Utc::now());
-    let holder = format!("hull-runtime:{run}");
-    let lease = runtime
-        .acquire_owner(
-            project,
-            seat,
-            holder,
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
-        )
-        .await
-        .unwrap();
-    let route_source = SourceRevision::new(
-        ProjectRelativePath::new("route.toml").unwrap(),
-        ContentHash::sha256(b"fixture route"),
-    );
-    let context = RunContext::new(
-        run,
-        task,
-        Scope::new(project, None, None).unwrap(),
-        lease.fence,
-        vec![route_source.clone()],
-    );
-    let route_snapshot = AttemptRouteSnapshot {
-        provider: "fixture".into(),
-        route: "fixture-route".into(),
-        model: "test-model".into(),
-        source_revision: route_source,
-        credential_ref: None,
-    };
-    let operation = runtime.begin_project_operation(project).await.unwrap();
-    let operation_ref = operation.reference();
-    runtime
-        .store_call(move |store| {
-            store.begin_run(CommandId::new(), context, &operation_ref)?;
-            store.start_attempt(
-                CommandId::new(),
-                run,
-                attempt,
-                route_snapshot,
-                lease.fence,
-                &operation_ref,
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-
-    drop(operation);
-    runtime.reconcile_startup(project, 100).await.unwrap();
-    let snapshot = runtime.startup_snapshot(project, 100).await.unwrap();
-    let recovered_run = snapshot
-        .runs
-        .iter()
-        .find(|record| record.context.run == run)
-        .unwrap();
-    assert_eq!(recovered_run.state, RunState::Interrupted);
-    let recovered_attempt = snapshot
-        .attempts
-        .iter()
-        .find(|record| record.run == run && record.attempt == attempt)
-        .unwrap();
-    assert_eq!(recovered_attempt.state, AttemptState::Interrupted);
-    let fresh = runtime
-        .submit(generate_command(
-            CommandId::new(),
-            RunId::new(),
-            AttemptId::new(),
-            task,
-            Scope::new(project, None, None).unwrap(),
-            seat,
-            MessageId::new(),
-            "fresh work after recovery",
-            Some(32),
-        ))
-        .await;
-    assert!(
-        fresh.is_ok(),
-        "recovery must not leave a stale owner lease: {fresh:?}"
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
@@ -3240,6 +3129,11 @@ async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file
             from_owner: first_seat,
             to_owner: second_seat,
             fence: first_owner.fence,
+            context: hull_core::WorkHandoffContext {
+                summary: "Continue the current work.".into(),
+                next_action: "Review the existing task and proceed.".into(),
+                evidence: Vec::new(),
+            },
         })
         .await
         .unwrap();
@@ -3267,6 +3161,16 @@ async fn public_work_facade_routes_completes_and_accepts_with_replay_before_file
         .unwrap();
     assert_eq!(active.owner, second_seat);
     assert_eq!(active.state, hull_store::QueueItemState::Pending);
+    let handoff = active.handoff.as_ref().unwrap();
+    assert_eq!(handoff.source, first_obligation);
+    assert_eq!(handoff.successor, successor);
+    assert_eq!(handoff.from_owner, first_seat);
+    assert_eq!(handoff.to_owner, second_seat);
+    assert_eq!(handoff.context.summary, "Continue the current work.");
+    assert_eq!(
+        handoff.context.next_action,
+        "Review the existing task and proceed."
+    );
     runtime
         .submit(RuntimeCommand::SetObligationBlocked {
             command_id: CommandId::new(),
@@ -3660,9 +3564,11 @@ async fn scheduler_wake_keeps_its_preflight_route_snapshot_across_refresh() {
     );
     let runtime_for_hook = runtime.clone();
     let hook_refresh_source = refreshed_source.clone();
-    *runtime.inner.wake_after_claim_hook.lock().unwrap() = Some(Box::new(move || {
-        let mut registry = runtime_for_hook.inner.route_registry.write().unwrap();
-        registry.host_settings.as_mut().unwrap().route_source = Some(hook_refresh_source);
+    *runtime.inner.wake_after_claim_hook.lock().unwrap() = Some(Box::new(move |_, _| {
+        Box::pin(async move {
+            let mut registry = runtime_for_hook.inner.route_registry.write().unwrap();
+            registry.host_settings.as_mut().unwrap().route_source = Some(hook_refresh_source);
+        })
     }));
     let dispatch = runtime
         .dispatch_wake(WakeDispatchInput {
