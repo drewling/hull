@@ -1,3 +1,4 @@
+use super::wake_consumer::runtime_diagnostics::{Severity, report_runtime_error};
 use super::{
     Arc, HostProviderRouteSettings, Mutex, Notify, PathBuf, ProjectId, ReadTracker, Reads, Runtime,
     RuntimeHostData, RuntimeProjectData, mpsc, oneshot,
@@ -85,17 +86,29 @@ impl RuntimeHost {
                 if let Some((project, _)) = selected_project.as_ref() {
                     let project = *project;
                     tokio.block_on(async {
-                    if let Err(error) = runtime.reconcile_startup(project, 10_000).await {
-                        project_contexts
-                            .record_reconciliation(
-                                project,
-                                Some(ProjectRecoveryIssue::StartupRecoveryPaused),
-                            )
-                            .await;
-                        tracing::warn!(%project, %error, "startup recovery is paused; project remains readable");
-                    } else if let Err(error) = runtime.ensure_default_project_lead(project).await {
-                        tracing::warn!(%project, %error, "lead team management is unavailable; ordinary project work remains available");
-                    }
+                        if let Err(error) = runtime.reconcile_startup(project, 10_000).await {
+                            project_contexts
+                                .record_reconciliation(
+                                    project,
+                                    Some(ProjectRecoveryIssue::StartupRecoveryPaused),
+                                )
+                                .await;
+                            report_runtime_error(
+                                Severity::Warning,
+                                Some(project),
+                                "startup_reconciliation",
+                                &error,
+                            );
+                        } else if let Err(error) =
+                            runtime.ensure_default_project_lead(project).await
+                        {
+                            report_runtime_error(
+                                Severity::Warning,
+                                Some(project),
+                                "startup_default_lead",
+                                &error,
+                            );
+                        }
                     });
                 }
                 let data = RuntimeHostData {
@@ -230,10 +243,21 @@ fn initialize_runtime(
     // A saved selection is optional UI state, not authority to create a project. An unavailable
     // selection must not prevent access to the host conversation or provider settings.
     let selected_project = load_saved_project_id(root).and_then(|project| {
-        tokio
-            .block_on(runtime.project_roster(project, 1))
-            .ok()
-            .map(|roster| (project, roster.project.name))
+        match tokio.block_on(runtime.project_roster(project, 1)) {
+            Ok(roster) => Some((project, roster.project.name)),
+            Err(hull_runtime::RuntimeError::Store(hull_runtime::StoreError::ProjectNotFound)) => {
+                None
+            }
+            Err(error) => {
+                report_runtime_error(
+                    Severity::Warning,
+                    Some(project),
+                    "restore_saved_project_selection",
+                    &error,
+                );
+                None
+            }
+        }
     });
     tokio
         .block_on(async { runtime.start_routine_scheduler() })

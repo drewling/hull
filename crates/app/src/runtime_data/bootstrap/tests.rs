@@ -896,7 +896,9 @@ fn empty_host_preserves_chat_draft_without_creating_a_project() {
     assert!(projects.result.unwrap().projects.is_empty());
     let chat = host.hull_conversation_controller();
     assert!(block_on_without_tokio(chat.load()).unwrap().is_empty());
-    block_on_without_tokio(chat.save_draft(1, "Independent host draft".into())).unwrap();
+    // Admission and spawning are eager: dropping the returned future must not lose a draft
+    // when the window closes and the host immediately drains its admitted operations.
+    drop(chat.save_draft(1, "Independent host draft".into()));
     drop(chat);
     host.shutdown_and_join();
     drop(host);

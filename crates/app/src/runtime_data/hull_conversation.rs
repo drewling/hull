@@ -1,11 +1,11 @@
+use super::bootstrap::{ReadGuard, ReadTracker};
 use hull_runtime::{
     CommandId, HostConversationDraft, HostConversationSubmission, HostConversationTurn, Runtime,
     RuntimeError,
 };
+use std::sync::Arc;
 use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
-use std::sync::Arc;
-use super::bootstrap::{ReadGuard, ReadTracker};
 
 /// App-facing bridge for Hull's host-only conversation. It deliberately has no project argument.
 #[derive(Clone)]
@@ -18,22 +18,36 @@ pub(crate) struct HullConversationController {
 impl HullConversationController {
     #[cfg(test)]
     pub(crate) fn new(runtime: Runtime, executor: Handle) -> Self {
-        Self { runtime, executor, tracker: None }
+        Self {
+            runtime,
+            executor,
+            tracker: None,
+        }
     }
 
     pub(super) fn from_host(runtime: Runtime, executor: Handle, tracker: Arc<ReadTracker>) -> Self {
-        Self { runtime, executor, tracker: Some(tracker) }
+        Self {
+            runtime,
+            executor,
+            tracker: Some(tracker),
+        }
     }
 
     fn admit(&self) -> Result<Option<ReadGuard>, RuntimeError> {
-        self.tracker.as_ref().map(|tracker| tracker.begin_operation().ok_or(RuntimeError::ShuttingDown)).transpose()
+        self.tracker
+            .as_ref()
+            .map(|tracker| tracker.begin_operation().ok_or(RuntimeError::ShuttingDown))
+            .transpose()
     }
 
     pub(crate) async fn load(&self) -> Result<Vec<HostConversationTurn>, RuntimeError> {
         let runtime = self.runtime.clone();
         let guard = self.admit()?;
         self.executor
-            .spawn(async move { let _guard = guard; runtime.host_conversation_history().await })
+            .spawn(async move {
+                let _guard = guard;
+                runtime.host_conversation_history().await
+            })
             .await
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
@@ -42,7 +56,10 @@ impl HullConversationController {
         let runtime = self.runtime.clone();
         let guard = self.admit()?;
         self.executor
-            .spawn(async move { let _guard = guard; runtime.host_conversation_draft().await })
+            .spawn(async move {
+                let _guard = guard;
+                runtime.host_conversation_draft().await
+            })
             .await
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
@@ -54,9 +71,10 @@ impl HullConversationController {
     ) -> impl std::future::Future<Output = Result<(), RuntimeError>> + Send + 'static {
         let runtime = self.runtime.clone();
         let guard = self.admit();
-        let task = self
-            .executor
-            .spawn(async move { let _guard = guard?; runtime.save_host_conversation_draft(revision, text).await });
+        let task = self.executor.spawn(async move {
+            let _guard = guard?;
+            runtime.save_host_conversation_draft(revision, text).await
+        });
         async move { task.await.map_err(|_| RuntimeError::StoreWorkerFailed)? }
     }
 
@@ -65,7 +83,10 @@ impl HullConversationController {
         let runtime = self.runtime.clone();
         let guard = self.admit()?;
         self.executor
-            .spawn(async move { let _guard = guard; runtime.recover_host_conversation_after_restart().await })
+            .spawn(async move {
+                let _guard = guard;
+                runtime.recover_host_conversation_after_restart().await
+            })
             .await
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
