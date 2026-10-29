@@ -1429,6 +1429,127 @@ fn reply_keeps_unicode_draft_and_defer_never_invents_a_timestamp() {
     );
 }
 
+#[gpui::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Exercises retained Inbox content through a real Runtime outage and mounted refresh."
+)]
+fn failed_runtime_refresh_keeps_loaded_inbox_rows_and_explains_stale_data(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::shell::runtime_data::{RuntimeProjectData, test_support};
+    use hull_core::{CommandId, ProjectId};
+    use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
+
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
+    cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+
+    let root = tempfile::tempdir().expect("test data directory");
+    let project = ProjectId::new();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("inbox-stale-refresh.sqlite")).expect("test store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test executor");
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Inbox stale refresh test".into(),
+            root: Some(root.path().to_owned()),
+        }))
+        .expect("test project");
+    let data = RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Inbox stale refresh test",
+    );
+    let question = test_support::create_routed_question(&data);
+    let decision_id = question.answer.decision;
+    let (view, window) = cx.add_window_view(move |window, cx| {
+        DecisionsView::new(
+            data,
+            hull_runtime::DecisionInboxFilter::WaitingOnYou,
+            false,
+            window,
+            cx,
+        )
+    });
+
+    let wait_for_status = |window: &mut gpui::VisualTestContext, expected| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            executor.block_on(async {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            });
+            window.run_until_parked();
+            if window.update(|_, cx| view.read(cx).state.status == expected) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Inbox load did not settle"
+            );
+        }
+    };
+    wait_for_status(window, crate::decisions::InboxStatus::Ready);
+    let initial = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.state.status,
+            view.state
+                .rows
+                .iter()
+                .any(|row| row.request.id == decision_id),
+            view.state.selected,
+        )
+    });
+    assert_eq!(initial.0, crate::decisions::InboxStatus::Ready);
+    assert!(
+        initial.1,
+        "the real Runtime decision should load into Inbox"
+    );
+    assert_eq!(initial.2, Some(decision_id));
+
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .expect("stop isolated Runtime after loading Inbox");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.reload(false, cx));
+        window.draw(cx).clear(cx);
+    });
+    wait_for_status(window, crate::decisions::InboxStatus::Failed);
+
+    let failed = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.state.status,
+            view.state
+                .rows
+                .iter()
+                .any(|row| row.request.id == decision_id),
+            view.state.selected,
+            view.list_load_message(),
+        )
+    });
+    assert_eq!(failed.0, crate::decisions::InboxStatus::Failed);
+    assert!(failed.1, "a failed refresh must retain the last loaded row");
+    assert_eq!(failed.2, Some(decision_id));
+    assert_eq!(
+        failed.3,
+        Some("Could not refresh Inbox. Showing your last loaded items.")
+    );
+    window.update(|window, cx| window.draw(cx).clear(cx));
+}
+
 #[test]
 fn requester_and_route_seats_use_names_instead_of_identifiers() {
     let project = ProjectId::new();

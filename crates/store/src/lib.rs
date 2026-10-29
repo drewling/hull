@@ -1,13 +1,15 @@
 pub use hull_core::DecisionSnapshot;
 pub use hull_core::SeatLifecycleState;
+pub use hull_core::SeatModelTarget;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
     CheckpointInvalidationReason, CommandId, ContentHash, ControlHolderId, DomainEvent, EffectId,
     EventCursor, EventEnvelope, FileWriteConflictReason, FileWriteStatus, Generation, MissionId,
     OwnerFence, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext,
-    RunId, RunState, Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId,
-    ToolOutcome, UsageRecord, UsageStatus, WakeId,
+    RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome,
+    SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus,
+    WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -45,13 +47,16 @@ mod project_work;
 mod receipts;
 mod recovery_gate;
 mod routine;
+mod run_attempt_pointer;
 mod run_handoff_fence;
 mod run_state;
 mod schema_migration;
+mod seat_model;
 mod seat_turn;
 mod seat_view;
 mod staged_write;
 mod startup_snapshot;
+pub use startup_snapshot::SeatIdleSnapshot;
 mod team_composition;
 mod todo;
 mod transcript;
@@ -81,7 +86,8 @@ pub(crate) use events::{
     append_event, append_event_with_scope, current_cursor, validate_fence, validate_fence_at,
 };
 pub use generation_admission::{
-    GenerateAdmission, GeneratePayloadHashV1, SeatMessageAdmission, WakeGenerateAdmission,
+    GenerateAdmission, GeneratePayloadHashV1, GenerateSeatModelControl, SeatMessageAdmission,
+    WakeGenerateAdmission,
 };
 pub(crate) use human_control::ensure_no_project_human_control;
 pub use lifecycle::OwnerLease;
@@ -122,9 +128,10 @@ pub use recovery_gate::{
 };
 pub(crate) use run_state::{
     attempt_state_text, load_run_context, load_unsettled_effects, parse_attempt_state,
-    parse_effect_state, parse_run_state, pending_queue_item_id, run_state_text, validate_run_owner,
-    validate_run_owner_fence, validate_run_owner_fence_for_attempt_start,
-    validate_run_recovery_fence, validate_run_terminal_fence,
+    parse_effect_state, parse_run_state, pending_queue_item_id, run_state_text,
+    validate_run_attempt_fence, validate_run_owner, validate_run_owner_fence,
+    validate_run_owner_fence_for_attempt_start, validate_run_recovery_fence,
+    validate_run_terminal_fence,
 };
 pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
@@ -147,6 +154,7 @@ pub use routine::{
     RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome,
     ScheduledOccurrenceHistory, SetRoutinePausedInput,
 };
+pub use seat_model::{SeatModelAdmission, SeatModelSelectionReceipt};
 pub use seat_turn::SeatTurnLimit;
 pub use seat_view::{
     AcquireSeatControlInput, AcquireSeatControlResult, EnsureNativeSeatInput,
@@ -172,11 +180,12 @@ pub(crate) use wake_commands::{
     WakeClaimCommandReceipt, parse_wake_failure, parse_wake_stop_reason,
 };
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
+pub use work_creation::CreateTaskWithInput;
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 35;
+pub const CURRENT_SCHEMA_VERSION: i64 = 38;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -259,6 +268,8 @@ pub enum StoreError {
     InvalidPodName,
     #[error("seat turn limit must be greater than zero")]
     InvalidSeatTurnLimit,
+    #[error("seat model route identifier is invalid")]
+    InvalidSeatModelRoute,
     #[error("mission does not belong to the requested project")]
     MissionNotFound,
     #[error("slice does not belong to the requested mission and project")]
@@ -267,6 +278,8 @@ pub enum StoreError {
     WorkNotFound,
     #[error("task has no executable work input")]
     WorkExecutionInputNotFound,
+    #[error("task input is not eligible for retry")]
+    TaskInputNotRetryable,
     #[error("work execution input is not authorized for this actor")]
     WorkExecutionInputNotAuthorized,
     #[error("work execution input is invalid for the requested project")]
@@ -371,6 +384,8 @@ pub enum StoreError {
     DecisionBlockerChanged,
     #[error("decision inbox/history/outbox cursor is invalid for this query context")]
     InvalidDecisionCursor,
+    #[error("project-list event cursor is invalid or no longer present in the shared journal")]
+    InvalidProjectListCursor,
     #[error("decision payload is invalid")]
     InvalidDecision,
     #[error("routine definition or occurrence is invalid")]
@@ -744,6 +759,13 @@ fn start_attempt_in_transaction(
             i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         ],
     )?;
+    let pinned = transaction.execute(
+        "UPDATE runs SET current_attempt_id=?2 WHERE id=?1 AND state='running'",
+        params![run.to_string(), attempt.to_string()],
+    )?;
+    if pinned != 1 {
+        return Err(StoreError::InvalidTransition);
+    }
     let cursor = append_event(
         transaction,
         &context.scope,

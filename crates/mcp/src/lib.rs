@@ -513,6 +513,29 @@ impl McpSession {
         broker: &EffectBroker,
         cancellation: &CancellationToken,
     ) -> Result<ToolResult, InvocationError> {
+        self.invoke_with_dispatch_hook(call, broker, cancellation, || ())
+            .await
+    }
+
+    /// Invokes a validated tool after the broker authorizes it, creating `dispatch_guard`
+    /// immediately before transport dispatch and retaining it through the transport await.
+    ///
+    /// This hook is for local lifecycle observation only. It receives no call or argument data.
+    ///
+    /// # Errors
+    /// Returns a pre-dispatch error when validation or broker approval fails, and an uncertain
+    /// error if the transport outcome is unknown after dispatch.
+    pub async fn invoke_with_dispatch_hook<F, G>(
+        &self,
+        call: &McpCall,
+        broker: &EffectBroker,
+        cancellation: &CancellationToken,
+        on_dispatch: F,
+    ) -> Result<ToolResult, InvocationError>
+    where
+        F: FnOnce() -> G + Send,
+        G: Send,
+    {
         if cancellation.is_cancelled() || self.cancellation.is_cancelled() {
             return Err(McpError::CancelledBeforeDispatch.into());
         }
@@ -548,6 +571,7 @@ impl McpSession {
 
         let effect_id = call.effect_id;
         self.check_after_broker(effect_id, cancellation, deadline)?;
+        let _dispatch_guard = on_dispatch();
         let call_id = call.call.id();
         let request =
             CallToolRequestParams::new(call.call.name().to_owned()).with_arguments(arguments);

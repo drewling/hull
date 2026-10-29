@@ -242,6 +242,7 @@ impl Runtime {
                 user_model_rewrites: Mutex::new(HashSet::new()),
                 provisional,
                 admitted,
+                tool_activity: Arc::new(super::tool_activity::ToolActivityRegistry::default()),
                 shutting_down: AtomicBool::new(false),
                 changed: tokio::sync::Notify::new(),
                 routine_scheduler_changed: Arc::new(tokio::sync::Notify::new()),
@@ -261,6 +262,8 @@ impl Runtime {
                 checkpoint_after_verify_hook: Mutex::new(None),
                 #[cfg(test)]
                 wake_after_claim_hook: Mutex::new(None),
+                #[cfg(test)]
+                cli_task_created_hook: Mutex::new(None),
             }),
         })
     }

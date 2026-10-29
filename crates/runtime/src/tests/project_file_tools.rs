@@ -1,5 +1,137 @@
 use super::*;
 
+struct UndoAvailabilityProvider {
+    calls: Arc<AtomicUsize>,
+    observed_outcome: Arc<Mutex<Option<ToolOutcome>>>,
+    arguments: serde_json::Value,
+}
+
+impl hull_providers::Provider for UndoAvailabilityProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming, Capability::ToolCalls]
+            .into_iter()
+            .collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
+        if invocation > 0 {
+            let observed_outcome = self.observed_outcome.clone();
+            let outcome = request
+                .messages()
+                .iter()
+                .flat_map(hull_core::Message::content)
+                .find_map(|block| match block {
+                    ContentBlock::ToolResult(result) => Some(result.outcome().clone()),
+                    _ => None,
+                });
+            return Box::pin(async move {
+                *observed_outcome.lock().unwrap() = outcome;
+                Ok(Box::pin(stream::iter(vec![
+                    Ok(ProviderEvent::TextDelta("done".into())),
+                    Ok(ProviderEvent::Completed),
+                ])) as ProviderStream)
+            });
+        }
+
+        let provider_call_id = ProviderCallId::new("oversized-before-image").unwrap();
+        let name = request.tools()[0].name.clone();
+        let arguments = self.arguments.clone();
+        Box::pin(async move {
+            Ok(Box::pin(stream::iter(vec![
+                Ok(ProviderEvent::ToolCallStarted {
+                    index: 0,
+                    provider_call_id: provider_call_id.clone(),
+                    name: name.clone(),
+                }),
+                Ok(ProviderEvent::ToolCallArgumentsDelta {
+                    index: 0,
+                    fragment: serde_json::to_string(&arguments).unwrap(),
+                }),
+                Ok(ProviderEvent::ToolCallComplete {
+                    index: 0,
+                    provider_call_id,
+                    name,
+                    arguments,
+                }),
+                Ok(ProviderEvent::Completed),
+            ])) as ProviderStream)
+        })
+    }
+}
+
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This test exercises the public tool write and the exact result returned to the model."
+)]
+async fn successful_write_reports_when_undo_is_unavailable() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(project_root.join("notes")).unwrap();
+    fs::write(
+        project_root.join("notes/output.txt"),
+        vec![b'x'; 8 * 1024 * 1024 + 1],
+    )
+    .unwrap();
+    let observed_outcome = Arc::new(Mutex::new(None));
+    let project = ProjectId::new();
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        Arc::new(UndoAvailabilityProvider {
+            calls: Arc::new(AtomicUsize::new(0)),
+            observed_outcome: observed_outcome.clone(),
+            arguments: serde_json::json!({
+                "path": "notes/output.txt",
+                "content": "replacement",
+                "expected_hash": null
+            }),
+        }),
+        vec![ToolRegistration::project_file_write(
+            project,
+            project_root.clone(),
+        )],
+    );
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    runtime
+        .submit(generate_command(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "replace notes/output.txt",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(project_root.join("notes/output.txt")).unwrap(),
+        "replacement"
+    );
+    let observed_outcome = observed_outcome.lock().unwrap().clone().unwrap();
+    let ToolOutcome::Success { content } = observed_outcome else {
+        panic!("successful file installation should return a success result");
+    };
+    assert!(content.iter().any(|block| {
+        matches!(block, ContentBlock::Text { text }
+            if text.contains("installed notes/output.txt")
+                && text.contains("undo is unavailable")
+                && text.contains("complete before-image was not retained"))
+    }));
+}
+
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,

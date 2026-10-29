@@ -24,6 +24,7 @@ use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
+use tokio::sync::oneshot;
 
 use gpui::{
     Context, Entity, FocusHandle, Focusable, Render, Subscription, Task, Window, actions, div,
@@ -63,7 +64,7 @@ actions!(hull_inbox, [ShowInbox]);
 const INBOX_TAB_ORDER: [&str; 4] = ["Waiting on you", "Elsewhere", "Answered", "Refresh"];
 
 pub(crate) struct InboxCountInvalidated {
-    pub snoozed_count: usize,
+    pub snoozed_decisions: HashSet<DecisionId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,6 +131,39 @@ pub(crate) struct DecisionsView {
 impl gpui::EventEmitter<InboxCountInvalidated> for DecisionsView {}
 
 impl DecisionsView {
+    pub(crate) fn restore_session_snoozes(
+        &mut self,
+        snoozed: std::collections::HashSet<DecisionId>,
+        undo_decision: Option<DecisionId>,
+    ) {
+        self.state.snoozed = snoozed;
+        self.snoozed_toast = undo_decision.filter(|decision| self.state.snoozed.contains(decision));
+        if self.snoozed_toast.is_some() {
+            self.notices.confirm_action(
+                "Snoozed for this session. It returns on restart.",
+                Instant::now(),
+            );
+        }
+    }
+
+    pub(crate) fn snooze_from_project_home(
+        &mut self,
+        decision: DecisionId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.snoozed.insert(decision) {
+            self.snoozed_toast = Some(decision);
+            self.notices.confirm_action(
+                "Snoozed for this session. It returns on restart.",
+                Instant::now(),
+            );
+            cx.emit(InboxCountInvalidated {
+                snoozed_decisions: self.state.snoozed.clone(),
+            });
+            cx.notify();
+        }
+    }
+
     pub(crate) fn new(
         data: RuntimeProjectData,
         initial_filter: DecisionInboxFilter,
@@ -274,6 +308,14 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let selected = self
+            .state
+            .selected()
+            .filter(|snapshot| changed_decisions.contains(&snapshot.request.id))
+            .cloned();
+        if let Some(snapshot) = selected {
+            self.reconcile_decision(&snapshot, cx);
+        }
         let confirmation = self.confirmation.take();
         let changed_confirmation = confirmation
             .as_ref()
@@ -289,6 +331,26 @@ impl DecisionsView {
         } else {
             self.confirmation = confirmation;
         }
+    }
+
+    pub(crate) fn refresh_external_projects(
+        &mut self,
+        changed_projects: &[ProjectId],
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<bool> {
+        if let Some(snapshot) = self
+            .state
+            .selected()
+            .filter(|snapshot| changed_projects.contains(&snapshot.request.scope.project()))
+            .cloned()
+        {
+            self.reconcile_decision(&snapshot, cx);
+        }
+        self.confirmation = None;
+        self.confirmation_focus = ConfirmationFocusState::Idle;
+        let (completion, receiver) = oneshot::channel();
+        self.reload_with_completion(false, Some(completion), cx);
+        receiver
     }
 
     #[cfg(test)]
@@ -346,6 +408,20 @@ impl DecisionsView {
     }
 
     fn reload(&mut self, append: bool, cx: &mut Context<Self>) {
+        self.reload_with_completion(append, None, cx);
+    }
+
+    fn reload_with_completion(
+        &mut self,
+        append: bool,
+        completion: Option<oneshot::Sender<bool>>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(snapshot) = self.state.selected().cloned()
+            && self.state.needs_reconciliation(snapshot.request.id)
+        {
+            self.reconcile_decision(&snapshot, cx);
+        }
         self.confirmation = None;
         let cursor = if append {
             self.state.next.clone()
@@ -356,7 +432,9 @@ impl DecisionsView {
         let filter = self.state.filter;
         let data = self.data.clone();
         let existing_projects = self.state.authorized_projects.clone();
+        let snoozed = self.state.snoozed.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {
+            let mut completion = completion;
             let projects = if append {
                 Ok((existing_projects, HashMap::new()))
             } else {
@@ -365,15 +443,7 @@ impl DecisionsView {
             let (ids, project_names) = match projects {
                 Ok((ids, names)) => (ids, names),
                 Err(error) => {
-                    let _ = this.update(cx, |this, cx| {
-                        let _ = this.state.finish_load(
-                            request,
-                            Err(read_error(&error).to_owned()),
-                            append,
-                        );
-                        this.state.inbox_count = crate::decisions::InboxCountState::Failed;
-                        cx.notify();
-                    });
+                    Self::finish_failed_load(&this, cx, request, &error, append, &mut completion);
                     return;
                 }
             };
@@ -393,20 +463,11 @@ impl DecisionsView {
             let count = if append {
                 None
             } else {
-                Some(data.load_inbox_count(ids.clone()).await)
+                Some(data.load_inbox_count_excluding(ids.clone(), snoozed).await)
             };
-            let _ = this.update(cx, |this, cx| {
-                if let Some(count) = count {
-                    this.state.set_project_names(project_names);
-                    this.state.set_authorized_projects(ids);
-                    this.state.inbox_count = count.result.map_or(
-                        crate::decisions::InboxCountState::Failed,
-                        crate::decisions::InboxCountState::Ready,
-                    );
-                    this.state.seat_names = seat_names;
-                } else {
-                    this.state.seat_names.extend(seat_names);
-                }
+            let load_succeeded = result.result.is_ok()
+                && count.as_ref().is_none_or(|outcome| outcome.result.is_ok());
+            let applied = this.update(cx, |this, cx| {
                 let disconnected = matches!(&result.result, Err(ProjectLoadError::ExecutorStopped));
                 let accepted = this.state.finish_load(
                     result.request,
@@ -414,8 +475,21 @@ impl DecisionsView {
                     append,
                 );
                 if !accepted {
-                    return;
+                    return false;
                 }
+                this.state.apply_load_metadata(
+                    result.request,
+                    (!append).then_some(project_names),
+                    (!append).then_some(ids),
+                    seat_names,
+                    count.map(|count| {
+                        count.result.map_or(
+                            crate::decisions::InboxCountState::Failed,
+                            crate::decisions::InboxCountState::Ready,
+                        )
+                    }),
+                    append,
+                );
                 if let Some(id) = this.pending_decision {
                     if this.state.rows.iter().any(|row| row.request.id == id) {
                         this.pending_decision = None;
@@ -436,9 +510,62 @@ impl DecisionsView {
                 }
                 this.refresh_history(cx);
                 cx.notify();
+                load_succeeded
             });
+            if let Some(completion) = completion.take() {
+                let _ = completion.send(applied.unwrap_or(false));
+            }
         }));
         cx.notify();
+    }
+
+    fn finish_failed_load(
+        this: &gpui::WeakEntity<Self>,
+        cx: &mut gpui::AsyncApp,
+        request: CommandId,
+        error: &ProjectLoadError,
+        append: bool,
+        completion: &mut Option<oneshot::Sender<bool>>,
+    ) {
+        let _ = this.update(cx, |this, cx| {
+            let accepted =
+                this.state
+                    .finish_load(request, Err(read_error(error).to_owned()), append);
+            if !accepted {
+                return;
+            }
+            this.state.inbox_count = crate::decisions::InboxCountState::Failed;
+            cx.notify();
+        });
+        if let Some(completion) = completion.take() {
+            let _ = completion.send(false);
+        }
+    }
+
+    fn reconcile_decision(
+        &mut self,
+        snapshot: &hull_core::DecisionSnapshot,
+        cx: &mut Context<Self>,
+    ) {
+        let decision = snapshot.request.id;
+        let project = snapshot.request.scope.project();
+        let projects = self.state.authorized_projects.clone();
+        let data = self.data.clone();
+        let Some(request) = self.state.begin_reconciliation(decision) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = data
+                .load_decision_snapshot(projects, project, decision)
+                .await
+                .map_err(|error| read_error(&error).to_owned());
+            let _ = this.update(cx, |this, cx| {
+                if this.state.finish_reconciliation(decision, request, result) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn snooze_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -450,7 +577,7 @@ impl DecisionsView {
                 Instant::now(),
             );
             cx.emit(InboxCountInvalidated {
-                snoozed_count: self.state.snoozed.len(),
+                snoozed_decisions: self.state.snoozed.clone(),
             });
             if self.state.selected().is_some() {
                 self.row_focus_handle.focus(window, cx);
@@ -461,13 +588,18 @@ impl DecisionsView {
         }
     }
 
-    fn undo_snooze(&mut self, id: DecisionId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn undo_snooze(
+        &mut self,
+        id: DecisionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.state.undo_snooze(id) {
             self.snoozed_toast = None;
             self.notices.toast = None;
             self.select(id, window, cx);
             cx.emit(InboxCountInvalidated {
-                snoozed_count: self.state.snoozed.len(),
+                snoozed_decisions: self.state.snoozed.clone(),
             });
             cx.notify();
         }
@@ -1057,7 +1189,7 @@ impl DecisionsView {
                         this.notices
                             .confirm_action("Answer recorded", Instant::now());
                         cx.emit(InboxCountInvalidated {
-                            snoozed_count: this.state.snoozed.len(),
+                            snoozed_decisions: this.state.snoozed.clone(),
                         });
                         this.reload(false, cx);
                     }
@@ -1067,9 +1199,9 @@ impl DecisionsView {
                         }
                     }
                     Err(AnswerSubmissionError::RetrySameCommand(error)) => {
-                        this.state.finish_answer(
+                        this.state.finish_answer_with_status(
                             command,
-                            Err(format!("{}. Your draft is kept.", read_error(&error))),
+                            retry_answer_status(&error).to_owned(),
                         );
                         if matches!(error, ProjectLoadError::ExecutorStopped) {
                             this.notices.disconnected = true;
@@ -1116,6 +1248,18 @@ impl DecisionsView {
         }
         self.confirmation_focus = ConfirmationFocusState::Active;
         self.confirmation_cancel_focus.focus(window, cx);
+    }
+}
+
+fn retry_answer_status(error: &ProjectLoadError) -> &'static str {
+    match error {
+        ProjectLoadError::Busy => "Runtime is busy. Your draft is kept.",
+        ProjectLoadError::ExecutorStopped => {
+            "Runtime disconnected. Reconnect before answering. Your draft is kept."
+        }
+        ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
+            "Couldn't confirm the result. Your draft is kept. Repeating this attempt won't answer twice."
+        }
     }
 }
 

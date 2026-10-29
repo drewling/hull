@@ -2,8 +2,8 @@ use super::bounded_process::{
     ProcessRunConfig, run_bounded_process, run_bounded_process_with_output,
 };
 use super::{
-    CancellationToken, ContentBlock, DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS, HashMap, PathBuf,
-    RunContext, Runtime, ToolCall, ToolOutcome, shell,
+    CancellationToken, ContentBlock, HashMap, PathBuf, RunContext, Runtime, ToolCall, ToolOutcome,
+    shell,
 };
 use std::ffi::OsString;
 
@@ -47,10 +47,7 @@ impl Runtime {
                         executable: PathBuf::from("/bin/sh"),
                         fixed_args: vec!["-c".into(), command.to_owned()],
                         stdin_data: None,
-                        timeout: std::time::Duration::from_secs(
-                            project_shell_timeout_seconds(arguments)
-                                .unwrap_or(DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS),
-                        ),
+                        timeout: project_shell_timeout_seconds(arguments),
                         environment: project_shell_environment(std::env::vars_os()),
                         max_input_bytes: 0,
                         max_output_bytes: 64 * 1024,
@@ -80,10 +77,7 @@ impl Runtime {
                         reason: "background process was admitted but not started".into(),
                     };
                 }
-                let timeout = std::time::Duration::from_secs(
-                    project_shell_timeout_seconds(arguments)
-                        .unwrap_or(DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS),
-                );
+                let timeout = project_shell_timeout_seconds(arguments);
                 let manager = self.inner.shell_tasks.clone();
                 let Ok(handle) = manager.start(project, context.owner, context.run) else {
                     return ToolOutcome::Error {
@@ -298,13 +292,14 @@ pub(super) fn project_shell_environment(
     environment
 }
 
-pub(super) fn project_shell_timeout_seconds(arguments: &serde_json::Value) -> Option<u64> {
-    match arguments.get("timeout_seconds") {
-        None => Some(super::DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS),
-        Some(value) => value
-            .as_u64()
-            .filter(|timeout| (1..=super::MAX_PROJECT_SHELL_TIMEOUT_SECONDS).contains(timeout)),
-    }
+pub(super) fn project_shell_timeout_seconds(
+    arguments: &serde_json::Value,
+) -> Option<std::time::Duration> {
+    arguments
+        .get("timeout_seconds")
+        .and_then(serde_json::Value::as_u64)
+        .filter(|timeout| *timeout > 0)
+        .map(std::time::Duration::from_secs)
 }
 
 fn shell_task_outcome(

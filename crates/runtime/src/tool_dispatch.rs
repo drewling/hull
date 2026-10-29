@@ -296,6 +296,13 @@ impl Runtime {
             .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;
         }
 
+        let activity_guard = if cancellation.is_cancelled() || is_mcp {
+            None
+        } else {
+            self.inner
+                .tool_activity
+                .begin(context.run, attempt, call.id())
+        };
         let outcome = if cancellation.is_cancelled() && !is_mcp {
             ToolOutcome::Unknown {
                 reason: "dispatch was admitted but execution did not start".into(),
@@ -429,6 +436,19 @@ impl Runtime {
                 cancellation.clone(),
             )
             .await
+        } else if let ToolBackend::ProjectHandoffWork { .. } = &registration.backend {
+            crate::tools::handoff::handoff_work(
+                self,
+                ToolExecutionContext {
+                    run: context.clone(),
+                    attempt,
+                    effect,
+                },
+                &call,
+                cancellation.clone(),
+                operation.clone(),
+            )
+            .await
         } else if let ToolBackend::ProjectListSeats { project } = &registration.backend {
             team_composition::list_project_seats(self, *project, cancellation.clone()).await
         } else if let ToolBackend::ProjectCreateRoutine { .. } = &registration.backend {
@@ -468,7 +488,7 @@ impl Runtime {
                             .unwrap_or_default()
                             .to_owned(),
                     ),
-                    timeout: *timeout,
+                    timeout: Some(*timeout),
                     environment: Vec::new(),
                     max_input_bytes: *max_input_bytes,
                     max_output_bytes: *max_output_bytes,
@@ -484,6 +504,9 @@ impl Runtime {
             ..
         } = &registration.backend
         {
+            let activity_registry = self.inner.tool_activity.clone();
+            let activity_run = context.run;
+            let activity_call = call.id();
             self.invoke_mcp_tool(
                 context,
                 attempt,
@@ -495,6 +518,7 @@ impl Runtime {
                 session,
                 cancellation,
                 operation,
+                move || activity_registry.begin(activity_run, attempt, activity_call),
             )
             .await?
         } else {
@@ -526,6 +550,7 @@ impl Runtime {
                 },
             }
         };
+        drop(activity_guard);
         tracing::info!(
             outcome = tool_outcome_class(&outcome),
             "tool execution finished"
@@ -563,6 +588,7 @@ impl Runtime {
         session: &McpSession,
         cancellation: CancellationToken,
         operation: ProjectOperationRef,
+        dispatch_started: impl FnOnce() -> Option<super::tool_activity::ToolActivityGuard> + Send,
     ) -> Result<ToolOutcome, RuntimeError> {
         const MCP_CALL_TIMEOUT: i64 = 30;
         let request = McpCall::new(
@@ -654,7 +680,10 @@ impl Runtime {
             })
         };
 
-        match session.invoke(&request, broker, &cancellation).await {
+        match session
+            .invoke_with_dispatch_hook(&request, broker, &cancellation, dispatch_started)
+            .await
+        {
             Ok(result) => Ok(result.outcome().clone()),
             Err(InvocationError::Uncertain { .. }) => Ok(ToolOutcome::Unknown {
                 reason: "MCP dispatch outcome is uncertain; the call will not be replayed".into(),
@@ -733,7 +762,7 @@ impl Runtime {
             )
             .await
         {
-            Ok(Some(record)) => project_mutation::staged_write_outcome(&record),
+            Ok(Some(result)) => project_mutation::staged_write_outcome(&result),
             Ok(None) => ToolOutcome::Error {
                 code: "write_conflict".into(),
                 message: "project file changed before the write could be installed".into(),
@@ -839,6 +868,7 @@ fn validate_tool_backend(
     | ToolBackend::ProjectRenamePod { project }
     | ToolBackend::ProjectSetSeatPod { project }
     | ToolBackend::ProjectDelegateWork { project }
+    | ToolBackend::ProjectHandoffWork { project }
     | ToolBackend::ProjectListSeats { project }
     | ToolBackend::ProjectCreateRoutine { project } = backend
     {
@@ -886,6 +916,7 @@ fn validate_tool_backend(
         | ToolBackend::ProjectRenamePod { .. }
         | ToolBackend::ProjectSetSeatPod { .. }
         | ToolBackend::ProjectDelegateWork { .. }
+        | ToolBackend::ProjectHandoffWork { .. }
         | ToolBackend::ProjectListSeats { .. }
         | ToolBackend::ProjectCreateRoutine { .. }
         | ToolBackend::BoundedProcess { .. } => {
