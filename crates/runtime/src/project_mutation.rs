@@ -1,8 +1,9 @@
 use crate::{Runtime, RuntimeError};
 use hull_core::{
-    ContentBlock, ContentHash, OwnerFence, ProjectId, ProjectRelativePath, RunContext, ToolOutcome,
+    ContentBlock, ContentHash, FileWriteReceipt, OwnerFence, ProjectId, ProjectRelativePath,
+    RunContext, ToolOutcome,
 };
-use hull_store::{ProjectOperationRef, StagedWriteRecord};
+use hull_store::{ProjectMutationCapture, ProjectOperationRef, StagedWriteRecord};
 use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 
@@ -14,6 +15,15 @@ pub(crate) struct ProjectMutationContext {
     pub(crate) run: RunContext,
     pub(crate) tool_round: u64,
     pub(crate) operation: ProjectOperationRef,
+}
+
+struct PreparedProjectWriteInstall {
+    project: ProjectId,
+    root: PathBuf,
+    context: ProjectMutationContext,
+    path: ProjectRelativePath,
+    capture: ProjectMutationCapture,
+    prepared: FileWriteReceipt,
 }
 
 impl ProjectMutationContext {
@@ -133,10 +143,38 @@ impl Runtime {
             return Err(RuntimeError::EffectOutcomeUncertain);
         }
 
-        let command = prepared.command_id;
+        self.install_project_write_for_turn(PreparedProjectWriteInstall {
+            project,
+            root,
+            context: context.clone(),
+            path,
+            capture,
+            prepared,
+        })
+        .await
+    }
+
+    async fn install_project_write_for_turn(
+        &self,
+        input: PreparedProjectWriteInstall,
+    ) -> Result<Option<StagedWriteRecord>, RuntimeError> {
+        let PreparedProjectWriteInstall {
+            project,
+            root,
+            context,
+            path,
+            capture,
+            prepared,
+        } = input;
+        let run = context.run.run;
+        let fence = context.fence();
+        let seat = fence.seat;
+        let tool_round = context.tool_round;
         let operation = context.operation.clone();
         let installed = self
-            .store_call(move |store| store.install_staged_write(root, command, fence, &operation))
+            .store_call(move |store| {
+                store.install_staged_write(root, prepared.command_id, fence, &operation)
+            })
             .await;
         match installed {
             Ok(record) if record.status == hull_core::FileWriteStatus::Installed => {
@@ -160,7 +198,7 @@ impl Runtime {
                 Ok(Some(record))
             }
             Ok(record) => {
-                self.discard_capture_if_new(project, context, &path, capture.newly_captured)
+                self.discard_capture_if_new(project, &context, &path, capture.newly_captured)
                     .await;
                 Ok(Some(record))
             }
