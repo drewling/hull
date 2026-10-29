@@ -26,6 +26,12 @@ Snapshot: main `1a306df0`, 2026-10-29. A1 is done: #608 removed direct app Store
 | C15 Readiness and capture | Partial | core-qa | Coordinate native capture acceptance with design-designer. #615 and #625/#628/#692 cover finite cases; the audit retained 34 of 36 timing sleeps. | Offscreen capture is not native interaction proof. The intermittent Undo root cause remains unproven. |
 | C16 Footprint | Partial | core-qa | Completed the 2026-10-28 five-sample split-path matrix on pinned Runtime and CLI candidates. Evidence, medians/ranges, host conditions, and raw artifact location are in the [footprint baseline](../../docs/qa/footprint-baseline.md#c16-scoped-split-path-measurement-2026-10-28). #647 provided the measurement harness. | Runtime active and production CLI idle evidence use separate host paths, not a single comparable coordinator curve. Desktop/app workload, per-key MCP accounting, credential/root/capability isolation, and combined 1-to-20-to-1 reuse/cleanup remain open. No threshold or GOAL 13 completion claim. |
 
+### Selected route lookup measurement
+
+On `cce805fd` (2026-10-29), `Runtime::route_provider_snapshot` clones only the selected route and provider under one read guard instead of cloning the whole registry. Full-registry consumers are unchanged. The helpers moved into `route_access.rs`; missing route/provider and poisoned-lock errors remain `UnknownRoute`. Two focused tests passed, including coherent pairing during concurrent registry replacement.
+
+A temporary actual-Runtime harness compared the former full-clone expression with the new helper in the same unoptimized test binary. Each size used 21 alternating paired samples of 64 lookups, with unrelated routes and provider registrations added before timing. Median/p95 nanoseconds per lookup were: 1 entry, **2,733/4,897 → 1,269/3,522**; 128 entries, **172,933/234,494 → 1,752/4,263**; 4,096 entries, **7,249,297/9,107,407 → 1,567/2,645**. Setup and provider dispatch were outside the measurement; no provider was called. This demonstrates lookup scaling in the test profile, not release latency or whole-pass acceptance. The scratch harness registration was removed before strict/full gates. Raw output: local task `330123n3no`. At the same production head, formatting, strict all-target Runtime Clippy and the full Runtime package passed in task `484828v04j` after removing the temporary harness. This does not establish real-model or native App acceptance.
+
 ## Mission work and follow-ups
 
 | Focus | Owner | Next deliverable | Dependency or blocker |

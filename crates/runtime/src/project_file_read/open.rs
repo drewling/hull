@@ -4,7 +4,7 @@ use hull_core::ProjectRelativePath;
 use std::{fs::File, path::Path};
 
 #[cfg(unix)]
-pub(super) fn open(root: &Path, relative: &ProjectRelativePath) -> Result<File, RuntimeError> {
+pub(crate) fn open(root: &Path, relative: &ProjectRelativePath) -> Result<File, RuntimeError> {
     use std::{
         ffi::CString,
         fs::OpenOptions,
@@ -50,7 +50,7 @@ pub(super) fn open(root: &Path, relative: &ProjectRelativePath) -> Result<File, 
 }
 
 #[cfg(not(unix))]
-pub(super) fn open(_root: &Path, _relative: &ProjectRelativePath) -> Result<File, RuntimeError> {
+pub(crate) fn open(_root: &Path, _relative: &ProjectRelativePath) -> Result<File, RuntimeError> {
     // Fail closed rather than claim descriptor-relative containment on unsupported platforms.
     Err(RuntimeError::ArtifactWrite)
 }
