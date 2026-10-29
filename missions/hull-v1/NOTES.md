@@ -11,6 +11,8 @@ Reset 2026-10-23 21:23Z: every order, PR, branch, queue item, deadline or plan i
 
 ## Open nits
 
+- Portable import notice (#838): designer accepted the native import outcome on October 29. On the next notice-component touch, align its edges with the content column or use a flush banner; make Dismiss a compact right-aligned ghost button with hover/focus styling rather than a separate loose text row. Light-mode observation only, not a dark verdict.
+
 Parked review and design follow-ups. One line each: item, PR it came from, owner, UI or not. UI items go to slice 11. Non-UI items fold into the next PR that touches the file. Delete the line in the PR that fixes it. The reviewer keeps this list current.
 
 - Separate the project-home Recently done accepted-work subset from other finished outcomes until Runtime has truthful durable status and result evidence. #800, design-architect, not UI.
