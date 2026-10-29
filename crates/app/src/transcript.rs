@@ -235,7 +235,7 @@ impl TranscriptView {
         cx.notify();
     }
 
-    pub(crate) fn attach_started_run(&mut self, mut started: StartedRun, cx: &mut Context<Self>) {
+    pub(crate) fn attach_started_run(&mut self, started: StartedRun, cx: &mut Context<Self>) {
         if started.project != self.target.project || started.owner != self.target.seat {
             return;
         }
