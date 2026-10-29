@@ -186,6 +186,12 @@ impl Runtime {
         let history = self
             .load_transcript_records(source.transcript_records().to_vec())
             .await?;
+        let hook_calls = crate::hook_runtime::hook_audit_call_ids(&history);
+        let history = history
+            .into_iter()
+            .filter(|message| !crate::prompt_context::is_instruction_warning(message))
+            .filter(|message| !crate::hook_runtime::is_hook_audit_message(message, &hook_calls))
+            .collect::<Vec<_>>();
         if history.is_empty() {
             return Err(RuntimeError::ContextCompactionUnavailable);
         }
