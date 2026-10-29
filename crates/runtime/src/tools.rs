@@ -397,7 +397,8 @@ impl ToolRegistration {
                     "glob": {"type": "string"},
                     "case_insensitive": {"type": "boolean"},
                     "context": {"type": "integer"},
-                    "output_mode": {"type": "string", "enum": ["files_with_matches", "content", "count"]},
+                    "output_mode": {"type": "string", "enum": ["files_with_matches", "content", "count", "content_page"]},
+                    "cursor": {"type": "string"},
                     "head_limit": {"type": "integer"}
                 },
                 "required": ["pattern"],
@@ -423,7 +424,9 @@ impl ToolRegistration {
                 "properties": {
                     "pattern": {"type": "string"},
                     "path": {"type": "string"},
-                    "head_limit": {"type": "integer"}
+                    "head_limit": {"type": "integer"},
+                    "order": {"type": "string", "enum": ["newest", "path"]},
+                    "cursor": {"type": "string"}
                 },
                 "required": ["pattern"],
                 "additionalProperties": false

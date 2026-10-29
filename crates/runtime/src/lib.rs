@@ -50,6 +50,7 @@ mod provider_error_class;
 mod provider_stream;
 mod provider_tool_call;
 mod provider_usage;
+mod route_access;
 mod routine_scheduler;
 mod routine_scheduler_task;
 mod routines;
@@ -676,32 +677,6 @@ impl Runtime {
             .tool_activity
             .prepare(run, attempt)
             .ok_or(RuntimeError::ToolActivityAlreadyObserved)
-    }
-
-    pub(crate) fn route_registry_snapshot(&self) -> Result<RouteRegistry, RuntimeError> {
-        self.inner
-            .route_registry
-            .read()
-            .map(|registry| registry.clone())
-            .map_err(|_| RuntimeError::UnknownRoute)
-    }
-
-    pub(crate) fn route_provider_snapshot(
-        &self,
-        route_id: &RouteId,
-    ) -> Result<(Route, ProviderRegistration), RuntimeError> {
-        let registry = self.route_registry_snapshot()?;
-        let route = registry
-            .routes
-            .get(route_id)
-            .cloned()
-            .ok_or(RuntimeError::UnknownRoute)?;
-        let provider = registry
-            .providers
-            .get(&route.provider)
-            .cloned()
-            .ok_or(RuntimeError::UnknownRoute)?;
-        Ok((route, provider))
     }
 }
 
