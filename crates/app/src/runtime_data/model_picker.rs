@@ -1,6 +1,6 @@
 //! Shared, project-scoped model selection for both composer surfaces.
 use gpui::{AppContext, Context, Entity};
-use hull_core::{SeatId, SeatModelTarget};
+use hull_core::{SeatId, SeatModelSelectionOutcome, SeatModelTarget};
 use hull_runtime::{HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelectionView};
 
 use super::RuntimeProjectData;
@@ -143,6 +143,10 @@ impl ModelPicker {
                         this.status = Some("Saved for the next turn.".to_owned());
                     }
                     Err(error) => {
+                        // A save may have succeeded before the follow-up read failed,
+                        // or another writer may have changed the selection. Do not
+                        // continue displaying the old snapshot as saved truth.
+                        this.selection = None;
                         this.error = Some(error);
                         this.status = None;
                     }
@@ -167,9 +171,25 @@ impl ModelPicker {
         self.selection
             .as_ref()
             .and_then(|selection| {
-                let target = selection.selection.pending.as_ref()?;
+                let Some(target) = selection.selection.pending.as_ref() else {
+                    return match selection.selection.outcome {
+                        Some(SeatModelSelectionOutcome::Cleared) => {
+                            Some("Pending model change cleared.".to_owned())
+                        }
+                        Some(SeatModelSelectionOutcome::Failed) => {
+                            Some("The model change failed. Reopen the menu to retry.".to_owned())
+                        }
+                        _ => None,
+                    };
+                };
+                let replaced =
+                    if selection.selection.outcome == Some(SeatModelSelectionOutcome::Superseded) {
+                        " · Replaces the previous pending choice"
+                    } else {
+                        ""
+                    };
                 Some(format!(
-                    "Next turn: {}",
+                    "Next turn: {}{replaced}",
                     selection.pending_route.as_ref().map_or_else(
                         || "Model unavailable".to_owned(),
                         |route| route_label(target, route),
