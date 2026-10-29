@@ -139,41 +139,25 @@ impl ComposerStartFixture {
                 root: Some(root.clone()),
             }))
             .unwrap();
-        let data = RuntimeProjectData {
-            host: super::super::RuntimeHostData {
-                runtime: runtime.clone(),
-                project_contexts: project_context_registry(project, runtime.clone()),
-                executor: executor.handle().clone(),
-                tracker: Arc::new(ReadTracker {
-                    reads: std::sync::Mutex::new(Reads {
-                        accepting: true,
-                        active: 0,
-                        foreground: 0,
-                    }),
-                    changed: tokio::sync::Notify::new(),
-                }),
-                event_page_wait_started: Arc::new(std::sync::Mutex::new(None)),
-                event_subscribed_cursor: Arc::new(std::sync::Mutex::new(None)),
-                fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                event_projection_barrier: Arc::new(std::sync::Mutex::new(None)),
-                event_apply_result: Arc::new(std::sync::Mutex::new(None)),
-                route_settings: HostProviderRouteSettings {
-                    default_route: Some(route_id.clone()),
-                    route_source: Some(source),
-                    request_defaults: Vec::new(),
-                    configured_routes: vec![route_id.clone()],
-                    route_summaries: vec![ConfiguredRouteSummary {
-                        id: route_id,
-                        provider_id: "fixture-provider".into(),
-                        model: "fixture-model".into(),
-                        provider_name: "OpenAI",
-                        oauth_provider: None,
-                        has_credential_metadata: true,
-                    }],
-                },
-            },
+        let mut data = RuntimeProjectData::for_test(
+            runtime.clone(),
+            executor.handle().clone(),
             project,
-            project_name: "Start proof".into(),
+            "Start proof",
+        );
+        data.route_settings = HostProviderRouteSettings {
+            default_route: Some(route_id.clone()),
+            route_source: Some(source),
+            request_defaults: Vec::new(),
+            configured_routes: vec![route_id.clone()],
+            route_summaries: vec![ConfiguredRouteSummary {
+                id: route_id,
+                provider_id: "fixture-provider".into(),
+                model: "fixture-model".into(),
+                provider_name: "OpenAI",
+                oauth_provider: None,
+                has_credential_metadata: true,
+            }],
         };
         Self {
             root,

@@ -853,7 +853,7 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     let listed = block_on_without_tokio(data.load_projects(0, 10));
     assert_eq!(listed.offset, 0);
     let initial = listed.result.unwrap().projects;
-    assert!(initial.is_empty());
+    assert_eq!(initial, [] as [hull_runtime::ProjectListItem; 0]);
     assert!(host.selected_project_data().is_none());
     assert!(!root.join("project-id").exists());
 
@@ -934,9 +934,15 @@ fn empty_host_preserves_chat_draft_without_creating_a_project() {
     assert!(host.selected_project_data().is_none());
     assert!(!root.path().join("project-id").exists());
     let projects = block_on_without_tokio(host.data().load_projects(0, 10));
-    assert!(projects.result.unwrap().projects.is_empty());
+    assert_eq!(
+        projects.result.unwrap().projects,
+        [] as [hull_runtime::ProjectListItem; 0]
+    );
     let chat = host.hull_conversation_controller();
-    assert!(block_on_without_tokio(chat.load()).unwrap().is_empty());
+    assert_eq!(
+        block_on_without_tokio(chat.load()).unwrap(),
+        [] as [hull_runtime::HostConversationTurn; 0]
+    );
     // Admission and spawning are eager: dropping the returned future must not lose a draft
     // when the window closes and the host immediately drains its admitted operations.
     drop(chat.save_draft(1, "Independent host draft".into()));
@@ -952,7 +958,10 @@ fn empty_host_preserves_chat_draft_without_creating_a_project() {
         "Independent host draft"
     );
     let projects = block_on_without_tokio(reopened.data().load_projects(0, 10));
-    assert!(projects.result.unwrap().projects.is_empty());
+    assert_eq!(
+        projects.result.unwrap().projects,
+        [] as [hull_runtime::ProjectListItem; 0]
+    );
     assert!(!root.path().join("project-id").exists());
     drop(chat);
     reopened.shutdown_and_join();

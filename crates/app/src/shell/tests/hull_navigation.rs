@@ -21,13 +21,13 @@ fn project_free_host_keeps_hull_available_when_a_project_is_created(
     )
     .expect("project-free host starts");
     assert!(host.selected_project_data().is_none());
-    assert!(
+    assert_eq!(
         executor
             .block_on(host.data().load_projects(0, 10))
             .result
             .unwrap()
-            .projects
-            .is_empty()
+            .projects,
+        [] as [hull_runtime::ProjectListItem; 0]
     );
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let shell = new_shortcuts_shell(window, cx);

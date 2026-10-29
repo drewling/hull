@@ -22,24 +22,6 @@ pub struct RuntimeHost {
 
 static SHARED_RUNTIME_HOST: OnceLock<Mutex<Weak<RuntimeHost>>> = OnceLock::new();
 
-#[cfg(test)]
-mod test_support {
-    use super::*;
-
-    impl RuntimeHost {
-        pub(crate) fn with_test_executor(
-            root: PathBuf,
-            executor: tokio::runtime::Handle,
-        ) -> Result<Arc<Self>, String> {
-            let mut host = Self::start_at(root)?;
-            // GPUI requires UI-facing completion wakes on its deterministic test thread.
-            // Startup and shutdown still use the real host driver.
-            host.data.executor = executor;
-            Ok(Arc::new(host))
-        }
-    }
-}
-
 impl RuntimeHost {
     pub fn shared() -> Result<Arc<Self>, String> {
         Self::shared_at(app_data_dir()?)
@@ -102,32 +84,11 @@ impl RuntimeHost {
                     wake_routes,
                 ));
                 if let Some((project, _)) = selected_project.as_ref() {
-                    let project = *project;
-                    tokio.block_on(async {
-                        if let Err(error) = runtime.reconcile_startup(project, 10_000).await {
-                            project_contexts
-                                .record_reconciliation(
-                                    project,
-                                    Some(ProjectRecoveryIssue::StartupRecoveryPaused),
-                                )
-                                .await;
-                            report_runtime_error(
-                                Severity::Warning,
-                                Some(project),
-                                "startup_reconciliation",
-                                &error,
-                            );
-                        } else if let Err(error) =
-                            runtime.ensure_default_project_lead(project).await
-                        {
-                            report_runtime_error(
-                                Severity::Warning,
-                                Some(project),
-                                "startup_default_lead",
-                                &error,
-                            );
-                        }
-                    });
+                    tokio.block_on(reconcile_selected_project(
+                        &runtime,
+                        &project_contexts,
+                        *project,
+                    ));
                 }
                 let data = RuntimeHostData {
                     runtime: runtime.clone(),
@@ -223,17 +184,41 @@ impl Drop for RuntimeHost {
     }
 }
 
+type InitializedRuntime = (
+    Runtime,
+    HostProviderRouteSettings,
+    Option<(ProjectId, String)>,
+);
+
+async fn reconcile_selected_project(
+    runtime: &Runtime,
+    contexts: &ProjectRuntimeContexts,
+    project: ProjectId,
+) {
+    if let Err(error) = runtime.reconcile_startup(project, 10_000).await {
+        contexts
+            .record_reconciliation(project, Some(ProjectRecoveryIssue::StartupRecoveryPaused))
+            .await;
+        report_runtime_error(
+            Severity::Warning,
+            Some(project),
+            "startup_reconciliation",
+            &error,
+        );
+    } else if let Err(error) = runtime.ensure_default_project_lead(project).await {
+        report_runtime_error(
+            Severity::Warning,
+            Some(project),
+            "startup_default_lead",
+            &error,
+        );
+    }
+}
+
 fn initialize_runtime(
     tokio: &tokio::runtime::Runtime,
     root: &Path,
-) -> Result<
-    (
-        Runtime,
-        HostProviderRouteSettings,
-        Option<(ProjectId, String)>,
-    ),
-    String,
-> {
+) -> Result<InitializedRuntime, String> {
     fs::create_dir_all(root).map_err(|_| "App data directory is unavailable".to_owned())?;
     let opened = tokio
         .block_on(hull_runtime::open_project_free_host_runtime(root))
@@ -304,19 +289,38 @@ fn app_data_dir() -> Result<PathBuf, String> {
 fn load_saved_project_id(root: &Path) -> Option<ProjectId> {
     let path = root.join("project-id");
     match fs::read_to_string(path) {
-        Ok(value) => match Uuid::parse_str(value.trim()) {
-            Ok(id) => Some(ProjectId::from_uuid(id)),
-            Err(_) => {
+        Ok(value) => {
+            if let Ok(id) = Uuid::parse_str(value.trim()) {
+                Some(ProjectId::from_uuid(id))
+            } else {
                 tracing::warn!(
                     "saved project selection is invalid; opening host without a project"
                 );
                 None
             }
-        },
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(_) => {
             tracing::warn!("saved project selection is unreadable; opening host without a project");
             None
+        }
+    }
+}
+
+#[cfg(test)]
+mod test_support {
+    use super::*;
+
+    impl RuntimeHost {
+        pub(crate) fn with_test_executor(
+            root: PathBuf,
+            executor: tokio::runtime::Handle,
+        ) -> Result<Arc<Self>, String> {
+            let mut host = Self::start_at(root)?;
+            // GPUI requires UI-facing completion wakes on its deterministic test thread.
+            // Startup and shutdown still use the real host driver.
+            host.data.executor = executor;
+            Ok(Arc::new(host))
         }
     }
 }

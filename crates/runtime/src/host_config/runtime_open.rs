@@ -156,14 +156,9 @@ mod tests {
         let opened = open_project_free_host_runtime(directory.path())
             .await
             .unwrap();
-        assert!(
-            opened
-                .runtime
-                .list_projects(0, 10)
-                .await
-                .unwrap()
-                .projects
-                .is_empty()
+        assert_eq!(
+            opened.runtime.list_projects(0, 10).await.unwrap().projects,
+            [] as [crate::ProjectListItem; 0]
         );
         assert!(!directory.path().join("project-id").exists());
         assert!(opened.runtime.inner.hook_config_paths.is_none());
@@ -187,14 +182,14 @@ mod tests {
                 .text,
             "Unsent host draft"
         );
-        assert!(
+        assert_eq!(
             reopened
                 .runtime
                 .list_projects(0, 10)
                 .await
                 .unwrap()
-                .projects
-                .is_empty()
+                .projects,
+            [] as [crate::ProjectListItem; 0]
         );
         reopened
             .runtime
