@@ -1340,7 +1340,25 @@ fn schema_seventeen_migrates_user_model_tables_without_changing_journal_high_wat
             |row| row.get(0),
         )
         .unwrap();
+    let has_undo_unavailable_marker: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('staged_writes')
+                           WHERE name='undo_unavailable_round_id')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let has_seat_model_revision: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('seats')
+                           WHERE name='model_route_revision')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
     assert_eq!(migrated_version, CURRENT_SCHEMA_VERSION);
     assert_eq!(migrated_event_count, event_count);
     assert_eq!(migrated_event_sequence, event_sequence);
+    assert!(has_undo_unavailable_marker);
+    assert!(has_seat_model_revision);
 }
