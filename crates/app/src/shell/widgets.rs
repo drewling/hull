@@ -61,8 +61,7 @@ pub(super) fn sidebar_overlay(
     project_menu: Option<ProjectId>,
     project_notice: Option<&str>,
     inbox_count: crate::decisions::InboxCountState,
-    away_status: crate::away_footer::AwayFooterStatus,
-    away_busy: bool,
+    away: (crate::away_footer::AwayFooterStatus, bool),
     theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
@@ -107,8 +106,8 @@ pub(super) fn sidebar_overlay(
         project_menu,
         project_notice,
         inbox_count,
-        away_status,
-        away_busy,
+        away.0,
+        away.1,
         theme,
         &overlay_selection,
         shell,
@@ -456,7 +455,7 @@ fn away_sidebar_row(
         busy,
         move |requested, window, cx| {
             let _ = shell.update(cx, |shell, cx| {
-                shell.request_away_mode(*requested, window, cx)
+                shell.request_away_mode(*requested, window, cx);
             });
         },
     )
