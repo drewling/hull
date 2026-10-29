@@ -343,6 +343,40 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         )
         .await
         .unwrap();
+    let before_unavailable_route = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .next_cursor;
+    let unavailable_route_command = parse_args(&[
+        "seat".into(),
+        seat_argument.clone(),
+        "send".into(),
+        "Must not create an orphan assignment".into(),
+        "--json".into(),
+    ])
+    .unwrap();
+    let unavailable_route_error = cli::execute(
+        &runtime,
+        project,
+        &directory.path().join("artifacts"),
+        &unavailable_route_command.command,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(unavailable_route_error.contains("selected route is unavailable"));
+    assert!(unavailable_route_error.contains("no task was created"));
+    assert_eq!(
+        runtime
+            .events_after(project, before_unavailable_route)
+            .await
+            .unwrap()
+            .events,
+        Vec::new(),
+        "an unavailable saved route must fail before task or queue-item creation"
+    );
+
     let before_invalid_source = runtime
         .events_after(project, EventCursor::ZERO)
         .await
