@@ -286,12 +286,16 @@ impl Render for SeatView {
                 .or(feedback.inline_notice)
                 .or_else(|| self.composer_error.clone())
                 .or_else(|| model_picker.error.clone()),
-            send_disabled_reason: feedback.disabled_reason.or_else(|| {
-                self.provider_recovery
-                    .as_ref()
-                    .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
-                    .map(|recovery| recovery.message.clone())
-            }),
+            send_disabled_reason: model_picker
+                .submission_blocker()
+                .map(str::to_owned)
+                .or(feedback.disabled_reason)
+                .or_else(|| {
+                    self.provider_recovery
+                        .as_ref()
+                        .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
+                        .map(|recovery| recovery.message.clone())
+                }),
             notice: self
                 .composer_notice
                 .clone()

@@ -157,6 +157,11 @@ impl ModelPicker {
         .detach();
     }
 
+    pub fn submission_blocker(&self) -> Option<&'static str> {
+        self.saving
+            .then_some("Wait for the model selection to finish saving.")
+    }
+
     pub fn label(&self) -> String {
         if self.loading && self.selection.is_none() {
             return "Loading model…".to_owned();

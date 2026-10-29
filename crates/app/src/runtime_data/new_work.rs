@@ -681,7 +681,10 @@ impl Render for NewWorkComposer {
             recovery_notice: None,
             error: model_picker.error.clone().or(presentation.error),
             notice: model_picker.notice(),
-            send_disabled_reason: presentation.send_disabled_reason,
+            send_disabled_reason: model_picker
+                .submission_blocker()
+                .map(str::to_owned)
+                .or(presentation.send_disabled_reason),
             progress: presentation.progress,
             sending: self.status.submitting,
             model_picker_enabled: true,
