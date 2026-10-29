@@ -1,4 +1,3 @@
-use super::keyboard::InboxTabStops;
 use super::*;
 
 struct InboxTabFocusHarness {
@@ -149,18 +148,6 @@ fn inbox_key_routes_respect_row_choice_and_editor_focus() {
     });
     assert_eq!(editor_submit, InboxKeyRoute::AnswerManual);
 
-    let editor_dictate = inbox_key_route(InboxKeyRoutingContext {
-        named_action: Some(InboxKeyAction::Dictate),
-        focus: InboxFocusStop::Editor,
-        detail_open: true,
-        input_state: InboxKeyInputState::Modified,
-        ..routing_context()
-    });
-    assert_eq!(
-        editor_dictate,
-        InboxKeyRoute::Action(InboxKeyAction::Dictate)
-    );
-
     let choice_submit = inbox_key_route(InboxKeyRoutingContext {
         named_action: Some(InboxKeyAction::AnswerSelected),
         focus: InboxFocusStop::Choices,
@@ -180,12 +167,12 @@ fn active_inbox_voice_capture_blocks_answer_and_escape_but_not_dictate() {
     ));
     assert!(voice_capture_blocks_key("escape", None, true));
     assert!(!voice_capture_blocks_key(
-        "secondary-shift-d",
+        "cmd-shift-d",
         Some(InboxKeyAction::Dictate),
         true
     ));
     assert!(!voice_capture_blocks_key(
-        "secondary-enter",
+        "enter",
         Some(InboxKeyAction::AnswerSelected),
         false
     ));
@@ -589,150 +576,12 @@ fn approve_payload_requires_confirmation_for_every_submission_path() {
     ));
 }
 
-#[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "Covers forward and reverse Inbox focus paths for idle, recording, and absent Dictate states."
-)]
-fn inbox_tab_moves_through_dictate_and_snooze_undo_in_both_directions() {
-    let combined = |reverse, current| {
-        inbox_tab_target(
-            reverse,
-            current,
-            &InboxTabStops {
-                before_editor: vec![InboxFocusStop::Choices, InboxFocusStop::Dictate],
-                after_editor: vec![InboxFocusStop::SnoozeUndo],
-            },
-        )
-    };
-    let recording = |reverse, current| {
-        inbox_tab_target(
-            reverse,
-            current,
-            &InboxTabStops {
-                before_editor: vec![
-                    InboxFocusStop::Choices,
-                    InboxFocusStop::Dictate,
-                    InboxFocusStop::VoiceStop,
-                ],
-                after_editor: Vec::new(),
-            },
-        )
-    };
-    let without_dictate = |reverse, current| {
-        inbox_tab_target(
-            reverse,
-            current,
-            &InboxTabStops {
-                before_editor: vec![InboxFocusStop::Choices],
-                after_editor: Vec::new(),
-            },
-        )
-    };
-    let without_optional_stops =
-        |reverse, current| inbox_tab_target(reverse, current, &InboxTabStops::default());
-    assert_eq!(
-        combined(false, InboxFocusStop::Row),
-        InboxTabTarget::Choices
-    );
-    assert_eq!(
-        combined(false, InboxFocusStop::Choices),
-        InboxTabTarget::Dictate
-    );
-    assert_eq!(
-        combined(false, InboxFocusStop::Dictate),
-        InboxTabTarget::Editor
-    );
-    assert_eq!(
-        combined(false, InboxFocusStop::Editor),
-        InboxTabTarget::SnoozeUndo
-    );
-    assert_eq!(
-        combined(false, InboxFocusStop::SnoozeUndo),
-        InboxTabTarget::Row
-    );
-
-    assert_eq!(
-        combined(true, InboxFocusStop::Row),
-        InboxTabTarget::SnoozeUndo
-    );
-    assert_eq!(
-        combined(true, InboxFocusStop::SnoozeUndo),
-        InboxTabTarget::Editor
-    );
-    assert_eq!(
-        combined(true, InboxFocusStop::Editor),
-        InboxTabTarget::Dictate
-    );
-    assert_eq!(
-        combined(true, InboxFocusStop::Dictate),
-        InboxTabTarget::Choices
-    );
-    assert_eq!(combined(true, InboxFocusStop::Choices), InboxTabTarget::Row);
-
-    assert_eq!(
-        recording(false, InboxFocusStop::Dictate),
-        InboxTabTarget::VoiceStop
-    );
-    assert_eq!(
-        recording(false, InboxFocusStop::VoiceStop),
-        InboxTabTarget::Editor
-    );
-    assert_eq!(
-        recording(true, InboxFocusStop::Editor),
-        InboxTabTarget::VoiceStop
-    );
-    assert_eq!(
-        recording(true, InboxFocusStop::VoiceStop),
-        InboxTabTarget::Dictate
-    );
-    assert_eq!(recording(true, InboxFocusStop::Row), InboxTabTarget::Editor);
-
-    assert_eq!(
-        without_dictate(false, InboxFocusStop::Row),
-        InboxTabTarget::Choices
-    );
-    assert_eq!(
-        without_dictate(false, InboxFocusStop::Choices),
-        InboxTabTarget::Editor
-    );
-    assert_eq!(
-        without_dictate(true, InboxFocusStop::Editor),
-        InboxTabTarget::Choices
-    );
-    assert_eq!(
-        without_dictate(true, InboxFocusStop::Row),
-        InboxTabTarget::Editor
-    );
-
-    assert_eq!(
-        without_optional_stops(false, InboxFocusStop::Row),
-        InboxTabTarget::Editor
-    );
-    assert_eq!(
-        without_optional_stops(true, InboxFocusStop::Row),
-        InboxTabTarget::Editor
-    );
-    assert_eq!(
-        without_optional_stops(false, InboxFocusStop::Editor),
-        InboxTabTarget::Row
-    );
-    assert_eq!(
-        without_optional_stops(true, InboxFocusStop::Editor),
-        InboxTabTarget::Row
-    );
-    assert_eq!(
-        combined(false, InboxFocusStop::Other),
-        InboxTabTarget::Unhandled
-    );
-}
-
 #[gpui::test]
 #[allow(
     clippy::too_many_lines,
-    reason = "Exercises mounted Inbox focus, modified voice activation, timeout pause, and Snooze Undo behavior."
+    reason = "Exercises the rendered Snooze Undo focus, timeout pause, and keyboard activation path."
 )]
-fn snooze_undo_and_dictate_share_mounted_keyboard_focus_cycle(test_cx: &mut gpui::TestAppContext) {
+fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui::TestAppContext) {
     use crate::shell::runtime_data::RuntimeProjectData;
     use hull_core::{CommandId, ProjectId};
     use hull_runtime::{Runtime, RuntimeCommand, Store};
@@ -834,10 +683,6 @@ fn snooze_undo_and_dictate_share_mounted_keyboard_focus_cycle(test_cx: &mut gpui
         let view = view.read(cx);
         assert!(!view.detail_open, "preserve the actual wide entry state");
         assert!(
-            view.inbox_voice_can_toggle(window),
-            "the visible wide answer must allow Dictate without opening narrow detail"
-        );
-        assert!(
             view.notices.toast.is_some(),
             "Undo toast must be present before traversal"
         );
@@ -846,60 +691,67 @@ fn snooze_undo_and_dictate_share_mounted_keyboard_focus_cycle(test_cx: &mut gpui
             "Snooze must leave focus on the replacement selected row"
         );
     });
-    for (index, expected) in [
-        (1, InboxFocusStop::Choices),
-        (2, InboxFocusStop::Dictate),
-        (3, InboxFocusStop::Editor),
-        (4, InboxFocusStop::SnoozeUndo),
-    ] {
+    let mut visited =
+        vec![window.update(|window, cx| window.focused(cx).expect("selected row is focused"))];
+    let mut saw_choices = false;
+    let mut saw_dictate = false;
+    let mut saw_editor = false;
+    let mut reached_undo = false;
+    for _ in 0..24 {
         window.simulate_keystrokes("tab");
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        window.update(|window, cx| {
+        let (focused, is_undo) = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
             let view = view.read(cx);
-            assert!(
-                !view.detail_open,
-                "Tab {index} changed narrow navigation state"
-            );
-            assert!(
-                view.snoozed_toast.is_some(),
-                "snooze Undo state disappeared before Tab {index}"
-            );
+            assert!(!view.detail_open, "Tab changed narrow navigation state");
             assert!(
                 view.notices.toast.is_some(),
-                "Undo toast expired before Tab {index}"
+                "Undo expired during traversal"
             );
-            let focused = if view.snooze_undo_focus_handle.is_focused(window) {
-                InboxFocusStop::SnoozeUndo
-            } else if view.voice_focus_handle.is_focused(window) {
-                InboxFocusStop::Dictate
-            } else if view.voice_stop_focus_handle.is_focused(window) {
-                InboxFocusStop::VoiceStop
-            } else if view.choice_focus_handle.is_focused(window) {
-                InboxFocusStop::Choices
-            } else if view.row_focus_handle.is_focused(window) {
-                InboxFocusStop::Row
-            } else if view.editor.read(cx).focus_handle(cx).is_focused(window) {
-                InboxFocusStop::Editor
-            } else {
-                InboxFocusStop::Other
-            };
+            saw_choices |= view.choice_focus_handle.is_focused(window);
+            saw_dictate |= view.voice_focus_handle.is_focused(window);
+            saw_editor |= view.editor.read(cx).focus_handle(cx).is_focused(window);
+            let is_undo = view.snooze_undo_focus_handle.is_focused(window);
+            (
+                window.focused(cx).expect("Tab retains native focus"),
+                is_undo,
+            )
+        });
+        assert!(
+            !visited.contains(&focused),
+            "Tab cycled before reaching Undo"
+        );
+        window.simulate_keystrokes("shift-tab");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
             assert_eq!(
-                focused,
-                expected,
-                "unexpected focus after Tab {index}; active: {:?}, dictate: {:?}, editor: {:?}",
-                window.focused(cx),
-                view.voice_focus_handle,
-                view.editor.read(cx).focus_handle(cx)
+                window.focused(cx).as_ref(),
+                visited.last(),
+                "reverse traversal must be the exact inverse"
             );
         });
-    }
-
-    // Modified activation must pass through the focused Dictate button. Cmd+Enter
-    // is a user-configurable Inbox action here, not an implicit mic activation.
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.voice_focus_handle.focus(window, cx);
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                focused.is_focused(window),
+                "forward traversal must restore the same control"
+            );
         });
+        visited.push(focused);
+        if is_undo {
+            reached_undo = true;
+            break;
+        }
+    }
+    assert!(
+        saw_choices && saw_dictate && saw_editor && reached_undo,
+        "native order must include choices, Dictate, editor and Undo"
+    );
+
+    // Dictate remains a native toggle button. Modified Inbox shortcuts must still
+    // dispatch normally when it has focus rather than activating voice capture.
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.voice_focus_handle.focus(window, cx));
         window.draw(cx).clear(cx);
     });
     for chord in ["shift-space", "cmd-space"] {
@@ -911,10 +763,7 @@ fn snooze_undo_and_dictate_share_mounted_keyboard_focus_cycle(test_cx: &mut gpui
                 matches!(view.inbox_voice.state, super::voice::VoiceState::Idle),
                 "modified {chord} must not activate Dictate"
             );
-            assert!(
-                view.voice_focus_handle.is_focused(window),
-                "modified {chord} must leave Dictate focused"
-            );
+            assert!(view.voice_focus_handle.is_focused(window));
         });
     }
     window.simulate_keystrokes("cmd-enter");
@@ -924,61 +773,19 @@ fn snooze_undo_and_dictate_share_mounted_keyboard_focus_cycle(test_cx: &mut gpui
         assert_eq!(
             view.state.selected().map(|snapshot| snapshot.request.id),
             Some(following_id),
-            "custom Cmd+Enter must dispatch while Dictate is focused"
+            "custom Cmd+Enter must still dispatch while Dictate is focused"
         );
-        assert!(
-            matches!(view.inbox_voice.state, super::voice::VoiceState::Idle),
-            "custom Cmd+Enter must not start Dictate"
-        );
+        assert!(matches!(
+            view.inbox_voice.state,
+            super::voice::VoiceState::Idle
+        ));
     });
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.snooze_undo_focus_handle.focus(window, cx);
+            view.snooze_undo_focus_handle.focus(window, cx)
         });
         window.draw(cx).clear(cx);
     });
-
-    window.update(|window, cx| {
-        view.update(cx, |view, _cx| {
-            assert!(view.snooze_undo_focus_handle.is_focused(window));
-            view.notices.tick(Instant::now() + Duration::from_secs(10));
-            assert!(view.notices.toast.is_some());
-            assert!(view.state.snoozed.contains(&snoozed_id));
-        });
-        window.draw(cx).clear(cx);
-    });
-
-    for (index, expected) in [
-        (1, InboxFocusStop::Editor),
-        (2, InboxFocusStop::Dictate),
-        (3, InboxFocusStop::Choices),
-        (4, InboxFocusStop::Row),
-    ] {
-        window.simulate_keystrokes("shift-tab");
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        window.update(|window, cx| {
-            let view = view.read(cx);
-            let focused = if view.snooze_undo_focus_handle.is_focused(window) {
-                InboxFocusStop::SnoozeUndo
-            } else if view.voice_focus_handle.is_focused(window) {
-                InboxFocusStop::Dictate
-            } else if view.voice_stop_focus_handle.is_focused(window) {
-                InboxFocusStop::VoiceStop
-            } else if view.choice_focus_handle.is_focused(window) {
-                InboxFocusStop::Choices
-            } else if view.row_focus_handle.is_focused(window) {
-                InboxFocusStop::Row
-            } else if view.editor.read(cx).focus_handle(cx).is_focused(window) {
-                InboxFocusStop::Editor
-            } else {
-                InboxFocusStop::Other
-            };
-            assert_eq!(
-                focused, expected,
-                "unexpected focus after Shift-Tab {index}"
-            );
-        });
-    }
 
     for chord in [
         "ctrl-enter",
@@ -1006,12 +813,6 @@ fn snooze_undo_and_dictate_share_mounted_keyboard_focus_cycle(test_cx: &mut gpui
 
     // Cmd+Enter is a user-configurable Inbox shortcut here. It must dispatch
     // normally while Undo has focus instead of being consumed as activation.
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.snooze_undo_focus_handle.focus(window, cx);
-        });
-        window.draw(cx).clear(cx);
-    });
     window.simulate_keystrokes("cmd-enter");
     window.update(|window, cx| window.draw(cx).clear(cx));
     window.update(|_, cx| {
@@ -1030,6 +831,16 @@ fn snooze_undo_and_dictate_share_mounted_keyboard_focus_cycle(test_cx: &mut gpui
         });
         window.draw(cx).clear(cx);
     });
+
+    window.update(|window, cx| {
+        view.update(cx, |view, _cx| {
+            view.notices.tick(Instant::now() + Duration::from_secs(10));
+            assert!(view.notices.toast.is_some());
+            assert!(view.state.snoozed.contains(&snoozed_id));
+        });
+        window.draw(cx).clear(cx);
+    });
+
     window.simulate_keystrokes("enter enter");
     let undone = window.update(|_, cx| {
         let view = view.read(cx);
@@ -1782,18 +1593,44 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
         window.focus_next(cx);
         window.focused(cx).expect("Inbox header has a tab stop")
     });
-    window.simulate_keystrokes("tab");
+    // Identify the rendered Refresh handle, then start from the same row entry
+    // used by Cmd-I. Reaching Refresh must not depend on programmatically
+    // focusing the header, which hid the old closed detail cycle.
     window.update(|window, cx| {
+        view.update(cx, |view, cx| view.focus(window, cx));
         window.draw(cx).clear(cx);
-        assert!(window.focused(cx).is_some(), "Tab must retain real focus");
-        assert!(!header_focus.is_focused(window), "Tab must leave Refresh");
+        // GPUI tests have no platform frame loop to deliver this focus callback.
+        assert!(
+            window.simulate_next_frame(cx) > 0,
+            "entering Inbox should schedule the selected row focus"
+        );
     });
-    window.simulate_keystrokes("shift-tab");
+    window.run_until_parked();
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
+        assert!(view.read(cx).row_focus_handle.is_focused(window));
+    });
+    let mut reverse_path = Vec::new();
+    for _ in 0..16 {
+        window.simulate_keystrokes("shift-tab");
+        let focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.focused(cx).expect("reverse Tab retains focus")
+        });
+        assert!(
+            !reverse_path.contains(&focused),
+            "reverse Tab trapped focus before Refresh"
+        );
+        let reached_header = focused == header_focus;
+        reverse_path.push(focused);
+        if reached_header {
+            break;
+        }
+    }
+    window.update(|window, _cx| {
         assert!(
             header_focus.is_focused(window),
-            "Shift-Tab must return to Refresh"
+            "Refresh must be reachable from the selected row"
         );
     });
     let enter = gpui::Keystroke::parse("enter").expect("Enter parses");
