@@ -109,12 +109,9 @@ async fn cli_send_reports_missing_oauth_profile_without_partial_answer() {
                 _ => None,
             })
             .expect("request must remain saved");
-        assert!(
-            !events
-                .events
-                .iter()
-                .any(|entry| matches!(entry.event, DomainEvent::TranscriptCommitted { .. }))
-        );
+        for entry in &events.events {
+            assert_only_hook_audit(&data, &entry.event);
+        }
         drop(store);
         let retry = invoke(&["seat", &seat_text, "retry", &task.to_string()]);
         assert_missing_profile(&retry);
@@ -130,14 +127,32 @@ async fn cli_send_reports_missing_oauth_profile_without_partial_answer() {
                 .count(),
             1
         );
-        assert!(
-            !events
-                .events
-                .iter()
-                .any(|entry| matches!(entry.event, DomainEvent::TranscriptCommitted { .. }))
-        );
+        for entry in &events.events {
+            assert_only_hook_audit(&data, &entry.event);
+        }
         assert!(!data.join("provider-auth.json").exists());
         assert!(!data.join("oauth-refresh-locks").exists());
+    }
+}
+
+fn assert_only_hook_audit(data: &Path, event: &DomainEvent) {
+    if let DomainEvent::TranscriptCommitted { artifact, .. } = event {
+        let message: Message = serde_json::from_slice(
+            &fs::read(data.join("artifacts").join(artifact.path.as_str())).unwrap(),
+        )
+        .unwrap();
+        // Real CLI startup registers hooks. Their durable completion audit is not a model reply.
+        assert_eq!(
+            message.role(),
+            Role::System,
+            "unexpected generated transcript: {message:?}"
+        );
+        assert!(
+            matches!(message.content(), [ContentBlock::Text { text }]
+            if text.starts_with("hull_hook.SessionStartComplete:")
+                || text.starts_with("hull_hook.UserPromptSubmitComplete:")),
+            "unexpected transcript content: {message:?}"
+        );
     }
 }
 
