@@ -96,6 +96,23 @@ pub(super) fn handle_key(
     if event.is_held {
         return;
     }
+    if std::env::var_os("HULL_SIDEBAR_FOCUS_TRACE").is_some() {
+        let focused = window.focused(cx);
+        let focused_target = focused.as_ref().and_then(|focused| {
+            traversal
+                .0
+                .borrow()
+                .iter()
+                .position(|(candidate, _, _)| candidate == focused)
+        });
+        let focused_element = focused_target
+            .and_then(|position| traversal.0.borrow().get(position).cloned())
+            .map_or("outside-sidebar-traversal".to_owned(), |(_, _, id)| id);
+        eprintln!(
+            "sidebar-key key={} handler_position={position} current={focused_target:?}:{focused_element}",
+            event.keystroke.key
+        );
+    }
     let handled = match event.keystroke.key.as_str() {
         "up" => {
             if !traversal.move_to(position, false, window, cx, scroll_handle) {
