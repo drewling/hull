@@ -69,6 +69,7 @@ pub(super) fn sidebar_overlay(
         selected_index: selection.selected_index,
         overlay_focus: None,
         destination: selection.destination,
+        hull_conversation_unread: selection.hull_conversation_unread,
     };
     let sidebar = sidebar(
         window,
