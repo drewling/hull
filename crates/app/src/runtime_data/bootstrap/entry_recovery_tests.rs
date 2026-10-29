@@ -114,7 +114,7 @@ fn explicit_entry_keeps_uncertain_recovery_readable_without_provisioning_after_r
             home.recovery_issue,
             Some(super::super::ProjectRecoveryIssue::StartupRecoveryPaused)
         );
-        assert!(home.metadata.is_ok(), "paused recovery remains readable");
+        assert!(home.roster.is_ok(), "paused recovery remains readable");
         assert!(home.lead_designation.unwrap().seat.is_none());
         drop(data);
         host.shutdown_and_join();
