@@ -85,7 +85,7 @@ fn hull_navigation_retains_view_project_and_composer_focus(test_cx: &mut gpui::T
             shell.remember_palette_focus(window, cx);
             shell.focus_handle.focus(window, cx);
             shell.restore_palette_focus(window, cx);
-            assert!(window.focused(cx) == Some(composer_focus));
+            assert_eq!(window.focused(cx), Some(composer_focus));
 
             shell.handle_key_down(
                 &gpui::KeyDownEvent {
