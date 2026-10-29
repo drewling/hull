@@ -41,12 +41,16 @@ pub enum RuntimeError {
     ShuttingDown,
     #[error("run is not active in this Runtime")]
     RunNotActive,
+    #[error("tool activity is already observed for this run")]
+    ToolActivityAlreadyObserved,
     #[error("requested provider route is not configured")]
     UnknownRoute,
     #[error("configured route or adapter does not satisfy required capabilities")]
     UnsupportedCapability,
     #[error("provider route settings changed before generation admission")]
     ProviderRouteSettingsChanged,
+    #[error("the saved seat model route is unavailable or no longer matches host configuration")]
+    SeatModelRouteUnavailable,
     #[error("ordered provider route set is empty, duplicated, or exceeds the attempt bound")]
     InvalidRouteSet,
     #[error("provider proposed a tool call, but no matching tool is registered")]
