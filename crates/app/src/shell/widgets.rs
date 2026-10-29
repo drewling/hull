@@ -61,6 +61,8 @@ pub(super) fn sidebar_overlay(
     project_menu: Option<ProjectId>,
     project_notice: Option<&str>,
     inbox_count: crate::decisions::InboxCountState,
+    away_status: crate::away_footer::AwayFooterStatus,
+    away_busy: bool,
     theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
@@ -105,6 +107,8 @@ pub(super) fn sidebar_overlay(
         project_menu,
         project_notice,
         inbox_count,
+        away_status,
+        away_busy,
         theme,
         &overlay_selection,
         shell,
@@ -286,6 +290,8 @@ pub(super) fn sidebar(
     project_menu: Option<ProjectId>,
     project_notice: Option<&str>,
     inbox_count: crate::decisions::InboxCountState,
+    away_status: crate::away_footer::AwayFooterStatus,
+    away_busy: bool,
     theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
@@ -317,6 +323,7 @@ pub(super) fn sidebar(
         return narrow_sidebar(
             snapshot,
             project_home,
+            (away_status, away_busy),
             theme,
             selection,
             shell,
@@ -418,12 +425,41 @@ pub(super) fn sidebar(
                 selection,
             ));
     }
+    if !selection.project_overlay_open {
+        sidebar = sidebar.child(away_sidebar_row(
+            theme,
+            away_status,
+            away_busy,
+            false,
+            shell.clone(),
+        ));
+    }
     sidebar = sidebar.child(settings_sidebar_row(
         theme,
         selection.destination == AppDestination::Settings,
         shell.clone(),
     ));
     sidebar.child(provider_usage_footer(provider_usage, theme))
+}
+
+fn away_sidebar_row(
+    theme: &Theme,
+    status: crate::away_footer::AwayFooterStatus,
+    busy: bool,
+    compact: bool,
+    shell: gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    crate::away_footer::render(
+        theme,
+        status,
+        compact,
+        busy,
+        move |requested, window, cx| {
+            let _ = shell.update(cx, |shell, cx| {
+                shell.request_away_mode(*requested, window, cx)
+            });
+        },
+    )
 }
 
 pub(super) fn provider_usage_footer(
@@ -718,6 +754,7 @@ pub(super) fn inbox_count_is_unknown(count: crate::decisions::InboxCountState) -
 pub(super) fn narrow_sidebar(
     snapshot: &AppSnapshot,
     project_home: Option<&crate::project_home::ProjectHomeModel>,
+    away: (crate::away_footer::AwayFooterStatus, bool),
     theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
@@ -786,6 +823,13 @@ pub(super) fn narrow_sidebar(
             AppDestination::UserModel,
         ))
         .child(rail_seats)
+        .child(away_sidebar_row(
+            &theme,
+            away.0,
+            away.1,
+            true,
+            shell.clone(),
+        ))
         .child(
             div()
                 .w(px(SIDEBAR_RAIL_WIDTH))

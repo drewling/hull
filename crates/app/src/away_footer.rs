@@ -91,7 +91,7 @@ pub(crate) fn render(
             let compact_on_change = on_change.clone();
             let compact_button = Button::new("away-mode-compact")
                 .ghost()
-                .w(px(crate::theme::SIDEBAR_RAIL_WIDTH - 2.0 * ROW_PAD_X))
+                .w(px(crate::sidebar::RAIL_BUTTON))
                 .h(px(SEAT_ROW_HEIGHT))
                 .justify_center()
                 .disabled(disabled)
