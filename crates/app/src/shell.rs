@@ -69,6 +69,7 @@ use widgets::{
     swallow_held_palette_enter, truncate_palette_query,
 };
 mod destination_navigation;
+mod away;
 mod palette_interactions;
 mod palette_rendering;
 mod palette_rows;
@@ -196,6 +197,7 @@ pub struct AppShell {
     runtime_data_dir: Option<std::path::PathBuf>,
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_data: Option<RuntimeProjectData>,
+    away: away::AwayUiState,
     provider_usage: Vec<crate::provider_usage::ProviderUsage>,
     provider_usage_task: Option<Task<()>>,
     project_items: Vec<hull_runtime::ProjectListItem>,
@@ -366,6 +368,7 @@ impl AppShell {
             runtime_data_dir: launch.data_dir,
             runtime_host: None,
             runtime_data: None,
+            away: away::AwayUiState::default(),
             provider_usage,
             provider_usage_task: None,
             project_items: Vec::new(),
@@ -468,6 +471,7 @@ impl AppShell {
                 if let Ok(host) = result {
                     shell.runtime_data = Some(host.data());
                     shell.runtime_host = Some(host);
+                    shell.initialize_away(cx);
                     shell.request_project_list(cx);
                     shell.request_project_home_load(cx);
                     shell.request_provider_usage_snapshot(cx);

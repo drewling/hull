@@ -546,6 +546,9 @@ impl AppShell {
         if self.destination == AppDestination::Routines {
             return self.render_routines_content(theme);
         }
+        if self.destination == AppDestination::AwayBriefing {
+            return self.render_away_content(theme, &cx.entity().downgrade());
+        }
         if self.destination == AppDestination::UserModel {
             return render_user_model_content(self.user_model_view.as_ref(), theme);
         }

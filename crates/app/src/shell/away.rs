@@ -1,0 +1,475 @@
+use gpui::{Context, FontWeight, IntoElement, Window, div, prelude::*, px};
+use gpui_component::button::{Button, ButtonVariants};
+use hull_core::{
+    AwayInterval, AwayIntervalId, AwayPolicy, BriefingCursor, BriefingItem, BriefingKind,
+    PresenceMode, SetPresenceInput,
+};
+use hull_runtime::DecisionReadContext;
+
+use crate::{
+    away_footer::AwayFooterStatus,
+    runtime_data::RuntimeProjectData,
+    theme::{
+        BODY_SIZE, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, PROJECT_HOME_MAX_WIDTH, Theme,
+        spacing,
+    },
+};
+
+use super::{AppDestination, AppShell};
+
+#[derive(Default)]
+pub(super) struct AwayUiState {
+    policy: Option<AwayPolicy>,
+    policy_loading: bool,
+    busy: bool,
+    status_error: Option<String>,
+    interval: Option<AwayInterval>,
+    interval_loading: bool,
+    context: Option<DecisionReadContext>,
+    items: Vec<BriefingItem>,
+    next: Option<BriefingCursor>,
+    page_loading: bool,
+    briefing_error: Option<String>,
+    returned_interval_checked: bool,
+}
+
+impl AwayUiState {
+    fn footer_status(&self) -> AwayFooterStatus {
+        if self.policy_loading || self.policy.is_none() && self.status_error.is_none() {
+            AwayFooterStatus::Loading
+        } else if let Some(policy) = &self.policy {
+            match policy.mode {
+                PresenceMode::Present => AwayFooterStatus::Present,
+                PresenceMode::Away => AwayFooterStatus::Away,
+            }
+        } else {
+            AwayFooterStatus::Unavailable
+        }
+    }
+}
+
+impl AppShell {
+    pub(crate) fn away_footer_status(&self) -> AwayFooterStatus {
+        self.away.footer_status()
+    }
+
+    pub(crate) fn away_footer_busy(&self) -> bool {
+        self.away.busy || self.away.policy_loading
+    }
+
+    pub(crate) fn initialize_away(&mut self, cx: &mut Context<Self>) {
+        if self.capture_mode || self.away.policy_loading || self.away.policy.is_some() {
+            return;
+        }
+        self.away.policy_loading = true;
+        self.away.status_error = None;
+        let Some(data) = self.runtime_data.clone() else {
+            self.away.policy_loading = false;
+            self.away.status_error = Some(
+                "Away status is unavailable until Runtime connects.".to_owned(),
+            );
+            cx.notify();
+            return;
+        };
+        self.fetch_away_policy(data, true, cx);
+    }
+
+    pub(crate) fn request_away_mode(
+        &mut self,
+        requested: bool,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.away.busy || self.away.policy_loading {
+            return;
+        }
+        let Some(policy) = self.away.policy.clone() else {
+            self.away.status_error = Some(
+                "Away status is unknown. Refresh Runtime before changing it.".to_owned(),
+            );
+            cx.notify();
+            return;
+        };
+        let requested_mode = if requested { PresenceMode::Away } else { PresenceMode::Present };
+        if policy.mode == requested_mode {
+            return;
+        }
+        let Some(data) = self.runtime_data.clone() else {
+            self.away.status_error = Some(
+                "Away status is unavailable until Runtime connects.".to_owned(),
+            );
+            cx.notify();
+            return;
+        };
+        let interval = match requested_mode {
+            PresenceMode::Away => Some(AwayIntervalId::new()),
+            PresenceMode::Present => policy.active_interval,
+        };
+        if requested_mode == PresenceMode::Present && interval.is_none() {
+            self.away.status_error = Some(
+                "Away mode is active but its interval is unavailable. The return was not recorded."
+                    .to_owned(),
+            );
+            cx.notify();
+            return;
+        }
+        let input = SetPresenceInput {
+            command_id: hull_core::CommandId::new(),
+            actor: hull_core::Actor::User,
+            expected_revision: policy.revision,
+            mode: requested_mode,
+            interval,
+        };
+        self.away.busy = true;
+        self.away.status_error = None;
+        cx.notify();
+        let weak = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let result = data.set_away_presence(input).await;
+            let succeeded = result.is_ok();
+            let _ = weak.update(cx, |shell, cx| {
+                shell.away.busy = false;
+                if let Err(error) = result {
+                    shell.away.status_error = Some(format!(
+                        "Away mode could not be changed: {error}. Current status is being refreshed."
+                    ));
+                }
+                if requested_mode == PresenceMode::Present && succeeded {
+                    shell.set_destination(AppDestination::AwayBriefing, cx);
+                }
+                shell.away.policy_loading = true;
+                shell.fetch_away_policy(data.clone(), true, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn fetch_away_policy(
+        &mut self,
+        data: RuntimeProjectData,
+        load_returned_interval: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let weak = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let result = data.load_away_policy().await;
+            let _ = weak.update(cx, |shell, cx| {
+                shell.away.policy_loading = false;
+                match result {
+                    Ok(policy) => {
+                        let is_present = policy.mode == PresenceMode::Present;
+                        shell.away.policy = Some(policy);
+                        if is_present && load_returned_interval {
+                            shell.away.returned_interval_checked = false;
+                            shell.away.interval = None;
+                            shell.away.context = None;
+                            shell.away.items.clear();
+                            shell.away.next = None;
+                            shell.load_latest_returned_interval(data.clone(), cx);
+                        } else if !is_present {
+                            shell.away.interval = None;
+                            shell.away.context = None;
+                            shell.away.items.clear();
+                            shell.away.next = None;
+                        }
+                    }
+                    Err(error) => {
+                        shell.away.policy = None;
+                        shell.away.status_error =
+                            Some(format!("Away status is unavailable: {error}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_latest_returned_interval(&mut self, data: RuntimeProjectData, cx: &mut Context<Self>) {
+        if self.away.interval_loading || self.away.returned_interval_checked {
+            return;
+        }
+        self.away.interval_loading = true;
+        self.away.briefing_error = None;
+        let weak = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let result = data.load_latest_returned_away_interval().await;
+            let _ = weak.update(cx, |shell, cx| {
+                shell.away.interval_loading = false;
+                shell.away.returned_interval_checked = true;
+                match result {
+                    Ok(Some(interval)) => {
+                        shell.away.interval = Some(interval.clone());
+                        if shell.destination == AppDestination::ProjectHome {
+                            shell.set_destination(AppDestination::AwayBriefing, cx);
+                        }
+                        shell.load_away_briefing(data.clone(), interval.id, None, false, cx);
+                    }
+                    Ok(None) => {
+                        shell.away.interval = None;
+                        shell.away.context = None;
+                        shell.away.items.clear();
+                        shell.away.next = None;
+                    }
+                    Err(error) => {
+                        shell.away.interval = None;
+                        shell.away.briefing_error = Some(format!(
+                            "The latest returned interval could not be recovered: {error}"
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_away_briefing(
+        &mut self,
+        data: RuntimeProjectData,
+        interval: AwayIntervalId,
+        cursor: Option<BriefingCursor>,
+        append: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.away.page_loading {
+            return;
+        }
+        self.away.page_loading = true;
+        self.away.briefing_error = None;
+        let context = self.away.context.clone();
+        let weak = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let result = match context {
+                Some(context) => data
+                    .load_away_briefing_page(context, interval, cursor)
+                    .await
+                    .map(|page| (None, page)),
+                None => match data.load_away_decision_context().await {
+                    Ok(context) => {
+                        let page_result = data
+                            .load_away_briefing_page(context.clone(), interval, cursor)
+                            .await;
+                        page_result.map(|page| (Some(context), page))
+                    }
+                    Err(error) => Err(error),
+                },
+            };
+            let _ = weak.update(cx, |shell, cx| {
+                shell.away.page_loading = false;
+                match result {
+                    Ok((context, page)) => {
+                        if let Some(context) = context {
+                            shell.away.context = Some(context);
+                        }
+                        if !append {
+                            shell.away.items.clear();
+                        }
+                        shell.away.items.extend(page.items);
+                        shell.away.next = page.next;
+                        shell.away.briefing_error = None;
+                    }
+                    Err(error) => {
+                        shell.away.briefing_error = Some(format!(
+                            "The briefing is incomplete because its event page could not be loaded: {error}"
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn request_more_away_briefing(&mut self, cx: &mut Context<Self>) {
+        let (Some(data), Some(interval), Some(cursor)) = (
+            self.runtime_data.clone(),
+            self.away.interval.as_ref().map(|interval| interval.id),
+            self.away.next.clone(),
+        ) else {
+            return;
+        };
+        self.load_away_briefing(data, interval, Some(cursor), true, cx);
+    }
+
+    fn retry_away_briefing(&mut self, cx: &mut Context<Self>) {
+        let (Some(data), Some(interval)) = (
+            self.runtime_data.clone(),
+            self.away.interval.as_ref().map(|interval| interval.id),
+        ) else {
+            self.away.returned_interval_checked = false;
+            self.away.briefing_error = None;
+            if let Some(data) = self.runtime_data.clone() {
+                self.load_latest_returned_interval(data, cx);
+            }
+            cx.notify();
+            return;
+        };
+        if self.away.context.is_none() {
+            self.away.items.clear();
+            self.away.next = None;
+        }
+        self.load_away_briefing(
+            data,
+            interval,
+            self.away.next.clone(),
+            !self.away.items.is_empty(),
+            cx,
+        );
+    }
+
+    pub(super) fn render_away_content(
+        &self,
+        theme: &Theme,
+        shell: &gpui::WeakEntity<AppShell>,
+    ) -> gpui::AnyElement {
+        let mut content = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(spacing::MD))
+            .child(
+                div()
+                    .text_size(px(PAGE_TITLE_SIZE))
+                    .line_height(px(PAGE_TITLE_LINE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("While you were away"),
+            );
+        if let Some(interval) = &self.away.interval {
+            let returned = interval.ended.map(|end| {
+                format!(
+                    "Returned {}",
+                    end.returned_at.as_utc().format("%Y-%m-%d %H:%M UTC")
+                )
+            });
+            content = content.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(format!(
+                        "Away since {}",
+                        interval.started_at.as_utc().format("%Y-%m-%d %H:%M UTC")
+                    ))
+                    .when_some(returned, |row, returned| row.child(" · ").child(returned)),
+            );
+        }
+        if let Some(error) = &self.away.status_error {
+            content = content.child(div().text_color(theme.status_waiting).child(error.clone()));
+        }
+        content = content.child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child("Events and references are shown as recorded. This view does not include decision wording or answer basis. Work already admitted before return may continue."),
+        );
+        if self.away.interval_loading {
+            content = content.child("Recovering the latest returned interval…");
+        }
+        if let Some(error) = &self.away.briefing_error {
+            content = content.child(div().text_color(theme.status_waiting).child(error.clone()));
+            let weak = shell.clone();
+            content = content.child(
+                Button::new("away-briefing-retry")
+                    .label("Retry")
+                    .on_click(move |_, _, cx| {
+                        let _ = weak.update(cx, |shell, cx| shell.retry_away_briefing(cx));
+                    }),
+            );
+        } else if self.away.page_loading {
+            content = content.child("Loading event references…");
+        } else if self.away.interval.is_some()
+            && self.away.context.is_some()
+            && self.away.items.is_empty()
+            && self.away.next.is_none()
+        {
+            content = content.child("Nothing happened while you were away.");
+        } else if let Some(interval) = &self.away.interval {
+            for item in &self.away.items {
+                content = content.child(briefing_item(item, theme));
+            }
+            if self.away.next.is_some() {
+                let weak = shell.clone();
+                content = content.child(
+                    Button::new("away-briefing-more")
+                        .label("Load more events")
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, |shell, cx| shell.request_more_away_briefing(cx));
+                        }),
+                );
+            }
+            if self.away.items.is_empty() && !self.away.page_loading {
+                content = content.child(format!("Events from interval {}", interval.id));
+            }
+        } else if !self.away.interval_loading
+            && self.away.returned_interval_checked
+            && self.away.briefing_error.is_none()
+        {
+            content = content.child("No returned Away interval is recorded.");
+        }
+        div()
+            .id("away-briefing-scroll")
+            .flex_1()
+            .h_full()
+            .overflow_y_scroll()
+            .bg(theme.bg)
+            .child(
+                div().w_full().flex().justify_center().child(
+                    div()
+                        .w_full()
+                        .max_w(px(PROJECT_HOME_MAX_WIDTH))
+                        .px(px(spacing::LG))
+                        .py(px(spacing::XL))
+                        .child(content),
+                ),
+            )
+            .into_any_element()
+    }
+}
+
+fn briefing_item(item: &BriefingItem, theme: &Theme) -> impl IntoElement {
+    let kind = match item.kind {
+        BriefingKind::WorkCompleted => "Completion event recorded",
+        BriefingKind::DecisionAnswered => "Decision answered",
+        BriefingKind::Failure => "Failure recorded",
+        BriefingKind::Waiting => "Still waiting",
+        BriefingKind::Uncertain => "Outcome uncertain",
+    };
+    let mut references = div()
+        .flex()
+        .flex_wrap()
+        .gap(px(spacing::XS))
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_muted)
+        .child(format!("Event {}", item.event))
+        .child(format!("Project {}", item.project));
+    if let Some(task) = item.task {
+        references = references.child(format!("Task {task}"));
+    }
+    if let Some(decision) = item.decision {
+        references = references.child(format!("Decision {decision}"));
+    }
+    if let Some(run) = item.run {
+        references = references.child(format!("Run {run}"));
+    }
+    let mut evidence = div().flex().flex_col().gap(px(spacing::XXS));
+    for artifact in &item.evidence {
+        evidence = evidence.child(format!("Evidence: {}", artifact.path.as_str()));
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XS))
+        .w_full()
+        .border_b_1()
+        .border_color(theme.border)
+        .py(px(spacing::MD))
+        .child(
+            div()
+                .text_size(px(BODY_SIZE))
+                .font_weight(FontWeight::MEDIUM)
+                .child(kind),
+        )
+        .child(references)
+        .child(evidence)
+}

@@ -12,6 +12,9 @@ mod project_contexts;
 mod project_home;
 #[path = "bootstrap/provider_connection.rs"]
 mod provider_connection;
+#[path = "bootstrap/away.rs"]
+mod away;
+pub(crate) use away::AwayDataError;
 #[path = "routines.rs"]
 pub(crate) mod routines;
 mod runtime_host;

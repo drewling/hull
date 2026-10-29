@@ -11,6 +11,7 @@ The scoped real-model automatic-answer continuation proof passes using the signe
 - Store: presence history, away intervals and a bounded event-derived briefing with stable high-water pagination. These are storage/projection features, not proof that automatic decisions and the app flow work end to end.
 - Store: automatic decision answers are admitted only while Away, checked in the same transaction that records the answer. Manual answers remain available in either mode.
 - Runtime: presence and briefing facade. The complete no-approval app flow is not evidenced here.
+- Store and Runtime: the validated owner journal can recover the most recent ended Away interval, including after a newer active interval begins. The app has source-only work in progress for the single sidebar control, durable status refresh, restart recovery and paged event-reference view. This combined app change has not been compiled or exercised.
 - Runtime: a redacted per-run, per-attempt activity snapshot marks authorized tool dispatch and clears at invocation/run completion. It carries no tool name, arguments, result, path, or raw error. The transcript consumer and full event-record acceptance are still pending.
 - Runtime: automatic ResolveBlock answers use the existing atomic answer transaction and wake path. A deterministic integration test proves an Away-mode automatic answer records its receipt and history, clears the blocker, then dispatches exactly one continuation that records the provider response.
 - Runtime: a signed Hull CLI integration proof seeds an Away-mode automatic ResolveBlock answer and queued continuation in isolated scratch data, then verifies a saved-OAuth Luna low response in the persisted transcript. Captured response: “Hi! What can I help you with?” This proves the continuation path only, not the full away-period or real-app contract.
@@ -23,6 +24,7 @@ The scoped real-model automatic-answer continuation proof passes using the signe
 - The broader one-switch contract is not demonstrated end to end: configured MCP schema pass-through has local protocol-fixture coverage, but ordinary shell/MCP/project work without approval prompts, transcript completeness and the return briefing still need acceptance evidence.
 - Transcript tool activity is not yet integrated or accepted in the running app; the Runtime snapshot only reports the awaited authorized dispatch boundary and does not prove remote server execution.
 - The away switch, complete transcript record and return briefing have not received the recorded real-app proof. The CLI currently has no presence-set or briefing-read command, so the existing persisted continuation transcript cannot be followed through the return-to-Present/briefing path without an app or a purpose-built harness. Existing UI quality acceptance remains outstanding.
+- The current briefing projection exposes event kind, project/task/decision/run IDs and artifact references, but not decision wording, answer basis or per-event timestamps. The app must keep those omissions explicit and cannot claim a complete narrative from this projection.
 
 ## Next, in order
 

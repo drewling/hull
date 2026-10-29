@@ -16,6 +16,7 @@ pub(in crate::shell) enum AppDestination {
     ProjectHome,
     ProjectScope(Scope),
     Routines,
+    AwayBriefing,
     UserModel,
     Settings,
 }
