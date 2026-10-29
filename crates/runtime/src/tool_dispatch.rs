@@ -481,7 +481,7 @@ impl Runtime {
                             .unwrap_or_default()
                             .to_owned(),
                     ),
-                    timeout: *timeout,
+                    timeout: Some(*timeout),
                     environment: Vec::new(),
                     max_input_bytes: *max_input_bytes,
                     max_output_bytes: *max_output_bytes,
