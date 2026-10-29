@@ -1,4 +1,5 @@
 mod cli_help;
+mod cli_init;
 
 use std::{
     fs,

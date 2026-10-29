@@ -151,6 +151,8 @@ mod args;
 pub use args::{parse_args, usage};
 mod help;
 pub use help::{is_help_request, open_help_runtime};
+mod init;
+pub use init::is_init_request;
 mod headless_keychain;
 mod mission_history;
 mod pipe;

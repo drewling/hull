@@ -81,6 +81,10 @@ pub(super) async fn dispatch(
 fn availability(kind: CommandKind, name: &str) -> (&'static str, &'static str) {
     match (kind, name) {
         (CommandKind::BuiltIn, "help") => ("local", "Lists commands locally without a model"),
+        (CommandKind::BuiltIn, "init") => (
+            "preview",
+            "Previews project AGENTS.md locally without writing files; apply is not implemented",
+        ),
         (CommandKind::BuiltIn, "compact") => (
             "operation",
             "Requires an existing conversation and configured model; delivery controls apply",
