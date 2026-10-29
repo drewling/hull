@@ -341,20 +341,9 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            let (handed_off_source, completed_outcome_source) =
-                match validate_run_attempt_fence(&transaction, run, attempt, fence) {
-                    Ok((_, handed_off_source)) => (handed_off_source, false),
-                    Err(StoreError::WrongOwner) => {
-                        let _ = validate_completed_outcome_attempt_fence(
-                            &transaction,
-                            run,
-                            attempt,
-                            fence,
-                        )?;
-                        (false, true)
-                    }
-                    Err(error) => return Err(error),
-                };
+            let closed_source = super::run_state::validate_cancel_run_attempt_fence(
+                &transaction, run, attempt, fence,
+            )?;
             let attempt_row: Option<(String, String, i64)> = transaction
                 .query_row(
                     "SELECT state,owner_seat,owner_generation FROM attempts WHERE run_id=?1 AND attempt_id=?2",
@@ -376,10 +365,7 @@ impl Store {
             {
                 return Err(StoreError::InvalidTransition);
             }
-            if completed_outcome_source {
-                super::run_state::ensure_no_unsettled_effects(&transaction, run)?;
-            }
-            if handed_off_source || completed_outcome_source {
+            if closed_source {
                 let another_running_attempt: bool = transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND attempt_id!=?2 AND state='running')",
                     params![run.to_string(), attempt.to_string()],
