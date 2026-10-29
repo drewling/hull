@@ -1461,7 +1461,7 @@ fn reply_keeps_unicode_draft_and_defer_never_invents_a_timestamp() {
     clippy::too_many_lines,
     reason = "Exercises retained Inbox content through a real Runtime outage and mounted refresh."
 )]
-fn failed_runtime_refresh_keeps_loaded_inbox_rows_and_explains_stale_data(
+fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::shell::runtime_data::{RuntimeProjectData, test_support};
@@ -1501,15 +1501,22 @@ fn failed_runtime_refresh_keeps_loaded_inbox_rows_and_explains_stale_data(
     );
     let question = test_support::create_routed_question(&data);
     let decision_id = question.answer.decision;
-    let (view, window) = cx.add_window_view(move |window, cx| {
-        DecisionsView::new(
-            data,
-            hull_runtime::DecisionInboxFilter::WaitingOnYou,
-            false,
-            window,
-            cx,
-        )
+    let view_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let view_for_window = view_slot.clone();
+    let (_root, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            DecisionsView::new(
+                data,
+                hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                false,
+                window,
+                cx,
+            )
+        });
+        *view_for_window.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = view_slot.borrow().clone().expect("mounted Inbox view");
 
     let wait_for_status = |window: &mut gpui::VisualTestContext, expected| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -1550,9 +1557,21 @@ fn failed_runtime_refresh_keeps_loaded_inbox_rows_and_explains_stale_data(
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("stop isolated Runtime after loading Inbox");
     window.update(|window, cx| {
-        view.update(cx, |view, cx| view.reload(false, cx));
+        window.blur();
         window.draw(cx).clear(cx);
     });
+    // Traverse the actual rendered header, not a parallel list of synthetic stops.
+    // Buttons intentionally do not take focus on pointer down, so clicking a tab
+    // before Shift-Tab cannot establish the keyboard starting point.
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(window.update(|window, cx| {
+        let view = view.read(cx);
+        !view.row_focus_handle.is_focused(window)
+            && !view.choice_focus_handle.is_focused(window)
+            && !view.editor.read(cx).focus_handle(cx).is_focused(window)
+    }));
+    window.simulate_keystrokes("enter");
     wait_for_status(window, crate::decisions::InboxStatus::Failed);
 
     let failed = window.update(|_, cx| {
