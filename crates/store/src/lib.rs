@@ -55,6 +55,7 @@ mod seat_turn;
 mod seat_view;
 mod staged_write;
 mod startup_snapshot;
+pub use startup_snapshot::SeatIdleSnapshot;
 mod team_composition;
 mod todo;
 mod transcript;
