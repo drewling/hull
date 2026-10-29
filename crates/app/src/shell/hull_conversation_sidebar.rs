@@ -54,7 +54,7 @@ pub(super) fn row(
             .child(
                 Icon::new(gpui_kit::assets::IconName::MessageCircle)
                     .size(px(if compact {
-                        RAIL_ICON_SIZE
+                        ICON_SIZE
                     } else {
                         crate::theme::SIDEBAR_NAV_ICON_SIZE
                     }))
@@ -67,7 +67,7 @@ pub(super) fn row(
     if unread {
         row = row.child(
             div()
-                .size(px(PROJECT_COUNT_BADGE_DOT_SIZE))
+                .size(px(crate::sidebar::STATUS_DOT_SIZE))
                 .rounded_full()
                 .bg(theme.accent)
                 .when(compact, |dot| {
