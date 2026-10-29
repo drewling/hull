@@ -55,6 +55,9 @@ struct Harness {
     project: ProjectId,
     task: TaskId,
     target: SeatId,
+    first_seat: SeatId,
+    source: QueueItemId,
+    successor: QueueItemId,
     route: RouteId,
     provider: Arc<WakeProvider>,
     wake: hull_store::WakeIntent,
@@ -99,6 +102,7 @@ async fn harness(with_input: bool, with_evidence: bool) -> Harness {
     }
 
     let obligation = QueueItemId::new();
+    let successor = QueueItemId::new();
     runtime
         .submit(RuntimeCommand::CreateWork {
             input: CreateWorkInput {
@@ -192,7 +196,7 @@ async fn harness(with_input: bool, with_evidence: bool) -> Harness {
             command_id: CommandId::new(),
             task,
             source: obligation,
-            successor: QueueItemId::new(),
+            successor,
             from_owner: first_seat,
             to_owner: target,
             fence: first_owner.fence,
@@ -222,6 +226,9 @@ async fn harness(with_input: bool, with_evidence: bool) -> Harness {
         project,
         task,
         target,
+        first_seat,
+        source: obligation,
+        successor,
         route,
         provider,
         wake,
@@ -327,13 +334,28 @@ async fn wake_dispatch_uses_authored_input_and_claimed_owner_fence() {
     assert!(matches!(outcome, WakeDispatchOutcome::Dispatched { wake, .. } if wake == h.wake.id));
     assert_eq!(h.provider.calls.load(Ordering::SeqCst), 1);
     let received = h.provider.received.lock().unwrap().clone();
-    assert_eq!(received.len(), 2);
+    assert_eq!(received.len(), 3);
     assert_eq!(received[1], h.input);
     assert_eq!(received[0].role(), Role::System);
     assert!(received[0].content().iter().any(|block| matches!(
         block,
         ContentBlock::Text { text }
             if text.contains("Avoid irreversible harm outside the project")
+    )));
+    assert_eq!(received[2].role(), Role::System);
+    assert!(received[2].content().iter().any(|block| matches!(
+        block,
+        ContentBlock::Text { text }
+            if text.starts_with(&format!("Predecessor handoff for task {}", h.task))
+                && text.contains(&format!("Source obligation: {}", h.source))
+                && text.contains(&format!("Successor obligation: {}", h.successor))
+                && text.contains(&format!("From owner: {}", h.first_seat))
+                && text.contains(&format!("To owner: {}", h.target))
+                && text.contains("Summary of predecessor outcome:")
+                && text.contains("Continue the current work.")
+                && text.contains("Next action:")
+                && text.contains("Review the existing task and proceed.")
+                && text.contains("Selected evidence references are pointers only;")
     )));
     let after = h
         .runtime
@@ -395,11 +417,23 @@ async fn unavailable_handoff_evidence_leaves_wake_pending_for_retry() {
         .unwrap();
     drop(h.runtime);
     h.runtime = runtime_for(h.root.path(), h.route.clone(), h.provider.clone());
+    h.runtime.reconcile_startup(h.project, 100).await.unwrap();
 
     write_artifact(
         &h.root.path().join("artifacts"),
         artifact,
         b"handoff evidence",
+    );
+    assert_eq!(h.provider.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        h.runtime
+            .pending_wakes_due(h.project, Timestamp::from_utc(chrono::Utc::now()), 8)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|wake| wake.id == h.wake.id)
+            .count(),
+        1
     );
     let retried = h.runtime.dispatch_wake(dispatch_input(&h)).await.unwrap();
     assert!(matches!(
