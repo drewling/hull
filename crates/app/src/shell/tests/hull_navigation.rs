@@ -9,8 +9,8 @@ use hull_runtime::{Runtime, Store};
 fn hull_navigation_retains_view_project_and_composer_focus(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
     let root = tempfile::tempdir().expect("isolated data directory");
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
+    // GPUI's deterministic scheduler requires completion wakes on this test thread.
+    let executor = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("Runtime executor starts");
@@ -50,6 +50,9 @@ fn hull_navigation_retains_view_project_and_composer_focus(test_cx: &mut gpui::T
         });
         PaletteActivationHarness { shell }
     });
+
+    executor.block_on(async { tokio::task::yield_now().await });
+    window.run_until_parked();
 
     window.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
