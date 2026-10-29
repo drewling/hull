@@ -1,8 +1,9 @@
 use crate::{Runtime, RuntimeCommand, RuntimeError, WorkExecutionInputV1};
 use hull_core::{
     ArtifactRef, CommandId, ContentHash, Message, OwnerFence, ProjectId, ProjectRelativePath,
-    QueueItemId, TaskId,
+    QueueItemId, SourceRevision, TaskId,
 };
+use hull_providers::ProviderEffort;
 use hull_store::{CommitReceipt, WorkSnapshot};
 use std::{
     fs::{self, File},
@@ -11,6 +12,50 @@ use std::{
 };
 
 pub(super) const WORK_SNAPSHOT_LIMIT: usize = 500;
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CliTaskExecutionInputV2 {
+    version: u32,
+    pub messages: Vec<Message>,
+    pub retry: CliTaskRetryOptions,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub(crate) enum CliTaskRetryOptions {
+    SeatSelected {
+        authored_effort: Option<ProviderEffort>,
+        authored_max_output_tokens: Option<u32>,
+    },
+    ExplicitRoute {
+        route: String,
+        source_revision: SourceRevision,
+        authored_effort: Option<ProviderEffort>,
+        authored_max_output_tokens: Option<u32>,
+        effective_effort: Option<ProviderEffort>,
+        effective_max_output_tokens: Option<u32>,
+    },
+}
+
+impl CliTaskExecutionInputV2 {
+    fn validate(&self) -> Result<(), RuntimeError> {
+        if self.version != 2 || self.messages.is_empty() || self.messages.len() > 128 {
+            return Err(RuntimeError::InvalidWorkExecutionInput);
+        }
+        if let CliTaskRetryOptions::ExplicitRoute { route, .. } = &self.retry
+            && route.trim().is_empty()
+        {
+            return Err(RuntimeError::InvalidWorkExecutionInput);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RetryableCliTaskInput {
+    pub messages: Vec<Message>,
+    pub retry: CliTaskRetryOptions,
+}
 
 impl Runtime {
     pub(super) async fn submit_workflow_command(
@@ -174,11 +219,60 @@ impl Runtime {
         if snapshot.scope.project() != project || snapshot.task != task || messages.is_empty() {
             return Err(RuntimeError::InvalidWorkExecutionInput);
         }
+        self.write_task_execution_input_artifact(project, task, messages)
+            .await
+    }
+
+    /// Writes an immutable input artifact before an atomic task-and-input Store admission.
+    ///
+    /// The artifact may be orphaned if the later Store transaction fails. Artifacts are never
+    /// removed by this path because a receipt replay or another durable reference may own them.
+    ///
+    /// # Errors
+    /// Returns an error if the input is invalid, too large, or cannot be written.
+    pub async fn write_task_execution_input_artifact(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+        messages: Vec<Message>,
+    ) -> Result<ArtifactRef, RuntimeError> {
+        if messages.is_empty() || messages.len() > 128 {
+            return Err(RuntimeError::InvalidWorkExecutionInput);
+        }
         let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
             version: 1,
             messages,
         })
         .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+        self.write_execution_input_bytes(project, task, bytes).await
+    }
+
+    pub(crate) async fn write_cli_task_execution_input_artifact(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+        messages: Vec<Message>,
+        retry: CliTaskRetryOptions,
+    ) -> Result<ArtifactRef, RuntimeError> {
+        let input = CliTaskExecutionInputV2 {
+            version: 2,
+            messages,
+            retry,
+        };
+        input.validate()?;
+        let bytes = serde_json::to_vec(&input).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+        self.write_execution_input_bytes(project, task, bytes).await
+    }
+
+    async fn write_execution_input_bytes(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+        bytes: Vec<u8>,
+    ) -> Result<ArtifactRef, RuntimeError> {
+        if bytes.len() > super::MAX_PROJECT_FILE_BYTES {
+            return Err(RuntimeError::InvalidWorkExecutionInput);
+        }
         let path = ProjectRelativePath::new(format!("{project}/work-execution-inputs/{task}.json"))
             .map_err(|_| RuntimeError::InvalidWorkExecutionInput)?;
         let artifact = ArtifactRef {
@@ -191,6 +285,66 @@ impl Runtime {
         self.blocking_call(move || super::write_artifact(&artifact_path, &bytes))
             .await?;
         Ok(artifact)
+    }
+
+    /// Reads an ordinary or W2a task's pinned authored input from its project-scoped artifact.
+    ///
+    /// # Errors
+    /// Returns an error when the task/project is invalid, the pin is absent, or the artifact fails
+    /// integrity or schema validation.
+    pub async fn task_execution_input(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+    ) -> Result<WorkExecutionInputV1, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let artifact = self
+            .store_call(move |store| store.task_execution_input(project, task))
+            .await?
+            .ok_or(RuntimeError::Store(
+                crate::StoreError::WorkExecutionInputNotFound,
+            ))?;
+        let artifact_root = self.inner.artifact_root.clone();
+        self.blocking_call(move || read_work_execution_input(&artifact_root, project, &artifact))
+            .await
+    }
+
+    /// Reads the pinned user input only when the task has exactly one eligible pending owner and
+    /// no admitted run, then verifies the artifact before the caller retries that same task.
+    ///
+    /// # Errors
+    /// Returns a Store error if the task is not safely retryable, or an artifact error if the
+    /// durable input is unavailable or fails integrity validation.
+    pub async fn retryable_task_execution_input(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+        owner: hull_core::SeatId,
+    ) -> Result<WorkExecutionInputV1, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let artifact = self
+            .store_call(move |store| store.task_execution_input_for_retry(project, task, owner))
+            .await?;
+        let artifact_root = self.inner.artifact_root.clone();
+        self.blocking_call(move || read_work_execution_input(&artifact_root, project, &artifact))
+            .await
+    }
+
+    pub(crate) async fn retryable_cli_task_execution_input(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+        owner: hull_core::SeatId,
+    ) -> Result<RetryableCliTaskInput, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let artifact = self
+            .store_call(move |store| store.task_execution_input_for_retry(project, task, owner))
+            .await?;
+        let artifact_root = self.inner.artifact_root.clone();
+        self.blocking_call(move || {
+            read_retryable_cli_task_input(&artifact_root, project, &artifact)
+        })
+        .await
     }
 
     #[allow(
@@ -334,6 +488,42 @@ pub(super) fn read_work_execution_input(
     project: ProjectId,
     artifact: &ArtifactRef,
 ) -> Result<WorkExecutionInputV1, RuntimeError> {
+    match read_execution_input_json(root, project, artifact)? {
+        ExecutionInputJson::V1(input) => Ok(input),
+        ExecutionInputJson::V2(input) => Ok(WorkExecutionInputV1 {
+            version: 1,
+            messages: input.messages,
+        }),
+    }
+}
+
+fn read_retryable_cli_task_input(
+    root: &Path,
+    project: ProjectId,
+    artifact: &ArtifactRef,
+) -> Result<RetryableCliTaskInput, RuntimeError> {
+    match read_execution_input_json(root, project, artifact)? {
+        ExecutionInputJson::V2(input) => {
+            input.validate()?;
+            Ok(RetryableCliTaskInput {
+                messages: input.messages,
+                retry: input.retry,
+            })
+        }
+        ExecutionInputJson::V1(_) => Err(RuntimeError::TaskRetryOptionsUnavailable),
+    }
+}
+
+enum ExecutionInputJson {
+    V1(WorkExecutionInputV1),
+    V2(CliTaskExecutionInputV2),
+}
+
+fn read_execution_input_json(
+    root: &Path,
+    project: ProjectId,
+    artifact: &ArtifactRef,
+) -> Result<ExecutionInputJson, RuntimeError> {
     if artifact
         .path
         .as_str()
@@ -347,12 +537,25 @@ pub(super) fn read_work_execution_input(
         return Err(RuntimeError::InvalidWorkExecutionInput);
     }
     let bytes = read_artifact_file(root, artifact)?;
-    let input: WorkExecutionInputV1 =
+    let value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|_| RuntimeError::InvalidWorkExecutionInput)?;
-    if input.version != 1 || input.messages.is_empty() || input.messages.len() > 128 {
-        return Err(RuntimeError::InvalidWorkExecutionInput);
+    match value.get("version").and_then(serde_json::Value::as_u64) {
+        Some(1) => {
+            let input: WorkExecutionInputV1 = serde_json::from_value(value)
+                .map_err(|_| RuntimeError::InvalidWorkExecutionInput)?;
+            if input.messages.is_empty() || input.messages.len() > 128 {
+                return Err(RuntimeError::InvalidWorkExecutionInput);
+            }
+            Ok(ExecutionInputJson::V1(input))
+        }
+        Some(2) => {
+            let input: CliTaskExecutionInputV2 = serde_json::from_value(value)
+                .map_err(|_| RuntimeError::InvalidWorkExecutionInput)?;
+            input.validate()?;
+            Ok(ExecutionInputJson::V2(input))
+        }
+        _ => Err(RuntimeError::InvalidWorkExecutionInput),
     }
-    Ok(input)
 }
 
 fn read_artifact_file(root: &Path, artifact: &ArtifactRef) -> Result<Vec<u8>, RuntimeError> {

@@ -250,6 +250,13 @@ pub enum DomainEvent {
         seat: SeatId,
         pod: Option<crate::PodId>,
     },
+    SeatModelSelectionChanged {
+        seat: SeatId,
+        revision: u64,
+        current: crate::SeatModelTarget,
+        pending: Option<crate::SeatModelTarget>,
+        outcome: crate::SeatModelSelectionOutcome,
+    },
     SeatDeliveryPolicyChanged {
         seat: SeatId,
         policy: DeliveryPolicy,

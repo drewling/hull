@@ -1,3 +1,4 @@
+use super::keyboard::InboxTabStops;
 use super::*;
 
 struct InboxTabFocusHarness {
@@ -789,6 +790,8 @@ fn snooze_undo_and_dictate_share_mounted_keyboard_focus_cycle(test_cx: &mut gpui
         )
     });
 
+    window.simulate_resize(gpui::size(px(1440.), px(900.)));
+
     let snoozed_id = window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.load_task = None;
@@ -799,6 +802,7 @@ fn snooze_undo_and_dictate_share_mounted_keyboard_focus_cycle(test_cx: &mut gpui
             let (mut selected, _) = crate::decisions::tests::fixture();
             selected.request.scope = snoozed.request.scope;
             selected.request.question = "Selected after snooze".into();
+            let selected_id = selected.request.id;
             let mut alternate = selected.request.response_options[0].clone();
             alternate.id = hull_core::DecisionOptionId::new();
             alternate.label = "Alternate answer".into();
@@ -812,40 +816,30 @@ fn snooze_undo_and_dictate_share_mounted_keyboard_focus_cycle(test_cx: &mut gpui
             view.state.status = crate::decisions::InboxStatus::Ready;
             view.state.inbox_count = crate::decisions::InboxCountState::Ready(3);
             assert!(view.state.select(Some(snoozed_id)));
-            assert_eq!(view.state.snooze_selected(), Some(snoozed_id));
-            view.detail_open = true;
-            view.editor_decision = view.state.selected().map(|snapshot| snapshot.request.id);
-            view.snoozed_toast = Some(snoozed_id);
-            view.notices.confirm_action(
-                "Snoozed for this session. It returns on restart.",
-                Instant::now(),
-            );
+            assert!(!view.detail_open, "wide entry keeps narrow detail closed");
             view.row_focus_handle.focus(window, cx);
+            view.snooze_selected(window, cx);
+            assert!(view.state.snoozed.contains(&snoozed_id));
+            assert_eq!(
+                view.state.selected().map(|snapshot| snapshot.request.id),
+                Some(selected_id)
+            );
+            assert!(view.row_focus_handle.is_focused(window));
             (snoozed_id, following_id)
         })
     });
     let (snoozed_id, following_id) = snoozed_id;
     window.update(|window, cx| window.draw(cx).clear(cx));
     window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            // Initial focus can close detail in narrow test windows. Re-open it after that
-            // callback so this test exercises detail Tab routing.
-            view.detail_open = true;
-            view.row_focus_handle.focus(window, cx);
-        });
-        window.draw(cx).clear(cx);
-    });
-
-    window.update(|window, cx| {
         let view = view.read(cx);
-        assert!(view.detail_open, "detail must remain open for Tab routing");
+        assert!(!view.detail_open, "preserve the actual wide entry state");
         assert!(
             view.notices.toast.is_some(),
             "Undo toast must be present before traversal"
         );
         assert!(
             view.row_focus_handle.is_focused(window),
-            "traversal must start at the selected row"
+            "Snooze must leave focus on the replacement selected row"
         );
     });
     for (index, expected) in [
@@ -858,7 +852,10 @@ fn snooze_undo_and_dictate_share_mounted_keyboard_focus_cycle(test_cx: &mut gpui
         window.update(|window, cx| window.draw(cx).clear(cx));
         window.update(|window, cx| {
             let view = view.read(cx);
-            assert!(view.detail_open, "detail closed before Tab {index}");
+            assert!(
+                !view.detail_open,
+                "Tab {index} changed narrow navigation state"
+            );
             assert!(
                 view.snoozed_toast.is_some(),
                 "snooze Undo state disappeared before Tab {index}"
@@ -1039,6 +1036,31 @@ fn snooze_undo_and_dictate_share_mounted_keyboard_focus_cycle(test_cx: &mut gpui
         )
     });
     assert_eq!(undone, (true, true, true));
+
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.state
+                .rows
+                .retain(|snapshot| snapshot.request.id == snoozed_id);
+            assert!(view.state.select(Some(snoozed_id)));
+            view.detail_open = true;
+            view.row_focus_handle.focus(window, cx);
+            view.snooze_selected(window, cx);
+            assert!(view.state.selected().is_none());
+            assert!(view.snooze_undo_focus_handle.is_focused(window));
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("enter");
+    let last_row_undone = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            !view.state.snoozed.contains(&snoozed_id),
+            view.state.selected().map(|snapshot| snapshot.request.id),
+            view.notices.toast.is_none(),
+        )
+    });
+    assert_eq!(last_row_undone, (true, Some(snoozed_id), true));
 }
 
 #[test]
@@ -1433,7 +1455,7 @@ fn inbox_tabs_follow_the_native_tab_order_and_wrap(test_cx: &mut gpui::TestAppCo
     let stops = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let stops_for_window = stops.clone();
     let (_root, window) = test_cx.add_window_view(move |window, cx| {
-        let focus_stops = INBOX_TAB_ORDER
+        let focus_stops = INBOX_FOCUS_ORDER
             .iter()
             .map(|label| (*label, cx.focus_handle().tab_stop(true)))
             .collect::<Vec<_>>();
@@ -1618,6 +1640,127 @@ fn reply_keeps_unicode_draft_and_defer_never_invents_a_timestamp() {
         option_payloads(&option, "tomorrow"),
         vec![DecisionResponsePayload::Defer { until: None }]
     );
+}
+
+#[gpui::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Exercises retained Inbox content through a real Runtime outage and mounted refresh."
+)]
+fn failed_runtime_refresh_keeps_loaded_inbox_rows_and_explains_stale_data(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::shell::runtime_data::{RuntimeProjectData, test_support};
+    use hull_core::{CommandId, ProjectId};
+    use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode, Store};
+
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
+    cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+
+    let root = tempfile::tempdir().expect("test data directory");
+    let project = ProjectId::new();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("inbox-stale-refresh.sqlite")).expect("test store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test executor");
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Inbox stale refresh test".into(),
+            root: Some(root.path().to_owned()),
+        }))
+        .expect("test project");
+    let data = RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Inbox stale refresh test",
+    );
+    let question = test_support::create_routed_question(&data);
+    let decision_id = question.answer.decision;
+    let (view, window) = cx.add_window_view(move |window, cx| {
+        DecisionsView::new(
+            data,
+            hull_runtime::DecisionInboxFilter::WaitingOnYou,
+            false,
+            window,
+            cx,
+        )
+    });
+
+    let wait_for_status = |window: &mut gpui::VisualTestContext, expected| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            executor.block_on(async {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            });
+            window.run_until_parked();
+            if window.update(|_, cx| view.read(cx).state.status == expected) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Inbox load did not settle"
+            );
+        }
+    };
+    wait_for_status(window, crate::decisions::InboxStatus::Ready);
+    let initial = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.state.status,
+            view.state
+                .rows
+                .iter()
+                .any(|row| row.request.id == decision_id),
+            view.state.selected,
+        )
+    });
+    assert_eq!(initial.0, crate::decisions::InboxStatus::Ready);
+    assert!(
+        initial.1,
+        "the real Runtime decision should load into Inbox"
+    );
+    assert_eq!(initial.2, Some(decision_id));
+
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .expect("stop isolated Runtime after loading Inbox");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.reload(false, cx));
+        window.draw(cx).clear(cx);
+    });
+    wait_for_status(window, crate::decisions::InboxStatus::Failed);
+
+    let failed = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.state.status,
+            view.state
+                .rows
+                .iter()
+                .any(|row| row.request.id == decision_id),
+            view.state.selected,
+            view.list_load_message(),
+        )
+    });
+    assert_eq!(failed.0, crate::decisions::InboxStatus::Failed);
+    assert!(failed.1, "a failed refresh must retain the last loaded row");
+    assert_eq!(failed.2, Some(decision_id));
+    assert_eq!(
+        failed.3,
+        Some("Could not refresh Inbox. Showing your last loaded items.")
+    );
+    window.update(|window, cx| window.draw(cx).clear(cx));
 }
 
 #[test]

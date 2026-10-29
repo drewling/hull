@@ -4,6 +4,17 @@ use crate::theme::{CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, spacing};
 use gpui_component::{IconName, kbd::Kbd};
 
 impl DecisionsView {
+    pub(super) fn list_load_message(&self) -> Option<&'static str> {
+        match self.state.status {
+            InboxStatus::Failed if !self.state.rows.is_empty() => {
+                Some("Could not refresh Inbox. Showing your last loaded items.")
+            }
+            InboxStatus::Failed => Some("Could not load Inbox"),
+            InboxStatus::Disconnected => Some("Inbox connection stopped"),
+            InboxStatus::Loading | InboxStatus::Ready => None,
+        }
+    }
+
     pub(super) fn render_decision_row(
         &self,
         id: DecisionId,
@@ -191,11 +202,7 @@ impl DecisionsView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let message = match self.state.status {
-            InboxStatus::Failed => Some("Could not load Inbox"),
-            InboxStatus::Disconnected => Some("Inbox connection stopped"),
-            InboxStatus::Loading | InboxStatus::Ready => None,
-        };
+        let message = self.list_load_message();
         if let Some(message) = message {
             list = list.child(error_state(
                 "retry-inbox-load",
@@ -605,7 +612,7 @@ impl DecisionsView {
                     .label("Snooze · H")
                     .small()
                     .disabled(self.state.answer_in_flight)
-                    .on_click(cx.listener(|this, _, _, cx| this.snooze_selected(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.snooze_selected(window, cx))),
             )
             .child(
                 div()
