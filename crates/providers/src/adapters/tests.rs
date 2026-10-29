@@ -599,7 +599,7 @@ async fn complete_tool_block_stopped_by_max_tokens_is_a_typed_truncation() {
 }
 
 #[tokio::test]
-async fn max_tokens_stop_reason_emits_incomplete_after_usage() {
+async fn max_tokens_stop_reason_emits_typed_truncation_after_usage() {
     let stream_body = [
         json!({"type":"message_start","message":{"usage":{"input_tokens":5}}}),
         json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":3}}),
@@ -626,7 +626,8 @@ async fn max_tokens_stop_reason_emits_incomplete_after_usage() {
 
     assert!(matches!(
         events.as_slice(),
-        [Ok(ProviderEvent::Usage(_)), Ok(ProviderEvent::Incomplete)]
+        [Ok(ProviderEvent::Usage(usage)), Err(ProviderError::MaxTokens)]
+            if usage.input == 5 && usage.output == 3
     ));
 }
 
