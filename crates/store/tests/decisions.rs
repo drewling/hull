@@ -2,8 +2,8 @@ use hull_core::{
     Actor, BlockedWorkContext, BlockedWorkItem, CommandId, DecisionAnswer, DecisionHopState,
     DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRevision,
-    DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, Generation, OwnerFence,
-    ProjectId, QueueItemId, Scope, SeatId, TaskId, Timestamp, WakeId,
+    DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, EventCursor, Generation,
+    OwnerFence, ProjectId, QueueItemId, Scope, SeatId, TaskId, Timestamp, WakeId,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
@@ -153,6 +153,41 @@ fn request(
         evidence: Vec::new(),
         proposal: None,
     }
+}
+
+#[test]
+fn shared_project_feed_invalidates_decisions_and_seat_name_resolution() {
+    let (_directory, store, project, requester, task, item, fence) = setup();
+    let baseline = store.project_list_snapshot(0, 10).unwrap();
+
+    store
+        .create_seat(
+            CommandId::new(),
+            project,
+            SeatId::new(),
+            "Newly visible seat",
+            "worker",
+        )
+        .unwrap();
+    let request = request(project, requester, task, item, fence.generation);
+    store
+        .create_decision(CreateDecisionInput {
+            command_id: CommandId::new(),
+            actor: Actor::Seat(requester),
+            fence,
+            request,
+        })
+        .unwrap();
+
+    let page = store
+        .project_list_changes_after(baseline.cursor, 20)
+        .unwrap();
+    assert_eq!(page.changed_projects, Vec::new());
+    assert_eq!(page.changed_decision_projects, vec![project]);
+    assert_eq!(page.changed_seat_name_projects, vec![project]);
+    assert!(!page.has_more);
+    assert_eq!(page.next_cursor, page.high_water);
+    assert_ne!(page.high_water, EventCursor::ZERO);
 }
 
 #[test]

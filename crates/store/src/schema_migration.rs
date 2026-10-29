@@ -1,7 +1,7 @@
 use super::{
     CURRENT_SCHEMA_VERSION, StoreError, context_compaction, handoff_context, lifecycle,
     manual_context_compaction, migration, project_definition, project_lead, project_mutation,
-    routine, run_handoff_fence, seat_turn, team_composition, todo, user_model,
+    routine, run_attempt_pointer, run_handoff_fence, seat_turn, team_composition, todo, user_model,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
@@ -489,5 +489,6 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     project_definition::migrate(connection)?;
     handoff_context::migrate(connection)?;
     run_handoff_fence::migrate(connection)?;
+    run_attempt_pointer::migrate(connection)?;
     Ok(())
 }

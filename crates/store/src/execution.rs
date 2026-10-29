@@ -5,7 +5,7 @@ use super::{
     append_event, current_cursor, load_run_context, load_unsettled_effects, next_aggregate_version,
     parse_attempt_state, parse_id, parse_run_state, payload_hash, pending_queue_item_id,
     replay_receipt, run_state_text, save_receipt, start_attempt_in_transaction, validate_fence,
-    validate_run_recovery_fence, validate_run_terminal_fence,
+    validate_run_attempt_fence, validate_run_recovery_fence, validate_run_terminal_fence,
     validate_unblocked_pending_obligation,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -240,12 +240,11 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            let original_run_fence = if recovery_authorized {
-                Some(validate_run_recovery_fence(&transaction, run, fence)?.1)
+            if recovery_authorized {
+                let _ = validate_run_recovery_fence(&transaction, run, Some(attempt), fence)?;
             } else {
-                let _ = validate_run_terminal_fence(&transaction, run, fence)?;
-                None
-            };
+                let _ = validate_run_attempt_fence(&transaction, run, attempt, fence)?;
+            }
             let context = load_run_context(&transaction, run)?;
             let current: Option<(String, String, i64)> = transaction
                 .query_row(
@@ -265,7 +264,12 @@ impl Store {
                 )
                 .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             );
-            if attempt_fence != original_run_fence.unwrap_or(fence)
+            let authorized_attempt = if recovery_authorized {
+                attempt_fence.seat == fence.seat
+            } else {
+                attempt_fence == fence
+            };
+            if !authorized_attempt
                 || parse_attempt_state(&current.0)? != AttemptState::Running
                 || state == AttemptState::Running
             {
@@ -325,7 +329,7 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            let (_, handed_off_source) = validate_run_terminal_fence(&transaction, run, fence)?;
+            let (_, handed_off_source) = validate_run_attempt_fence(&transaction, run, attempt, fence)?;
             let attempt_row: Option<(String, String, i64)> = transaction
                 .query_row(
                     "SELECT state,owner_seat,owner_generation FROM attempts WHERE run_id=?1 AND attempt_id=?2",
@@ -360,7 +364,7 @@ impl Store {
 
             let context = load_run_context(&transaction, run)?;
             transaction.execute(
-                "UPDATE runs SET state='cancelled' WHERE id=?1 AND state='running'",
+                "UPDATE runs SET state='cancelled',current_attempt_id=NULL WHERE id=?1 AND state='running'",
                 [run.to_string()],
             )?;
             let run_cursor = append_event(
@@ -472,7 +476,7 @@ impl Store {
                 return Ok(receipt);
             }
             let handed_off_source = if recovery_authorized {
-                let _ = validate_run_recovery_fence(&transaction, run, fence)?;
+                let _ = validate_run_recovery_fence(&transaction, run, None, fence)?;
                 false
             } else {
                 validate_run_terminal_fence(&transaction, run, fence)?.1
@@ -516,10 +520,17 @@ impl Store {
                     return Err(StoreError::InvalidTransition);
                 }
             }
-            transaction.execute(
-                "UPDATE runs SET state=?2 WHERE id=?1 AND state='running'",
-                params![run.to_string(), run_state_text(state)],
-            )?;
+            if state == RunState::Interrupted {
+                transaction.execute(
+                    "UPDATE runs SET state=?2 WHERE id=?1 AND state='running'",
+                    params![run.to_string(), run_state_text(state)],
+                )?;
+            } else {
+                transaction.execute(
+                    "UPDATE runs SET state=?2,current_attempt_id=NULL WHERE id=?1 AND state='running'",
+                    params![run.to_string(), run_state_text(state)],
+                )?;
+            }
             super::routine::occurrence_run_transition(
                 &transaction,
                 context.scope.project(),
