@@ -2,7 +2,6 @@
 
 use crate::{Runtime, ToolBackend, ToolRegistration, skills::SkillRegistry};
 use hull_core::ProjectId;
-use std::path::PathBuf;
 
 impl Runtime {
     pub(super) async fn project_skill_registration(
@@ -73,7 +72,7 @@ impl Runtime {
         let project_root = registered_project_root
             .filter(|(registered_project, _)| *registered_project == project)
             .map(|(_, root)| root)
-            .or_else(|| roster.project.root.map(PathBuf::from));
+            .or(roster.project.root);
         self.blocking_call(move || {
             let mut index =
                 SkillRegistry::discover(project_root.as_deref(), user_root.as_deref()).model_index();
