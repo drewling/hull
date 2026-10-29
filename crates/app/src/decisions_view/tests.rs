@@ -994,34 +994,29 @@ fn clicking_an_answer_choice_selects_it_without_submitting(cx: &mut gpui::TestAp
         "Enter on a focused choice submits that choice rather than the default answer"
     );
 
-    // Now explicitly drive the real adapter. The view-only question is absent
-    // from Store, so this also verifies why pending_answer is not a durable receipt.
-    let (data, input) = window.update(|_, cx| {
-        let view = view.read(cx);
-        (
-            view.data.clone(),
-            view.state.pending_answer.clone().expect("pending input"),
-        )
-    });
-    window.run_until_parked();
-    let result = executor.block_on(data.answer_decision(input));
-    assert!(matches!(
-        result,
-        Err(crate::shell::runtime_data::AnswerSubmissionError::Rejected(
-            _
-        ))
-    ));
-    window.run_until_parked();
+    // Drive the original queued submission, using the same bounded dual-executor
+    // pump as the Runtime-backed refresh test below. No second command is submitted.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        window.run_until_parked();
+        if window.update(|_, cx| !view.read(cx).state.answer_in_flight) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "original answer did not settle"
+        );
+        executor.block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        });
+    }
     window.update(|_, cx| {
         let state = &view.read(cx).state;
         assert!(state.pending_answer.is_none());
         assert!(!state.answer_in_flight);
-        assert!(
-            state
-                .answer_status
-                .as_deref()
-                .is_some_and(|status| status.starts_with("Answer rejected:"))
-        );
+        assert!(state.answer_status.as_deref().is_some_and(|status| {
+            status.starts_with("Answer rejected: The question is no longer available.")
+        }));
     });
 }
 
