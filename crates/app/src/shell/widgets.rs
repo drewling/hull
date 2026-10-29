@@ -1,6 +1,20 @@
 use super::sidebar_rendering::project_list_rows;
 use super::*;
 use gpui::StatefulInteractiveElement;
+use gpui::uniform_list;
+use gpui_component::scroll::ScrollableElement;
+
+#[derive(Clone, Copy)]
+pub(super) enum SidebarOverlayAnchor {
+    Sidebar,
+    Rail,
+}
+
+#[derive(Clone, Copy)]
+enum ProjectBadge {
+    Count(usize),
+    Dot,
+}
 
 pub(super) fn disconnected_banner_visible(snapshot: &AppSnapshot) -> bool {
     matches!(snapshot.screen, AppScreen::Disconnected)
@@ -55,39 +69,91 @@ pub(super) fn sidebar_overlay(
     inbox_count: crate::decisions::InboxCountState,
     theme: &Theme,
     selection: &SidebarSelection,
-    shell: gpui::WeakEntity<AppShell>,
+    shell: &gpui::WeakEntity<AppShell>,
     switcher: AnyElement,
     provider_usage: &[crate::provider_usage::ProviderUsage],
+    anchor: SidebarOverlayAnchor,
 ) -> impl IntoElement {
-    div()
-        .absolute()
-        .top(px(0.))
-        .left(px(0.))
-        .h_full()
-        .border_r_1()
-        .border_color(theme.border_strong)
-        .child(sidebar(
-            window,
-            cx,
-            SIDEBAR_WIDTH,
-            false,
-            snapshot,
-            projects,
-            selected_project,
-            project_home,
-            project_list_loading,
-            project_list_error,
-            project_list_next_offset,
-            project_command_busy,
-            project_menu,
-            project_notice,
-            inbox_count,
-            theme,
-            selection,
-            shell,
-            provider_usage,
-            switcher,
-        ))
+    let anchored_to_rail = matches!(anchor, SidebarOverlayAnchor::Rail);
+    let top = if anchored_to_rail {
+        TITLEBAR_HEIGHT
+    } else {
+        0.0
+    };
+    let width = if anchored_to_rail {
+        crate::sidebar::PROJECT_OVERLAY_WIDTH
+    } else {
+        SIDEBAR_WIDTH
+    };
+    let height = (window.bounds().size.height - px(top)).max(px(0.));
+    let content = sidebar(
+        window,
+        cx,
+        width,
+        false,
+        false,
+        snapshot,
+        projects,
+        selected_project,
+        project_home,
+        project_list_loading,
+        project_list_error,
+        project_list_next_offset,
+        project_command_busy,
+        project_menu,
+        project_notice,
+        inbox_count,
+        theme,
+        selection,
+        shell,
+        provider_usage,
+        switcher,
+    );
+    let panel = if anchored_to_rail {
+        div()
+            .w(px(width))
+            .h(height)
+            .pb(px(8.))
+            .bg(theme.surface)
+            .border_r_1()
+            .border_color(theme.border_strong)
+            .shadow_md()
+            .overflow_hidden()
+            .id("project-sidebar-flyout-scroll")
+            .child(content)
+            .into_any_element()
+    } else {
+        div()
+            .w(px(width))
+            .max_h_full()
+            .pb(px(8.))
+            .bg(theme.surface)
+            .border_r_1()
+            .border_color(theme.border_strong)
+            .overflow_y_scrollbar()
+            .id("project-sidebar-flyout-scroll")
+            .child(content)
+            .into_any_element()
+    };
+
+    if anchored_to_rail {
+        gpui::deferred(
+            gpui::anchored()
+                .anchor(gpui::Anchor::TopLeft)
+                .position(gpui::point(px(SIDEBAR_RAIL_WIDTH), px(top)))
+                .child(panel),
+        )
+        .priority(1)
+        .into_any_element()
+    } else {
+        div()
+            .absolute()
+            .top(px(0.))
+            .left(px(0.))
+            .h_full()
+            .child(panel)
+            .into_any_element()
+    }
 }
 
 pub(super) fn fixture_appearance(system_appearance: WindowAppearance) -> WindowAppearance {
@@ -206,6 +272,7 @@ pub(super) fn sidebar(
     cx: &mut Context<AppShell>,
     width: f32,
     narrow: bool,
+    content_sized: bool,
     snapshot: &AppSnapshot,
     projects: &[hull_runtime::ProjectListItem],
     selected_project: Option<hull_core::ProjectId>,
@@ -219,13 +286,13 @@ pub(super) fn sidebar(
     inbox_count: crate::decisions::InboxCountState,
     theme: &Theme,
     selection: &SidebarSelection,
-    shell: gpui::WeakEntity<AppShell>,
+    shell: &gpui::WeakEntity<AppShell>,
     provider_usage: &[crate::provider_usage::ProviderUsage],
     switcher: AnyElement,
 ) -> impl IntoElement {
     let mut sidebar = div()
         .w(px(width))
-        .h_full()
+        .when(!content_sized, gpui::Styled::h_full)
         .flex()
         .flex_col()
         .flex_shrink_0()
@@ -233,40 +300,30 @@ pub(super) fn sidebar(
         .border_r_1()
         .border_color(theme.border);
 
+    let conversation_row = super::hull_conversation_sidebar::row(
+        window,
+        cx,
+        narrow,
+        theme,
+        selection.destination == AppDestination::HullConversation,
+        selection.hull_conversation_unread,
+        shell,
+    );
     if narrow {
         let project_home = selected_project
             .and_then(|project| project_home.filter(|home| home.project == project));
-        let status_unconfirmed = project_home
-            .is_some_and(|home| home.folder_issue.is_some() || home.recovery_issue.is_some());
-        let unconfirmed_seat_ids = project_home
-            .and_then(|home| match &home.seats {
-                crate::project_home::ProjectHomeSection::Ready(seats) => Some(
-                    seats
-                        .iter()
-                        .filter(|seat| {
-                            matches!(
-                                seat.view.current_run,
-                                hull_core::ViewAvailability::Available(Some(_))
-                            ) && seat.view.delivery.execution != hull_core::ExecutionState::Active
-                        })
-                        .map(|seat| seat.view.seat.to_string())
-                        .collect::<Vec<_>>(),
-                ),
-                _ => None,
-            })
-            .unwrap_or_default();
         return narrow_sidebar(
             snapshot,
-            status_unconfirmed,
-            &unconfirmed_seat_ids,
+            project_home,
             theme,
             selection,
             shell,
             switcher,
+            conversation_row,
         );
     }
 
-    sidebar = sidebar.child(switcher);
+    sidebar = sidebar.child(switcher).child(conversation_row);
 
     if snapshot.screen == AppScreen::Loading {
         sidebar = sidebar
@@ -288,7 +345,7 @@ pub(super) fn sidebar(
                 project_menu,
                 project_notice,
                 theme,
-                &shell,
+                shell,
                 &[],
                 project_home,
                 width,
@@ -298,7 +355,7 @@ pub(super) fn sidebar(
             .iter()
             .any(|project| project.archived_at.is_none() && selected_project == Some(project.id))
         {
-            sidebar = sidebar.child(loading_sidebar(theme, selection, &shell));
+            sidebar = sidebar.child(loading_sidebar(window, cx, theme, selection, shell));
         }
     } else if snapshot.screen == AppScreen::NoSeats {
         sidebar = sidebar
@@ -319,7 +376,7 @@ pub(super) fn sidebar(
                 project_menu,
                 project_notice,
                 theme,
-                &shell,
+                shell,
                 &[],
                 project_home,
                 width,
@@ -353,7 +410,7 @@ pub(super) fn sidebar(
                 project_menu,
                 project_notice,
                 &theme,
-                &shell,
+                shell,
                 &snapshot.seats,
                 project_home,
                 width,
@@ -414,19 +471,25 @@ pub(super) fn settings_sidebar_row(
                         .w(px(crate::sidebar::STATUS_SLOT))
                         .flex()
                         .justify_center()
-                        .child("⚙"),
+                        .child(
+                            Icon::new(IconName::Settings)
+                                .size(px(RAIL_ICON_SIZE))
+                                .text_color(theme.text_faint),
+                        ),
                 )
                 .child("Settings"),
         )
 }
 
 pub(super) fn sidebar_seat_roster(
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
     seats: &[(usize, AppSeat)],
     sidebar_width: f32,
     theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
+) -> Vec<AnyElement> {
     let entries = seats
         .iter()
         .map(|(fixture_index, seat)| SidebarEntry::Seat {
@@ -439,28 +502,47 @@ pub(super) fn sidebar_seat_roster(
         rail_index: selection.rail_index,
         keyboard_navigation_active: selection.keyboard_navigation_active,
         selected_index: selection.selected_index,
+        hull_conversation_unread: selection.hull_conversation_unread,
         overlay_focus: selection.overlay_focus.clone(),
+        project_rail_focus: selection.project_rail_focus.clone(),
+        project_tree_focus: selection.project_tree_focus.clone(),
+        project_overlay_open: selection.project_overlay_open,
+        project_tree_expanded: selection.project_tree_expanded,
         destination: selection.destination,
     };
     let weak_shell = shell.clone();
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(2.0))
-        .children(entries.iter().map(move |entry| match entry {
-            SidebarEntry::Seat {
+    entries
+        .iter()
+        .enumerate()
+        .map(|(row_index, entry)| {
+            let SidebarEntry::Seat {
                 fixture_index,
                 seat,
-            } => {
-                let seat_index = *fixture_index;
-                let weak_shell = weak_shell.clone();
-                let focus_handle = selection
+            } = entry;
+            let seat_index = *fixture_index;
+            let focus_handle = if selection.project_overlay_open {
+                Some(
+                    window
+                        .use_keyed_state(
+                            format!("sidebar-project-seat-focus-{seat_index}"),
+                            cx,
+                            |_, cx| cx.focus_handle(),
+                        )
+                        .read(cx)
+                        .clone(),
+                )
+            } else {
+                selection
                     .overlay_focus
                     .as_ref()
                     .filter(|(focused_index, _)| *focused_index == seat_index)
-                    .map(|(_, handle)| handle);
-                seat_row(
+                    .map(|(_, handle)| handle.clone())
+            };
+            let weak_shell = weak_shell.clone();
+            div()
+                .w_full()
+                .mt(px(if row_index == 0 { 0.0 } else { 2.0 }))
+                .child(seat_row(
                     seat_index,
                     seat.clone(),
                     sidebar_width,
@@ -468,26 +550,32 @@ pub(super) fn sidebar_seat_roster(
                     RowState {
                         selected: selection.destination != AppDestination::Inbox
                             && selection.selected_index == Some(seat_index),
-                        keyboard_focused: keyboard_row_is_focused(
-                            selection.keyboard_navigation_active,
-                            selection.rail_index,
-                            seat_index,
-                        ),
+                        keyboard_focused: if selection.project_overlay_open {
+                            focus_handle
+                                .as_ref()
+                                .is_some_and(|focus_handle| focus_handle.is_focused(window))
+                        } else {
+                            keyboard_row_is_focused(
+                                selection.keyboard_navigation_active,
+                                selection.rail_index,
+                                seat_index,
+                            )
+                        },
                     },
-                    focus_handle,
+                    focus_handle.as_ref(),
                     move |_, _, cx| {
                         let _ = weak_shell.update(cx, |shell, cx| {
                             shell.selected_index = Some(seat_index);
                             shell.started_seat_to_select = None;
                             shell.rail_index = seat_index;
-                            shell.destination = AppDestination::Seats;
+                            shell.set_destination(AppDestination::Seats, cx);
                             cx.notify();
                         });
                     },
-                )
+                ))
                 .into_any_element()
-            }
-        }))
+        })
+        .collect()
 }
 
 pub(super) fn projects_status(text: &str, theme: &Theme) -> impl IntoElement {
@@ -598,13 +686,18 @@ pub(super) fn inbox_row(
         .child(
             h_flex()
                 .h(px(28.))
+                .w_full()
                 .gap(px(crate::sidebar::STATUS_GAP))
                 .child(
                     div()
                         .w(px(crate::sidebar::STATUS_SLOT))
                         .flex()
                         .justify_center()
-                        .child(Icon::new(IconName::Inbox).size(px(14.)).text_color(muted)),
+                        .child(
+                            Icon::new(IconName::Inbox)
+                                .size(px(crate::theme::SIDEBAR_NAV_ICON_SIZE))
+                                .text_color(muted),
+                        ),
                 )
                 .child("Inbox")
                 .child(div().flex_1())
@@ -627,36 +720,36 @@ pub(super) fn inbox_count_is_unknown(count: crate::decisions::InboxCountState) -
 
 pub(super) fn narrow_sidebar(
     snapshot: &AppSnapshot,
-    status_unconfirmed: bool,
-    unconfirmed_seat_ids: &[String],
+    project_home: Option<&crate::project_home::ProjectHomeModel>,
     theme: &Theme,
     selection: &SidebarSelection,
-    shell: gpui::WeakEntity<AppShell>,
+    shell: &gpui::WeakEntity<AppShell>,
     switcher: AnyElement,
+    conversation_row: AnyElement,
 ) -> gpui::Div {
-    let SidebarSelection {
-        rail_index,
-        keyboard_navigation_active,
-        selected_index,
-        destination,
-        ..
-    } = *selection;
+    let destination = selection.destination;
     let theme = *theme;
-    let statuses = snapshot
-        .seats
-        .iter()
-        .map(|seat| {
-            (
-                if status_unconfirmed || unconfirmed_seat_ids.iter().any(|id| id == &seat.id) {
-                    AppSeatStatus::Unknown
-                } else {
-                    seat.status
-                },
-                seat.name.clone(),
-            )
-        })
-        .collect::<Vec<_>>();
+    let needs_you_badge = project_home.and_then(|home| match &home.needs_you {
+        crate::project_home::ProjectHomeSection::Ready(section) if !section.rows.is_empty() => {
+            Some(if section.next.is_some() {
+                ProjectBadge::Dot
+            } else {
+                ProjectBadge::Count(section.rows.len())
+            })
+        }
+        _ => None,
+    });
+    let (status_unconfirmed, unconfirmed_seat_ids) =
+        super::sidebar_rendering::sidebar_unconfirmed_seat_state(project_home);
     let settings_shell = shell.clone();
+    let rail_seats = rail_seat_list(
+        snapshot,
+        status_unconfirmed,
+        &unconfirmed_seat_ids,
+        selection,
+        shell,
+        &theme,
+    );
     div()
         .w(px(SIDEBAR_RAIL_WIDTH))
         .h_full()
@@ -667,9 +760,17 @@ pub(super) fn narrow_sidebar(
         .border_r_1()
         .border_color(theme.border)
         .child(switcher)
+        .child(conversation_row)
         .child(rail_inbox_button(
             &theme,
             destination == AppDestination::Inbox,
+            shell.clone(),
+        ))
+        .child(projects_rail_button(
+            &theme,
+            selection,
+            needs_you_badge,
+            shell,
         ))
         .child(rail_destination_button(
             &theme,
@@ -687,48 +788,99 @@ pub(super) fn narrow_sidebar(
             shell.clone(),
             AppDestination::UserModel,
         ))
+        .child(rail_seats)
         .child(
-            uniform_list("seat-rail", statuses.len(), move |range, _window, _cx| {
-                range
-                    .map(|index| {
-                        let (status, name) = statuses[index].clone();
-                        let selected =
-                            destination != AppDestination::Inbox && selected_index == Some(index);
-                        let rail_focus = keyboard_row_is_focused(
-                            keyboard_navigation_active && destination == AppDestination::Seats,
-                            rail_index,
-                            index,
-                        );
-                        rail_seat_row(
-                            index,
-                            status,
-                            &name,
-                            selected,
-                            rail_focus,
-                            shell.clone(),
-                            &theme,
-                        )
-                        .into_any_element()
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .flex_1()
-            .w_full(),
-        )
-        .child(
-            HullRow::new("rail-settings", &theme)
-                .focusable()
-                .size(px(crate::sidebar::RAIL_BUTTON))
+            div()
+                .w(px(SIDEBAR_RAIL_WIDTH))
+                .h(px(crate::sidebar::RAIL_BUTTON))
                 .flex()
                 .items_center()
                 .justify_center()
-                .accessibility_label("Settings and shortcuts")
-                .tooltip("Settings and shortcuts")
-                .child("⚙")
-                .on_click(move |_, window, cx| {
-                    let _ = settings_shell.update(cx, |shell, cx| shell.open_settings(window, cx));
-                }),
+                .child(
+                    HullRow::new("rail-settings", &theme)
+                        .focusable()
+                        .size(px(crate::sidebar::RAIL_BUTTON))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .accessibility_label("Settings and shortcuts")
+                        .tooltip("Settings and shortcuts")
+                        .child(
+                            Icon::new(IconName::Settings)
+                                .size(px(RAIL_ICON_SIZE))
+                                .text_color(theme.text_faint),
+                        )
+                        .on_click(move |_, window, cx| {
+                            let _ = settings_shell.update(cx, |shell, cx| {
+                                shell.project_overlay_open = false;
+                                shell.project_overlay_return_focus = None;
+                                shell.open_settings(window, cx);
+                            });
+                        }),
+                ),
         )
+}
+
+pub(super) fn rail_seat_list(
+    snapshot: &AppSnapshot,
+    status_unconfirmed: bool,
+    unconfirmed_seat_ids: &[String],
+    selection: &SidebarSelection,
+    shell: &gpui::WeakEntity<AppShell>,
+    theme: &Theme,
+) -> impl IntoElement {
+    let statuses = snapshot
+        .seats
+        .iter()
+        .map(|seat| {
+            (
+                if status_unconfirmed || unconfirmed_seat_ids.iter().any(|id| id == &seat.id) {
+                    AppSeatStatus::Unknown
+                } else {
+                    seat.status
+                },
+                seat.name.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let destination = selection.destination;
+    let rail_index = selection.rail_index;
+    let selected_index = selection.selected_index;
+    let keyboard_navigation_active = selection.keyboard_navigation_active;
+    let theme = *theme;
+    let seat_shell = shell.clone();
+    uniform_list("seat-rail", statuses.len(), move |range, _window, _cx| {
+        range
+            .map(|index| {
+                let (status, name) = statuses[index].clone();
+                let selected =
+                    destination != AppDestination::Inbox && selected_index == Some(index);
+                let keyboard_focused = keyboard_row_is_focused(
+                    keyboard_navigation_active && destination == AppDestination::Seats,
+                    rail_index,
+                    index,
+                );
+                div()
+                    .w(px(SIDEBAR_RAIL_WIDTH))
+                    .h(px(crate::sidebar::RAIL_BUTTON))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(rail_seat_row(
+                        index,
+                        status,
+                        &name,
+                        selected,
+                        keyboard_focused,
+                        seat_shell.clone(),
+                        &theme,
+                    ))
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>()
+    })
+    .flex_1()
+    .w_full()
 }
 
 pub(super) fn rail_seat_row(
@@ -743,7 +895,8 @@ pub(super) fn rail_seat_row(
     let theme = *theme;
     let seat_label = format!("{name}, {} status", status.label().to_lowercase());
     HullRow::new(("seat-rail", index), &theme)
-        .selected(selected || keyboard_focused)
+        .selected(selected)
+        .keyboard_focused(keyboard_focused)
         .focusable()
         .size(px(crate::sidebar::RAIL_BUTTON))
         .flex()
@@ -775,10 +928,143 @@ pub(super) fn rail_seat_row(
             let _ = shell.update(cx, |shell, cx| {
                 shell.selected_index = Some(index);
                 shell.rail_index = index;
-                shell.destination = AppDestination::Seats;
+                shell.set_destination(AppDestination::Seats, cx);
                 cx.notify();
             });
         })
+}
+
+fn projects_rail_button(
+    theme: &Theme,
+    selection: &SidebarSelection,
+    needs_you_badge: Option<ProjectBadge>,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    let trigger_focus = selection.project_rail_focus.clone();
+    let tree_focus = selection.project_tree_focus.clone();
+    let selected = selection.destination == AppDestination::ProjectHome
+        || matches!(selection.destination, AppDestination::ProjectScope(_));
+    let keyboard_trigger_focus = selection.project_rail_focus.clone();
+    let keyboard_tree_focus = selection.project_tree_focus.clone();
+    let keyboard_trigger = selection.project_rail_focus.clone();
+    let click_shell = shell.clone();
+    let keyboard_shell = shell.clone();
+    let accessibility_label = match needs_you_badge {
+        Some(ProjectBadge::Count(1)) => "Projects, 1 item needs your attention".to_owned(),
+        Some(ProjectBadge::Count(count)) => {
+            format!("Projects, {count} items need your attention")
+        }
+        Some(ProjectBadge::Dot) => "Projects, more than five items need your attention".to_owned(),
+        None => "Projects".to_owned(),
+    };
+    let button = HullRow::new("rail-projects", theme)
+        .selected(selected || selection.project_overlay_open)
+        .focusable()
+        .size(px(crate::sidebar::RAIL_BUTTON))
+        .ml(px((SIDEBAR_RAIL_WIDTH - crate::sidebar::RAIL_BUTTON) / 2.))
+        .rounded(px(CONTROL_RADIUS))
+        .flex()
+        .items_center()
+        .justify_center()
+        .track_focus(&trigger_focus)
+        .child(
+            Button::new("rail-projects-trigger")
+                .ghost()
+                .tab_stop(false)
+                .size(px(crate::sidebar::RAIL_BUTTON))
+                .accessibility_label(accessibility_label)
+                .tooltip("Projects")
+                .child(
+                    div()
+                        .size(px(RAIL_ICON_BOX_SIZE))
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new(IconName::Folder)
+                                .size(px(RAIL_ICON_SIZE))
+                                .text_color(theme.text_muted),
+                        )
+                        .when_some(needs_you_badge, |tile, badge| {
+                            tile.child(project_count_badge(badge, theme))
+                        }),
+                )
+                .on_click(move |_, window, cx| {
+                    let trigger_focus = trigger_focus.clone();
+                    let tree_focus = tree_focus.clone();
+                    let _ = click_shell.update(cx, |shell, cx| {
+                        shell.project_overlay_open = !shell.project_overlay_open;
+                        if shell.project_overlay_open {
+                            shell.project_tree_expanded = true;
+                            shell.project_overlay_return_focus = Some(trigger_focus);
+                            cx.on_next_frame(window, move |_, window, cx| {
+                                tree_focus.focus(window, cx);
+                            });
+                        } else {
+                            shell.project_overlay_return_focus = None;
+                            trigger_focus.focus(window, cx);
+                        }
+                        cx.notify();
+                    });
+                }),
+        );
+    div()
+        .on_key_down(move |event, window, cx| {
+            if event.is_held
+                || !keyboard_trigger.is_focused(window)
+                || !matches!(event.keystroke.key.as_str(), "enter" | "return")
+            {
+                return;
+            }
+            let _ = keyboard_shell.update(cx, |shell, cx| {
+                shell.project_overlay_open = !shell.project_overlay_open;
+                if shell.project_overlay_open {
+                    shell.project_tree_expanded = true;
+                    shell.project_overlay_return_focus = Some(keyboard_trigger_focus.clone());
+                    let tree_focus = keyboard_tree_focus.clone();
+                    cx.on_next_frame(window, move |_, window, cx| tree_focus.focus(window, cx));
+                } else if let Some(trigger_focus) = shell.project_overlay_return_focus.take() {
+                    trigger_focus.focus(window, cx);
+                }
+                cx.notify();
+            });
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .child(button)
+}
+
+fn project_count_badge(badge: ProjectBadge, theme: &Theme) -> AnyElement {
+    match badge {
+        ProjectBadge::Count(count) => div()
+            .absolute()
+            .top(px(spacing::XXXS))
+            .right(px(spacing::XXXS))
+            .min_w(px(PROJECT_COUNT_BADGE_MIN_WIDTH))
+            .h(px(PROJECT_COUNT_BADGE_HEIGHT))
+            .px(px(PROJECT_COUNT_BADGE_PAD_X))
+            .rounded_full()
+            .bg(theme.accent)
+            .text_color(theme.bg)
+            .text_size(px(PROJECT_COUNT_BADGE_TEXT_SIZE))
+            .line_height(px(PROJECT_COUNT_BADGE_HEIGHT))
+            .text_center()
+            .child(if count > 9 {
+                "9+".to_owned()
+            } else {
+                count.to_string()
+            })
+            .into_any_element(),
+        ProjectBadge::Dot => div()
+            .absolute()
+            .top(px(spacing::XXS))
+            .right(px(spacing::XXS))
+            .size(px(PROJECT_COUNT_BADGE_DOT_SIZE))
+            .rounded_full()
+            .bg(theme.accent)
+            .into_any_element(),
+    }
 }
 
 pub(super) fn rail_destination_button(
@@ -791,7 +1077,7 @@ pub(super) fn rail_destination_button(
 ) -> impl IntoElement {
     let theme = *theme;
     div()
-        .h(px(SEAT_ROW_HEIGHT))
+        .h(px(crate::sidebar::RAIL_BUTTON))
         .w(px(SIDEBAR_RAIL_WIDTH))
         .flex()
         .flex_shrink_0()
@@ -814,21 +1100,33 @@ pub(super) fn rail_destination_button(
             .justify_center()
             .accessibility_label(label)
             .tooltip(label)
-            .child(Icon::new(icon).size(px(16.)).text_color(theme.text_muted))
+            .child(
+                Icon::new(icon)
+                    .size(px(RAIL_ICON_SIZE))
+                    .text_color(theme.text_muted),
+            )
             .on_click(move |_, window, cx| {
-                let _ = shell.update(cx, |shell, cx| match destination {
-                    AppDestination::Routines => shell.open_routines(window, cx),
-                    AppDestination::UserModel => shell.open_user_model(window, cx),
-                    _ => {}
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.project_overlay_open = false;
+                    shell.project_overlay_return_focus = None;
+                    match destination {
+                        AppDestination::Routines => shell.open_routines(window, cx),
+                        AppDestination::UserModel => shell.open_user_model(window, cx),
+                        _ => {}
+                    }
                 });
             }),
         )
 }
 
-pub(super) fn rail_inbox_button(theme: &Theme, active: bool) -> impl IntoElement {
+pub(super) fn rail_inbox_button(
+    theme: &Theme,
+    active: bool,
+    shell: gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
     let theme = *theme;
     div()
-        .h(px(SEAT_ROW_HEIGHT))
+        .h(px(crate::sidebar::RAIL_BUTTON))
         .w(px(SIDEBAR_RAIL_WIDTH))
         .flex()
         .flex_shrink_0()
@@ -846,21 +1144,46 @@ pub(super) fn rail_inbox_button(theme: &Theme, active: bool) -> impl IntoElement
                 .tooltip("Inbox")
                 .child(
                     Icon::new(IconName::Inbox)
-                        .size(px(16.))
+                        .size(px(RAIL_ICON_SIZE))
                         .text_color(theme.text_muted),
                 )
-                .on_click(|_, window, cx| {
+                .on_click(move |_, window, cx| {
                     window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
+                    let _ = shell.update(cx, |shell, _| {
+                        shell.project_overlay_open = false;
+                        shell.project_overlay_return_focus = None;
+                    });
                 }),
         )
 }
 
 pub(super) fn loading_sidebar(
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
     theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
-) -> impl IntoElement {
-    super::sidebar_rendering::project_navigation_rows(theme, shell, selection)
+) -> AnyElement {
+    let scroll_handle = window
+        .use_keyed_state("project-sidebar-list-scroll", cx, |_, _| {
+            gpui::ScrollHandle::new()
+        })
+        .read(cx)
+        .clone();
+    let traversal = super::sidebar_keyboard::SidebarKeyboardTraversal::default();
+    super::sidebar_rendering::project_navigation_rows(
+        window,
+        cx,
+        theme,
+        shell,
+        selection,
+        &scroll_handle,
+        &traversal,
+        0,
+        &selection.project_tree_focus,
+        0,
+    )
+    .into_any_element()
 }
 
 fn loading_main(
