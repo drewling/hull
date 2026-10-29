@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    Arc, Client, ContentHash, Duration, HashMap, Mutex, Path, REQUEST_DEADLINE, SearchProvider,
+    TOOL_SCHEMA, ToolSchema, Value, WebSearchTool, load_providers,
+};
 
 impl WebSearchTool {
     pub(super) fn from_data_dir(data_dir: &Path) -> Self {
@@ -48,6 +51,9 @@ impl WebSearchTool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{
+        CancellationToken, RuntimeTool, ToolCall, ToolExecutionContext, ToolOutcome, json,
+    };
     use super::*;
     use hull_core::{
         AttemptId, EffectId, Generation, OwnerFence, ProjectId, RunContext, RunId, Scope, SeatId,
