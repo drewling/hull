@@ -143,7 +143,7 @@ impl Runtime {
             }
             (_, Some(route)) => match route.oauth_provider {
                 Some(provider) => {
-                    let observation = inspect(provider, route.id.to_string()).await;
+                    let observation = inspect(provider, route.id.as_str().to_owned()).await;
                     observed_at = observation.observed_at_unix_seconds;
                     SeatModelCredentialStatus::OAuthProfile(observation.state)
                 }
