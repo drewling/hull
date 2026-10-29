@@ -184,23 +184,6 @@ fn valid_arguments(arguments: &CompleteWorkArguments) -> bool {
             .any(|(index, artifact)| arguments.evidence[..index].contains(artifact))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{CompleteWorkArguments, valid_arguments};
-
-    #[test]
-    fn completion_result_limit_counts_utf8_bytes() {
-        assert!(valid_arguments(&CompleteWorkArguments {
-            result: "é".repeat(4 * 1024),
-            evidence: Vec::new(),
-        }));
-        assert!(!valid_arguments(&CompleteWorkArguments {
-            result: "é".repeat(4 * 1024 + 1),
-            evidence: Vec::new(),
-        }));
-    }
-}
-
 fn invalid_arguments() -> ToolOutcome {
     ToolOutcome::Error {
         code: "invalid_work_outcome".into(),
@@ -233,5 +216,22 @@ fn command_failure(error: RuntimeError) -> ToolOutcome {
             reason: "work completion outcome is uncertain; read project work before retrying"
                 .into(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CompleteWorkArguments, valid_arguments};
+
+    #[test]
+    fn completion_result_limit_counts_utf8_bytes() {
+        assert!(valid_arguments(&CompleteWorkArguments {
+            result: "é".repeat(4 * 1024),
+            evidence: Vec::new(),
+        }));
+        assert!(!valid_arguments(&CompleteWorkArguments {
+            result: "é".repeat(4 * 1024 + 1),
+            evidence: Vec::new(),
+        }));
     }
 }
