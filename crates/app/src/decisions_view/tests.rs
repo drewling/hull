@@ -583,6 +583,10 @@ fn inbox_tab_moves_through_snooze_undo_when_available() {
         InboxTabTarget::Editor
     );
     assert_eq!(
+        inbox_tab_target(true, InboxFocusStop::Editor, false, false),
+        InboxTabTarget::Row
+    );
+    assert_eq!(
         inbox_tab_target(false, InboxFocusStop::Other, true, false),
         InboxTabTarget::Unhandled
     );
@@ -1238,7 +1242,7 @@ fn inbox_tabs_follow_the_native_tab_order_and_wrap(test_cx: &mut gpui::TestAppCo
     let stops = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let stops_for_window = stops.clone();
     let (_root, window) = test_cx.add_window_view(move |window, cx| {
-        let focus_stops = INBOX_TAB_ORDER
+        let focus_stops = INBOX_FOCUS_ORDER
             .iter()
             .map(|label| (*label, cx.focus_handle().tab_stop(true)))
             .collect::<Vec<_>>();
