@@ -281,7 +281,6 @@ pub(super) async fn process_foreground_tick(
     wake_retry_after: &mut HashMap<crate::WakeId, tokio::time::Instant>,
 ) -> Result<(), CliError> {
     let now = runtime.scheduler_now()?;
-    let snapshot = runtime.startup_snapshot(project, STARTUP_LIMIT).await?;
     let mut after = None;
     loop {
         let page = runtime
@@ -303,6 +302,9 @@ pub(super) async fn process_foreground_tick(
         }
     }
     if idle_policy.enabled {
+        let seats = runtime
+            .seat_lifecycle_records(project, STARTUP_LIMIT)
+            .await?;
         reconcile_foreground_idle_seats(
             runtime,
             project,
@@ -310,7 +312,7 @@ pub(super) async fn process_foreground_tick(
             source_revision,
             now,
             idle_policy,
-            snapshot.seats,
+            seats,
         )
         .await;
     }

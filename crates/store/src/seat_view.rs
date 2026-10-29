@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod control;
 mod delivery;
 mod queries;
+mod run_queries;
 
 const MAX_SEAT_VIEW_LIMIT: usize = 500;
 const MAX_HELD_DELIVERY_PAGE_LIMIT: usize = 100;
@@ -206,31 +207,6 @@ pub struct HeldDeliveryPage {
 }
 
 impl Store {
-    /// Returns the most recently inserted run for a seat in a project.
-    ///
-    /// This follows the durable run insertion order used by startup snapshots, rather than
-    /// treating the run identifier as a recency key.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store error if the query fails or the persisted run ID is malformed.
-    pub fn latest_run_for_seat(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-    ) -> Result<Option<RunId>, StoreError> {
-        self.with_connection(|connection| {
-            let run: Option<String> = connection
-                .query_row(
-                    "SELECT id FROM runs WHERE project_id=?1 AND owner_seat=?2 ORDER BY rowid DESC LIMIT 1",
-                    params![project.to_string(), seat.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            run.map(|run| parse_id::<RunId>(&run)).transpose()
-        })
-    }
-
     /// Reuses an eligible project seat or creates a native assistant when the complete roster is
     /// empty or every seat is known to be running. The request command ID is the idempotency key.
     /// The selected seat is stored in the existing receipt JSON payload and returned on replay.

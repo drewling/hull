@@ -1,4 +1,4 @@
-use super::{CliError, ROSTER_LIMIT, STARTUP_LIMIT, parse_id};
+use super::{CliError, ROSTER_LIMIT, parse_id};
 use crate::{Runtime, RuntimeCommand, eligible_seat_ids};
 use hull_core::{
     Actor, AttemptId, ContentBlock, Message, MessageId, ProjectId, QueueItemId, Role, RunId,
@@ -92,10 +92,16 @@ pub(super) async fn work_list(
 ) -> Result<Value, CliError> {
     let project = selected_project(runtime, default_project, project).await?;
     let snapshot = runtime.snapshot(project).await?;
-    let run_snapshot = runtime.startup_snapshot(project, STARTUP_LIMIT).await?;
+    let task_ids: Vec<_> = snapshot.tasks.iter().map(|task| task.id).collect();
     let mut runs_by_task = HashMap::new();
-    for record in run_snapshot.runs {
-        runs_by_task.insert(record.context.task, (record.context.run, record.state));
+    // Each batch is a coherent read, not a shared snapshot across batches.
+    for batch in task_ids.chunks(10_000) {
+        let run_records = runtime
+            .latest_runs_for_tasks(project, batch.to_vec())
+            .await?;
+        for record in run_records {
+            runs_by_task.insert(record.context.task, (record.context.run, record.state));
+        }
     }
     let works = snapshot
         .tasks
@@ -131,12 +137,7 @@ pub(super) async fn work_status(
         }
         Err(error) => return Err(error.into()),
     };
-    let run_snapshot = runtime.startup_snapshot(project, STARTUP_LIMIT).await?;
-    let latest_run = run_snapshot
-        .runs
-        .iter()
-        .rev()
-        .find(|record| record.context.task == task);
+    let latest_run = runtime.latest_run_for_task(project, task).await?;
     let status = if let Some(pending) = work
         .obligations
         .iter()
@@ -164,8 +165,8 @@ pub(super) async fn work_status(
         "done_condition": work.done_condition,
         "revision": work.revision,
         "status": status,
-        "run": latest_run.map(|record| record.context.run),
-        "run_status": latest_run.map(|record| run_state_name(record.state)),
+        "run": latest_run.as_ref().map(|record| record.context.run),
+        "run_status": latest_run.as_ref().map(|record| run_state_name(record.state)),
         "obligations": work.obligations,
         "evidence": work.evidence,
         "acceptance": work.acceptance
@@ -281,12 +282,9 @@ async fn start_created_work(
             "work {task} was created, but Runtime did not confirm its provider run"
         )));
     }
-    let snapshot = runtime.startup_snapshot(project, STARTUP_LIMIT).await?;
-    let state = snapshot
-        .runs
-        .iter()
-        .rev()
-        .find(|record| record.context.run == run)
+    let run_record = runtime.run_record(project, run).await?;
+    let state = run_record
+        .as_ref()
         .map_or("unknown", |record| run_state_name(record.state));
     Ok((run, state))
 }
