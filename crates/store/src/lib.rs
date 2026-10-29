@@ -45,6 +45,7 @@ mod project_work;
 mod receipts;
 mod recovery_gate;
 mod routine;
+mod run_attempt_pointer;
 mod run_handoff_fence;
 mod run_state;
 mod schema_migration;
@@ -122,9 +123,10 @@ pub use recovery_gate::{
 };
 pub(crate) use run_state::{
     attempt_state_text, load_run_context, load_unsettled_effects, parse_attempt_state,
-    parse_effect_state, parse_run_state, pending_queue_item_id, run_state_text, validate_run_owner,
-    validate_run_owner_fence, validate_run_owner_fence_for_attempt_start,
-    validate_run_recovery_fence, validate_run_terminal_fence,
+    parse_effect_state, parse_run_state, pending_queue_item_id, run_state_text,
+    validate_run_attempt_fence, validate_run_owner, validate_run_owner_fence,
+    validate_run_owner_fence_for_attempt_start, validate_run_recovery_fence,
+    validate_run_terminal_fence,
 };
 pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
@@ -176,7 +178,7 @@ pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 35;
+pub const CURRENT_SCHEMA_VERSION: i64 = 36;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -746,6 +748,13 @@ fn start_attempt_in_transaction(
             i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         ],
     )?;
+    let pinned = transaction.execute(
+        "UPDATE runs SET current_attempt_id=?2 WHERE id=?1 AND state='running'",
+        params![run.to_string(), attempt.to_string()],
+    )?;
+    if pinned != 1 {
+        return Err(StoreError::InvalidTransition);
+    }
     let cursor = append_event(
         transaction,
         &context.scope,
