@@ -1,3 +1,4 @@
+mod content_pages;
 mod legacy_glob;
 mod paging;
 use legacy_glob::glob_sync;
@@ -36,6 +37,15 @@ pub(super) async fn grep(
         };
     }
     let args = call.arguments();
+    if args.get("output_mode").and_then(serde_json::Value::as_str) == Some("content_page") {
+        return content_pages::execute(project, root, args.clone(), cancellation).await;
+    }
+    if args.get("cursor").is_some() {
+        return tool_error(
+            "grep_invalid_page",
+            "cursor requires output_mode=content_page",
+        );
+    }
     let pattern = args
         .get("pattern")
         .and_then(serde_json::Value::as_str)

@@ -27,14 +27,14 @@ struct Cursor {
 }
 
 #[derive(Serialize)]
-struct Page {
-    paths: Vec<String>,
-    has_more: bool,
-    next_cursor: Option<String>,
+pub(super) struct Page {
+    pub paths: Vec<String>,
+    pub has_more: bool,
+    pub next_cursor: Option<String>,
     scanned_entries: usize,
     scanned_from: Option<String>,
     scanned_through: Option<String>,
-    unavailable_entries: usize,
+    pub unavailable_entries: usize,
     unscanned_matches: Option<usize>,
     order: &'static str,
     consistency: &'static str,
@@ -53,6 +53,15 @@ pub(super) struct GlobPageRequest<'a> {
 }
 
 pub(super) fn glob_page(request: GlobPageRequest<'_>) -> Result<String, PageError> {
+    let response =
+        serde_json::to_string(&glob_page_data(request)?).map_err(|_| PageError::Failed)?;
+    if response.len() > MAX_PAGE_BYTES * 2 {
+        return Err(PageError::Failed);
+    }
+    Ok(response)
+}
+
+pub(super) fn glob_page_data(request: GlobPageRequest<'_>) -> Result<Page, PageError> {
     let (root, base) = resolve_base(request.root, request.path).map_err(|()| PageError::Failed)?;
     let matcher = compile_relative_glob(request.pattern).map_err(|()| PageError::Failed)?;
     let scope = scope_key(&request, &root, &base)?;
@@ -138,11 +147,7 @@ pub(super) fn glob_page(request: GlobPageRequest<'_>) -> Result<String, PageErro
     } else if page.unavailable_entries == 0 {
         page.unscanned_matches = Some(0);
     }
-    let response = serde_json::to_string(&page).map_err(|_| PageError::Failed)?;
-    if response.len() > MAX_PAGE_BYTES * 2 {
-        return Err(PageError::Failed);
-    }
-    Ok(response)
+    Ok(page)
 }
 
 fn scope_key(request: &GlobPageRequest<'_>, root: &Path, base: &Path) -> Result<String, PageError> {
