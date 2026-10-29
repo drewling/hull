@@ -114,7 +114,6 @@ pub(super) async fn prepare(
     runtime: &Runtime,
     mut input: GenerateInnerInput,
 ) -> Result<AdmissionResult, RuntimeError> {
-    add_portable_instructions(runtime, &mut input).await?;
     let payload_bytes = match encode_generation_payload(&input) {
         Ok(bytes) => bytes,
         Err(error) => {
@@ -146,6 +145,8 @@ pub(super) async fn prepare(
         }
         return Ok(AdmissionResult::Replayed(outcome));
     }
+
+    add_portable_instructions(runtime, &mut input).await?;
 
     let routes = prepare_routes(
         runtime,

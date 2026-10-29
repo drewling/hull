@@ -2780,9 +2780,9 @@ async fn imported_seat_instructions_reach_generation_with_pinned_source() {
             text: "Start the task".into(),
         }],
     )];
-    let make_generate = || RuntimeCommand::Generate {
+    let make_generate = |command_id, run, attempt| RuntimeCommand::Generate {
         command_id,
-        run: run_id,
+        run,
         attempt,
         task,
         scope,
@@ -2796,8 +2796,10 @@ async fn imported_seat_instructions_reach_generation_with_pinned_source() {
         max_output_tokens: Some(64),
         effort: None,
     };
-    runtime.submit(make_generate()).await.unwrap();
-    runtime.submit(make_generate()).await.unwrap();
+    let first_receipt = runtime
+        .submit(make_generate(command_id, run_id, attempt))
+        .await
+        .unwrap();
     assert_eq!(requests.lock().unwrap().len(), 1);
 
     assert!(requests.lock().unwrap()[0].iter().any(|message| {
@@ -2824,6 +2826,24 @@ async fn imported_seat_instructions_reach_generation_with_pinned_source() {
         "CHANGED_PORTABLE_BUILDER_INSTRUCTION",
     )
     .unwrap();
+    let replayed_receipt = runtime
+        .submit(make_generate(command_id, run_id, attempt))
+        .await
+        .unwrap();
+    assert_eq!(replayed_receipt, first_receipt);
+
+    assert!(matches!(
+        runtime
+            .submit(make_generate(
+                CommandId::new(),
+                RunId::new(),
+                AttemptId::new(),
+            ))
+            .await,
+        Err(RuntimeError::ContextSourceUnavailable)
+    ));
+    assert_eq!(requests.lock().unwrap().len(), 1);
+
     assert!(matches!(
         runtime
             .import_project_folder(root.path().join("portable-project"))
