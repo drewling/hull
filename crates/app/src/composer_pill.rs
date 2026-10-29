@@ -780,12 +780,15 @@ impl ComposerPill {
         voice_status: Option<String>,
         notice: Option<String>,
         theme: &Theme,
+        id_prefix: &str,
     ) -> Vec<gpui::AnyElement> {
         voice_status
             .into_iter()
             .chain(notice)
-            .map(|message| {
+            .enumerate()
+            .map(|(index, message)| {
                 div()
+                    .id(format!("{id_prefix}.status-{index}"))
                     .w_full()
                     .min_w_0()
                     .role(gpui::Role::Status)
@@ -988,6 +991,7 @@ impl RenderOnce for ComposerPill {
                     .flatten(),
                 self.props.notice,
                 &theme,
+                &self.props.id_prefix,
             ))
             .child(toolbar);
         pill = pill.when_some(
