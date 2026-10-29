@@ -424,7 +424,7 @@ impl TranscriptView {
                                 run,
                                 event_run_matches,
                                 activity_attempt,
-                                event,
+                                &event,
                                 cx,
                             );
                         });
@@ -458,7 +458,7 @@ impl TranscriptView {
         run: RunId,
         event_run_matches: bool,
         active_attempt: Option<AttemptId>,
-        event: hull_runtime::ProvisionalOutput,
+        event: &hull_runtime::ProvisionalOutput,
         cx: &mut Context<Self>,
     ) {
         if self.target != target || self.run != Some(run) {
