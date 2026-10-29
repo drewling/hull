@@ -104,10 +104,12 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
     .await
     .unwrap_err()
     .to_string();
-    assert_eq!(
-        error,
-        "provider operation failed: provider output truncated at max_tokens"
-    );
+    assert!(error.contains("was created with the full request saved"));
+    assert!(error.contains(
+        "execution outcome is unknown: provider operation failed: provider output truncated at max_tokens"
+    ));
+    assert!(error.contains("before deciding whether to retry"));
+    assert!(!error.contains("provider returned an invalid response"));
     let events = runtime
         .events_after(project, EventCursor::ZERO)
         .await
