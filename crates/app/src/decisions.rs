@@ -67,7 +67,7 @@ pub(crate) struct InboxState {
     pub authorized_projects: Vec<ProjectId>,
     pub snoozed: HashSet<DecisionId>,
     reconciling: Option<(DecisionId, CommandId)>,
-    preserve_selected: Option<DecisionId>,
+    preserve_selected_load: Option<(DecisionId, CommandId)>,
     reconciliation_unknown: HashSet<DecisionId>,
     selection_after_removal: Option<usize>,
     drafts: HashMap<DecisionId, String>,
@@ -97,7 +97,7 @@ impl Default for InboxState {
             authorized_projects: Vec::new(),
             snoozed: HashSet::new(),
             reconciling: None,
-            preserve_selected: None,
+            preserve_selected_load: None,
             reconciliation_unknown: HashSet::new(),
             selection_after_removal: None,
             drafts: HashMap::new(),
@@ -116,6 +116,9 @@ impl InboxState {
     pub fn begin_load(&mut self, filter: DecisionInboxFilter) -> CommandId {
         self.filter = filter;
         self.request = CommandId::new();
+        self.preserve_selected_load = self
+            .reconciling
+            .map(|(decision, _)| (decision, self.request));
         self.status = InboxStatus::Loading;
         self.error = None;
         self.loading_since = Instant::now();
@@ -141,7 +144,7 @@ impl InboxState {
         if self.selected == selected {
             return true;
         }
-        self.preserve_selected = None;
+        self.preserve_selected_load = None;
         self.reconciling = None;
         if let Some(id) = self.selected {
             self.drafts.insert(id, std::mem::take(&mut self.draft));
@@ -165,16 +168,21 @@ impl InboxState {
         if request != self.request {
             return false;
         }
+        let preserve_selected = self
+            .selected
+            .filter(|id| self.preserve_selected_load == Some((*id, request)));
+        self.preserve_selected_load = None;
         match result {
             Ok(page) => {
-                let retained_selected = self
-                    .selected
-                    .filter(|id| self.preserve_selected == Some(*id))
+                let retained_selected = preserve_selected
                     .and_then(|id| self.rows.iter().find(|row| row.request.id == id).cloned());
                 if !append {
                     self.rows.clear();
                 }
                 for row in page.decisions {
+                    if preserve_selected == Some(row.request.id) {
+                        continue;
+                    }
                     if let Some(old) = self
                         .rows
                         .iter_mut()
@@ -366,7 +374,7 @@ impl InboxState {
         }
         let request = CommandId::new();
         self.reconciling = Some((decision, request));
-        self.preserve_selected = Some(decision);
+        self.preserve_selected_load = Some((decision, self.request));
         self.reconciliation_unknown.insert(decision);
         self.answer_status = Some(
             "This question changed elsewhere. Checking its current status. Your draft is kept."
@@ -925,6 +933,33 @@ pub(crate) mod tests {
         assert!(state.finish_reconciliation(id, current_request, Ok(Some(snapshot))));
         assert!(state.can_answer());
     }
+
+    #[test]
+    fn stale_inbox_page_cannot_overwrite_authoritative_selected_decision() {
+        let (snapshot, _) = fixture();
+        let id = snapshot.request.id;
+        let mut state = InboxState::default();
+        let initial = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        assert!(state.finish_load(initial, Ok(page(vec![snapshot.clone()])), false));
+        assert!(state.select(Some(id)));
+        state.draft = "Keep this draft".into();
+
+        let stale_page_request = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        let reconciliation = state.begin_reconciliation(id).unwrap();
+        let mut authoritative = snapshot.clone();
+        authoritative.request.state = DecisionState::Answered;
+        assert!(state.finish_reconciliation(id, reconciliation, Ok(Some(authoritative)),));
+
+        assert!(state.finish_load(stale_page_request, Ok(page(vec![snapshot])), false,));
+        assert_eq!(state.selected, Some(id));
+        assert_eq!(state.draft, "Keep this draft");
+        assert_eq!(
+            state.selected().map(|row| row.request.state),
+            Some(DecisionState::Answered)
+        );
+        assert!(!state.can_answer());
+    }
+
     #[test]
     fn failure_keeps_exact_retry_success_waits_for_refresh() {
         let (snapshot, input) = fixture();

@@ -415,6 +415,8 @@ enum GenerateOutcome {
     },
 }
 
+const MAX_DECISION_PROJECT_CONTEXT: usize = 10_000;
+
 /// Host-constructed read scope for local-user decision pages.
 ///
 /// The application must derive this project allowlist from its current local-owner/project
@@ -436,7 +438,9 @@ impl DecisionReadContext {
     pub fn for_local_user(mut authorized_projects: Vec<ProjectId>) -> Result<Self, RuntimeError> {
         authorized_projects.sort_unstable();
         authorized_projects.dedup();
-        if authorized_projects.is_empty() || authorized_projects.len() > 100 {
+        if authorized_projects.is_empty()
+            || authorized_projects.len() > MAX_DECISION_PROJECT_CONTEXT
+        {
             return Err(RuntimeError::InvalidDecisionReadContext);
         }
         Ok(Self {
