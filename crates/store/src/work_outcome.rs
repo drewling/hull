@@ -1,3 +1,6 @@
+mod replay;
+pub use replay::WorkOutcomeReplayInput;
+
 use super::{
     Actor, AggregateId, ArtifactRef, AttemptId, CommandId, CommitReceipt, DomainEvent, OwnerFence,
     ProjectId, ProjectOperationRef, QueueItemId, RunId, Store, StoreError, TaskId, Timestamp,
@@ -107,7 +110,8 @@ impl Store {
         let project = operation.project();
         let _operation_use = operation.enter(self, project)?;
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let scope = work_scope(&transaction, declaration.task)?;
             if scope.project() != project {
                 return Err(StoreError::InvalidOperationPermit);
@@ -122,41 +126,6 @@ impl Store {
             transaction.commit()?;
             Ok(receipt)
         })
-    }
-
-    /// Looks up an exact task-completion declaration receipt without checking current work state.
-    ///
-    /// # Errors
-    ///
-    /// Returns a payload conflict when the command ID was previously used differently, or a
-    /// database or serialization error when receipt lookup fails.
-    pub fn work_outcome_receipt(
-        &self,
-        command_id: CommandId,
-        task: TaskId,
-        item: QueueItemId,
-        run: RunId,
-        attempt: AttemptId,
-        expected_work_revision: u64,
-        fence: OwnerFence,
-        result: &str,
-        evidence: &[ArtifactRef],
-    ) -> Result<Option<CommitReceipt>, StoreError> {
-        validate_result(result, evidence)?;
-        let payload_hash = payload_hash(
-            "declare_work_completed_v1",
-            &WorkOutcomePayload {
-                task,
-                item,
-                run,
-                attempt,
-                expected_work_revision,
-                fence,
-                result,
-                evidence,
-            },
-        )?;
-        self.with_connection(|connection| replay_receipt(connection, command_id, &payload_hash))
     }
 }
 
@@ -240,7 +209,7 @@ fn persist_declaration(
     transaction: &rusqlite::Transaction<'_>,
     declaration: WorkOutcomeDeclaration,
     scope: &hull_core::Scope,
-    payload_hash: &str,
+    payload_hash: &hull_core::ContentHash,
 ) -> Result<CommitReceipt, StoreError> {
     let revision = increment_work_revision(
         transaction,

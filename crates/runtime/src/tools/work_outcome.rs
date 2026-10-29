@@ -2,7 +2,7 @@ use super::{ToolBackend, ToolRegistration, schema};
 use crate::{
     CommandId, ContentBlock, ProjectOperationRef, Runtime, RuntimeError, ToolExecutionContext,
 };
-use hull_core::{Actor, ArtifactRef, ProjectId, ToolCall, ToolOutcome};
+use hull_core::{ArtifactRef, ProjectId, TaskId, ToolCall, ToolOutcome};
 use hull_store::QueueItemState;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -75,6 +75,30 @@ pub(crate) async fn complete_work(
 
     let task = context.run.task;
     let project = context.run.scope.project();
+    let command_id = CommandId::from_uuid(call.id().as_uuid());
+    let fence = context.run.owner;
+    let replay_context = context.clone();
+    let replay_result = arguments.result.clone();
+    let replay_evidence = arguments.evidence.clone();
+    match runtime
+        .store_call(move |store| {
+            store.replay_work_outcome(hull_store::WorkOutcomeReplayInput {
+                command_id,
+                scope: &replay_context.run.scope,
+                task,
+                run: replay_context.run.run,
+                attempt: replay_context.attempt,
+                fence,
+                result: &replay_result,
+                evidence: &replay_evidence,
+            })
+        })
+        .await
+    {
+        Ok(Some(_)) => return completion_success(task),
+        Ok(None) => {}
+        Err(error) => return command_failure(error),
+    }
     let snapshot = match runtime
         .work_snapshot(project, task, crate::workflows::WORK_SNAPSHOT_LIMIT)
         .await
@@ -83,82 +107,25 @@ pub(crate) async fn complete_work(
         Ok(_) => return completion_rejected(),
         Err(error) => return command_failure(error),
     };
-    let (item, run, attempt, expected_revision, replay_only) =
-        if let Some(completion) = snapshot.completion.as_ref() {
-            if completion.actor != Actor::Seat(context.run.owner.seat)
-                || completion.source_run != context.run.run
-                || completion.source_attempt != context.attempt
-            {
-                return completion_rejected();
-            }
-            let Some(expected_revision) = completion.revision.checked_sub(1) else {
-                return completion_rejected();
-            };
-            (
-                completion.source_item,
-                completion.source_run,
-                completion.source_attempt,
-                expected_revision,
-                true,
-            )
-        } else {
-            let mut active = snapshot.obligations.iter().filter(|obligation| {
-                obligation.owner == context.run.owner.seat
-                    && obligation.state == QueueItemState::Pending
-                    && obligation.blocked_reason.is_none()
-            });
-            let Some(item) = active.next().map(|obligation| obligation.id) else {
-                return completion_rejected();
-            };
-            if active.next().is_some() {
-                return completion_rejected();
-            }
-            (
-                item,
-                context.run.run,
-                context.attempt,
-                snapshot.revision,
-                false,
-            )
-        };
-
-    let call_id = call.id().as_uuid();
-    let command_id = CommandId::from_uuid(call_id);
-    let fence = context.run.owner;
-    let result = arguments.result;
-    let evidence = arguments.evidence;
-    let replay_result = result.clone();
-    let replay_evidence = evidence.clone();
-    match runtime
-        .store_call(move |store| {
-            store.work_outcome_receipt(
-                command_id,
-                task,
-                item,
-                run,
-                attempt,
-                expected_revision,
-                fence,
-                &replay_result,
-                &replay_evidence,
-            )
-        })
-        .await
-    {
-        Ok(Some(_)) => {
-            return ToolOutcome::Success {
-                content: vec![ContentBlock::Text {
-                    text: format!("Recorded the completion outcome for work {task}."),
-                }],
-            };
-        }
-        Ok(None) => {}
-        Err(error) => return command_failure(error),
-    }
-
-    if replay_only {
+    if snapshot.completion.is_some() {
         return completion_rejected();
     }
+    let mut active = snapshot.obligations.iter().filter(|obligation| {
+        obligation.owner == context.run.owner.seat
+            && obligation.state == QueueItemState::Pending
+            && obligation.blocked_reason.is_none()
+    });
+    let Some(item) = active.next().map(|obligation| obligation.id) else {
+        return completion_rejected();
+    };
+    if active.next().is_some() {
+        return completion_rejected();
+    }
+    let run = context.run.run;
+    let attempt = context.attempt;
+    let expected_revision = snapshot.revision;
+    let result = arguments.result;
+    let evidence = arguments.evidence;
     if runtime
         .verify_work_artifacts(project, task, evidence.clone())
         .await
@@ -183,12 +150,16 @@ pub(crate) async fn complete_work(
         })
         .await
     {
-        Ok(_) => ToolOutcome::Success {
-            content: vec![ContentBlock::Text {
-                text: format!("Recorded the completion outcome for work {task}."),
-            }],
-        },
+        Ok(_) => completion_success(task),
         Err(error) => command_failure(error),
+    }
+}
+
+fn completion_success(task: TaskId) -> ToolOutcome {
+    ToolOutcome::Success {
+        content: vec![ContentBlock::Text {
+            text: format!("Recorded the completion outcome for work {task}."),
+        }],
     }
 }
 
