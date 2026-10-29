@@ -1,6 +1,6 @@
 //! Headless command surface over the public Runtime facade.
 
-use crate::SeatTurnLimit;
+use crate::{ProviderRequestDefaults, SeatTurnLimit};
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash,
     DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
@@ -115,6 +115,14 @@ pub enum CliCommand {
         task: String,
         project: Option<String>,
     },
+    TaskInput {
+        task: String,
+        project: Option<String>,
+    },
+    SeatRetry {
+        seat: String,
+        task: String,
+    },
     RoutineCreate {
         definition: PathBuf,
     },
@@ -152,6 +160,29 @@ pub use pipe::{
     PipeRunLock, render_output, render_stream_event, resolve_pipe_input, run_foreground,
     run_pipe_prompt,
 };
+#[cfg(test)]
+pub(crate) async fn process_foreground_tick_for_test(
+    runtime: &Runtime,
+    project: ProjectId,
+    host_routes: &crate::HostProviderRoutes,
+    holder: &str,
+    source_revision: &SourceRevision,
+    wake_retry_after: &mut std::collections::HashMap<WakeId, tokio::time::Instant>,
+) -> Result<(), CliError> {
+    pipe::process_foreground_tick(
+        runtime,
+        project,
+        host_routes,
+        holder,
+        source_revision,
+        crate::lifecycle::IdlePolicy {
+            enabled: false,
+            idle_after: chrono::Duration::zero(),
+        },
+        wake_retry_after,
+    )
+    .await
+}
 #[cfg(test)]
 use seat_send::message_for_send;
 use seat_send::send;
@@ -385,6 +416,9 @@ pub async fn execute_with_cancellation(
             task,
             project: selected,
         } => work::work_status(runtime, project, selected.as_deref(), task).await,
+        command @ (CliCommand::TaskInput { .. } | CliCommand::SeatRetry { .. }) => {
+            execute_task_recovery(runtime, project, command).await
+        }
         command @ (CliCommand::RoutineCreate { .. }
         | CliCommand::RoutineList
         | CliCommand::RoutinePause { .. }
@@ -404,6 +438,23 @@ pub async fn execute_with_cancellation(
             ))
             .await
         }
+    }
+}
+
+async fn execute_task_recovery(
+    runtime: &Runtime,
+    project: ProjectId,
+    command: &CliCommand,
+) -> Result<Value, CliError> {
+    match command {
+        CliCommand::TaskInput {
+            task,
+            project: selected,
+        } => work::task_input(runtime, project, selected.as_deref(), task).await,
+        CliCommand::SeatRetry { seat, task } => {
+            Box::pin(seat_send::retry(runtime, project, seat, task)).await
+        }
+        _ => Err(CliError("invalid task recovery command".into())),
     }
 }
 

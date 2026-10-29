@@ -313,7 +313,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         let project = operation.project();
         let _operation_use = operation.enter(self, project)?;
-        self.release_owner_for_scope(project, fence, holder)
+        self.release_owner_for_scope(project, fence, holder, true)
     }
 
     /// Releases the owner lease for a seat while reconciling its project.
@@ -330,7 +330,7 @@ impl Store {
         recovery: &RecoveryRef,
     ) -> Result<(), StoreError> {
         let _recovery_use = recovery.enter(self, project)?;
-        self.release_owner_for_scope(project, fence, holder)
+        self.release_owner_for_scope(project, fence, holder, false)
     }
 
     fn release_owner_for_scope(
@@ -338,6 +338,7 @@ impl Store {
         project: ProjectId,
         fence: OwnerFence,
         holder: &str,
+        apply_pending_selection: bool,
     ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -354,6 +355,13 @@ impl Store {
             )?;
             if changed != 1 {
                 return Err(StoreError::StaleFence);
+            }
+            if apply_pending_selection {
+                super::seat_model::apply_pending_at_turn_boundary(
+                    &transaction,
+                    project,
+                    fence.seat,
+                )?;
             }
             transaction.commit()?;
             Ok(())

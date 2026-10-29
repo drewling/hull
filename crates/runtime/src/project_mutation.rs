@@ -32,6 +32,15 @@ struct StagedProjectWriteInput {
     bytes: Vec<u8>,
 }
 
+struct PreparedProjectWriteInstall {
+    project: ProjectId,
+    root: PathBuf,
+    context: ProjectMutationContext,
+    path: ProjectRelativePath,
+    capture: ProjectMutationCapture,
+    prepared: FileWriteReceipt,
+}
+
 impl ProjectMutationContext {
     pub(crate) fn new(
         run: RunContext,
@@ -113,8 +122,22 @@ impl Runtime {
         if cancellation.is_cancelled() {
             return Err(RuntimeError::EffectOutcomeUncertain);
         }
-        self.install_staged_project_write(input, capture, prepared)
-            .await
+        let StagedProjectWriteInput {
+            project,
+            root,
+            mutation,
+            path,
+            ..
+        } = input;
+        self.install_project_write_for_turn(PreparedProjectWriteInstall {
+            project,
+            root,
+            context: mutation,
+            path,
+            capture,
+            prepared,
+        })
+        .await
     }
 
     async fn prepare_staged_project_write(
@@ -179,22 +202,26 @@ impl Runtime {
         }
     }
 
-    async fn install_staged_project_write(
+    async fn install_project_write_for_turn(
         &self,
-        input: StagedProjectWriteInput,
-        capture: ProjectMutationCapture,
-        prepared: FileWriteReceipt,
+        input: PreparedProjectWriteInstall,
     ) -> Result<Option<ProjectMutationWriteResult>, RuntimeError> {
-        let project = input.project;
-        let run = input.mutation.run.run;
-        let seat = input.mutation.fence().seat;
-        let tool_round = input.mutation.tool_round;
-        let fence = input.mutation.fence();
-        let operation = input.mutation.operation.clone();
-        let path = input.path.clone();
+        let PreparedProjectWriteInstall {
+            project,
+            root,
+            context,
+            path,
+            capture,
+            prepared,
+        } = input;
+        let run = context.run.run;
+        let fence = context.fence();
+        let seat = fence.seat;
+        let tool_round = context.tool_round;
+        let operation = context.operation.clone();
         let installed = self
             .store_call(move |store| {
-                store.install_staged_write(input.root, prepared.command_id, fence, &operation)
+                store.install_staged_write(root, prepared.command_id, fence, &operation)
             })
             .await;
         match installed {
@@ -223,13 +250,8 @@ impl Runtime {
                 }))
             }
             Ok(record) => {
-                self.discard_capture_if_new(
-                    project,
-                    &input.mutation,
-                    &path,
-                    capture.newly_captured,
-                )
-                .await;
+                self.discard_capture_if_new(project, &context, &path, capture.newly_captured)
+                    .await;
                 Ok(Some(ProjectMutationWriteResult {
                     record,
                     undo_unavailable: false,
