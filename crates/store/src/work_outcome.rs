@@ -41,7 +41,7 @@ struct WorkOutcomeDeclaration {
 
 fn validate_result(result: &str, evidence: &[ArtifactRef]) -> Result<(), StoreError> {
     if result.trim().is_empty() || result.contains('\0') || result.len() > MAX_WORK_OUTCOME_BYTES {
-        return Err(StoreError::InvalidWorkExecutionInput);
+        return Err(StoreError::InvalidWorkOutcomeInput);
     }
     if evidence.len() > MAX_WORK_OUTCOME_EVIDENCE_REFS
         || evidence

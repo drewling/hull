@@ -1419,7 +1419,7 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     drop(operation);
     drop(store);
 
-    let reopened = Store::open(database).unwrap();
+    let reopened = Store::open(&database).unwrap();
     let accepted = reopened.work_snapshot(project, task, 10).unwrap();
     let outcome = accepted.completion.as_ref().unwrap();
     assert_eq!(
@@ -1443,6 +1443,32 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
     assert_eq!(completion.actor, Actor::Seat(owner));
     assert!(completion.current);
 
+    let replay = |caller, result| {
+        reopened.replay_work_outcome(hull_store::WorkOutcomeReplayInput {
+            command_id: declaration,
+            scope: &accepted.scope,
+            task,
+            run,
+            attempt,
+            fence: caller,
+            result,
+            evidence: &outcome.evidence,
+        })
+    };
+    assert_eq!(
+        replay(fence, "Implemented and verified the result").unwrap(),
+        Some(receipt.clone()),
+        "acceptance, terminalization and Store reopen do not change exact replay"
+    );
+    assert!(matches!(
+        replay(fence, "different result"),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+    assert!(matches!(
+        replay(stale_fence, "Implemented and verified the result"),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+
     rusqlite::Connection::open(&database)
         .unwrap()
         .execute(
@@ -1452,6 +1478,25 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
         .unwrap();
     assert!(matches!(
         reopened.project_recently_done(project),
+        Err(StoreError::MalformedRecord)
+    ));
+    assert_eq!(
+        replay(fence, "Implemented and verified the result").unwrap(),
+        Some(receipt.clone()),
+        "replay does not depend on the later mutable acceptance projection"
+    );
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .execute(
+            "UPDATE events SET payload=json_set(payload,'$.correlation',?1) WHERE cursor=?2",
+            rusqlite::params![
+                CommandId::new().to_string(),
+                i64::try_from(receipt.first_cursor.unwrap().get()).unwrap()
+            ],
+        )
+        .unwrap();
+    assert!(matches!(
+        replay(fence, "Implemented and verified the result"),
         Err(StoreError::MalformedRecord)
     ));
 }
