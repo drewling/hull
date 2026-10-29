@@ -93,6 +93,7 @@ async fn send(
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn explicit_compact_retry_reuses_saved_identity_after_runtime_restart() {
     let directory = TempDir::new().unwrap();
     let data_dir = directory.path().join("hull-data");
@@ -165,7 +166,7 @@ async fn explicit_compact_retry_reuses_saved_identity_after_runtime_restart() {
     .await
     .unwrap();
     let first_command = first["command_id"].as_str().unwrap().to_owned();
-    assert_eq!(first["compacted"], true);
+    assert!(first["compacted"].as_bool().unwrap());
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     let request_dir = data_dir
         .join("artifacts/seats")
@@ -219,7 +220,7 @@ async fn explicit_compact_retry_reuses_saved_identity_after_runtime_restart() {
     .await
     .unwrap();
     assert_eq!(replay["command_id"], first_command);
-    assert_eq!(replay["compacted"], true);
+    assert!(replay["compacted"].as_bool().unwrap());
     assert_eq!(
         calls.load(Ordering::SeqCst),
         2,
