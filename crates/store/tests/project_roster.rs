@@ -294,6 +294,11 @@ fn version_thirty_one_backfills_missing_seat_lifecycle_from_creation_time() {
                 [],
             )
             .unwrap();
+        connection
+            .execute_batch(
+                "DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns;",
+            )
+            .unwrap();
         connection.pragma_update(None, "user_version", 31).unwrap();
     }
 
