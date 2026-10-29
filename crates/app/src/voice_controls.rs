@@ -11,6 +11,14 @@ use crate::{
     theme::{COMPOSER_ACTION_SIZE, CONTROL_RADIUS, META_SIZE, Theme, spacing},
 };
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum DictateKeyPhase {
+    #[default]
+    Idle,
+    Pending,
+    Holding,
+}
+
 pub(crate) const HOLD_TO_TALK_THRESHOLD: std::time::Duration =
     std::time::Duration::from_millis(250);
 

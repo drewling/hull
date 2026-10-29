@@ -113,8 +113,7 @@ pub(crate) struct SeatView {
     model_picker: Entity<crate::shell::runtime_data::model_picker::ModelPicker>,
     composer_sending: bool,
     voice_state: voice::SeatVoiceState,
-    dictate_key_pending: bool,
-    dictate_hold_active: bool,
+    dictate_key_phase: crate::voice_controls::DictateKeyPhase,
     dictate_key_generation: u64,
     voice_attempt: u64,
     voice_target_id: hull_core::VoiceTargetId,
@@ -208,6 +207,7 @@ impl SeatView {
         (self.target, self.control, self.control_error.clone())
     }
 
+    #[allow(clippy::too_many_lines)] // Keeps the view's initial entity and focus wiring in one setup path.
     pub(crate) fn new(
         data: RuntimeProjectData,
         target: SeatViewTarget,
@@ -302,8 +302,7 @@ impl SeatView {
             model_picker,
             composer_sending: false,
             voice_state: voice::SeatVoiceState::Idle,
-            dictate_key_pending: false,
-            dictate_hold_active: false,
+            dictate_key_phase: crate::voice_controls::DictateKeyPhase::Idle,
             dictate_key_generation: 0,
             voice_attempt: 0,
             voice_target_id: hull_core::VoiceTargetId::new(),

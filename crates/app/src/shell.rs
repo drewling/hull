@@ -311,19 +311,19 @@ impl AppShell {
             }
             #[cfg(target_os = "macos")]
             if let Some(composer) = shell.new_work.as_ref() {
-                let _ = composer.update(cx, |composer, cx| {
+                composer.update(cx, |composer, cx| {
                     composer.release_hold_to_talk(cx);
                 });
             }
             #[cfg(target_os = "macos")]
             if let Some(seat_view) = shell.seat_view.as_ref() {
-                let _ = seat_view.update(cx, |seat_view, cx| {
+                seat_view.update(cx, |seat_view, cx| {
                     seat_view.release_hold_to_talk(cx);
                 });
             }
             #[cfg(target_os = "macos")]
             if let Some(inbox) = shell.inbox.as_ref() {
-                let _ = inbox.update(cx, |inbox, cx| {
+                inbox.update(cx, |inbox, cx| {
                     inbox.release_hold_to_talk(cx);
                 });
             }
