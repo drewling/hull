@@ -13,6 +13,9 @@ pub(crate) mod routines;
 mod runtime_host;
 #[path = "seat_control.rs"]
 mod seat_control;
+#[cfg(test)]
+#[path = "bootstrap/test_support.rs"]
+pub(crate) mod test_support;
 #[path = "todo.rs"]
 pub(crate) mod todo;
 #[path = "transcript.rs"]
@@ -1202,6 +1205,21 @@ impl RuntimeProjectData {
         self.run_on_executor(async move {
             runtime
                 .project_list_changes_after(cursor)
+                .await
+                .map_err(ProjectLoadError::from)
+        })
+        .await
+    }
+
+    pub(crate) async fn project_list_changes_through(
+        &self,
+        cursor: EventCursor,
+        high_water: EventCursor,
+    ) -> Result<ProjectListChangePage, ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        self.run_on_executor(async move {
+            runtime
+                .project_list_changes_through(cursor, high_water)
                 .await
                 .map_err(ProjectLoadError::from)
         })
