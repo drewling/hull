@@ -7,6 +7,7 @@ use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) mod delegation;
+pub(crate) mod handoff;
 pub(crate) mod routine;
 
 /// Boxed future for an immutable Runtime-owned tool implementation.
@@ -194,6 +195,9 @@ pub(crate) enum ToolBackend {
     ProjectDelegateWork {
         project: ProjectId,
     },
+    ProjectHandoffWork {
+        project: ProjectId,
+    },
     ProjectListSeats {
         project: ProjectId,
     },
@@ -264,6 +268,7 @@ impl ToolRegistration {
             | ToolBackend::ProjectRenamePod { project }
             | ToolBackend::ProjectSetSeatPod { project }
             | ToolBackend::ProjectDelegateWork { project }
+            | ToolBackend::ProjectHandoffWork { project }
             | ToolBackend::ProjectListSeats { project }
             | ToolBackend::ProjectCreateRoutine { project }
             | ToolBackend::BoundedProcess { project, .. }

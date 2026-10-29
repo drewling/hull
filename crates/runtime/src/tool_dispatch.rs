@@ -429,6 +429,19 @@ impl Runtime {
                 cancellation.clone(),
             )
             .await
+        } else if let ToolBackend::ProjectHandoffWork { .. } = &registration.backend {
+            crate::tools::handoff::handoff_work(
+                self,
+                ToolExecutionContext {
+                    run: context.clone(),
+                    attempt,
+                    effect,
+                },
+                &call,
+                cancellation.clone(),
+                operation.clone(),
+            )
+            .await
         } else if let ToolBackend::ProjectListSeats { project } = &registration.backend {
             team_composition::list_project_seats(self, *project, cancellation.clone()).await
         } else if let ToolBackend::ProjectCreateRoutine { .. } = &registration.backend {
@@ -839,6 +852,7 @@ fn validate_tool_backend(
     | ToolBackend::ProjectRenamePod { project }
     | ToolBackend::ProjectSetSeatPod { project }
     | ToolBackend::ProjectDelegateWork { project }
+    | ToolBackend::ProjectHandoffWork { project }
     | ToolBackend::ProjectListSeats { project }
     | ToolBackend::ProjectCreateRoutine { project } = backend
     {
@@ -886,6 +900,7 @@ fn validate_tool_backend(
         | ToolBackend::ProjectRenamePod { .. }
         | ToolBackend::ProjectSetSeatPod { .. }
         | ToolBackend::ProjectDelegateWork { .. }
+        | ToolBackend::ProjectHandoffWork { .. }
         | ToolBackend::ProjectListSeats { .. }
         | ToolBackend::ProjectCreateRoutine { .. }
         | ToolBackend::BoundedProcess { .. } => {
