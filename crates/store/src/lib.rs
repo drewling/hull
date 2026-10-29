@@ -62,6 +62,8 @@ mod team_composition;
 mod todo;
 mod transcript;
 mod usage;
+mod usage_read;
+pub use usage_read::{SeatUsageCursor, SeatUsagePage};
 mod user_model;
 mod wake_claim;
 mod wake_commands;
@@ -199,6 +201,10 @@ type HandoffQueueRow = (String, String, String, Option<String>, Option<String>);
 
 #[derive(Debug, Error)]
 pub enum StoreError {
+    #[error("invalid usage page limit or cursor scope")]
+    InvalidUsageCursor,
+    #[error("project changed since the usage page was read; restart without --after")]
+    StaleUsageCursor,
     #[error("database coordinator is already running")]
     CoordinatorAlreadyRunning,
     #[error("linked SQLite {found} is below required version 3.51.3")]

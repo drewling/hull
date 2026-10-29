@@ -478,7 +478,10 @@ pub async fn run_foreground(
 pub fn render_output(value: &Value, json_output: bool) -> Result<String, CliError> {
     if json_output {
         serde_json::to_string(value).map_err(json_error)
-    } else if value["operation"] == "help" || value["operation"] == "init_preview" {
+    } else if matches!(
+        value["operation"].as_str(),
+        Some("help" | "init_preview" | "seat_usage")
+    ) {
         Ok(value["answer"].as_str().unwrap_or_default().to_owned())
     } else {
         serde_json::to_string_pretty(value).map_err(json_error)
