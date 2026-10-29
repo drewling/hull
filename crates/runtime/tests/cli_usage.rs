@@ -84,9 +84,22 @@ fn seed_reports(data: &Path, project: ProjectId, seat: SeatId) {
                         model: "fixture-model".into(),
                         price_catalog_revision: Some("historical-catalog".into()),
                     },
-                    tokens: None,
-                    cost: None,
-                    status: UsageStatus::Unknown,
+                    tokens: (key == "b").then_some(hull_core::TokenUsage {
+                        input: 10,
+                        output: 2,
+                        cache_read: 0,
+                        cache_write: 0,
+                        cache_write_details: None,
+                    }),
+                    cost: (key == "b").then(|| hull_core::CostAmount {
+                        micros: 100,
+                        currency: hull_core::CurrencyCode::new("USD").unwrap(),
+                    }),
+                    status: if key == "b" {
+                        UsageStatus::Estimated
+                    } else {
+                        UsageStatus::Unknown
+                    },
                     terminal_reason: TerminalReason::Completed,
                 },
                 fence,
@@ -152,6 +165,9 @@ async fn recorded_usage_cli_is_local_paginated_truthful_and_project_authorized()
         .unwrap();
     let last: Value = serde_json::from_str(succeeded(&output)).unwrap();
     assert_eq!(last["page"]["records"][0]["report_key"], "b");
+    assert_eq!(last["page"]["records"][0]["tokens"]["cache_read"], 0);
+    assert_eq!(last["page"]["records"][0]["cost"]["micros"], 100);
+    assert_eq!(last["historical_cache_field_presence"], "unknown");
     assert!(last["page"]["next_cursor"].is_null());
     let output = command(root.path())
         .args(["seat", &seat_text, "usage", "--limit", "1"])
