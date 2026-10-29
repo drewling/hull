@@ -5,6 +5,7 @@
 
 use std::time::Instant;
 
+use crate::loader_motion::{mover_at, trail_at};
 use gpui::{
     Bounds, Context, Hsla, IntoElement, PathBuilder, Render, Window, canvas, div, point,
     prelude::*, px, rgb,
@@ -42,8 +43,8 @@ impl Render for LoaderDemo {
             rgb(0x00f4_f4f5)
         };
         let ink = rgb(0x00ff_ffff);
-        let trail_phase = elapsed.rem_euclid(FOUR_SECONDS) / FOUR_SECONDS;
-        let mover_phase = elapsed.rem_euclid(TWO_SECONDS) / TWO_SECONDS;
+        let trail = trail_at(elapsed.rem_euclid(FOUR_SECONDS) / FOUR_SECONDS);
+        let mover = mover_at(elapsed.rem_euclid(TWO_SECONDS) / TWO_SECONDS);
 
         div()
             .size_full()
@@ -71,7 +72,7 @@ impl Render for LoaderDemo {
                     )
                     .child(
                         canvas(
-                            move |_, _, _| (trail_phase, mover_phase),
+                            move |_, _, _| (trail, mover),
                             move |bounds: Bounds<gpui::Pixels>, (trail, mover), window, _| {
                                 paint_loader(bounds, trail, mover, window, ink.into());
                             },
@@ -97,8 +98,8 @@ impl Render for LoaderDemo {
 
 fn paint_loader(
     bounds: Bounds<gpui::Pixels>,
-    trail_phase: f32,
-    mover_phase: f32,
+    trail: [f32; 4],
+    mover: crate::loader_motion::Mover,
     window: &mut Window,
     color: Hsla,
 ) {
@@ -106,10 +107,7 @@ fn paint_loader(
     let origin_y = bounds.center().y;
     // Loader 2's four shadow tiles illuminate clockwise around the moving tile.
     let trail_positions = [(0.0, 0.0), (CELL, 0.0), (CELL, CELL), (0.0, CELL)];
-    let trail_t = trail_phase * 8.0;
-    for ((x, y), offset) in trail_positions.into_iter().zip([0.0_f32, 1.0, 2.0, 3.0]) {
-        let segment = (trail_t - offset).rem_euclid(8.0);
-        let alpha = (1.0 - (segment - 0.5).abs() / 1.25).clamp(0.0, 1.0) * 0.84;
+    for ((x, y), alpha) in trail_positions.into_iter().zip(trail) {
         if alpha > 0.01 {
             let mut shade = color;
             shade.a *= alpha;
@@ -122,7 +120,8 @@ fn paint_loader(
                     top: y - CELL,
                     width: CELL,
                     height: CELL,
-                    flip_scale: 1.0,
+                    flip_scale_x: 1.0,
+                    flip_scale_y: 1.0,
                 },
                 shade,
             );
@@ -131,39 +130,17 @@ fn paint_loader(
 
     // The small tile follows the 2x2 perimeter and narrows as its CSS 3D flip
     // crosses each edge. GPUI's 2D painter renders this as a readable projection.
-    let eased = cubic_ease(mover_phase);
-    let corner = eased * 4.0;
-    let corners = [
-        (0.0, 0.0),
-        (CELL, 0.0),
-        (CELL, CELL),
-        (0.0, CELL),
-        (0.0, 0.0),
-    ];
-    let (from, to, edge_t) = if corner < 1.0 {
-        (corners[0], corners[1], corner)
-    } else if corner < 2.0 {
-        (corners[1], corners[2], corner - 1.0)
-    } else if corner < 3.0 {
-        (corners[2], corners[3], corner - 2.0)
-    } else {
-        (corners[3], corners[4], corner - 3.0)
-    };
-    let (from_x, from_y) = from;
-    let (to_x, to_y) = to;
-    let x = from_x + (to_x - from_x) * edge_t;
-    let y = from_y + (to_y - from_y) * edge_t;
-    let flip_scale = (std::f32::consts::PI * edge_t).cos().abs().max(0.08);
     paint_diamond(
         window,
         origin_x,
         origin_y,
         Diamond {
-            left: x - CELL,
-            top: y - CELL,
+            left: mover.x - CELL,
+            top: mover.y - CELL,
             width: CELL,
             height: CELL,
-            flip_scale,
+            flip_scale_x: mover.flip_scale_x,
+            flip_scale_y: mover.flip_scale_y,
         },
         color,
     );
@@ -175,7 +152,8 @@ struct Diamond {
     top: f32,
     width: f32,
     height: f32,
-    flip_scale: f32,
+    flip_scale_x: f32,
+    flip_scale_y: f32,
 }
 
 fn paint_diamond(
@@ -187,8 +165,8 @@ fn paint_diamond(
 ) {
     let center_x = diamond.left + diamond.width * 0.5;
     let center_y = diamond.top + diamond.height * 0.5;
-    let half_width = diamond.width * 0.5;
-    let half_height = diamond.height * 0.5 * diamond.flip_scale;
+    let half_width = diamond.width * 0.5 * diamond.flip_scale_x;
+    let half_height = diamond.height * 0.5 * diamond.flip_scale_y;
     let points = [
         rotate_point(center_x, center_y - half_height, origin_x, origin_y),
         rotate_point(center_x + half_width, center_y, origin_x, origin_y),
@@ -218,13 +196,4 @@ fn rotate_point(
         origin_x + px(dx * ROTATION.cos() - dy * ROTATION.sin()),
         origin_y + px(dx * ROTATION.sin() + dy * ROTATION.cos()),
     )
-}
-
-fn cubic_ease(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    if t < 0.5 {
-        4.0 * t * t * t
-    } else {
-        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
-    }
 }

@@ -14,6 +14,7 @@ mod keymap;
 mod launch;
 mod list_nav;
 mod loader_demo;
+mod loader_motion;
 mod notices;
 #[cfg(feature = "offscreen-capture")]
 mod offscreen_capture;
