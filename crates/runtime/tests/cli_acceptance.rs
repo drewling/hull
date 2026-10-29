@@ -2,6 +2,7 @@ mod cli_help;
 mod cli_init;
 mod cli_truncation;
 mod compact_recovery;
+mod cli_usage;
 
 use std::{
     fs,
