@@ -316,17 +316,11 @@ impl SeatView {
 }
 
 impl SeatView {
-    pub(crate) fn handle_voice_key_up(
-        &mut self,
-        key: &str,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub(crate) fn handle_voice_key_up(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         if !matches!(
             key.to_ascii_lowercase().as_str(),
             "d" | "shift" | "cmd" | "meta" | "super"
-        ) || !self.composer_contains_focus(window, cx)
-        {
+        ) {
             return false;
         }
         if self.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending {
