@@ -728,7 +728,7 @@ fn project_home_sections(
                                         {
                                             shell.selected_index = Some(index);
                                             shell.rail_index = index;
-                                            shell.destination = AppDestination::Seats;
+                                            shell.set_destination(AppDestination::Seats, cx);
                                         }
                                         cx.notify();
                                     });
@@ -927,7 +927,7 @@ fn project_home_seat_plan_row(
                         {
                             shell.selected_index = Some(index);
                             shell.rail_index = index;
-                            shell.destination = AppDestination::Seats;
+                            shell.set_destination(AppDestination::Seats, cx);
                         }
                         cx.notify();
                     });

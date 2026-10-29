@@ -86,7 +86,10 @@ impl AppShell {
         if self.handle_user_model_tab(&normalized_key, event, window, cx) {
             return;
         }
-        if self.destination == AppDestination::Inbox {
+        if matches!(
+            self.destination,
+            AppDestination::Inbox | AppDestination::HullConversation
+        ) {
             return;
         }
         self.handle_roster_key_down(event, window, cx);
@@ -106,7 +109,7 @@ impl AppShell {
                 self.close_palette(window, cx);
             } else {
                 self.palette_notice = None;
-                self.remember_palette_focus();
+                self.remember_palette_focus(window, cx);
                 let selected_id = self
                     .selected_index
                     .and_then(|index| self.snapshot.seats.get(index))
@@ -574,7 +577,7 @@ impl AppShell {
                 }
                 self.selected_index = Some(self.rail_index);
                 self.started_seat_to_select = None;
-                self.destination = AppDestination::Seats;
+                self.set_destination(AppDestination::Seats, cx);
                 if !wide_mode {
                     focus_narrow_detail(&mut self.ui.roster);
                 }
