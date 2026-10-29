@@ -763,6 +763,11 @@ impl SeatView {
         if message.is_empty() || self.composer_sending {
             return;
         }
+        if let Some(reason) = self.model_picker.read(cx).submission_blocker() {
+            self.composer_error = Some(reason.to_owned());
+            cx.notify();
+            return;
+        }
         if matches!(self.seat.current_task, ViewAvailability::Available(Some(_)))
             && self.control != ControlPresentation::YouHaveControl
         {
