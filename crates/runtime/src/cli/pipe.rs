@@ -48,6 +48,9 @@ pub async fn run_pipe_prompt(
     artifact_root: &Path,
     prompt: &str,
 ) -> Result<Value, CliError> {
+    if super::is_help_request(prompt) {
+        return super::help::dispatch(runtime, project, None, prompt).await;
+    }
     let data_dir = data_dir.to_path_buf();
     let route_config = runtime
         .blocking_call(move || Ok(crate::load_host_provider_routes(&data_dir)))
@@ -472,6 +475,8 @@ pub async fn run_foreground(
 pub fn render_output(value: &Value, json_output: bool) -> Result<String, CliError> {
     if json_output {
         serde_json::to_string(value).map_err(json_error)
+    } else if value["operation"] == "help" {
+        Ok(value["answer"].as_str().unwrap_or_default().to_owned())
     } else {
         serde_json::to_string_pretty(value).map_err(json_error)
     }
