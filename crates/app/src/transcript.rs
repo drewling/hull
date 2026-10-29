@@ -1072,6 +1072,7 @@ fn provisional_stream_transition(
     }
 }
 
+#[derive(Clone, Copy)]
 struct ProvisionalOutputEvent<'a> {
     run_matches: bool,
     active_attempt: Option<AttemptId>,
