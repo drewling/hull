@@ -6,7 +6,7 @@ use gpui::{
     App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, Render, Window, div,
     prelude::*, px,
 };
-use gpui_component::{Disableable, IconName, Selectable, list::ListItem};
+use gpui_component::{IconName, Selectable, list::ListItem};
 
 use super::{ModelChoiceListener, ModelPickerChoice};
 use crate::theme::{META_SIZE, Theme, spacing};
@@ -27,7 +27,7 @@ impl ModelMenu {
         status: Option<String>,
         handler: Option<ModelChoiceListener>,
         return_focus: FocusHandle,
-        theme: Theme,
+        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Self {
         let selected = choices
@@ -42,7 +42,7 @@ impl ModelMenu {
             focus: cx.focus_handle(),
             return_focus,
             selected,
-            theme,
+            theme: *theme,
         }
     }
 
@@ -130,7 +130,7 @@ impl Render for ModelMenu {
             .bg(self.theme.surface)
             .border_1()
             .border_color(self.theme.border)
-            .on_key_down(cx.listener(|this, event, window, cx| {
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.modifiers != gpui::Modifiers::default() {
                     return;
                 }
@@ -171,7 +171,7 @@ impl Render for ModelMenu {
                     .border_color(self.theme.border)
                     .child("Open Settings")
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.activate(settings_index, window, cx)
+                        this.activate(settings_index, window, cx);
                     })),
             )
             .child(
