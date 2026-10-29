@@ -56,6 +56,7 @@ mod runtime_control;
 mod runtime_error;
 mod runtime_lifecycle;
 mod runtime_read;
+pub mod seat_model;
 mod seat_view;
 mod shell;
 mod skill_tool;
@@ -65,6 +66,7 @@ mod store_workers;
 mod team_composition;
 pub mod terminal;
 mod todo;
+mod tool_activity;
 mod tool_dispatch;
 mod tool_failure_loop;
 mod tool_schema;
@@ -88,6 +90,7 @@ pub use host_config::{
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, CommandId,
     EventCursor, LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode,
+    SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget,
     SetPresenceInput, UserModelId, WorkExecutionInputPin, WorkExecutionInputV1,
 };
 pub use hull_providers::{
@@ -114,6 +117,7 @@ pub use routines::RoutineNextRunPreview;
 pub use runtime_command::RuntimeCommand;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
 pub(crate) use runtime_lifecycle::RuntimeOperationGuard;
+pub use seat_model::{SeatModelRouteStatus, SeatModelSelectionView, SeatModelUnavailableReason};
 pub use seat_view::{
     ControlLease, DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatControlAcquisition,
     SeatMessageDelivery, SeatMessageExecution, SubmitHeldDeliveryInput, TranscriptContentPage,
@@ -123,6 +127,7 @@ pub use terminal::{
     StartTerminalInput, StopTerminalInput, TerminalCursor, TerminalInputOutcome,
     TerminalOutputChunk, TerminalOutputPage, TerminalSessionInfo, TerminalSize,
 };
+pub use tool_activity::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription};
 pub use user_model::{
     BehaviorIngestionProgress, BehaviorPair, ConversationMessage, GenerateDecisionProposalInput,
     ImportAdoptionSelection, ImportCandidate, ImportCandidateState, ImportParseError,
@@ -153,9 +158,9 @@ pub use hull_store::{
     ProjectRecentlyDonePage, ProjectRecord, ProjectRoster, ProposalTerminalTransition,
     RecoveryStart, RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput,
     RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
-    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatRecord, SeatTurnLimit,
-    SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure,
-    WakeIntent, WorkSnapshot,
+    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt,
+    SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store, StoreError,
+    UserModelSnapshot, WakeFailure, WakeIntent, WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
@@ -592,6 +597,7 @@ struct RuntimeInner {
     user_model_rewrites: Mutex<HashSet<(UserModelId, ProjectId)>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
     admitted: broadcast::Sender<RunAdmitted>,
+    tool_activity: Arc<tool_activity::ToolActivityRegistry>,
     shutting_down: AtomicBool,
     changed: tokio::sync::Notify,
     routine_scheduler_changed: Arc<tokio::sync::Notify>,
@@ -611,6 +617,8 @@ struct RuntimeInner {
     checkpoint_after_verify_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     wake_after_claim_hook: Mutex<Option<WakeAfterClaimHook>>,
+    #[cfg(test)]
+    cli_task_created_hook: Mutex<Option<CliTaskCreatedHook>>,
 }
 
 #[cfg(test)]
@@ -622,6 +630,9 @@ type WakeAfterClaimHook = Box<
         + Send,
 >;
 
+#[cfg(test)]
+type CliTaskCreatedHook = Box<dyn FnOnce(TaskId) + Send>;
+
 #[derive(Clone, Default)]
 pub(crate) struct RouteRegistry {
     pub(crate) routes: HashMap<RouteId, Route>,
@@ -630,6 +641,26 @@ pub(crate) struct RouteRegistry {
 }
 
 impl Runtime {
+    /// Prepares an authoritative, redacted activity watch before a generation is submitted.
+    ///
+    /// The subscription begins Pending. It reports Active only while an authorized tool
+    /// invocation is awaited, updates its attempt when route fallback changes attempts, and
+    /// reaches Finished when the run generation exits. Dropping the subscription unregisters
+    /// it. A duplicate live subscription for the same run is rejected.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::ToolActivityAlreadyObserved`] if this run already has an activity observer.
+    pub fn prepare_tool_activity(
+        &self,
+        run: RunId,
+        attempt: AttemptId,
+    ) -> Result<ToolActivitySubscription, RuntimeError> {
+        self.inner
+            .tool_activity
+            .prepare(run, attempt)
+            .ok_or(RuntimeError::ToolActivityAlreadyObserved)
+    }
+
     pub(crate) fn route_registry_snapshot(&self) -> Result<RouteRegistry, RuntimeError> {
         self.inner
             .route_registry
@@ -812,6 +843,7 @@ impl Runtime {
             | RuntimeCommand::RenamePod(_)
             | RuntimeCommand::SetSeatPod(_)
             | RuntimeCommand::CreateTask { .. }
+            | RuntimeCommand::CreateTaskWithInput { .. }
             | RuntimeCommand::SetWorkExecutionInput { .. }
             | RuntimeCommand::CreateDecision(_)
             | RuntimeCommand::AdvanceDecisionRoute(_)
@@ -931,6 +963,7 @@ impl Runtime {
             generation_activation::ActivationResult::Started(activation) => *activation,
         };
         let generation_activation::GenerationActivation {
+            _tool_activity,
             run,
             attempt,
             scope,
@@ -2002,6 +2035,7 @@ impl Runtime {
                         .await
                     {
                         Ok(_) => {
+                            self.inner.tool_activity.set_attempt(run, next_attempt_id);
                             let next_active = ActiveRun {
                                 cancellation: cancellation.clone(),
                                 fence: lease.fence,

@@ -276,11 +276,11 @@ fn dispatch_input(h: &Harness) -> WakeDispatchInput {
         holder: format!("runtime:wake:{}", h.wake.id),
         now: Timestamp::from_utc(chrono::Utc::now()),
         expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(30)),
-        route: h.route.clone(),
-        route_source: SourceRevision::new(
+        route: Some(h.route.clone()),
+        route_source: Some(SourceRevision::new(
             ProjectRelativePath::new("routes/wake-test.toml").unwrap(),
             ContentHash::sha256(b"wake route"),
-        ),
+        )),
         effort: Some(hull_providers::ProviderEffort::Low),
         max_output_tokens: Some(32),
     }
