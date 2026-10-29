@@ -524,12 +524,17 @@ pub(super) fn sidebar_seat_roster(
                     RowState {
                         selected: selection.destination != AppDestination::Inbox
                             && selection.selected_index == Some(seat_index),
-                        keyboard_focused: !selection.project_overlay_open
-                            && keyboard_row_is_focused(
+                        keyboard_focused: if selection.project_overlay_open {
+                            focus_handle
+                                .as_ref()
+                                .is_some_and(|focus_handle| focus_handle.is_focused(window))
+                        } else {
+                            keyboard_row_is_focused(
                                 selection.keyboard_navigation_active,
                                 selection.rail_index,
                                 seat_index,
-                            ),
+                            )
+                        },
                     },
                     focus_handle.as_ref(),
                     move |_, _, cx| {
@@ -749,26 +754,34 @@ pub(super) fn narrow_sidebar(
         ))
         .child(rail_seats)
         .child(
-            HullRow::new("rail-settings", &theme)
-                .focusable()
-                .size(px(crate::sidebar::RAIL_BUTTON))
+            div()
+                .w(px(SIDEBAR_RAIL_WIDTH))
+                .h(px(crate::sidebar::RAIL_BUTTON))
                 .flex()
                 .items_center()
                 .justify_center()
-                .accessibility_label("Settings and shortcuts")
-                .tooltip("Settings and shortcuts")
                 .child(
-                    Icon::new(IconName::Settings)
-                        .size(px(18.))
-                        .text_color(theme.text_faint),
-                )
-                .on_click(move |_, window, cx| {
-                    let _ = settings_shell.update(cx, |shell, cx| {
-                        shell.project_overlay_open = false;
-                        shell.project_overlay_return_focus = None;
-                        shell.open_settings(window, cx);
-                    });
-                }),
+                    HullRow::new("rail-settings", &theme)
+                        .focusable()
+                        .size(px(crate::sidebar::RAIL_BUTTON))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .accessibility_label("Settings and shortcuts")
+                        .tooltip("Settings and shortcuts")
+                        .child(
+                            Icon::new(IconName::Settings)
+                                .size(px(18.))
+                                .text_color(theme.text_faint),
+                        )
+                        .on_click(move |_, window, cx| {
+                            let _ = settings_shell.update(cx, |shell, cx| {
+                                shell.project_overlay_open = false;
+                                shell.project_overlay_return_focus = None;
+                                shell.open_settings(window, cx);
+                            });
+                        }),
+                ),
         )
 }
 
@@ -811,16 +824,22 @@ pub(super) fn rail_seat_list(
                     rail_index,
                     index,
                 );
-                rail_seat_row(
-                    index,
-                    status,
-                    &name,
-                    selected,
-                    keyboard_focused,
-                    seat_shell.clone(),
-                    &theme,
-                )
-                .into_any_element()
+                div()
+                    .w(px(SIDEBAR_RAIL_WIDTH))
+                    .h(px(crate::sidebar::RAIL_BUTTON))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(rail_seat_row(
+                        index,
+                        status,
+                        &name,
+                        selected,
+                        keyboard_focused,
+                        seat_shell.clone(),
+                        &theme,
+                    ))
+                    .into_any_element()
             })
             .collect::<Vec<_>>()
     })
