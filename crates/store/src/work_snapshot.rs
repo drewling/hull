@@ -316,7 +316,8 @@ fn load_completion(
     current_revision: i64,
     acceptance: Option<&WorkAcceptanceRecord>,
 ) -> Result<Option<super::project_work::WorkOutcomeRecord>, StoreError> {
-    let row: Option<(i64, String, String, String, String, String, String, String)> = transaction
+    type CompletionRow = (i64, String, String, String, String, String, String, String);
+    let row: Option<CompletionRow> = transaction
         .query_row(
             "SELECT revision,result,actor_json,declared_at,source_item_id,source_run_id,source_attempt_id,evidence_json FROM work_outcomes WHERE task_id=?1",
             [task.to_string()],

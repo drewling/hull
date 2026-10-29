@@ -51,6 +51,41 @@ pub struct ProjectRecentlyDonePage {
     pub work_cursor: EventCursor,
 }
 
+fn decode_completion(
+    accepted_revision: i64,
+    linked_revision: Option<i64>,
+    completion_revision: Option<i64>,
+    result: Option<String>,
+    actor: Option<String>,
+    declared_at: Option<String>,
+) -> Result<Option<ProjectRecentlyDoneCompletion>, StoreError> {
+    match (
+        linked_revision,
+        completion_revision,
+        result,
+        actor,
+        declared_at,
+    ) {
+        (None, None, None, None, None) => Ok(None),
+        (Some(linked), Some(revision), Some(result), Some(actor), Some(declared_at))
+            if linked == revision =>
+        {
+            let revision = u64::try_from(revision)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            let accepted_revision = u64::try_from(accepted_revision)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            Ok(Some(ProjectRecentlyDoneCompletion {
+                revision,
+                result,
+                actor: serde_json::from_str(&actor)?,
+                declared_at: parse_timestamp(&declared_at)?,
+                current: revision.checked_add(1) == Some(accepted_revision),
+            }))
+        }
+        _ => Err(StoreError::MalformedRecord),
+    }
+}
+
 impl Store {
     /// Reads up to five currently accepted work items for Project Home Recently done.
     ///
@@ -131,38 +166,14 @@ impl Store {
                 completion_declared_at,
             ) in rows.into_iter().take(MAX_PROJECT_RECENTLY_DONE_ITEMS)
             {
-                let completion = match (
+                let completion = decode_completion(
+                    revision,
                     linked_outcome_revision,
                     completion_revision,
                     completion_result,
                     completion_actor,
                     completion_declared_at,
-                ) {
-                    (None, None, None, None, None) => None,
-                    (
-                        Some(linked_revision),
-                        Some(completion_revision),
-                        Some(result),
-                        Some(actor),
-                        Some(declared_at),
-                    ) if linked_revision == completion_revision => {
-                        let completion_revision =
-                            u64::try_from(completion_revision).map_err(|source| {
-                                StoreError::caused(StoreError::MalformedRecord, source)
-                            })?;
-                        let accepted_revision = u64::try_from(revision).map_err(|source| {
-                            StoreError::caused(StoreError::MalformedRecord, source)
-                        })?;
-                        Some(ProjectRecentlyDoneCompletion {
-                            revision: completion_revision,
-                            result,
-                            actor: serde_json::from_str(&actor)?,
-                            declared_at: parse_timestamp(&declared_at)?,
-                            current: completion_revision.checked_add(1) == Some(accepted_revision),
-                        })
-                    }
-                    _ => return Err(StoreError::MalformedRecord),
-                };
+                )?;
                 items.push(ProjectRecentlyDoneItem {
                     task: parse_id(&task_text)?,
                     title,
