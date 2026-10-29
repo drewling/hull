@@ -23,6 +23,7 @@ impl AppShell {
         let epoch = self.inbox_count_epoch;
         drop(self.inbox_count_task.take());
         self.inbox_count = crate::decisions::InboxCountState::Loading;
+        let excluded_decisions = self.session_snoozed_decisions.clone();
         let Some(data) = self.runtime_data.clone() else {
             self.inbox_count = crate::decisions::InboxCountState::Failed;
             cx.notify();
@@ -33,9 +34,12 @@ impl AppShell {
             let result = match load_consistent_project_window(&data, None, EventCursor::ZERO).await
             {
                 Ok(window) => Some(
-                    data.load_inbox_count(super::inbox_count_project_ids(&window.projects))
-                        .await
-                        .result,
+                    data.load_inbox_count_excluding(
+                        super::inbox_count_project_ids(&window.projects),
+                        excluded_decisions,
+                    )
+                    .await
+                    .result,
                 ),
                 Err(_) => None,
             };
@@ -207,16 +211,17 @@ async fn refresh_inbox_after_page(
     changed_projects: &[hull_core::ProjectId],
     required_cursor: EventCursor,
 ) -> RefreshResult {
-    let Ok((epoch, inbox_refresh)) = this.update(cx, |shell, cx| {
+    let Ok((epoch, inbox_refresh, excluded_decisions)) = this.update(cx, |shell, cx| {
         shell.inbox_count_epoch = shell.inbox_count_epoch.wrapping_add(1);
         let epoch = shell.inbox_count_epoch;
         shell.inbox_count = crate::decisions::InboxCountState::Loading;
+        let excluded_decisions = shell.session_snoozed_decisions.clone();
         let inbox_refresh = shell.inbox.as_ref().map(|inbox| {
             inbox.update(cx, |inbox, cx| {
                 inbox.refresh_external_projects(changed_projects, cx)
             })
         });
-        (epoch, inbox_refresh)
+        (epoch, inbox_refresh, excluded_decisions)
     }) else {
         return RefreshResult::Stale;
     };
@@ -233,7 +238,9 @@ async fn refresh_inbox_after_page(
             });
             return RefreshResult::Retry;
         };
-    let count = data.load_inbox_count(projects).await;
+    let count = data
+        .load_inbox_count_excluding(projects, excluded_decisions)
+        .await;
     let view_succeeded = match inbox_refresh {
         Some(refresh) => refresh.await.unwrap_or(false),
         None => true,
