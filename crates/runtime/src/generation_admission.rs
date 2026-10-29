@@ -4,9 +4,18 @@ use crate::{
     generation_setup::{PreparedGenerationRoutes, RoutePreparationInput},
 };
 use hull_core::{
-    AttemptId, AttemptRouteSnapshot, AttemptState, ContentHash, EventCursor, RunState,
+    AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash, EventCursor, Message,
+    MessageId, Role, RunState, SourceRevision,
 };
 use hull_store::{CommitReceipt, GeneratePayloadHashV1, OwnerLease, ProjectOperationRef};
+
+fn stable_synthetic_message_id(kind: &str, identity: &str) -> MessageId {
+    let name = format!("hull-runtime-system-message-v1:{kind}:{identity}");
+    MessageId::from_uuid(uuid::Uuid::new_v5(
+        &uuid::Uuid::NAMESPACE_URL,
+        name.as_bytes(),
+    ))
+}
 
 pub(super) enum AdmissionResult {
     Replayed(GenerateOutcome),
@@ -40,6 +49,7 @@ struct FirstAdmissionInput {
     task: hull_core::TaskId,
     scope: hull_core::Scope,
     route_source: crate::SourceRevision,
+    portable_instruction_source: Option<SourceRevision>,
     owner: hull_core::SeatId,
     holder: String,
     expiry: hull_core::Timestamp,
@@ -54,6 +64,53 @@ enum FirstAdmission {
     Admitted(Box<AdmissionState>),
 }
 
+async fn add_portable_instructions(
+    runtime: &Runtime,
+    input: &mut GenerateInnerInput,
+) -> Result<(), RuntimeError> {
+    match runtime
+        .portable_seat_instructions(input.scope.project(), input.owner)
+        .await
+    {
+        Ok(Some((source, text))) => {
+            let identity = format!(
+                "{}:{}:{}:{}:{}",
+                input.scope.project(),
+                input.owner,
+                input.run,
+                source.path,
+                source.content_hash,
+            );
+            input.messages.insert(
+                0,
+                Message::new(
+                    stable_synthetic_message_id("portable-seat-instructions", &identity),
+                    Role::System,
+                    vec![ContentBlock::Text {
+                        text: format!("Portable seat instructions ({}):\n{}", source.path, text),
+                    }],
+                ),
+            );
+            input.portable_instruction_source = Some(source);
+            Ok(())
+        }
+        Ok(None) => Ok(()),
+        Err(error) => {
+            complete_operation_without_generation(runtime, input).await?;
+            Err(error)
+        }
+    }
+}
+
+fn encode_generation_payload(input: &GenerateInnerInput) -> Result<Vec<u8>, RuntimeError> {
+    let bytes = generation_payload::encode(input)?;
+    match input.portable_instruction_source.as_ref() {
+        Some(source) => serde_json::to_vec(&("portable_seat_instruction_v1", bytes, source))
+            .map_err(RuntimeError::CommandPayloadEncodingCause),
+        None => Ok(bytes),
+    }
+}
+
 const MAX_STALE_SELECTION_RETRIES: usize = 2;
 
 #[allow(clippy::too_many_lines)]
@@ -63,7 +120,7 @@ pub(super) async fn prepare(
 ) -> Result<AdmissionResult, RuntimeError> {
     let authored_effort = input.effort;
     let authored_max_output_tokens = input.max_output_tokens;
-    let payload_bytes = match generation_payload::encode(&input) {
+    let payload_bytes = match encode_generation_payload(&input) {
         Ok(bytes) => bytes,
         Err(error) => {
             complete_operation_without_generation(runtime, &mut input).await?;
@@ -94,6 +151,8 @@ pub(super) async fn prepare(
         }
         return Ok(AdmissionResult::Replayed(outcome));
     }
+
+    add_portable_instructions(runtime, &mut input).await?;
 
     if input.use_seat_model_selection
         && input.seat_model_admission.is_none()
@@ -544,6 +603,7 @@ async fn prepare_first_admission(
         task: input.task,
         scope: input.scope,
         route_source: input.route_source.clone(),
+        portable_instruction_source: input.portable_instruction_source.clone(),
         owner: input.owner,
         holder: routes.admission_holder.clone(),
         expiry: routes.expiry,
@@ -592,6 +652,7 @@ fn admit_first_generate(
         task,
         scope,
         route_source,
+        portable_instruction_source,
         owner,
         holder,
         expiry,
@@ -601,6 +662,9 @@ fn admit_first_generate(
         seat_model_admission,
     } = input;
     let mut sources = vec![route_source];
+    if let Some(source) = portable_instruction_source {
+        sources.push(source);
+    }
     if let Some(wake) = &wake_admission {
         sources.push(crate::SourceRevision::new(
             wake.input.path.clone(),
