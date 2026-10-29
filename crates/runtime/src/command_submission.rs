@@ -6,10 +6,36 @@ use super::{
 use std::{fs, path::PathBuf};
 
 impl Runtime {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "This exhaustively routes direct Store commands; task-input validation is delegated below."
+    )]
     pub(super) async fn submit_store_command(
         &self,
         command: RuntimeCommand,
     ) -> Result<CommandReceipt, RuntimeError> {
+        if let RuntimeCommand::CreateTaskWithInput {
+            command_id,
+            project,
+            task,
+            title,
+            queue_item,
+            owner,
+            input,
+        } = command
+        {
+            return self
+                .create_task_with_input(hull_store::CreateTaskWithInput {
+                    command_id,
+                    project,
+                    task,
+                    title,
+                    queue_item,
+                    owner,
+                    input,
+                })
+                .await;
+        }
         match command {
             RuntimeCommand::CreateProject {
                 command_id,
@@ -105,6 +131,47 @@ impl Runtime {
             }
             _ => unreachable!("submit_store_command only receives direct Store commands"),
         }
+    }
+
+    async fn create_task_with_input(
+        &self,
+        creation: hull_store::CreateTaskWithInput,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        let hull_store::CreateTaskWithInput {
+            command_id,
+            project,
+            task,
+            title,
+            queue_item,
+            owner,
+            input,
+        } = creation;
+        let artifact_root = self.inner.artifact_root.clone();
+        let artifact = input.clone();
+        self.blocking_call(move || {
+            workflows::read_work_execution_input(&artifact_root, project, &artifact)
+        })
+        .await?;
+        let receipt = self
+            .store_call(move |store| {
+                store.create_task_with_input(hull_store::CreateTaskWithInput {
+                    command_id,
+                    project,
+                    task,
+                    title,
+                    queue_item,
+                    owner,
+                    input,
+                })
+            })
+            .await?;
+        #[cfg(test)]
+        if let Ok(mut hook) = self.inner.cli_task_created_hook.lock()
+            && let Some(hook) = hook.take()
+        {
+            hook(task);
+        }
+        Ok(receipt)
     }
 
     pub(super) async fn create_pod_for_lead(

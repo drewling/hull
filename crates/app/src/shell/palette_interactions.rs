@@ -282,8 +282,7 @@ impl AppShell {
         self.close_palette(window, cx);
         match command {
             PaletteCommandId::OpenInbox => {
-                self.destination = AppDestination::Inbox;
-                self.initialize_inbox(window, cx);
+                self.enter_inbox(window, cx);
                 if let Some(inbox) = &self.inbox {
                     inbox.update(cx, |inbox, cx| inbox.focus(window, cx));
                 }

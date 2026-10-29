@@ -41,6 +41,7 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
             ["work", "create", rest @ ..] => parse_work_create(rest)?,
             ["work", "list", rest @ ..] => parse_work_list(rest)?,
             ["work", "status", rest @ ..] => parse_work_status(rest)?,
+            ["task", "input", rest @ ..] => parse_task_input(rest)?,
             ["routine", "create", definition] => CliCommand::RoutineCreate {
                 definition: PathBuf::from(definition),
             },
@@ -97,6 +98,10 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
                 }
             }
             ["seat", seat, "send", rest @ ..] => parse_seat_send(seat, rest)?,
+            ["seat", seat, "retry", task] => CliCommand::SeatRetry {
+                seat: (*seat).to_owned(),
+                task: (*task).to_owned(),
+            },
             _ => return Err(CliError(usage().to_owned())),
         }
     };
@@ -156,6 +161,15 @@ fn parse_work_status(args: &[&str]) -> Result<CliCommand, CliError> {
         _ => return Err(CliError(usage().to_owned())),
     };
     Ok(CliCommand::WorkStatus { task, project })
+}
+
+fn parse_task_input(args: &[&str]) -> Result<CliCommand, CliError> {
+    let (task, project) = match args {
+        [task] => ((*task).to_owned(), None),
+        [task, "--project", project] => ((*task).to_owned(), Some((*project).to_owned())),
+        _ => return Err(CliError(usage().to_owned())),
+    };
+    Ok(CliCommand::TaskInput { task, project })
 }
 
 fn parse_pipe_args(args: &[&str]) -> Result<CliCommand, CliError> {
@@ -244,7 +258,7 @@ fn parse_u64(value: &str, label: &str) -> Result<u64, CliError> {
 
 #[must_use]
 pub fn usage() -> &'static str {
-    "Usage: hull [--json] -p [PROMPT] [--output-format stream-json] | run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID stop | seat ID undo | seat ID turn-limit N|unlimited|default | projects | mission create NAME | mission list | mission slice MISSION_ID NAME | work create [--seat ID] [--project ID] PROMPT | work list [--project ID] | work status TASK_ID [--project ID] | routine create DEFINITION.json | routine list | routine pause ROUTINE_ID | routine run-now ROUTINE_ID | inbox [answer DECISION OPTION [RESPONSE]] | voice install"
+    "Usage: hull [--json] -p [PROMPT] [--output-format stream-json] | run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID retry TASK_ID | seat ID stop | seat ID undo | seat ID turn-limit N|unlimited|default | task input TASK_ID [--project ID] | projects | mission create NAME | mission list | mission slice MISSION_ID NAME | work create [--seat ID] [--project ID] PROMPT | work list [--project ID] | work status TASK_ID [--project ID] | routine create DEFINITION.json | routine list | routine pause ROUTINE_ID | routine run-now ROUTINE_ID | inbox [answer DECISION OPTION [RESPONSE]] | voice install"
 }
 
 #[cfg(test)]

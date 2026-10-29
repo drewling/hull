@@ -17,6 +17,8 @@ use crate::{
 };
 use std::process::Command;
 
+mod navigation;
+
 pub(crate) struct ShortcutsView {
     filter: gpui::Entity<InputState>,
     focus: FocusHandle,
@@ -338,17 +340,8 @@ impl ShortcutsView {
             return;
         }
         let visible = self.visible_actions(cx);
-        if matches!(key.as_str(), "up" | "down" | "home" | "end") && !visible.is_empty() {
-            let current = self
-                .selected
-                .and_then(|id| visible.iter().position(|item| *item == id));
-            let index = match key.as_str() {
-                "home" => 0,
-                "end" => visible.len() - 1,
-                "up" => current.map_or(visible.len() - 1, |index| index.saturating_sub(1)),
-                _ => current.map_or(0, |index| (index + 1).min(visible.len() - 1)),
-            };
-            self.selected = Some(visible[index]);
+        if let Some(selected) = navigation::select_visible_action(self.selected, &visible, &key) {
+            self.selected = Some(selected);
             cx.notify();
             window.prevent_default();
             cx.stop_propagation();

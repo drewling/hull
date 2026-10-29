@@ -16,6 +16,7 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Separate the project-home Recently done accepted-work subset from other finished outcomes until Runtime has truthful durable status and result evidence. #800, design-architect, not UI.
 - Define a typed Runtime credential-resolution outcome before Project Home distinguishes credential blockers from other recovery states. Follow-up to #828, main-lead, not UI.
 - Shortcuts: native-window confirmation of click-away cancellation is still pending; the rendered GPUI regression now covers the pointer path. #672, ui-impl-2, UI.
+- Consider an optional chevron on the learned evidence Show all control. #846 follow-up, ui-impl-2, UI.
 
 - README `learned.png` shows capture-seed text ("intentionally long capture example", "In review situation N"). The seed text is fixed in #478, so retake the image. #476, design-designer, not UI.
 - README `composer.png` shows a "Model unavailable" chip. Consider a signed-in capture. #476, design-designer, not UI.
@@ -33,15 +34,10 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Move Inbox Refresh into the screen header's right slot as a ghost icon button with a tooltip (comment 6407780079). #589, ui-impl-2, UI.
 - Match the Routines Run now pill and adjacent overflow button heights at 900 wide (comment 6408005105). #596, ui-impl-2, UI.
 - Finish remaining raw Routines sizes, including editor widths; the page-frame 64/24/32 token fixes are already closed by #623. #596, ui-impl, UI.
-- Give learned-screen Show all a padded CONTROL_HEIGHT_SM focus target (comment 6409080640). #596, ui-impl-2, UI.
-- Add Show fewer after expanding learned-screen evidence beyond three choices (comment 6409080640). #596, ui-impl-2, UI.
-- Tighten the learned-screen gap above the new-choice summary to the section-gap token (comment 6409080640). #596, ui-impl-2, UI.
 - Resume catalog integration after the quality pass: uncapped Anthropic still defaults to 4096; document unknown-model fallback/logging, OpenAI no-cap coverage and the separately authorized Haiku proof. #597, core-qa, not UI.
 - Remove duplicate first-load transcript messages: Loading transcript plus Loading transcript entries (comment 6409682153). #599, ui-impl, UI.
 - Closed by #657: the malformed-keymap state shows one Open keymap file action, in the error banner (offscreen before/after capture in #657). #621, design-designer, UI.
 - Visually verify routine-editor and delete-dialog token changes; #622 checked them by diff only because its capture click did not open the editor. #622, design-designer, UI.
-- Async host configuration audit: the headless foreground and work-create CLI paths now load provider routes through Runtime's shutdown-tracked blocking worker. `open_runtime_inner` still performs data-directory/project-ID filesystem setup on its async caller, and `open_host_runtime` still canonicalizes the project root and loads host routes synchronously; the app calls it from its dedicated startup driver thread. Project MCP loading already uses blocking workers. #633, core-impl-3, remaining startup paths need owner-coordinated follow-up.
-- Adopt shared list stepping in Shortcuts, without treating local text editing as a command binding. #635, ui-impl-2, UI.
 - Adopt shared list rows/stepping/age formatting in What Hull has learned where still hand-rolled. #635, ui-impl, UI.
 - Replace remaining hand-rolled shell focus-cycle/seat-index clamps with the scoped shared navigation helpers. #635, ui-impl-2, UI.
 - Extend shared loading/empty/error states to project home and seat view; Inbox now adopts the shared states, while #643 is Routines-only. #635/#643, ui-impl, UI.

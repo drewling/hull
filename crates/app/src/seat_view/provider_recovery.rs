@@ -1,9 +1,10 @@
 //! Pre-send provider recovery only. Submitted messages remain attached to their persisted run.
 //! Completion failures are not inferred here or replayed automatically.
 
+use hull_core::CommandId;
 use hull_runtime::{
-    ProviderConnectOutcome, ProviderConnectionOption, ProviderRecoveryStatus,
-    ProviderRouteSelectionOutcome, RouteId,
+    ProviderConnectOutcome, ProviderConnectionError, ProviderConnectionOption,
+    ProviderRecoveryStatus, ProviderRouteSelectionOutcome, RouteId,
 };
 
 use crate::shell::runtime_data::RuntimeProjectData;
@@ -40,23 +41,56 @@ pub(super) enum OperationResult {
 }
 
 pub(super) async fn perform_action(data: RuntimeProjectData, action: Action) -> OperationResult {
+    let request_id = CommandId::new();
     match action {
-        Action::Connect { route_id, .. } => OperationResult::Connected(
-            data.connect_provider(route_id)
-                .await
-                .map_err(|error| error.to_string()),
-        ),
-        Action::UseRoute { route_id, .. } => OperationResult::Selected(
-            data.use_provider_route(route_id)
-                .await
-                .map_err(|error| error.to_string()),
-        ),
-        Action::Refresh { .. } => OperationResult::Refreshed(
-            data.refresh_provider_routes()
+        Action::Connect { route_id, .. } => {
+            let result = data.connect_provider(route_id).await.map_err(|error| {
+                report_operation_failure(request_id, "connect", &error);
+                error.to_string()
+            });
+            OperationResult::Connected(result)
+        }
+        Action::UseRoute { route_id, .. } => {
+            let result = data.use_provider_route(route_id).await.map_err(|error| {
+                report_operation_failure(request_id, "use_route", &error);
+                error.to_string()
+            });
+            OperationResult::Selected(result)
+        }
+        Action::Refresh { .. } => {
+            let result = data
+                .refresh_provider_routes()
                 .await
                 .map(|_| ())
-                .map_err(|error| error.to_string()),
-        ),
+                .map_err(|error| {
+                    report_operation_failure(request_id, "refresh", &error);
+                    error.to_string()
+                });
+            OperationResult::Refreshed(result)
+        }
+    }
+}
+
+fn report_operation_failure(
+    request_id: CommandId,
+    action: &'static str,
+    error: &ProviderConnectionError,
+) {
+    tracing::warn!(
+        %request_id,
+        action,
+        failure_class = provider_connection_error_class(error),
+        "provider recovery action failed"
+    );
+}
+
+fn provider_connection_error_class(error: &ProviderConnectionError) -> &'static str {
+    match error {
+        ProviderConnectionError::Authentication(_) => "authentication",
+        ProviderConnectionError::Configuration(_) => "configuration",
+        ProviderConnectionError::ProfileUnavailable => "profile_unavailable",
+        ProviderConnectionError::SafeUpdateUnavailable => "safe_update",
+        ProviderConnectionError::RuntimeUnavailable => "runtime_unavailable",
     }
 }
 
@@ -388,7 +422,61 @@ fn provider_name(route_id: &RouteId, options: &[ProviderConnectionOption]) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_runtime::auth::AuthProvider;
+    use hull_runtime::{HostProviderConfigError, auth::AuthProvider};
+    use std::{
+        io,
+        sync::{Arc, Mutex},
+    };
+    use tracing_subscriber::fmt::MakeWriter;
+
+    #[derive(Clone, Default)]
+    struct CapturedLog(Arc<Mutex<Vec<u8>>>);
+
+    impl<'a> MakeWriter<'a> for CapturedLog {
+        type Writer = Self;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    impl io::Write for CapturedLog {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0
+                .lock()
+                .map_err(|_| io::Error::other("log capture lock poisoned"))?
+                .extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn recovery_failure_log_correlates_safe_class_without_source_text() {
+        let writer = CapturedLog::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .without_time()
+            .with_writer(writer.clone())
+            .finish();
+        let request_id = CommandId::new();
+        let error = ProviderConnectionError::Configuration(HostProviderConfigError::Read(
+            io::Error::other("provider-secret-sentinel"),
+        ));
+
+        tracing::subscriber::with_default(subscriber, || {
+            report_operation_failure(request_id, "connect", &error);
+        });
+
+        let output = String::from_utf8(writer.0.lock().unwrap().clone()).unwrap();
+        assert!(output.contains(&request_id.to_string()));
+        assert!(output.contains("action=\"connect\""));
+        assert!(output.contains("failure_class=\"configuration\""));
+        assert!(!output.contains("provider-secret-sentinel"));
+    }
 
     fn option(route: &str, provider_name: &'static str) -> ProviderConnectionOption {
         ProviderConnectionOption {

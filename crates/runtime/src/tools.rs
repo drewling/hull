@@ -7,6 +7,7 @@ use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) mod delegation;
+pub(crate) mod handoff;
 pub(crate) mod routine;
 
 /// Boxed future for an immutable Runtime-owned tool implementation.
@@ -194,6 +195,9 @@ pub(crate) enum ToolBackend {
     ProjectDelegateWork {
         project: ProjectId,
     },
+    ProjectHandoffWork {
+        project: ProjectId,
+    },
     ProjectListSeats {
         project: ProjectId,
     },
@@ -264,6 +268,7 @@ impl ToolRegistration {
             | ToolBackend::ProjectRenamePod { project }
             | ToolBackend::ProjectSetSeatPod { project }
             | ToolBackend::ProjectDelegateWork { project }
+            | ToolBackend::ProjectHandoffWork { project }
             | ToolBackend::ProjectListSeats { project }
             | ToolBackend::ProjectCreateRoutine { project }
             | ToolBackend::BoundedProcess { project, .. }
@@ -648,7 +653,9 @@ impl ToolRegistration {
 
     /// Registers a shell that runs commands from the active project's root.
     ///
-    /// Calls may set `timeout_seconds` from 1 to 86,400 seconds. The default is 600 seconds.
+    /// Calls may set a positive `timeout_seconds` deadline. If omitted, the command runs until
+    /// completion or cancellation. Explicit deadlines have no Hull-defined 24-hour maximum and
+    /// must fit the platform timer range.
     ///
     /// Runtime resolves the root from the current project when the tool is invoked. The shell
     /// command is provided by the model and is not subject to the fixed-executable argument
@@ -662,7 +669,10 @@ impl ToolRegistration {
                 "properties": {
                     "action": {"type": "string", "enum": ["run", "start", "read", "cancel"]},
                     "command": {"type": "string"},
-                    "timeout_seconds": {"type": "integer"},
+                    "timeout_seconds": {
+                        "type": "integer",
+                        "description": "Optional positive whole-command deadline in seconds. Omit to run until completion or cancellation. No Hull-defined upper cap; platform timer range applies."
+                    },
                     "task_id": {"type": "string"},
                     "after_offset": {"type": "integer"},
                     "max_bytes": {"type": "integer"}

@@ -349,7 +349,7 @@ fn local_user_decision_context_rejects_empty_and_over_limit_scope() {
         DecisionReadContext::for_local_user(Vec::new()),
         Err(RuntimeError::InvalidDecisionReadContext)
     ));
-    let too_many = (0..101).map(|_| ProjectId::new()).collect();
+    let too_many = (0..10_001).map(|_| ProjectId::new()).collect();
     assert!(matches!(
         DecisionReadContext::for_local_user(too_many),
         Err(RuntimeError::InvalidDecisionReadContext)
