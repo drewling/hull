@@ -511,6 +511,41 @@ mod tests {
         assert_eq!(state.next_offset, None);
     }
 
+    #[test]
+    fn failed_later_page_retains_rows_and_retry_offset() {
+        let mut state = RoutinesViewState::default();
+        let selection = ProjectSelection::new(ProjectId::new(), CommandId::new());
+        let first = routine_item(RoutineId::new(), "First");
+        state.begin(selection, CommandId::new());
+        let first_request = state.request.expect("initial load request exists");
+        assert!(state.apply(RoutinePageLoadOutcome {
+            selection,
+            request: first_request,
+            offset: 0,
+            result: Ok(RoutineListPage {
+                routines: vec![first],
+                next_offset: Some(1),
+            }),
+        }));
+
+        let retry_request = CommandId::new();
+        state.begin_page(selection, retry_request, 1);
+        assert!(state.apply(RoutinePageLoadOutcome {
+            selection,
+            request: retry_request,
+            offset: 1,
+            result: Err(ProjectLoadError::from(
+                hull_runtime::RuntimeError::ShuttingDown,
+            )),
+        }));
+
+        assert!(!state.loading);
+        assert!(state.error);
+        assert_eq!(state.rows.len(), 1);
+        assert_eq!(state.rows[0].work.outcome, "First");
+        assert_eq!(state.next_offset, Some(1));
+    }
+
     fn routine_item(id: RoutineId, outcome: &str) -> RoutineListItem {
         use hull_core::{
             ArtifactRef, ContentHash, MissedRunPolicy, PinnedRoutineWork, ProjectRelativePath,
