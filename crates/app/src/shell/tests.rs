@@ -34,6 +34,9 @@ mod focus_navigation;
 #[path = "tests/keymap_dispatch.rs"]
 mod keymap_dispatch;
 
+#[path = "tests/hull_navigation.rs"]
+mod hull_navigation;
+
 struct PaletteActivationHarness {
     shell: gpui::Entity<super::AppShell>,
 }
