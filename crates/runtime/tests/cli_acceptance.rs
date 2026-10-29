@@ -1,5 +1,6 @@
 mod cli_help;
 mod cli_init;
+mod cli_missing_profile;
 mod cli_truncation;
 
 use std::{
