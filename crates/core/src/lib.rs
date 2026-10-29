@@ -7,6 +7,7 @@ pub mod mcp;
 pub mod messages;
 pub mod paths;
 pub mod scope;
+pub mod seat_model;
 pub mod seat_view;
 pub mod todo;
 pub mod usage;
@@ -43,6 +44,10 @@ pub use paths::{
     SourceRevision,
 };
 pub use scope::{Scope, ScopeError, TaskContext};
+pub use seat_model::{
+    InvalidSeatModelRoute, MAX_SEAT_MODEL_ROUTE_ID_BYTES, SeatModelRoute, SeatModelSelection,
+    SeatModelSelectionOutcome,
+};
 pub use seat_view::{
     AttentionReason, DeliveryGuardState, DeliveryPolicy, ExecutionState, HeldDeliveryDisposition,
     HeldDeliveryReason, HeldDeliveryRecord, HeldDeliveryRetirementReason, HeldDeliverySource,
