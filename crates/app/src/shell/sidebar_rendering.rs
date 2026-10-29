@@ -1344,7 +1344,11 @@ fn seats_sidebar_section(
 ) -> Vec<AnyElement> {
     use crate::project_home::ProjectHomeSection;
 
-    let mut rows = vec![sidebar_tree_group_heading("Seats", None, theme).into_any_element()];
+    let all_seats = seats.iter().cloned().enumerate().collect::<Vec<_>>();
+    let mut rows = vec![
+        sidebar_tree_group_heading("Seats", seat_question_count(home, &all_seats), theme)
+            .into_any_element(),
+    ];
     match (&home.pods, &home.seats) {
         (_, ProjectHomeSection::Failed(_)) => {
             rows.push(super::sidebar_rows::seats_retry_row(theme, shell));
@@ -1389,7 +1393,13 @@ fn seats_sidebar_section(
                         continue;
                     }
                     rows.push(
-                        sidebar_tree_group_heading(&pod.name, None, theme).into_any_element(),
+                        sidebar_tree_group_heading_at_depth(
+                            &pod.name,
+                            seat_question_count(home, &grouped),
+                            theme,
+                            2,
+                        )
+                        .into_any_element(),
                     );
                     register_sidebar_seat_targets(
                         window,
@@ -1421,7 +1431,13 @@ fn seats_sidebar_section(
                     .collect::<Vec<_>>();
                 if !ungrouped.is_empty() {
                     rows.push(
-                        sidebar_tree_group_heading("Ungrouped", None, theme).into_any_element(),
+                        sidebar_tree_group_heading_at_depth(
+                            "Ungrouped",
+                            seat_question_count(home, &ungrouped),
+                            theme,
+                            2,
+                        )
+                        .into_any_element(),
                     );
                     register_sidebar_seat_targets(
                         window,
@@ -1488,16 +1504,56 @@ fn register_sidebar_seat_targets(
     }
 }
 
+fn seat_question_count(
+    home: &crate::project_home::ProjectHomeModel,
+    seats: &[(usize, AppSeat)],
+) -> Option<usize> {
+    if !matches!(
+        home.seats,
+        crate::project_home::ProjectHomeSection::Ready(_)
+    ) {
+        return None;
+    }
+    let crate::project_home::ProjectHomeSection::Ready(questions) = &home.needs_you else {
+        return None;
+    };
+    if questions.next.is_some() {
+        return None;
+    }
+    Some(
+        questions
+            .rows
+            .iter()
+            .filter(|row| !home.snoozed.contains(&row.decision.request.id))
+            .filter(|row| {
+                let requester = row.decision.request.origin.requester.to_string();
+                seats.iter().any(|(_, seat)| seat.id == requester)
+            })
+            .count(),
+    )
+}
+
 fn sidebar_tree_group_heading(
     label: &str,
     count: Option<usize>,
     theme: &Theme,
 ) -> impl IntoElement {
+    sidebar_tree_group_heading_at_depth(label, count, theme, 1)
+}
+
+fn sidebar_tree_group_heading_at_depth(
+    label: &str,
+    count: Option<usize>,
+    theme: &Theme,
+    depth: u16,
+) -> impl IntoElement {
     h_flex()
         .w_full()
         .h(px(24.))
         .mt(px(6.))
-        .pl(px(36.))
+        .pl(px(crate::theme::SIDEBAR_TREE_LABEL_INSET
+            + crate::theme::spacing::MD
+                * f32::from(depth.saturating_sub(1))))
         .pr(px(12.))
         .items_center()
         .justify_between()
