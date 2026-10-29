@@ -94,26 +94,19 @@ pub(super) fn fixture_appearance(system_appearance: WindowAppearance) -> WindowA
     crate::theme::effective_appearance(system_appearance)
 }
 
-pub(super) fn palette_footer(
-    palette: &PaletteState,
-    notice: Option<&str>,
-    theme: &Theme,
-) -> impl IntoElement {
-    let footer_status = notice.map_or_else(
-        || match palette.selected_result() {
-            Some(result) => match &result.availability {
-                Availability::Unavailable(_) => "Unavailable".to_owned(),
-                Availability::Available => match &result.id {
-                    PaletteResultId::Seat(_) => "Open".to_owned(),
-                    PaletteResultId::PromptCommand(_) => "Use".to_owned(),
-                    PaletteResultId::Command(PaletteCommandId::ClearSearch) => "Clear".to_owned(),
-                    PaletteResultId::Command(_) => "Run".to_owned(),
-                },
+pub(super) fn palette_footer(palette: &PaletteState, theme: &Theme) -> impl IntoElement {
+    let footer_status = match palette.selected_result() {
+        Some(result) => match &result.availability {
+            Availability::Unavailable(_) => "Unavailable".to_owned(),
+            Availability::Available => match &result.id {
+                PaletteResultId::Seat(_) => "Open".to_owned(),
+                PaletteResultId::PromptCommand(_) => "Use".to_owned(),
+                PaletteResultId::Command(PaletteCommandId::ClearSearch) => "Clear".to_owned(),
+                PaletteResultId::Command(_) => "Run".to_owned(),
             },
-            None => "Run".to_owned(),
         },
-        str::to_owned,
-    );
+        None => "Run".to_owned(),
+    };
     let result_count = palette.result_count();
     let count_label = if result_count == 1 {
         "1 result".to_owned()
@@ -122,6 +115,7 @@ pub(super) fn palette_footer(
     };
     div()
         .h(px(32.0))
+        .flex_shrink_0()
         .w_full()
         .px(px(11.0))
         .flex()
@@ -146,6 +140,20 @@ pub(super) fn palette_footer(
                 .child("Close"),
         )
         .child(count_label)
+}
+
+pub(super) fn palette_notice(notice: &str, theme: &Theme) -> impl IntoElement {
+    div()
+        .w_full()
+        .flex_shrink_0()
+        .px(px(spacing::SM))
+        .py(px(spacing::XS))
+        .border_t_1()
+        .border_color(theme.border)
+        .text_size(px(LABEL_SIZE))
+        .text_color(theme.text_faint)
+        .whitespace_normal()
+        .child(notice.to_owned())
 }
 
 pub(super) fn truncate_palette_query(query: &str, max_chars: usize) -> String {
