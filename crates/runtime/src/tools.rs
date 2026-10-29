@@ -308,7 +308,13 @@ impl ToolRegistration {
             "project.read_file",
             serde_json::json!({
                 "type": "object",
-                "properties": {"path": {"type": "string"}},
+                "description": "Read UTF-8 project text. Path-only preserves the full read for small files. For large files set offset=0 and max_bytes<=65536, then pass returned next_offset and version. Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. Paged responses include exact coverage and a full observed-content hash, not an atomic snapshot. Pages never authorize whole-file edits.",
+                "properties": {
+                    "path": {"type": "string"},
+                    "offset": {"type": "integer", "minimum": 0},
+                    "max_bytes": {"type": "integer", "minimum": 4, "maximum": 65536},
+                    "version": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"}
+                },
                 "required": ["path"],
                 "additionalProperties": false
             }),
