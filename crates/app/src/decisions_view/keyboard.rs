@@ -23,7 +23,7 @@ impl DecisionsView {
             return true;
         }
         let focus = self.inbox_focus_at(forced_focus, window, cx);
-        if self.handle_inbox_tab_key(event, window, cx) {
+        if Self::handle_inbox_tab_key(event, window, cx) {
             return true;
         }
         // Native controls own plain activation keys. Keep Inbox commands on its
@@ -188,7 +188,6 @@ impl DecisionsView {
     // The editor's NoAction binding prevents text insertion, so perform the same
     // native traversal here instead of maintaining a separate detail-only cycle.
     pub(super) fn handle_inbox_tab_key(
-        &mut self,
         event: &gpui::KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
