@@ -203,3 +203,94 @@ async fn mark_uncertain_and_load(
 fn text_message(role: Role, text: String) -> Message {
     Message::new(MessageId::new(), role, vec![ContentBlock::Text { text }])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        Capability, HostProviderRouteSettings, Provider, ProviderError, ProviderFuture,
+        ProviderRegistration, ProviderStream, Route, RouteCapabilities,
+    };
+    use hull_providers::{CapabilityAvailability, ProviderId, RouteId};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct FailingProvider(Arc<AtomicUsize>);
+
+    impl Provider for FailingProvider {
+        fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+            [Capability::Streaming].into_iter().collect()
+        }
+
+        fn stream(
+            &self,
+            _request: ProviderRequest,
+            _cancellation: CancellationToken,
+        ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Err(ProviderError::Transient) })
+        }
+    }
+
+    #[tokio::test]
+    async fn ambiguous_host_provider_failure_is_uncertain_and_not_replayed() {
+        let directory = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let route_id = RouteId::from("host-failure-test");
+        let route = Route::new(
+            route_id.clone(),
+            ProviderId::from("fixture"),
+            "https://provider.invalid",
+            "fixture-model",
+            None,
+            RouteCapabilities {
+                required: [Capability::Streaming].into_iter().collect(),
+                available: [Capability::Streaming].into_iter().collect(),
+            },
+        );
+        let runtime = Runtime::new(
+            hull_store::Store::open(directory.path().join("store.sqlite")).unwrap(),
+            directory.path().join("artifacts"),
+            vec![route],
+            vec![ProviderRegistration {
+                id: ProviderId::from("fixture"),
+                name: "Fixture provider".into(),
+                adapter: Arc::new(FailingProvider(calls.clone())),
+            }],
+        )
+        .unwrap();
+        runtime
+            .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+                default_route: Some(route_id),
+                ..HostProviderRouteSettings::default()
+            })
+            .unwrap();
+
+        let command_id = CommandId::new();
+        let first = runtime
+            .send_host_conversation_message(
+                command_id,
+                "Keep this message".into(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(first.turn.state, HostConversationTurnState::Uncertain);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        let replay = runtime
+            .send_host_conversation_message(
+                command_id,
+                "Keep this message".into(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert!(!replay.admitted_new);
+        assert_eq!(replay.turn.state, HostConversationTurnState::Uncertain);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+}
