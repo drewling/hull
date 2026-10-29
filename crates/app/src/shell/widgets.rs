@@ -931,6 +931,7 @@ fn projects_rail_button(
                 .ghost()
                 .tab_stop(false)
                 .size(px(crate::sidebar::RAIL_BUTTON))
+                .p_0()
                 .accessibility_label(accessibility_label)
                 .tooltip("Projects")
                 .child(

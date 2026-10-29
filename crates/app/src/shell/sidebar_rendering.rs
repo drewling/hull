@@ -40,7 +40,6 @@ pub(super) fn project_list_rows(
                 .min_h_0()
                 .track_scroll(&scroll_handle)
                 .overflow_y_scroll()
-                .vertical_scrollbar(&scroll_handle)
                 .pt(px(crate::theme::SIDEBAR_TREE_VIEWPORT_TOP_INSET))
                 .pb(px(crate::theme::SIDEBAR_TREE_VIEWPORT_BOTTOM_INSET))
         })
@@ -274,11 +273,11 @@ pub(super) fn project_list_rows(
                     match event.keystroke.key.as_str() {
                         "up" if active && project_overlay_open => {
                             window.focus_prev(cx);
-                            row_scroll_handle.scroll_to_item(row_scroll_index.saturating_sub(1));
+                            row_scroll_handle.scroll_to_item(row_scroll_index);
                         }
                         "up" => {
                             window.focus_prev(cx);
-                            row_scroll_handle.scroll_to_item(row_scroll_index.saturating_sub(1));
+                            row_scroll_handle.scroll_to_item(row_scroll_index);
                         }
                         "down" => {
                             if active && project_overlay_open {
@@ -522,7 +521,11 @@ pub(super) fn project_list_rows(
                 }),
         );
     }
-    rows
+    // ScrollbarLayer is a child too. Append it after the indexed content so
+    // keyboard targets address rows rather than the preceding scrollbar layer.
+    rows.when(selection.project_overlay_open, |rows| {
+        rows.vertical_scrollbar(&scroll_handle)
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
