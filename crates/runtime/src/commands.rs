@@ -16,7 +16,9 @@ use thiserror::Error;
 
 const MAX_COMMANDS: usize = 384;
 const MAX_COMMAND_BYTES: u64 = 128 * 1024;
-const MAX_COMMAND_METADATA_BYTES: u64 = 8 * 1024;
+const MAX_COMMAND_METADATA_BYTES: usize = 8 * 1024;
+// Three bytes are enough to validate a four-byte UTF-8 scalar split at the cap.
+const MAX_COMMAND_METADATA_READ_BYTES: u64 = 8 * 1024 + 3;
 const MAX_CONTEXT_FILE_BYTES: u64 = 64 * 1024;
 const MAX_ARGUMENTS: usize = 64;
 const MAX_ARGUMENT_BYTES: usize = 16 * 1024;
@@ -595,7 +597,7 @@ fn command_description(
     };
     let mut bytes = Vec::new();
     if file
-        .take(MAX_COMMAND_METADATA_BYTES)
+        .take(MAX_COMMAND_METADATA_READ_BYTES)
         .read_to_end(&mut bytes)
         .is_err()
     {
@@ -606,13 +608,24 @@ fn command_description(
         });
         return fallback;
     }
-    let prefix = match std::str::from_utf8(&bytes) {
-        Ok(prefix) => prefix,
+    let prefix_bytes = &bytes[..bytes.len().min(MAX_COMMAND_METADATA_BYTES)];
+    let valid_prefix_len = match std::str::from_utf8(prefix_bytes) {
+        Ok(_) => prefix_bytes.len(),
         Err(error) if error.error_len().is_none() => {
-            let Ok(prefix) = std::str::from_utf8(&bytes[..error.valid_up_to()]) else {
-                return fallback;
+            let lookahead_proves_truncation = match std::str::from_utf8(&bytes) {
+                Ok(_) => true,
+                Err(lookahead_error) => lookahead_error.valid_up_to() >= MAX_COMMAND_METADATA_BYTES,
             };
-            prefix
+            if lookahead_proves_truncation {
+                error.valid_up_to()
+            } else {
+                diagnostics.push(CommandDiagnostic {
+                    source: path.to_path_buf(),
+                    message: format!("command metadata in {source_label} could not be read"),
+                    kind: CommandDiagnosticKind::IncompleteDiscovery,
+                });
+                return fallback;
+            }
         }
         Err(_) => {
             diagnostics.push(CommandDiagnostic {
@@ -622,6 +635,9 @@ fn command_description(
             });
             return fallback;
         }
+    };
+    let Ok(prefix) = std::str::from_utf8(&prefix_bytes[..valid_prefix_len]) else {
+        return fallback;
     };
     let mut lines = prefix.lines();
     if lines.next().is_none_or(|line| line.trim() != "---") {
@@ -918,8 +934,7 @@ mod tests {
         fs::create_dir_all(&commands).unwrap();
 
         let mut content = b"---\ndescription: ".to_vec();
-        let metadata_limit = usize::try_from(MAX_COMMAND_METADATA_BYTES).unwrap();
-        content.resize(metadata_limit - 1, b'a');
+        content.resize(MAX_COMMAND_METADATA_BYTES - 1, b'a');
         content.extend_from_slice("é\n---\nbody".as_bytes());
         assert!(std::str::from_utf8(&content).is_ok());
         fs::write(commands.join("long-metadata.md"), content).unwrap();
@@ -933,6 +948,47 @@ mod tests {
                 .any(|entry| entry.name == "long-metadata")
         );
         assert_eq!(registry.incomplete_discovery_warning(), None);
+    }
+
+    #[test]
+    fn incomplete_utf8_at_eof_is_reported_even_at_metadata_cap() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let commands = project.join(".agents/commands");
+        fs::create_dir_all(&commands).unwrap();
+
+        let short_invalid = b"---\ndescription: \xc3";
+        fs::write(commands.join("short-invalid.md"), short_invalid).unwrap();
+
+        let mut cap_invalid = b"---\ndescription: ".to_vec();
+        cap_invalid.resize(MAX_COMMAND_METADATA_BYTES - 1, b'a');
+        cap_invalid.push(0xc3);
+        assert_eq!(cap_invalid.len(), MAX_COMMAND_METADATA_BYTES);
+        fs::write(commands.join("cap-invalid.md"), cap_invalid).unwrap();
+
+        let registry = CommandRegistry::discover(Some(&project), None, &SkillRegistry::default());
+        let incomplete = registry
+            .diagnostics()
+            .iter()
+            .filter(|diagnostic| diagnostic.kind == CommandDiagnosticKind::IncompleteDiscovery)
+            .collect::<Vec<_>>();
+
+        assert_eq!(incomplete.len(), 2);
+        assert!(incomplete.iter().any(|diagnostic| {
+            diagnostic
+                .source
+                .file_name()
+                .is_some_and(|name| name == "short-invalid.md")
+        }));
+        assert!(incomplete.iter().any(|diagnostic| {
+            diagnostic
+                .source
+                .file_name()
+                .is_some_and(|name| name == "cap-invalid.md")
+        }));
+        let warning = registry.incomplete_discovery_warning().unwrap();
+        assert!(warning.contains("project .agents/commands"));
+        assert!(!warning.contains(temp.path().to_string_lossy().as_ref()));
     }
 
     #[test]
