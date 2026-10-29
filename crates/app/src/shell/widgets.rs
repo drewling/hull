@@ -563,13 +563,21 @@ pub(super) fn inbox_row(
     count: crate::decisions::InboxCountState,
 ) -> impl IntoElement {
     let muted = theme.text_muted;
-    let trailing = match visible_inbox_count(count) {
-        Some(count) => div()
+    let trailing = if inbox_count_is_unknown(count) {
+        div()
             .text_size(px(META_SIZE))
-            .text_color(muted)
-            .child(count.to_string())
-            .into_any_element(),
-        None => div().into_any_element(),
+            .text_color(theme.status_waiting)
+            .child("Unknown")
+            .into_any_element()
+    } else {
+        match visible_inbox_count(count) {
+            Some(count) => div()
+                .text_size(px(META_SIZE))
+                .text_color(muted)
+                .child(count.to_string())
+                .into_any_element(),
+            None => div().into_any_element(),
+        }
     };
     HullRow::new("sidebar-inbox", theme)
         .selected(active)
@@ -579,7 +587,11 @@ pub(super) fn inbox_row(
         .px(px(crate::sidebar::ROW_PAD_X))
         .py_0()
         .text_size(px(BODY_SIZE))
-        .accessibility_label("Inbox")
+        .accessibility_label(if inbox_count_is_unknown(count) {
+            "Inbox, count unknown"
+        } else {
+            "Inbox"
+        })
         .on_click(|_, window, cx| {
             window.dispatch_action(Box::new(crate::decisions_view::ShowInbox), cx);
         })
@@ -609,16 +621,8 @@ pub(super) fn visible_inbox_count(count: crate::decisions::InboxCountState) -> O
     }
 }
 
-pub(super) fn displayed_inbox_count(
-    count: crate::decisions::InboxCountState,
-    snoozed_count: usize,
-) -> crate::decisions::InboxCountState {
-    match count {
-        crate::decisions::InboxCountState::Ready(count) => {
-            crate::decisions::InboxCountState::Ready(count.saturating_sub(snoozed_count))
-        }
-        other => other,
-    }
+pub(super) fn inbox_count_is_unknown(count: crate::decisions::InboxCountState) -> bool {
+    count == crate::decisions::InboxCountState::Failed
 }
 
 pub(super) fn narrow_sidebar(

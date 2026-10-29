@@ -1,5 +1,7 @@
 use std::{
+    fs,
     path::Path,
+    process::Command,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -24,6 +26,28 @@ use hull_runtime::{
 use hull_store::Store;
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
+
+#[test]
+fn auth_status_fails_instead_of_reporting_signed_out_when_credential_metadata_is_unreadable() {
+    let scratch = TempDir::new().unwrap();
+    let data_dir = scratch.path().join("hull-data");
+    hull_runtime::initialize_host_provider_routes(&data_dir).unwrap();
+    fs::write(data_dir.join("provider-auth.json"), b"not json").unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_hull"))
+        .args(["auth", "status", "--json"])
+        .env("HULL_DATA_DIR", &data_dir)
+        .env("HOME", scratch.path().join("home"))
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    assert_eq!(output.stdout, b"");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("could not inspect OAuth credential status"));
+    assert!(!stderr.contains("not json"));
+    assert!(!stderr.contains("signed_in"));
+}
 
 struct ReplyProvider(Arc<AtomicUsize>);
 

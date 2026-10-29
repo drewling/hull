@@ -189,7 +189,7 @@ use lifecycle::{IdleDecision, IdlePolicy};
 use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;
 #[cfg(test)]
-use project_shell::project_shell_timeout_seconds;
+use project_shell::{project_shell_timeout_seconds, validate_project_shell_arguments};
 use skills::SkillRegistry;
 use std::{
     collections::{HashMap, HashSet},
@@ -216,8 +216,6 @@ const OWNER_LEASE_SECONDS: i64 = 300;
 pub const WAKE_OWNER_LEASE_SECONDS: i64 = OWNER_LEASE_SECONDS;
 const OWNER_RENEW_INTERVAL_SECONDS: u64 = 60;
 const PROVISIONAL_CAPACITY: usize = 128;
-const DEFAULT_PROJECT_SHELL_TIMEOUT_SECONDS: u64 = 10 * 60;
-const MAX_PROJECT_SHELL_TIMEOUT_SECONDS: u64 = 24 * 60 * 60;
 const LEGACY_SEAT_SYSTEM_PROMPT: &str = "Never do any of these without asking the user first: spend money, send anything client-facing, do irreversible harm outside the project, or send data to providers or sources the user did not configure.";
 const DEFAULT_SEAT_SYSTEM_PROMPT: &str = "Avoid irreversible harm outside the project and think twice before anything that cannot be undone.";
 
@@ -415,6 +413,8 @@ enum GenerateOutcome {
     },
 }
 
+const MAX_DECISION_PROJECT_CONTEXT: usize = 10_000;
+
 /// Host-constructed read scope for local-user decision pages.
 ///
 /// The application must derive this project allowlist from its current local-owner/project
@@ -436,7 +436,9 @@ impl DecisionReadContext {
     pub fn for_local_user(mut authorized_projects: Vec<ProjectId>) -> Result<Self, RuntimeError> {
         authorized_projects.sort_unstable();
         authorized_projects.dedup();
-        if authorized_projects.is_empty() || authorized_projects.len() > 100 {
+        if authorized_projects.is_empty()
+            || authorized_projects.len() > MAX_DECISION_PROJECT_CONTEXT
+        {
             return Err(RuntimeError::InvalidDecisionReadContext);
         }
         Ok(Self {
