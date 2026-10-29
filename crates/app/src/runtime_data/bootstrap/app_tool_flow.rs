@@ -3,7 +3,7 @@ use futures_util::stream;
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
     ProjectRelativePath, ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision,
-    TaskId, TodoItem, TodoItemId, TodoStatus,
+    TaskId, TodoItem, TodoItemId, TodoStatus, ToolOutcome,
 };
 use hull_runtime::{
     Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, Provider,
@@ -82,6 +82,10 @@ impl Provider for AppToolFlowProvider {
                             }),
                         ),
                         ("project.read_file", json!({"path": "src/main.rs"})),
+                        (
+                            "web_search",
+                            json!({"query": "shared host test", "max_results": 1}),
+                        ),
                     ],
                 ),
                 1 => tool_events(
@@ -173,13 +177,15 @@ fn tool_events(
     clippy::too_many_lines,
     reason = "One acceptance scenario connects app dispatch, shared tool execution, transcript, and saved projection."
 )]
-async fn app_dispatched_seat_uses_shared_project_tools_and_persists_completed_todos() {
+async fn app_dispatched_seat_uses_shared_web_search_and_project_tools() {
     let temp = tempfile::tempdir().unwrap();
     let project_root = temp.path().join("project");
     let data_dir = temp.path().join("data");
     fs::create_dir_all(project_root.join("src")).unwrap();
     fs::create_dir_all(&data_dir).unwrap();
     fs::write(project_root.join("src/main.rs"), "fn main() { BEFORE }\n").unwrap();
+    // An empty host-owned provider list exercises dispatch without credentials or HTTP.
+    fs::write(data_dir.join("web-search.json"), r#"{"providers":[]}"#).unwrap();
 
     let project = ProjectId::new();
     let candidate_seat = SeatId::new();
@@ -304,6 +310,7 @@ async fn app_dispatched_seat_uses_shared_project_tools_and_persists_completed_to
     for required in [
         "todo",
         "project.read_file",
+        "web_search",
         "project.edit",
         "project.grep",
         "project.glob",
@@ -349,6 +356,47 @@ async fn app_dispatched_seat_uses_shared_project_tools_and_persists_completed_to
         .transcript_content_page(project, started.run, None, 50, 64 * 1024)
         .await
         .unwrap();
+    let web_search_call_id = transcript
+        .blocks
+        .iter()
+        .flat_map(|block| block.message.content())
+        .find_map(|content| match content {
+            ContentBlock::ToolCall(call)
+                if call.name() == "web_search"
+                    && call.arguments()["query"] == "shared host test" =>
+            {
+                Some(call.id())
+            }
+            _ => None,
+        })
+        .expect("transcript contains the web_search invocation");
+    let web_search_result = transcript
+        .blocks
+        .iter()
+        .flat_map(|block| block.message.content())
+        .find_map(|content| match content {
+            ContentBlock::ToolResult(result) if result.call_id() == web_search_call_id => {
+                Some(result)
+            }
+            _ => None,
+        })
+        .expect("transcript persists a result for the web_search invocation");
+    let ToolOutcome::Success { content } = web_search_result.outcome() else {
+        panic!(
+            "unexpected web_search outcome: {:?}",
+            web_search_result.outcome()
+        );
+    };
+    let search_result = content
+        .iter()
+        .find_map(|block| match block {
+            ContentBlock::Text { text } => serde_json::from_str::<serde_json::Value>(text).ok(),
+            _ => None,
+        })
+        .expect("web_search result contains structured JSON");
+    assert_eq!(search_result["query"], "shared host test");
+    assert_eq!(search_result["status"], "unavailable");
+
     let transcript_dump = format!("{:?}", transcript.blocks);
     for expected in [
         "todo",
