@@ -433,6 +433,9 @@ impl SeatView {
 
     pub(crate) fn set_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {
         self.theme = *theme;
+        self.transcript.update(cx, |transcript, cx| {
+            transcript.set_theme(theme, cx);
+        });
         self.todo_view.update(cx, |todo_view, cx| {
             todo_view.set_theme(theme, cx);
         });
