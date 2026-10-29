@@ -38,7 +38,6 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Remove duplicate first-load transcript messages: Loading transcript plus Loading transcript entries (comment 6409682153). #599, ui-impl, UI.
 - Closed by #657: the malformed-keymap state shows one Open keymap file action, in the error banner (offscreen before/after capture in #657). #621, design-designer, UI.
 - Visually verify routine-editor and delete-dialog token changes; #622 checked them by diff only because its capture click did not open the editor. #622, design-designer, UI.
-- Adopt shared list stepping in Shortcuts, without treating local text editing as a command binding. #635, ui-impl-2, UI.
 - Adopt shared list rows/stepping/age formatting in What Hull has learned where still hand-rolled. #635, ui-impl, UI.
 - Replace remaining hand-rolled shell focus-cycle/seat-index clamps with the scoped shared navigation helpers. #635, ui-impl-2, UI.
 - Extend shared loading/empty/error states to project home and seat view; Inbox now adopts the shared states, while #643 is Routines-only. #635/#643, ui-impl, UI.
