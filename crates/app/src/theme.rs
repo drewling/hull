@@ -297,6 +297,8 @@ pub const PROJECT_COUNT_BADGE_MIN_WIDTH: f32 = 12.0;
 pub const PROJECT_COUNT_BADGE_PAD_X: f32 = 3.0;
 pub const PROJECT_COUNT_BADGE_TEXT_SIZE: f32 = 9.0;
 pub const PROJECT_COUNT_BADGE_DOT_SIZE: f32 = 6.0;
+pub const PROJECT_COUNT_BADGE_RAIL_OFFSET: f32 = 6.0;
+pub const PROJECT_COUNT_BADGE_RING_WIDTH: f32 = 2.0;
 /// The coloured status dot in chips and rows.
 pub const STATUS_DOT_SIZE: f32 = 6.0;
 /// The seat chat column (seat-view spec: centred, max 720).

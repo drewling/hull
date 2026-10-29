@@ -1,3 +1,4 @@
+use super::project_badge::{ProjectBadge, project_count_badge};
 use super::sidebar_rendering::project_list_rows;
 use super::*;
 use gpui::StatefulInteractiveElement;
@@ -8,12 +9,6 @@ use gpui_component::scroll::ScrollableElement;
 pub(super) enum SidebarOverlayAnchor {
     Sidebar,
     Rail,
-}
-
-#[derive(Clone, Copy)]
-enum ProjectBadge {
-    Count(usize),
-    Dot,
 }
 
 pub(super) fn disconnected_banner_visible(snapshot: &AppSnapshot) -> bool {
@@ -940,7 +935,7 @@ fn projects_rail_button(
                 .tooltip("Projects")
                 .child(
                     div()
-                        .size(px(RAIL_ICON_BOX_SIZE))
+                        .size(px(RAIL_ICON_SIZE))
                         .relative()
                         .flex()
                         .items_center()
@@ -997,38 +992,6 @@ fn projects_rail_button(
             cx.stop_propagation();
         })
         .child(button)
-}
-
-fn project_count_badge(badge: ProjectBadge, theme: &Theme) -> AnyElement {
-    match badge {
-        ProjectBadge::Count(count) => div()
-            .absolute()
-            .top(px(spacing::XXXS))
-            .right(px(spacing::XXXS))
-            .min_w(px(PROJECT_COUNT_BADGE_MIN_WIDTH))
-            .h(px(PROJECT_COUNT_BADGE_HEIGHT))
-            .px(px(PROJECT_COUNT_BADGE_PAD_X))
-            .rounded_full()
-            .bg(theme.accent)
-            .text_color(theme.bg)
-            .text_size(px(PROJECT_COUNT_BADGE_TEXT_SIZE))
-            .line_height(px(PROJECT_COUNT_BADGE_HEIGHT))
-            .text_center()
-            .child(if count > 9 {
-                "9+".to_owned()
-            } else {
-                count.to_string()
-            })
-            .into_any_element(),
-        ProjectBadge::Dot => div()
-            .absolute()
-            .top(px(spacing::XXS))
-            .right(px(spacing::XXS))
-            .size(px(PROJECT_COUNT_BADGE_DOT_SIZE))
-            .rounded_full()
-            .bg(theme.accent)
-            .into_any_element(),
-    }
 }
 
 pub(super) fn rail_destination_button(
