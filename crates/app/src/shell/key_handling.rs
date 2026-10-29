@@ -65,9 +65,6 @@ impl AppShell {
         if self.handle_user_model_tab(&normalized_key, event, window, cx) {
             return;
         }
-        if self.destination == AppDestination::HullConversation {
-            return;
-        }
         let can_dismiss_import_notice = normalized_key == "escape"
             && !event.is_held
             && self.portable_import_notice.is_some()
@@ -76,11 +73,15 @@ impl AppShell {
                 .new_work
                 .as_ref()
                 .is_none_or(|composer| !composer.read(cx).is_open());
-        if self.destination == AppDestination::Inbox {
-            let inbox_handles_escape = self
-                .inbox
-                .as_ref()
-                .is_some_and(|inbox| inbox.read(cx).shell_should_defer_escape());
+        if matches!(
+            self.destination,
+            AppDestination::Inbox | AppDestination::HullConversation
+        ) {
+            let inbox_handles_escape = self.destination == AppDestination::Inbox
+                && self
+                    .inbox
+                    .as_ref()
+                    .is_some_and(|inbox| inbox.read(cx).shell_should_defer_escape());
             if can_dismiss_import_notice && !inbox_handles_escape {
                 self.portable_import_notice = None;
                 window.prevent_default();
