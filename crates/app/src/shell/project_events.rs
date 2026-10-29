@@ -936,16 +936,33 @@ mod tests {
     }
 
     #[gpui::test]
-    fn global_project_feed_refreshes_mounted_inbox_after_external_decision(
+    fn global_inbox_count_includes_projects_beyond_sidebar_page(
         test_cx: &mut gpui::TestAppContext,
     ) {
         let root = tempfile::tempdir().expect("test data directory");
-        let (executor, runtime) = runtime_and_executor(root.path());
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("Runtime executor starts");
+        let store = Store::open(root.path().join("hull.sqlite")).expect("test Store opens");
+        for index in 0..500 {
+            store
+                .create_project(
+                    CommandId::new(),
+                    ProjectId::new(),
+                    &format!("Filler {index:03}"),
+                )
+                .expect("filler project is persisted");
+        }
+        let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![])
+            .expect("Runtime starts");
         let (project, _) = open_test_project(&executor, &runtime, root.path(), "Global Inbox");
-        let first_decision = create_routed_decision(&executor, &runtime, project, "First question");
+        create_routed_decision(&executor, &runtime, project, "First question");
         let initial = executor
             .block_on(runtime.project_list_snapshot(0, 500))
             .expect("initial global project snapshot loads");
+        assert!(initial.page.next_offset.is_some());
+        assert!(!initial.page.projects.iter().any(|item| item.id == project));
         let data = runtime_data(runtime.clone(), &executor, project, "Global Inbox");
         test_cx.update(gpui_kit::init);
         let (harness, window) = test_cx.add_window_view(shell_harness_view);
@@ -962,37 +979,33 @@ mod tests {
             });
         });
 
-        wait_for_inbox_decision(|| {
-            pump_runtime_window(&executor, window);
-            mounted_inbox_contains(window, &harness, first_decision)
-        });
-        let second_decision =
-            create_routed_decision(&executor, &runtime, project, "Second question");
-        wait_for_inbox_decision(|| {
-            pump_runtime_window(&executor, window);
-            mounted_inbox_contains(window, &harness, second_decision)
-        });
+        assert_eq!(
+            window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count),
+            crate::decisions::InboxCountState::Loading,
+            "an incomplete sidebar must not publish a partial count"
+        );
 
-        let deadline = Instant::now() + Duration::from_secs(5);
+        for index in 1..105 {
+            create_routed_decision(&executor, &runtime, project, &format!("Question {index}"));
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             pump_runtime_window(&executor, window);
-            let count_updated = window.update(|_, cx| {
-                harness.read(cx).shell.read(cx).inbox_count
-                    == crate::decisions::InboxCountState::Ready(2)
-            });
-            if count_updated {
+            let count_state = window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count);
+            if count_state == crate::decisions::InboxCountState::Ready(105) {
                 break;
             }
             assert!(
                 Instant::now() < deadline,
-                "global Inbox count did not refresh"
+                "global Inbox count did not refresh, last state: {count_state:?}"
             );
         }
 
         window.update(|_, cx| {
             let shell = harness.read(cx).shell.read(cx);
             assert!(shell.destination == super::super::AppDestination::Inbox);
-            assert!(shell.project_items.iter().any(|item| item.id == project));
+            assert!(!shell.project_items.iter().any(|item| item.id == project));
         });
         executor
             .block_on(runtime.shutdown(ShutdownMode::Drain))

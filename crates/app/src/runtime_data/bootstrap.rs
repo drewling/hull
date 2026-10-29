@@ -1208,6 +1208,21 @@ impl RuntimeProjectData {
         .await
     }
 
+    pub(crate) async fn project_list_changes_through(
+        &self,
+        cursor: EventCursor,
+        high_water: EventCursor,
+    ) -> Result<ProjectListChangePage, ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        self.run_on_executor(async move {
+            runtime
+                .project_list_changes_through(cursor, high_water)
+                .await
+                .map_err(ProjectLoadError::from)
+        })
+        .await
+    }
+
     #[allow(
         dead_code,
         reason = "Consumed by the connected-provider sidebar surface"

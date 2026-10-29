@@ -77,7 +77,14 @@ impl AppShell {
                         // not a trustworthy basis for the global Inbox count.
                         RefreshResult::Retry
                     } else {
-                        refresh_inbox_after_page(&data, &this, cx, &inbox_projects).await
+                        refresh_inbox_after_page(
+                            &data,
+                            &this,
+                            cx,
+                            &inbox_projects,
+                            page.next_cursor,
+                        )
+                        .await
                     };
                     match (project_list_result, inbox_result) {
                         (RefreshResult::Applied, RefreshResult::Applied) => {
@@ -134,7 +141,7 @@ async fn refresh_project_list_after_page(
         }
     };
 
-    let window = load_consistent_project_window(data, target, required_cursor).await;
+    let window = load_consistent_project_window(data, Some(target), required_cursor).await;
     match this.update(cx, |shell, cx| {
         shell.project_list_refreshing = false;
         shell.project_list_loading = false;
@@ -161,31 +168,47 @@ async fn refresh_inbox_after_page(
     this: &gpui::WeakEntity<AppShell>,
     cx: &mut gpui::AsyncApp,
     changed_projects: &[hull_core::ProjectId],
+    required_cursor: EventCursor,
 ) -> RefreshResult {
-    let Ok((projects, epoch, inbox_refresh)) = this.update(cx, |shell, cx| {
+    let Ok((epoch, inbox_refresh)) = this.update(cx, |shell, cx| {
         shell.inbox_count_epoch = shell.inbox_count_epoch.wrapping_add(1);
         let epoch = shell.inbox_count_epoch;
         shell.inbox_count = crate::decisions::InboxCountState::Loading;
-        let projects = super::inbox_count_project_ids(&shell.project_items);
         let inbox_refresh = shell.inbox.as_ref().map(|inbox| {
             inbox.update(cx, |inbox, cx| {
                 inbox.refresh_external_projects(changed_projects, cx)
             })
         });
-        (projects, epoch, inbox_refresh)
+        (epoch, inbox_refresh)
     }) else {
         return RefreshResult::Stale;
     };
 
+    let projects =
+        if let Ok(window) = load_consistent_project_window(data, None, required_cursor).await {
+            super::inbox_count_project_ids(&window.projects)
+        } else {
+            let _ = this.update(cx, |shell, cx| {
+                if shell.inbox_count_epoch == epoch {
+                    shell.inbox_count = crate::decisions::InboxCountState::Failed;
+                    cx.notify();
+                }
+            });
+            return RefreshResult::Retry;
+        };
     let count = data.load_inbox_count(projects).await;
-    let count_succeeded = count.result.is_ok();
+    let view_succeeded = match inbox_refresh {
+        Some(refresh) => refresh.await.unwrap_or(false),
+        None => true,
+    };
+    let ready_count = count.result.ok().filter(|_| view_succeeded);
     let applied = this.update(cx, |shell, cx| {
         if shell.inbox_count_epoch != epoch {
             return false;
         }
-        shell.inbox_count = match count.result {
-            Ok(count) => crate::decisions::InboxCountState::Ready(count),
-            Err(_) => crate::decisions::InboxCountState::Failed,
+        shell.inbox_count = match ready_count {
+            Some(count) => crate::decisions::InboxCountState::Ready(count),
+            None => crate::decisions::InboxCountState::Failed,
         };
         cx.notify();
         true
@@ -196,11 +219,7 @@ async fn refresh_inbox_after_page(
         Ok(true) => {}
     }
 
-    let view_succeeded = match inbox_refresh {
-        Some(refresh) => refresh.await.unwrap_or(false),
-        None => true,
-    };
-    if count_succeeded && view_succeeded {
+    if ready_count.is_some() {
         RefreshResult::Applied
     } else {
         RefreshResult::Retry
@@ -209,7 +228,7 @@ async fn refresh_inbox_after_page(
 
 async fn load_consistent_project_window(
     data: &RuntimeProjectData,
-    target_count: usize,
+    target_count: Option<usize>,
     required_cursor: EventCursor,
 ) -> Result<ProjectListWindow, ProjectLoadError> {
     for _ in 0..PROJECT_LIST_RELOAD_ATTEMPTS {
@@ -223,7 +242,7 @@ async fn load_consistent_project_window(
         let mut projects = first.page.projects;
         let mut next_offset = first.page.next_offset;
 
-        while projects.len() < target_count {
+        while next_offset.is_some() && target_count.is_none_or(|target| projects.len() < target) {
             let Some(offset) = next_offset else {
                 break;
             };
@@ -238,7 +257,7 @@ async fn load_consistent_project_window(
             projects.extend(page.page.projects);
             next_offset = page.page.next_offset;
         }
-        if projects.len() < target_count && next_offset.is_some() {
+        if target_count.is_some_and(|target| projects.len() < target && next_offset.is_some()) {
             continue;
         }
 
@@ -246,6 +265,7 @@ async fn load_consistent_project_window(
         let mut changed_during_load = false;
         while scan_cursor < last_cursor {
             let page = data.project_list_changes_after(scan_cursor).await?;
+            let high_water = page.high_water;
             if !page.changed_projects.is_empty() {
                 changed_during_load = true;
                 break;
@@ -255,6 +275,20 @@ async fn load_consistent_project_window(
                 break;
             }
             scan_cursor = page.next_cursor;
+            let mut page = page;
+            while page.has_more && scan_cursor < last_cursor {
+                page = data
+                    .project_list_changes_through(scan_cursor, high_water)
+                    .await?;
+                if !page.changed_projects.is_empty() || page.next_cursor <= scan_cursor {
+                    changed_during_load = true;
+                    break;
+                }
+                scan_cursor = page.next_cursor;
+            }
+            if changed_during_load {
+                break;
+            }
         }
         if !changed_during_load {
             return Ok(ProjectListWindow {

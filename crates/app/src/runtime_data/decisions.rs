@@ -2,8 +2,8 @@
 use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
 use crate::decisions::AnswerRejection;
 use hull_core::{
-    CommandId, DecisionId, DecisionSnapshot, EvidenceEpisode, EvidenceEpisodeId, ModelScope,
-    ProjectId, UserModelId,
+    CommandId, DecisionId, DecisionSnapshot, EventCursor, EvidenceEpisode, EvidenceEpisodeId,
+    ModelScope, ProjectId, UserModelId,
 };
 use hull_runtime::{
     AnswerDecisionInput, CommitReceipt, DecisionHistoryCursor, DecisionHistoryPage,
@@ -132,6 +132,9 @@ impl RuntimeProjectData {
 
     /// Counts every waiting decision across the authorized project set, following bounded pages.
     pub async fn load_inbox_count(&self, projects: Vec<ProjectId>) -> InboxCountOutcome {
+        if projects.is_empty() {
+            return InboxCountOutcome { result: Ok(0) };
+        }
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
             ReadAdmission::Busy => {
@@ -182,6 +185,16 @@ impl RuntimeProjectData {
         filter: DecisionInboxFilter,
         cursor: Option<DecisionInboxCursor>,
     ) -> InboxLoadOutcome {
+        if projects.is_empty() {
+            return InboxLoadOutcome {
+                request,
+                result: Ok(DecisionInboxPage {
+                    decisions: Vec::new(),
+                    high_water: EventCursor::ZERO,
+                    next: None,
+                }),
+            };
+        }
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(g) => g,
             ReadAdmission::Busy => {
@@ -568,7 +581,7 @@ mod tests {
             DecisionInboxFilter::WaitingOnYou,
             None,
         ));
-        assert!(matches!(invalid.result, Err(ProjectLoadError::Runtime(_))));
+        assert_eq!(invalid.result.unwrap().decisions, Vec::default());
         assert_eq!(
             block_on_without_tokio(data.load_decision_notifications(projects.clone(), None))
                 .unwrap()

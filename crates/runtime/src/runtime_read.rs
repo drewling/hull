@@ -87,6 +87,10 @@ impl Runtime {
     /// `Ok(None)` means the decision is missing or the project is outside the authorized set.
     /// Other Store, worker-admission, and shutdown failures remain errors so callers can keep the
     /// prior snapshot and report that its status is unknown.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Runtime or Store error if the read cannot be completed.
     pub async fn get_decision(
         &self,
         context: &DecisionReadContext,
