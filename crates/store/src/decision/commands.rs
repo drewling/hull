@@ -686,7 +686,7 @@ impl Store {
             }
             match answer.origin {
                 AnswerOrigin::Automatic { .. } => {
-                    let (policy, _) = crate::away::load_presence(&transaction)?;
+                    let (policy, _) = crate::away::load_presence(&transaction, None)?;
                     if policy.mode != hull_core::PresenceMode::Away {
                         return Err(StoreError::AutonomyNotEnabled);
                     }
