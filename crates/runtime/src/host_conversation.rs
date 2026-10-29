@@ -12,7 +12,6 @@ use tokio_util::sync::CancellationToken;
 const HOST_SYSTEM_PROMPT: &str = "You are Hull, the app-wide assistant. You can have a general conversation, but you cannot access projects, files, seats, or tools from this conversation. Do not claim to have taken project actions.";
 const NO_PROVIDER_FAILURE: &str =
     "No provider is configured. Connect a provider in Settings, then try again.";
-const PROVIDER_FAILURE: &str = "The provider could not complete this reply. Check the provider connection in Settings, then send a new message.";
 const EMPTY_REPLY_FAILURE: &str = "The provider returned no reply. Try sending a new message.";
 
 /// Result of a host-conversation submission. `admitted_new` is false for a durable replay.
@@ -137,20 +136,8 @@ impl Runtime {
         } {
             Some(stream) => stream,
             None => {
-                if cancellation.is_cancelled() {
-                    let turn = mark_uncertain_and_load(self, command_id).await?;
-                    return Ok(HostConversationSubmission { turn, admitted_new });
-                }
-                let failure = PROVIDER_FAILURE.to_owned();
-                let failed = self
-                    .store_call(move |store| {
-                        store.fail_host_conversation_turn(command_id, &failure)
-                    })
-                    .await?;
-                return Ok(HostConversationSubmission {
-                    turn: failed,
-                    admitted_new,
-                });
+                let turn = mark_uncertain_and_load(self, command_id).await?;
+                return Ok(HostConversationSubmission { turn, admitted_new });
             }
         };
         let mut response = String::new();
@@ -178,6 +165,10 @@ impl Runtime {
             let turn = mark_uncertain_and_load(self, command_id).await?;
             return Ok(HostConversationSubmission { turn, admitted_new });
         }
+        if !completed {
+            let turn = mark_uncertain_and_load(self, command_id).await?;
+            return Ok(HostConversationSubmission { turn, admitted_new });
+        }
         if completed && !response.trim().is_empty() {
             let answer = response.trim().to_owned();
             let turn = self
@@ -185,12 +176,7 @@ impl Runtime {
                 .await?;
             return Ok(HostConversationSubmission { turn, admitted_new });
         }
-        let failure = if completed {
-            EMPTY_REPLY_FAILURE
-        } else {
-            PROVIDER_FAILURE
-        }
-        .to_owned();
+        let failure = EMPTY_REPLY_FAILURE.to_owned();
         let turn = self
             .store_call(move |store| store.fail_host_conversation_turn(command_id, &failure))
             .await?;

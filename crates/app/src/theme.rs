@@ -289,6 +289,8 @@ pub const ICON_SIZE_SM: f32 = 12.0;
 pub const STATUS_DOT_SIZE: f32 = 6.0;
 /// The seat chat column (seat-view spec: centred, max 720).
 pub const CHAT_COLUMN_MAX_WIDTH: f32 = 720.0;
+/// Multiline host-chat input line height, paired with `COMPOSER_INPUT_SIZE`.
+pub const HULL_CHAT_COMPOSER_LINE_HEIGHT: f32 = 20.0;
 /// The composer pill.
 pub const COMPOSER_MAX_WIDTH: f32 = 640.0;
 /// The command palette search field.
