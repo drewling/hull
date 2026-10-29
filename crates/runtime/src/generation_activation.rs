@@ -22,6 +22,7 @@ pub(super) enum ActivationResult {
 }
 
 pub(super) struct GenerationActivation {
+    pub(super) _tool_activity: crate::tool_activity::ToolActivityRunGuard,
     pub(super) run: RunId,
     pub(super) attempt: AttemptId,
     pub(super) scope: Scope,
@@ -148,6 +149,7 @@ async fn activate_prepared(
     )
     .await?;
     runtime.inner.tool_activity.set_attempt(run, attempt);
+    let tool_activity = runtime.inner.tool_activity.finish_guard(run);
     let _ = runtime.inner.admitted.send(RunAdmitted {
         project: scope.project(),
         task,
@@ -167,6 +169,7 @@ async fn activate_prepared(
     )?;
 
     Ok(ActivationResult::Started(Box::new(GenerationActivation {
+        _tool_activity: tool_activity,
         run,
         attempt,
         scope,
