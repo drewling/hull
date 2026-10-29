@@ -3564,9 +3564,11 @@ async fn scheduler_wake_keeps_its_preflight_route_snapshot_across_refresh() {
     );
     let runtime_for_hook = runtime.clone();
     let hook_refresh_source = refreshed_source.clone();
-    *runtime.inner.wake_after_claim_hook.lock().unwrap() = Some(Box::new(move || {
-        let mut registry = runtime_for_hook.inner.route_registry.write().unwrap();
-        registry.host_settings.as_mut().unwrap().route_source = Some(hook_refresh_source);
+    *runtime.inner.wake_after_claim_hook.lock().unwrap() = Some(Box::new(move |_, _| {
+        Box::pin(async move {
+            let mut registry = runtime_for_hook.inner.route_registry.write().unwrap();
+            registry.host_settings.as_mut().unwrap().route_source = Some(hook_refresh_source);
+        })
     }));
     let dispatch = runtime
         .dispatch_wake(WakeDispatchInput {
