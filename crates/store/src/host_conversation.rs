@@ -4,6 +4,8 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 pub const MAX_HOST_CONVERSATION_TEXT_BYTES: usize = 64 * 1024;
 
+type PersistedAdmission = (String, String, Option<String>, String, Option<String>);
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct HostConversationDraft {
     pub revision: u64,
@@ -28,6 +30,10 @@ pub struct HostConversationTurn {
 }
 
 impl Store {
+    /// Loads the saved draft, or an empty initial draft.
+    ///
+    /// # Errors
+    /// Returns an error if Store access, SQL, or revision decoding fails.
     pub fn host_conversation_draft(&self) -> Result<HostConversationDraft, StoreError> {
         self.with_connection(|connection| {
             Ok(connection
@@ -50,6 +56,9 @@ impl Store {
     }
 
     /// Revision ordering prevents a delayed asynchronous save from replacing a newer draft.
+    ///
+    /// # Errors
+    /// Rejects zero or unrepresentable revisions and oversized text; propagates Store/SQL errors.
     pub fn save_host_conversation_draft(
         &self,
         revision: u64,
@@ -71,6 +80,9 @@ impl Store {
     }
 
     /// Converts any turn left pending by a process exit into an explicit uncertain outcome.
+    ///
+    /// # Errors
+    /// Returns an error if Store access or the recovery transaction fails.
     pub fn recover_pending_host_conversation_turns(&self) -> Result<usize, StoreError> {
         self.with_connection(|connection| {
             let transaction =
@@ -86,6 +98,9 @@ impl Store {
 
     /// Persists one host conversation turn before provider dispatch. Replaying the same command
     /// and text returns its existing state; reusing a command ID for different text fails.
+    ///
+    /// # Errors
+    /// Rejects invalid text, conflicting command payloads, malformed records, or Store/SQL failure.
     pub fn begin_host_conversation_turn(
         &self,
         command_id: CommandId,
@@ -96,23 +111,22 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let prior: Option<(String, String, Option<String>, String, Option<String>)> =
-                transaction
-                    .query_row(
-                        "SELECT payload_hash,user_text,assistant_text,state,failure
+            let prior: Option<PersistedAdmission> = transaction
+                .query_row(
+                    "SELECT payload_hash,user_text,assistant_text,state,failure
                            FROM host_conversation_turns WHERE command_id=?1",
-                        [command_id.to_string()],
-                        |row| {
-                            Ok((
-                                row.get(0)?,
-                                row.get(1)?,
-                                row.get(2)?,
-                                row.get(3)?,
-                                row.get(4)?,
-                            ))
-                        },
-                    )
-                    .optional()?;
+                    [command_id.to_string()],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    },
+                )
+                .optional()?;
             if let Some((prior_hash, prior_text, assistant_text, state, failure)) = prior {
                 if prior_hash != payload_hash || prior_text != user_text {
                     return Err(StoreError::CommandPayloadConflict);
@@ -154,6 +168,9 @@ impl Store {
 
     /// Commits a provider response once. An identical retry is harmless; conflicting responses
     /// or completion after a recorded failure are rejected.
+    ///
+    /// # Errors
+    /// Rejects invalid text, absent or conflicting turns, malformed state, or Store/SQL failure.
     pub fn complete_host_conversation_turn(
         &self,
         command_id: CommandId,
@@ -199,6 +216,9 @@ impl Store {
     }
 
     /// Records a bounded, user-safe provider failure for an admitted host turn.
+    ///
+    /// # Errors
+    /// Rejects invalid failure text, absent or conflicting turns, or Store/SQL failure.
     pub fn fail_host_conversation_turn(
         &self,
         command_id: CommandId,
@@ -243,6 +263,9 @@ impl Store {
     }
 
     /// Marks provider work as uncertain after restart; it is never silently replayed.
+    ///
+    /// # Errors
+    /// Returns an error if Store access or the update fails.
     pub fn mark_host_conversation_turn_uncertain(
         &self,
         command_id: CommandId,
@@ -258,6 +281,9 @@ impl Store {
     }
 
     /// Loads the saved host transcript in stable creation order.
+    ///
+    /// # Errors
+    /// Returns an error on Store/SQL failure or malformed saved identities or states.
     pub fn host_conversation_history(&self) -> Result<Vec<HostConversationTurn>, StoreError> {
         self.with_connection(|connection| {
             let mut statement = connection.prepare(
@@ -336,7 +362,7 @@ mod tests {
             }
         );
         reopened.save_host_conversation_draft(4, "").unwrap();
-        assert!(reopened.host_conversation_draft().unwrap().text.is_empty());
+        assert_eq!(reopened.host_conversation_draft().unwrap().text, "");
     }
 
     #[test]

@@ -22,12 +22,20 @@ pub struct HostConversationSubmission {
 }
 
 impl Runtime {
+    /// Loads the host draft without selecting a project.
+    ///
+    /// # Errors
+    /// Returns an error during shutdown or if Store access or draft decoding fails.
     pub async fn host_conversation_draft(&self) -> Result<HostConversationDraft, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_call(|store| store.host_conversation_draft())
             .await
     }
 
+    /// Saves a revisioned host draft without selecting a project.
+    ///
+    /// # Errors
+    /// Returns an error during shutdown, for invalid drafts, or on Store failure.
     pub async fn save_host_conversation_draft(
         &self,
         revision: u64,
@@ -39,6 +47,9 @@ impl Runtime {
     }
 
     /// Loads the host-only transcript without creating or selecting a project context.
+    ///
+    /// # Errors
+    /// Returns an error during shutdown or if saved history cannot be read or decoded.
     pub async fn host_conversation_history(
         &self,
     ) -> Result<Vec<HostConversationTurn>, RuntimeError> {
@@ -49,6 +60,9 @@ impl Runtime {
 
     /// Call once after opening the host Store. Turns whose provider outcome was interrupted by a
     /// prior process are marked uncertain and are never automatically redispatched.
+    ///
+    /// # Errors
+    /// Returns an error during shutdown or if the recovery transaction fails.
     pub async fn recover_host_conversation_after_restart(&self) -> Result<usize, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_call(|store| store.recover_pending_host_conversation_turns())
@@ -56,6 +70,10 @@ impl Runtime {
     }
 
     /// Persists a host-only turn before dispatch. Replayed commands never dispatch a second time.
+    ///
+    /// # Errors
+    /// Returns an error for invalid or conflicting input, shutdown, registry access, or Store
+    /// failure. An error after dispatch does not prove that the provider did not process input.
     pub async fn send_host_conversation_message(
         &self,
         command_id: CommandId,
@@ -116,25 +134,7 @@ impl Runtime {
         let history = self
             .store_call(|store| store.host_conversation_history())
             .await?;
-        let mut messages = vec![Message::new(
-            MessageId::new(),
-            Role::System,
-            vec![ContentBlock::Text {
-                text: HOST_SYSTEM_PROMPT.to_owned(),
-            }],
-        )];
-        for prior in history {
-            if prior.command_id == command_id {
-                break;
-            }
-            if prior.state == HostConversationTurnState::Completed {
-                messages.push(text_message(Role::User, prior.user_text));
-                if let Some(answer) = prior.assistant_text {
-                    messages.push(text_message(Role::Assistant, answer));
-                }
-            }
-        }
-        messages.push(text_message(Role::User, text));
+        let messages = host_messages(history, command_id, text);
 
         // These IDs satisfy the existing provider transport contract only. They are not admitted
         // to Store and must never be interpreted as project execution identities.
@@ -146,46 +146,18 @@ impl Runtime {
             Vec::new(),
             None,
         );
-        let mut stream = match tokio::select! {
-            _ = cancellation.cancelled() => None,
+        let Some(stream) = (tokio::select! {
+            () = cancellation.cancelled() => None,
             result = provider.adapter.stream(request, cancellation.clone()) => result.ok(),
-        } {
-            Some(stream) => stream,
-            None => {
-                let turn = mark_uncertain_and_load(self, command_id).await?;
-                return Ok(HostConversationSubmission { turn, admitted_new });
-            }
+        }) else {
+            let turn = mark_uncertain_and_load(self, command_id).await?;
+            return Ok(HostConversationSubmission { turn, admitted_new });
         };
-        let mut response = String::new();
-        let mut completed = false;
-        let mut cancelled = false;
-        while let Some(event) = tokio::select! {
-            _ = cancellation.cancelled() => {
-                cancelled = true;
-                None
-            },
-            event = stream.next() => event,
-        } {
-            match event {
-                Ok(ProviderEvent::TextDelta(delta)) => response.push_str(&delta),
-                Ok(ProviderEvent::Completed) => {
-                    completed = true;
-                    break;
-                }
-                // Host conversation intentionally has no tool dispatch path.
-                Ok(ProviderEvent::Usage(_) | ProviderEvent::RateLimitWindow(_)) => {}
-                Ok(_) | Err(_) => break,
-            }
-        }
-        if cancelled {
+        let Some(response) = completed_host_response(stream, &cancellation).await else {
             let turn = mark_uncertain_and_load(self, command_id).await?;
             return Ok(HostConversationSubmission { turn, admitted_new });
-        }
-        if !completed {
-            let turn = mark_uncertain_and_load(self, command_id).await?;
-            return Ok(HostConversationSubmission { turn, admitted_new });
-        }
-        if completed && !response.trim().is_empty() {
+        };
+        if !response.trim().is_empty() {
             let answer = response.trim().to_owned();
             let turn = self
                 .store_call(move |store| store.complete_host_conversation_turn(command_id, &answer))
@@ -198,6 +170,47 @@ impl Runtime {
             .await?;
         Ok(HostConversationSubmission { turn, admitted_new })
     }
+}
+
+fn host_messages(
+    history: Vec<HostConversationTurn>,
+    command_id: CommandId,
+    text: String,
+) -> Vec<Message> {
+    let mut messages = vec![text_message(Role::System, HOST_SYSTEM_PROMPT.to_owned())];
+    for prior in history {
+        if prior.command_id == command_id {
+            break;
+        }
+        if prior.state == HostConversationTurnState::Completed {
+            messages.push(text_message(Role::User, prior.user_text));
+            if let Some(answer) = prior.assistant_text {
+                messages.push(text_message(Role::Assistant, answer));
+            }
+        }
+    }
+    messages.push(text_message(Role::User, text));
+    messages
+}
+
+async fn completed_host_response(
+    mut stream: crate::ProviderStream,
+    cancellation: &CancellationToken,
+) -> Option<String> {
+    let mut response = String::new();
+    while let Some(event) = tokio::select! {
+        () = cancellation.cancelled() => None,
+        event = stream.next() => event,
+    } {
+        match event {
+            Ok(ProviderEvent::TextDelta(delta)) => response.push_str(&delta),
+            Ok(ProviderEvent::Completed) => return Some(response),
+            // Host conversation intentionally has no tool dispatch path.
+            Ok(ProviderEvent::Usage(_) | ProviderEvent::RateLimitWindow(_)) => {}
+            Ok(_) | Err(_) => return None,
+        }
+    }
+    None
 }
 
 async fn mark_uncertain_and_load(
