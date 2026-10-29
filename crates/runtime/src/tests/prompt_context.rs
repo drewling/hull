@@ -5,6 +5,30 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+struct WarningBoundaryProvider {
+    capture: PromptCaptureProvider,
+    entered: Arc<Notify>,
+    release: Arc<Notify>,
+}
+
+impl Provider for WarningBoundaryProvider {
+    fn capabilities(&self, route: &Route) -> CapabilityAvailability {
+        self.capture.capabilities(route)
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        Box::pin(async move {
+            self.entered.notify_one();
+            self.release.notified().await;
+            self.capture.stream(request, cancellation).await
+        })
+    }
+}
+
 async fn create_prompt_task_with_input(
     runtime: &Runtime,
     project: ProjectId,
@@ -289,10 +313,11 @@ async fn rootless_project_prompt_keeps_environment_layer_without_project_instruc
     .await;
     let (project, seat) = create_prompt_project(&runtime, None).await;
 
-    let messages = runtime
+    let (messages, warnings) = runtime
         .prompt_instruction_messages(project, seat, false)
         .await
         .unwrap();
+    assert_eq!(warnings, Vec::<String>::new());
     let system_text = messages
         .iter()
         .flat_map(Message::content)
@@ -354,7 +379,8 @@ fn cli_parses_seat_context_inspection_options() {
 }
 
 #[tokio::test]
-async fn generation_rejects_truncated_instructions_without_dispatch_or_input_loss() {
+#[allow(clippy::too_many_lines)]
+async fn generation_persists_truncation_warnings_without_input_loss_or_prompt_reinjection() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     let data_dir = root.path().join("data");
@@ -362,7 +388,10 @@ async fn generation_rejects_truncated_instructions_without_dispatch_or_input_los
     tokio::fs::create_dir_all(&data_dir).await.unwrap();
     tokio::fs::write(
         data_dir.join("AGENTS.md"),
-        "x".repeat(crate::prompt_context::MAX_INSTRUCTION_BYTES + 1),
+        format!(
+            "a{}",
+            "é".repeat(crate::prompt_context::MAX_INSTRUCTION_BYTES / 2)
+        ),
     )
     .await
     .unwrap();
@@ -373,12 +402,18 @@ async fn generation_rejects_truncated_instructions_without_dispatch_or_input_los
     .await
     .unwrap();
     let requests = Arc::new(Mutex::new(Vec::new()));
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
     let runtime = test_runtime_with_hooks(
         root.path(),
         &project_root,
         &data_dir,
-        Arc::new(PromptCaptureProvider {
-            requests: requests.clone(),
+        Arc::new(WarningBoundaryProvider {
+            capture: PromptCaptureProvider {
+                requests: requests.clone(),
+            },
+            entered: entered.clone(),
+            release: release.clone(),
         }),
     )
     .await;
@@ -404,26 +439,74 @@ async fn generation_rejects_truncated_instructions_without_dispatch_or_input_los
             .count(),
         2
     );
-    let error = runtime
-        .submit(generate_command(
-            CommandId::new(),
-            RunId::new(),
-            AttemptId::new(),
+    let run = RunId::new();
+    let command_id = CommandId::new();
+    let attempt = AttemptId::new();
+    let message_id = MessageId::new();
+    let command = move || {
+        generate_command(
+            command_id,
+            run,
+            attempt,
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
-            MessageId::new(),
+            message_id,
             "Preserve this exact request.\nIncluding the second line.",
             Some(16),
-        ))
-        .await
-        .unwrap_err();
-    let RuntimeError::PromptInstructionsTruncated(diagnostic) = error else {
-        panic!("expected actionable truncation error, got {error:?}");
+        )
     };
-    assert!(diagnostic.contains(&data_dir.join("AGENTS.md").display().to_string()));
-    assert!(diagnostic.contains(&project_root.join("AGENTS.md").display().to_string()));
-    assert!(requests.lock().unwrap().is_empty());
+    let submission = tokio::spawn({
+        let runtime = runtime.clone();
+        let command = command();
+        async move { runtime.submit(command).await }
+    });
+    tokio::time::timeout(Duration::from_secs(10), entered.notified())
+        .await
+        .unwrap();
+    // Read through the same verified public page API used by App and CLI while
+    // the provider is paused at entry, before it can produce any output.
+    let visible = runtime
+        .transcript_content_page(project, run, None, 100, 65536)
+        .await
+        .unwrap();
+    assert_eq!(
+        visible
+            .blocks
+            .iter()
+            .filter(|block| crate::prompt_context::is_instruction_warning(&block.message))
+            .count(),
+        2
+    );
+    release.notify_one();
+    submission.await.unwrap().unwrap();
+    // Ordinary command replay must neither dispatch again nor append warnings.
+    runtime.submit(command()).await.unwrap();
+    let history = runtime.load_transcript_history(run).await.unwrap();
+    let warnings = history
+        .iter()
+        .filter(|message| crate::prompt_context::is_instruction_warning(message))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(warnings.len(), 2);
+    let warning_text = serde_json::to_string(&warnings).unwrap();
+    assert!(warning_text.contains("global instructions (AGENTS.md)"));
+    assert!(warning_text.contains("project instructions (AGENTS.md)"));
+    assert!(warning_text.contains("32 KiB (32768-byte)"));
+    assert!(!warning_text.contains(&root.path().display().to_string()));
+    assert!(!warning_text.contains("must not silently disappear"));
+    {
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(
+            !requests[0]
+                .iter()
+                .any(crate::prompt_context::is_instruction_warning)
+        );
+        assert!(requests[0].iter().flat_map(Message::content).any(|block| {
+            matches!(block, ContentBlock::Text { text } if text == &format!("a{}", "é".repeat(crate::prompt_context::MAX_INSTRUCTION_BYTES / 2 - 1)))
+        }));
+    }
     assert_eq!(
         runtime
             .task_execution_input(project, task)
@@ -435,6 +518,16 @@ async fn generation_rejects_truncated_instructions_without_dispatch_or_input_los
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let reopened = test_runtime(root.path());
+    reopened.submit(command()).await.unwrap();
+    let reopened_history = reopened.load_transcript_history(run).await.unwrap();
+    assert_eq!(
+        reopened_history
+            .iter()
+            .filter(|message| crate::prompt_context::is_instruction_warning(message))
+            .cloned()
+            .collect::<Vec<_>>(),
+        warnings
+    );
     assert_eq!(
         reopened
             .task_execution_input(project, task)
@@ -444,4 +537,70 @@ async fn generation_rejects_truncated_instructions_without_dispatch_or_input_los
         authored
     );
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn warning_persistence_failure_prevents_provider_dispatch() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let data_dir = root.path().join("data");
+    tokio::fs::create_dir_all(&project_root).await.unwrap();
+    tokio::fs::create_dir_all(&data_dir).await.unwrap();
+    tokio::fs::write(
+        data_dir.join("AGENTS.md"),
+        "x".repeat(crate::prompt_context::MAX_INSTRUCTION_BYTES + 1),
+    )
+    .await
+    .unwrap();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with_hooks(
+        root.path(),
+        &project_root,
+        &data_dir,
+        Arc::new(PromptCaptureProvider {
+            requests: requests.clone(),
+        }),
+    )
+    .await;
+    let (project, seat) = create_prompt_project(&runtime, Some(project_root)).await;
+    let task = TaskId::new();
+    create_prompt_task_with_input(
+        &runtime,
+        project,
+        seat,
+        task,
+        vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text { text: "hi".into() }],
+        )],
+    )
+    .await;
+    // A regular file at the transcript directory makes only transcript artifact
+    // persistence fail. Admission and the authored input remain available.
+    let project_artifacts = root.path().join("artifacts").join(project.to_string());
+    tokio::fs::create_dir_all(&project_artifacts).await.unwrap();
+    tokio::fs::write(project_artifacts.join("transcripts"), b"not a directory")
+        .await
+        .unwrap();
+    let error = runtime
+        .submit(generate_command(
+            CommandId::new(),
+            RunId::new(),
+            AttemptId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "hi",
+            Some(16),
+        ))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, RuntimeError::ArtifactWriteCause(_)),
+        "{error:?}"
+    );
+    assert!(requests.lock().unwrap().is_empty());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
