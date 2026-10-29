@@ -112,7 +112,7 @@ impl TranscriptView {
         target: SeatViewTarget,
         seat: RuntimeSeatView,
         undo_button_focus: FocusHandle,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let selection_matches = selection_matches(data.project(), target, &seat);
@@ -123,7 +123,7 @@ impl TranscriptView {
             target,
             seat_name: seat.display_name.clone(),
             theme: Theme::for_appearance(
-                crate::theme::effective_appearance(_window.appearance()),
+                crate::theme::effective_appearance(window.appearance()),
                 crate::shell::current_increase_contrast(),
             ),
             run,
@@ -247,6 +247,36 @@ impl TranscriptView {
         let initial_attempt = initial_activity
             .as_ref()
             .map_or(started.attempt, |activity| activity.attempt);
+        self.reset_for_started_run(&started, initial_activity, initial_attempt, cx);
+        let target = self.target;
+        let run = started.run;
+        let activity_generation = self.tool_activity_generation;
+        let mut activity = started.tool_activity;
+        let provisional_activity = activity
+            .as_mut()
+            .filter(|activity| activity.snapshot().run == run)
+            .map(|activity| activity.receiver_mut().clone());
+        if let Some(activity) = activity {
+            self.watch_tool_activity(activity, target, run, activity_generation, cx);
+        }
+        self.watch_run_stream(
+            started.provisional,
+            started.completion,
+            provisional_activity,
+            target,
+            run,
+            cx,
+        );
+        cx.notify();
+    }
+
+    fn reset_for_started_run(
+        &mut self,
+        started: &StartedRun,
+        initial_activity: Option<hull_runtime::ToolActivitySnapshot>,
+        initial_attempt: AttemptId,
+        cx: &mut Context<Self>,
+    ) {
         self.request_generation = self.request_generation.wrapping_add(1);
         self.load_task = None;
         self.run = Some(started.run);
@@ -273,80 +303,109 @@ impl TranscriptView {
             .as_ref()
             .is_some_and(|activity| activity.phase != hull_runtime::ToolActivityPhase::Finished);
         self.load_next_page(cx);
+    }
 
-        let target = self.target;
-        let run = started.run;
-        let activity_generation = self.tool_activity_generation;
-        let provisional_activity = started
-            .tool_activity
-            .as_mut()
-            .filter(|activity| activity.snapshot().run == run)
-            .map(|activity| activity.receiver_mut().clone());
-        if let Some(mut activity) = started.tool_activity {
-            let view_target = target;
-            self.tool_activity_task = Some(cx.spawn(async move |this, cx| {
-                loop {
-                    if activity.receiver_mut().changed().await.is_err() {
-                        let _ = this.update(cx, |this, cx| {
-                            if this.target == view_target
-                                && this.run == Some(run)
-                                && this.tool_activity_generation == activity_generation
-                            {
-                                this.tool_activity = None;
-                                this.active_run_waiting = false;
-                                cx.notify();
-                            }
-                        });
-                        break;
-                    }
-                    let snapshot = activity.snapshot().clone();
-                    let terminal = snapshot.phase == hull_runtime::ToolActivityPhase::Finished;
-                    let mismatched_run = snapshot.run != run;
+    fn watch_tool_activity(
+        &mut self,
+        mut activity: hull_runtime::ToolActivitySubscription,
+        target: SeatViewTarget,
+        run: RunId,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        self.tool_activity_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                if activity.receiver_mut().changed().await.is_err() {
                     let _ = this.update(cx, |this, cx| {
-                        if this.target != view_target
-                            || this.run != Some(run)
-                            || this.tool_activity_generation != activity_generation
-                        {
-                            return;
-                        }
-                        if mismatched_run {
-                            this.tool_activity = None;
-                            this.active_run_waiting = false;
-                            cx.notify();
-                        } else if this
-                            .tool_activity
-                            .as_ref()
-                            .is_none_or(|current| snapshot.sequence > current.sequence)
-                        {
-                            if this
-                                .tool_activity
-                                .as_ref()
-                                .is_some_and(|current| current.attempt != snapshot.attempt)
-                            {
-                                apply_activity_attempt_change(
-                                    &mut this.provisional_text,
-                                    &mut this.provisional_attempt,
-                                    &mut this.provisional_sequence,
-                                    snapshot.attempt,
-                                );
-                            }
-                            this.active_run_waiting = snapshot.phase
-                                == hull_runtime::ToolActivityPhase::Pending
-                                && this.provisional_text.is_empty();
-                            this.tool_activity = (snapshot.phase
-                                != hull_runtime::ToolActivityPhase::Finished)
-                                .then_some(snapshot.clone());
-                            cx.notify();
-                        }
+                        this.clear_tool_activity(target, run, generation, cx);
                     });
-                    if terminal || mismatched_run {
-                        break;
-                    }
+                    break;
                 }
-            }));
+                let snapshot = activity.snapshot().clone();
+                let terminal = snapshot.phase == hull_runtime::ToolActivityPhase::Finished;
+                let mismatched_run = snapshot.run != run;
+                let _ = this.update(cx, |this, cx| {
+                    this.apply_tool_activity_snapshot(target, run, generation, snapshot, cx);
+                });
+                if terminal || mismatched_run {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn clear_tool_activity(
+        &mut self,
+        target: SeatViewTarget,
+        run: RunId,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if self.target == target
+            && self.run == Some(run)
+            && self.tool_activity_generation == generation
+        {
+            self.tool_activity = None;
+            self.active_run_waiting = false;
+            cx.notify();
         }
-        let mut provisional = started.provisional;
-        let mut completion = started.completion;
+    }
+
+    fn apply_tool_activity_snapshot(
+        &mut self,
+        target: SeatViewTarget,
+        run: RunId,
+        generation: u64,
+        snapshot: hull_runtime::ToolActivitySnapshot,
+        cx: &mut Context<Self>,
+    ) {
+        if self.target != target
+            || self.run != Some(run)
+            || self.tool_activity_generation != generation
+        {
+            return;
+        }
+        if snapshot.run != run {
+            self.clear_tool_activity(target, run, generation, cx);
+            return;
+        }
+        if self
+            .tool_activity
+            .as_ref()
+            .is_some_and(|current| snapshot.sequence <= current.sequence)
+        {
+            return;
+        }
+        if self
+            .tool_activity
+            .as_ref()
+            .is_some_and(|current| current.attempt != snapshot.attempt)
+        {
+            apply_activity_attempt_change(
+                &mut self.provisional_text,
+                &mut self.provisional_attempt,
+                &mut self.provisional_sequence,
+                snapshot.attempt,
+            );
+        }
+        self.active_run_waiting = snapshot.phase == hull_runtime::ToolActivityPhase::Pending
+            && self.provisional_text.is_empty();
+        self.tool_activity =
+            (snapshot.phase != hull_runtime::ToolActivityPhase::Finished).then_some(snapshot);
+        cx.notify();
+    }
+
+    fn watch_run_stream(
+        &mut self,
+        mut provisional: broadcast::Receiver<hull_runtime::ProvisionalOutput>,
+        mut completion: tokio::sync::oneshot::Receiver<Result<CommandReceipt, RuntimeError>>,
+        provisional_activity: Option<
+            tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
+        >,
+        target: SeatViewTarget,
+        run: RunId,
+        cx: &mut Context<Self>,
+    ) {
         self.stream_task = Some(cx.spawn(async move |this, cx| loop {
             tokio::select! {
                 event = provisional.recv() => match event {
@@ -360,58 +419,24 @@ impl TranscriptView {
                         });
                         let event_run_matches = event.run == run;
                         let _ = this.update(cx, |this, cx| {
-                            if this.target != target || this.run != Some(run) {
-                                return;
-                            }
-                            if !append_provisional_output(
-                                &mut this.provisional_text,
-                                &mut this.provisional_attempt,
-                                &mut this.provisional_sequence,
+                            this.apply_provisional_event(
+                                target,
+                                run,
                                 event_run_matches,
                                 activity_attempt,
-                                event.attempt,
-                                event.sequence,
-                                &event.text,
-                            ) {
-                                return;
-                            }
-                            if !event.text.is_empty() {
-                                this.active_run_waiting = false;
-                            }
-                            cx.notify();
+                                event,
+                                cx,
+                            );
                         });
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         let _ = this.update(cx, |this, cx| {
-                            if this.target != target || this.run != Some(run) {
-                                return;
-                            }
-                            this.provisional_text.clear();
-                            this.provisional_attempt = None;
-                            this.provisional_sequence = 0;
-                            this.active_run_waiting = false;
-                            this.tool_activity = None;
-                            this.tool_activity_task = None;
-                            this.tool_activity_generation =
-                                this.tool_activity_generation.wrapping_add(1);
-                            this.blocks.clear();
-                            this.next_cursor = None;
-                            this.page_load_state = TranscriptPageLoadState::NotLoaded;
-                            this.list.reset(0);
-                            this.load_next_page(cx);
+                            this.recover_after_stream_lag(target, run, cx);
                         });
                     }
                     Err(broadcast::error::RecvError::Closed) => {
                         let _ = this.update(cx, |this, cx| {
-                            if this.target == target && this.run == Some(run) {
-                                this.active_run_waiting = false;
-                                this.provisional_attempt = None;
-                                this.tool_activity = None;
-                                this.tool_activity_task = None;
-                                this.tool_activity_generation =
-                                    this.tool_activity_generation.wrapping_add(1);
-                                cx.notify();
-                            }
+                            this.close_run_stream(target, run, cx);
                         });
                         break;
                     },
@@ -419,27 +444,95 @@ impl TranscriptView {
                 result = &mut completion => {
                     let _result: Result<Result<CommandReceipt, RuntimeError>, _> = result;
                     let _ = this.update(cx, |this, cx| {
-                        if this.target != target || this.run != Some(run) {
-                            return;
-                        }
-                        this.active_run_waiting = false;
-                        this.tool_activity = None;
-                        this.tool_activity_task = None;
-                        this.tool_activity_generation =
-                            this.tool_activity_generation.wrapping_add(1);
-                        this.provisional_text.clear();
-                        this.provisional_attempt = None;
-                        this.blocks.clear();
-                        this.next_cursor = None;
-                        this.page_load_state = TranscriptPageLoadState::NotLoaded;
-                        this.list.reset(0);
-                        this.load_next_page(cx);
+                        this.finish_run_stream(target, run, cx);
                     });
                     break;
                 }
             }
         }));
+    }
+
+    fn apply_provisional_event(
+        &mut self,
+        target: SeatViewTarget,
+        run: RunId,
+        event_run_matches: bool,
+        active_attempt: Option<AttemptId>,
+        event: hull_runtime::ProvisionalOutput,
+        cx: &mut Context<Self>,
+    ) {
+        if self.target != target || self.run != Some(run) {
+            return;
+        }
+        if !append_provisional_output(
+            &mut self.provisional_text,
+            &mut self.provisional_attempt,
+            &mut self.provisional_sequence,
+            ProvisionalOutputEvent {
+                run_matches: event_run_matches,
+                active_attempt,
+                attempt: event.attempt,
+                sequence: event.sequence,
+                delta: &event.text,
+            },
+        ) {
+            return;
+        }
+        if !event.text.is_empty() {
+            self.active_run_waiting = false;
+        }
         cx.notify();
+    }
+
+    fn recover_after_stream_lag(
+        &mut self,
+        target: SeatViewTarget,
+        run: RunId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.target != target || self.run != Some(run) {
+            return;
+        }
+        self.provisional_text.clear();
+        self.provisional_attempt = None;
+        self.provisional_sequence = 0;
+        self.active_run_waiting = false;
+        self.tool_activity = None;
+        self.tool_activity_task = None;
+        self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
+        self.blocks.clear();
+        self.next_cursor = None;
+        self.page_load_state = TranscriptPageLoadState::NotLoaded;
+        self.list.reset(0);
+        self.load_next_page(cx);
+    }
+
+    fn close_run_stream(&mut self, target: SeatViewTarget, run: RunId, cx: &mut Context<Self>) {
+        if self.target == target && self.run == Some(run) {
+            self.active_run_waiting = false;
+            self.provisional_attempt = None;
+            self.tool_activity = None;
+            self.tool_activity_task = None;
+            self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
+            cx.notify();
+        }
+    }
+
+    fn finish_run_stream(&mut self, target: SeatViewTarget, run: RunId, cx: &mut Context<Self>) {
+        if self.target != target || self.run != Some(run) {
+            return;
+        }
+        self.active_run_waiting = false;
+        self.tool_activity = None;
+        self.tool_activity_task = None;
+        self.tool_activity_generation = self.tool_activity_generation.wrapping_add(1);
+        self.provisional_text.clear();
+        self.provisional_attempt = None;
+        self.blocks.clear();
+        self.next_cursor = None;
+        self.page_load_state = TranscriptPageLoadState::NotLoaded;
+        self.list.reset(0);
+        self.load_next_page(cx);
     }
 
     fn load_next_page(&mut self, cx: &mut Context<Self>) {
@@ -576,12 +669,18 @@ impl TranscriptView {
     }
 
     fn run_waiting(&self) -> bool {
-        should_show_active_run_waiting(
-            self.run.is_some(),
-            self.active_run_waiting,
-            self.provisional_text.is_empty(),
-            self.tool_activity_active(),
-        )
+        let state = if self.run.is_none() {
+            ActiveRunWaitingState::NoRun
+        } else if self.tool_activity_active() {
+            ActiveRunWaitingState::UsingTool
+        } else if !self.active_run_waiting {
+            ActiveRunWaitingState::NotWaiting
+        } else if self.provisional_text.is_empty() {
+            ActiveRunWaitingState::WaitingForOutput
+        } else {
+            ActiveRunWaitingState::HasOutput
+        };
+        should_show_active_run_waiting(state)
     }
 
     fn tool_activity_active(&self) -> bool {
@@ -618,7 +717,31 @@ impl TranscriptView {
             .border_b_1()
             .border_color(theme.border)
             .child(div().flex_1());
-        if run_waiting_with_content {
+        toolbar = self.append_activity_statuses(
+            toolbar,
+            theme,
+            run_waiting_with_content,
+            tool_activity_with_content,
+        );
+        if let Some(label) = self.page_label() {
+            toolbar = toolbar.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme.text_muted)
+                    .child(label),
+            );
+        }
+        self.append_toolbar_controls(toolbar, theme, cx)
+    }
+
+    fn append_activity_statuses(
+        &self,
+        mut toolbar: gpui::Div,
+        theme: &Theme,
+        run_waiting: bool,
+        tool_activity: bool,
+    ) -> gpui::Div {
+        if run_waiting {
             toolbar = toolbar.child(
                 div()
                     .id("transcript-run-waiting-status")
@@ -636,7 +759,7 @@ impl TranscriptView {
                     .child("Working"),
             );
         }
-        if tool_activity_with_content {
+        if tool_activity {
             toolbar = toolbar.child(
                 div()
                     .id("transcript-tool-activity-status")
@@ -654,15 +777,15 @@ impl TranscriptView {
                     .child("Using a tool"),
             );
         }
-        if let Some(label) = self.page_label() {
-            toolbar = toolbar.child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(theme.text_muted)
-                    .child(label),
-            );
-        }
+        toolbar
+    }
 
+    fn append_toolbar_controls(
+        &self,
+        mut toolbar: gpui::Div,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         if !self.list.is_following_tail() && !self.blocks.is_empty() {
             toolbar = toolbar.child(
                 Button::new("transcript-follow-latest")
@@ -710,6 +833,31 @@ impl TranscriptView {
     }
 
     fn render_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        if self.run.is_none() {
+            return self.render_no_run_content(theme);
+        }
+        if self.blocks.is_empty() {
+            if self.run_waiting() {
+                return self.render_run_waiting(theme);
+            }
+            if self.tool_activity_active() {
+                return self.render_tool_waiting(theme);
+            }
+            if self.page_load_state.is_loading() && self.provisional_text.is_empty() {
+                return div()
+                    .flex_1()
+                    .p_4()
+                    .text_color(theme.text_muted)
+                    .child("Loading transcript entries…");
+            }
+            if self.provisional_text.is_empty() {
+                return self.render_empty_content(theme, cx);
+            }
+        }
+        self.render_transcript_rows(theme)
+    }
+
+    fn render_no_run_content(&self, theme: &Theme) -> gpui::Div {
         if self.run.is_none() && self.page_load_state.is_loading() {
             return div()
                 .flex_1()
@@ -749,80 +897,76 @@ impl TranscriptView {
                     "No transcript is available because this seat has no current run."
                 }));
         }
-        if self.blocks.is_empty() && self.run_waiting() {
-            return div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .text_color(theme.text_muted)
-                .child(crate::waiting_mark::waiting_mark(
-                    crate::theme::WAITING_MARK_HERO_SIZE,
-                    theme,
-                    false,
-                ))
-                .child(
-                    div()
-                        .id("transcript-run-waiting-status")
-                        .role(gpui::Role::Status)
-                        .child("Working…"),
-                );
-        }
-        if self.blocks.is_empty() && self.tool_activity_active() {
-            return div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .text_color(theme.text_muted)
-                .child(crate::waiting_mark::waiting_mark(
-                    crate::theme::WAITING_MARK_HERO_SIZE,
-                    theme,
-                    false,
-                ))
-                .child(
-                    div()
-                        .id("transcript-tool-activity-status")
-                        .role(gpui::Role::Status)
-                        .child("Using a tool…"),
-                );
-        }
-        if self.blocks.is_empty()
-            && self.page_load_state.is_loading()
-            && self.provisional_text.is_empty()
-        {
-            return div()
-                .flex_1()
-                .p_4()
-                .text_color(theme.text_muted)
-                .child("Loading transcript entries…");
-        }
-        if self.blocks.is_empty() && self.provisional_text.is_empty() {
-            let mut empty = div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .text_color(theme.text_muted)
-                .child(self.error.unwrap_or("No transcript entries yet."));
-            if self.error.is_some() {
-                empty = empty.child(
-                    Button::new("transcript-retry")
-                        .label("Retry")
-                        .small()
-                        .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| this.load_next_page(cx))),
-                );
-            }
-            return empty;
-        }
+        div()
+    }
 
+    fn render_run_waiting(&self, theme: &Theme) -> gpui::Div {
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .text_color(theme.text_muted)
+            .child(crate::waiting_mark::waiting_mark(
+                crate::theme::WAITING_MARK_HERO_SIZE,
+                theme,
+                false,
+            ))
+            .child(
+                div()
+                    .id("transcript-run-waiting-status")
+                    .role(gpui::Role::Status)
+                    .child("Working…"),
+            )
+    }
+
+    fn render_tool_waiting(&self, theme: &Theme) -> gpui::Div {
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .text_color(theme.text_muted)
+            .child(crate::waiting_mark::waiting_mark(
+                crate::theme::WAITING_MARK_HERO_SIZE,
+                theme,
+                false,
+            ))
+            .child(
+                div()
+                    .id("transcript-tool-activity-status")
+                    .role(gpui::Role::Status)
+                    .child("Using a tool…"),
+            )
+    }
+
+    fn render_empty_content(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let mut empty = div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .text_color(theme.text_muted)
+            .child(self.error.unwrap_or("No transcript entries yet."));
+        if self.error.is_some() {
+            empty = empty.child(
+                Button::new("transcript-retry")
+                    .label("Retry")
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| this.load_next_page(cx))),
+            );
+        }
+        empty
+    }
+
+    fn render_transcript_rows(&self, theme: &Theme) -> gpui::Div {
         let blocks = self.blocks.clone();
         let provisional_text = self.provisional_text.clone();
         let row_theme = *theme;
@@ -888,13 +1032,17 @@ fn known_no_current_run(seat: &RuntimeSeatView) -> bool {
     matches!(seat.current_run, ViewAvailability::Available(None))
 }
 
-fn should_show_active_run_waiting(
-    has_run: bool,
-    active_run_waiting: bool,
-    provisional_text_empty: bool,
-    tool_activity_active: bool,
-) -> bool {
-    has_run && active_run_waiting && provisional_text_empty && !tool_activity_active
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ActiveRunWaitingState {
+    NoRun,
+    NotWaiting,
+    HasOutput,
+    UsingTool,
+    WaitingForOutput,
+}
+
+fn should_show_active_run_waiting(state: ActiveRunWaitingState) -> bool {
+    state == ActiveRunWaitingState::WaitingForOutput
 }
 
 enum ProvisionalStreamTransition {
@@ -925,26 +1073,30 @@ fn provisional_stream_transition(
     }
 }
 
+struct ProvisionalOutputEvent<'a> {
+    run_matches: bool,
+    active_attempt: Option<AttemptId>,
+    attempt: AttemptId,
+    sequence: u64,
+    delta: &'a str,
+}
+
 fn append_provisional_output(
     text: &mut String,
     displayed_attempt: &mut Option<AttemptId>,
     last_sequence: &mut u64,
-    event_run_matches: bool,
-    active_attempt: Option<AttemptId>,
-    event_attempt: AttemptId,
-    event_sequence: u64,
-    delta: &str,
+    event: ProvisionalOutputEvent<'_>,
 ) -> bool {
     let ProvisionalStreamTransition::Append {
         reset_text,
         reset_sequence,
     } = provisional_stream_transition(
-        event_run_matches,
-        active_attempt,
+        event.run_matches,
+        event.active_attempt,
         *displayed_attempt,
         *last_sequence,
-        event_attempt,
-        event_sequence,
+        event.attempt,
+        event.sequence,
     )
     else {
         return false;
@@ -956,12 +1108,12 @@ fn append_provisional_output(
     if reset_sequence {
         *last_sequence = 0;
     }
-    *displayed_attempt = Some(event_attempt);
-    if event_sequence <= *last_sequence {
+    *displayed_attempt = Some(event.attempt);
+    if event.sequence <= *last_sequence {
         return false;
     }
-    *last_sequence = event_sequence;
-    text.push_str(delta);
+    *last_sequence = event.sequence;
+    text.push_str(event.delta);
     true
 }
 
@@ -1096,8 +1248,9 @@ fn append_content(parts: &mut Vec<String>, content: &[ContentBlock]) {
 #[cfg(test)]
 mod tests {
     use super::{
-        append_provisional_output, apply_activity_attempt_change, message_text, role_label,
-        should_show_active_run_waiting, transcript_truncation_notice,
+        ActiveRunWaitingState, ProvisionalOutputEvent, append_provisional_output,
+        apply_activity_attempt_change, message_text, role_label, should_show_active_run_waiting,
+        transcript_truncation_notice,
     };
     use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role};
 
@@ -1143,11 +1296,17 @@ mod tests {
 
     #[test]
     fn active_run_mark_only_appears_before_output_during_an_active_run() {
-        assert!(should_show_active_run_waiting(true, true, true, false));
-        assert!(!should_show_active_run_waiting(false, true, true, false));
-        assert!(!should_show_active_run_waiting(true, false, true, false));
-        assert!(!should_show_active_run_waiting(true, true, false, false));
-        assert!(!should_show_active_run_waiting(true, true, true, true));
+        assert!(should_show_active_run_waiting(
+            ActiveRunWaitingState::WaitingForOutput
+        ));
+        for state in [
+            ActiveRunWaitingState::NoRun,
+            ActiveRunWaitingState::NotWaiting,
+            ActiveRunWaitingState::HasOutput,
+            ActiveRunWaitingState::UsingTool,
+        ] {
+            assert!(!should_show_active_run_waiting(state));
+        }
     }
 
     #[test]
@@ -1162,11 +1321,13 @@ mod tests {
             &mut text,
             &mut displayed_attempt,
             &mut last_sequence,
-            true,
-            Some(current),
-            current,
-            1,
-            "new attempt",
+            ProvisionalOutputEvent {
+                run_matches: true,
+                active_attempt: Some(current),
+                attempt: current,
+                sequence: 1,
+                delta: "new attempt",
+            },
         ));
         assert_eq!(text, "new attempt");
         assert_eq!(displayed_attempt, Some(current));
@@ -1175,22 +1336,26 @@ mod tests {
             &mut text,
             &mut displayed_attempt,
             &mut last_sequence,
-            true,
-            Some(current),
-            earlier,
-            5,
-            "stale output",
+            ProvisionalOutputEvent {
+                run_matches: true,
+                active_attempt: Some(current),
+                attempt: earlier,
+                sequence: 5,
+                delta: "stale output",
+            },
         ));
         assert_eq!(text, "new attempt");
         assert!(!append_provisional_output(
             &mut text,
             &mut displayed_attempt,
             &mut last_sequence,
-            false,
-            None,
-            current,
-            2,
-            "wrong run",
+            ProvisionalOutputEvent {
+                run_matches: false,
+                active_attempt: None,
+                attempt: current,
+                sequence: 2,
+                delta: "wrong run",
+            },
         ));
         assert_eq!(text, "new attempt");
     }
@@ -1209,18 +1374,20 @@ mod tests {
             &mut last_sequence,
             current,
         );
-        assert!(text.is_empty());
+        assert_eq!(text, "");
         assert_eq!(displayed_attempt, Some(current));
         assert_eq!(last_sequence, 0);
         assert!(append_provisional_output(
             &mut text,
             &mut displayed_attempt,
             &mut last_sequence,
-            true,
-            Some(current),
-            current,
-            1,
-            "current output",
+            ProvisionalOutputEvent {
+                run_matches: true,
+                active_attempt: Some(current),
+                attempt: current,
+                sequence: 1,
+                delta: "current output",
+            },
         ));
         assert_eq!(text, "current output");
         assert_eq!(last_sequence, 1);
@@ -1237,11 +1404,13 @@ mod tests {
             &mut text,
             &mut displayed_attempt,
             &mut last_sequence,
-            true,
-            Some(attempt),
-            attempt,
-            1,
-            " then second call",
+            ProvisionalOutputEvent {
+                run_matches: true,
+                active_attempt: Some(attempt),
+                attempt,
+                sequence: 1,
+                delta: " then second call",
+            },
         ));
         assert_eq!(text, "first call then second call");
         assert_eq!(last_sequence, 1);
@@ -1249,11 +1418,13 @@ mod tests {
             &mut text,
             &mut displayed_attempt,
             &mut last_sequence,
-            true,
-            Some(attempt),
-            attempt,
-            2,
-            " plus another delta",
+            ProvisionalOutputEvent {
+                run_matches: true,
+                active_attempt: Some(attempt),
+                attempt,
+                sequence: 2,
+                delta: " plus another delta",
+            },
         ));
         assert_eq!(text, "first call then second call plus another delta");
         assert_eq!(last_sequence, 2);
