@@ -25,7 +25,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::super::{ReadTracker, Reads, RuntimeProjectData, WorkStartPlan};
+use super::super::{RuntimeProjectData, WorkStartPlan};
 
 pub(super) struct StartProofProvider {
     requested: Arc<std::sync::Mutex<Option<String>>>,
@@ -202,17 +202,6 @@ impl ComposerStartFixture {
             generate_command: CommandId::new(),
         }
     }
-}
-
-fn project_context_registry(
-    project: ProjectId,
-    runtime: Runtime,
-) -> Arc<super::super::ProjectRuntimeContexts> {
-    Arc::new(super::super::ProjectRuntimeContexts::for_test(
-        project,
-        runtime,
-        HostProviderRouteSettings::default(),
-    ))
 }
 
 struct ThreadWake(thread::Thread);
