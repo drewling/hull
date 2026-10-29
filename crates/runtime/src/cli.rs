@@ -205,12 +205,21 @@ async fn open_runtime_inner(
     data_dir: &Path,
     coordinator_busy_message: Option<&str>,
 ) -> Result<(Runtime, ProjectId), CliError> {
-    fs::create_dir_all(data_dir)
-        .map_err(|error| CliError(format!("create data directory: {error}")))?;
-    let project = load_or_create_project_id(data_dir)?;
-    let launch_root =
-        env::current_dir().map_err(|error| CliError(format!("read current directory: {error}")))?;
-    let opened = match crate::open_host_runtime(data_dir, project, &launch_root).await {
+    let runtime_data_dir = data_dir.to_path_buf();
+    let setup_data_dir = runtime_data_dir.clone();
+    // Dropping this future does not stop an already-started blocking task. Workspace setup may
+    // therefore finish in the background; Store acquisition remains the subsequent coordinator-gated step.
+    let (project, launch_root) = tokio::task::spawn_blocking(move || {
+        fs::create_dir_all(&setup_data_dir)
+            .map_err(|error| CliError(format!("create data directory: {error}")))?;
+        let project = load_or_create_project_id(&setup_data_dir)?;
+        let launch_root = env::current_dir()
+            .map_err(|error| CliError(format!("read current directory: {error}")))?;
+        Ok::<_, CliError>((project, launch_root))
+    })
+    .await
+    .map_err(|_| CliError("initialize CLI workspace: blocking worker failed".into()))??;
+    let opened = match crate::open_host_runtime(&runtime_data_dir, project, &launch_root).await {
         Ok(opened) => opened,
         Err(crate::OpenHostRuntimeError::Store(
             hull_store::StoreError::CoordinatorAlreadyRunning,
@@ -243,17 +252,31 @@ async fn open_runtime_inner(
 fn load_or_create_project_id(data_dir: &Path) -> Result<ProjectId, CliError> {
     let path = data_dir.join("project-id");
     match fs::read_to_string(&path) {
-        Ok(value) => uuid::Uuid::parse_str(value.trim())
-            .map(ProjectId::from_uuid)
-            .map_err(|_| CliError("saved workspace identity is invalid".into())),
+        Ok(value) => parse_project_id(&value),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let project = ProjectId::new();
-            fs::write(&path, project.as_uuid().to_string())
-                .map_err(|error| CliError(format!("write workspace identity: {error}")))?;
-            Ok(project)
+            let temporary_path = data_dir.join(format!(".project-id-{}.tmp", project.as_uuid()));
+            let create_result = fs::write(&temporary_path, project.as_uuid().to_string())
+                .and_then(|()| fs::hard_link(&temporary_path, &path));
+            let _ = fs::remove_file(&temporary_path);
+            match create_result {
+                Ok(()) => Ok(project),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let value = fs::read_to_string(&path)
+                        .map_err(|error| CliError(format!("read workspace identity: {error}")))?;
+                    parse_project_id(&value)
+                }
+                Err(error) => Err(CliError(format!("write workspace identity: {error}"))),
+            }
         }
         Err(error) => Err(CliError(format!("read workspace identity: {error}"))),
     }
+}
+
+fn parse_project_id(value: &str) -> Result<ProjectId, CliError> {
+    uuid::Uuid::parse_str(value.trim())
+        .map(ProjectId::from_uuid)
+        .map_err(|_| CliError("saved workspace identity is invalid".into()))
 }
 
 /// Executes a request against the same Runtime methods available to the desktop app.
@@ -772,6 +795,32 @@ mod tests {
             Some(launch_directory.as_path())
         );
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cli_startup_rejects_invalid_saved_workspace_identity_before_opening_store() {
+        let data_dir = tempfile::tempdir().unwrap();
+        fs::write(data_dir.path().join("project-id"), "not-a-uuid").unwrap();
+
+        assert!(matches!(
+            open_runtime(data_dir.path()).await,
+            Err(error) if error.to_string() == "saved workspace identity is invalid"
+        ));
+        assert!(!data_dir.path().join("hull.sqlite").exists());
+    }
+
+    #[tokio::test]
+    async fn overlapping_cli_startup_setup_keeps_one_workspace_identity() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let first_dir = data_dir.path().to_path_buf();
+        let second_dir = first_dir.clone();
+
+        let (first, second) = tokio::join!(
+            tokio::task::spawn_blocking(move || load_or_create_project_id(&first_dir)),
+            tokio::task::spawn_blocking(move || load_or_create_project_id(&second_dir)),
+        );
+
+        assert_eq!(first.unwrap().unwrap(), second.unwrap().unwrap());
     }
 
     #[tokio::test]
