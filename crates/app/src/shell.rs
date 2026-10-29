@@ -758,6 +758,7 @@ impl AppShell {
         outcome: ProjectListSnapshotLoadOutcome,
         cx: &mut Context<Self>,
     ) {
+        let completed_initial_load = outcome.offset == 0 && outcome.result.is_ok();
         self.project_list_loading = false;
         let mut should_refresh_inbox_count = false;
         let mut snapshot_cursor = None;
@@ -777,6 +778,13 @@ impl AppShell {
         } else {
             self.project_list_error = true;
             self.inbox_count = crate::decisions::InboxCountState::Failed;
+        }
+        if completed_initial_load
+            && self.runtime_data.is_none()
+            && self.destination == AppDestination::HullConversation
+            && self.snapshot.screen == AppScreen::Loading
+        {
+            self.snapshot = AppSnapshot::no_project();
         }
         drop(self.project_list_task.take());
         if should_refresh_inbox_count {

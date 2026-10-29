@@ -124,6 +124,95 @@ fn new_work_focus_restoration_returns_to_its_opener(test_cx: &mut gpui::TestAppC
 }
 
 #[gpui::test]
+fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use hull_core::EventCursor;
+    use hull_runtime::{ProjectListPage, ProjectListSnapshot};
+
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(crate::fixtures::AppSnapshot::loading("Hull".to_owned())),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        });
+        PaletteActivationHarness { shell }
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, _| {
+            shell.destination = super::AppDestination::HullConversation;
+            shell.project_list_loading = true;
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.finish_project_list_load(
+                super::ProjectListSnapshotLoadOutcome {
+                    offset: 0,
+                    result: Ok(ProjectListSnapshot {
+                        page: ProjectListPage {
+                            projects: Vec::new(),
+                            next_offset: None,
+                        },
+                        cursor: EventCursor::ZERO,
+                    }),
+                },
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert_eq!(shell.snapshot.screen, AppScreen::NoProject);
+        assert_eq!(shell.snapshot.project_name, None);
+        assert!(shell.snapshot.recent_projects.is_empty());
+        assert_eq!(shell.destination, super::AppDestination::HullConversation);
+        assert!(!shell.project_list_loading);
+        assert!(!shell.project_list_error);
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.snapshot = crate::fixtures::AppSnapshot::loading("Hull".to_owned());
+            shell.project_list_loading = true;
+            shell.finish_project_list_load(
+                super::ProjectListSnapshotLoadOutcome {
+                    offset: 0,
+                    result: Err(super::ProjectLoadError::from(
+                        hull_runtime::RuntimeError::ShuttingDown,
+                    )),
+                },
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert_eq!(shell.snapshot.screen, AppScreen::Loading);
+        assert!(shell.project_list_error);
+        assert!(!shell.project_list_loading);
+    });
+}
+
+#[gpui::test]
 fn escape_dismisses_import_notice_after_palette_and_sidebar_overlay(
     test_cx: &mut gpui::TestAppContext,
 ) {

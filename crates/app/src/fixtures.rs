@@ -70,6 +70,15 @@ impl AppSnapshot {
         }
     }
 
+    pub fn no_project() -> Self {
+        Self {
+            screen: AppScreen::NoProject,
+            project_name: None,
+            recent_projects: Vec::new(),
+            seats: Vec::new(),
+        }
+    }
+
     pub fn load_error(project_name: String) -> Self {
         Self {
             screen: AppScreen::LoadError,
