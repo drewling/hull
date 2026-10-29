@@ -24,6 +24,8 @@ use uuid::Uuid;
 
 #[path = "fixtures.rs"]
 mod fixtures;
+#[path = "model_selection_tests.rs"]
+mod model_selection_tests;
 
 pub(crate) use self::fixtures::block_on_without_tokio;
 
@@ -298,15 +300,13 @@ fn idle_project_event_wait_leaves_foreground_read_capacity_available() {
 }
 
 #[test]
-fn default_route_presentation_uses_configured_model_and_reports_missing_auth_metadata() {
+fn default_route_presentation_reports_missing_auth_metadata() {
     let mut fixture = ComposerStartFixture::new();
     let presentation = fixture.data.default_route_presentation();
-    assert_eq!(presentation.model.as_deref(), Some("fixture-model"));
     assert!(presentation.disabled_reason.is_none());
 
     fixture.data.route_settings.route_summaries[0].has_credential_metadata = false;
     let presentation = fixture.data.default_route_presentation();
-    assert_eq!(presentation.model.as_deref(), Some("fixture-model"));
     assert_eq!(
         presentation.disabled_reason.as_deref(),
         Some("Sign in to OpenAI to start work.")
