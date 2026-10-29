@@ -36,7 +36,7 @@ fn content_pages_preserve_utf8_long_lines_and_cross_empty_files() {
             ..request
         })
         .unwrap();
-        assert!(raw.len() <= 131072);
+        assert!(raw.len() <= 131_072);
         let result: Value = serde_json::from_str(&raw).unwrap();
         if index == 0 {
             assert_eq!(result["segments"].as_array().unwrap().len(), 0);

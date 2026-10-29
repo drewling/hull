@@ -86,12 +86,9 @@ pub(super) fn glob_page_data(request: GlobPageRequest<'_>) -> Result<Page, PageE
         if request.cancellation.is_cancelled() {
             return Err(PageError::Cancelled);
         }
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(_) => {
-                page.unavailable_entries += 1;
-                continue;
-            }
+        let Ok(entry) = entry else {
+            page.unavailable_entries += 1;
+            continue;
         };
         // Never collapse distinct non-UTF-8 names into the same lossy cursor.
         let relative = entry
@@ -134,7 +131,7 @@ pub(super) fn glob_page_data(request: GlobPageRequest<'_>) -> Result<Page, PageE
         page.scanned_entries += 1;
         frontier = Some(relative);
     }
-    page.scanned_through = frontier.clone();
+    page.scanned_through.clone_from(&frontier);
     if page.has_more {
         page.next_cursor = Some(
             serde_json::to_string(&Cursor {
