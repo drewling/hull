@@ -152,7 +152,7 @@ impl Render for ModelMenu {
                 menu.child(
                     div()
                         .id("model-session-status")
-                        .accessibility_label(status.clone())
+                        .aria_label(status.clone())
                         .min_w_0()
                         .whitespace_normal()
                         .px(px(spacing::SM))

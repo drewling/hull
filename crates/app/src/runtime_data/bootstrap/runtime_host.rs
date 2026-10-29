@@ -1,9 +1,9 @@
-use super::ProjectRuntimeContexts;
 use super::{
     Arc, CommandId, HostProviderRouteSettings, Mutex, Notify, PathBuf, ProjectId, ReadTracker,
     Reads, Runtime, RuntimeCommand, RuntimeError, RuntimeProjectData, StoreError, mpsc, oneshot,
     open_host_runtime,
 };
+use super::{ProjectRecoveryIssue, ProjectRuntimeContexts};
 use std::{
     fs,
     path::Path,
@@ -82,6 +82,19 @@ impl RuntimeHost {
                     runtime.clone(),
                     wake_routes,
                 ));
+                tokio.block_on(async {
+                    if let Err(error) = runtime.reconcile_startup(project, 10_000).await {
+                        project_contexts
+                            .record_reconciliation(
+                                project,
+                                Some(ProjectRecoveryIssue::StartupRecoveryPaused),
+                            )
+                            .await;
+                        tracing::warn!(%project, %error, "startup recovery is paused; project remains readable");
+                    } else if let Err(error) = runtime.ensure_default_project_lead(project).await {
+                        tracing::warn!(%project, %error, "lead team management is unavailable; ordinary project work remains available");
+                    }
+                });
                 let data = RuntimeProjectData {
                     runtime: runtime.clone(),
                     project_contexts: project_contexts.clone(),
@@ -219,15 +232,6 @@ fn initialize_runtime(
             }
         })
         .map_err(|_| "Hull workspace could not be loaded".to_owned())?;
-    if tokio
-        .block_on(runtime.ensure_default_project_lead(project))
-        .is_err()
-    {
-        tracing::warn!(
-            project_id = %project,
-            "lead team management is unavailable; ordinary project work remains available"
-        );
-    }
     tokio
         .block_on(async { runtime.start_routine_scheduler() })
         .map_err(|_| "Hull routine scheduler could not start".to_owned())?;
