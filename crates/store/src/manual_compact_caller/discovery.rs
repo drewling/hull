@@ -48,11 +48,7 @@ impl Store {
             )?;
             let mut commands = Vec::with_capacity(PAGE_SIZE + 1);
             for row in rows {
-                commands.push(
-                    uuid::Uuid::parse_str(&row?)
-                        .map(CommandId::from_uuid)
-                        .map_err(|_| StoreError::MalformedRecord)?,
-                );
+                commands.push(crate::parse_id::<CommandId>(&row?)?);
             }
             drop(statement);
             let has_more = commands.len() > PAGE_SIZE;
