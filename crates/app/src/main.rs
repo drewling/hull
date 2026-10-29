@@ -77,6 +77,10 @@ fn main() {
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
             install_app_commands(cx);
+            #[cfg(feature = "offscreen-capture")]
+            if let Some(offscreen) = &offscreen {
+                offscreen.configure(cx);
+            }
 
             #[cfg_attr(not(feature = "offscreen-capture"), allow(unused_mut))]
             let mut window_size = size(px(1280.), px(800.));

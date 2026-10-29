@@ -1,4 +1,7 @@
 //! Bounded, virtualized transcript for one selected seat run.
+mod activity;
+#[cfg(feature = "offscreen-capture")]
+pub(crate) mod capture;
 mod undo;
 
 use gpui::{
@@ -161,6 +164,10 @@ impl TranscriptView {
             undo_cancel_focus: cx.focus_handle().tab_stop(true),
         };
         view.list.set_follow_mode(FollowMode::Tail);
+        #[cfg(feature = "offscreen-capture")]
+        if capture::install(&mut view, cx) {
+            return view;
+        }
         view.load_next_page(cx);
         view.refresh_undo_availability(cx);
         view
@@ -303,96 +310,6 @@ impl TranscriptView {
             .as_ref()
             .is_some_and(|activity| activity.phase != hull_runtime::ToolActivityPhase::Finished);
         self.load_next_page(cx);
-    }
-
-    fn watch_tool_activity(
-        &mut self,
-        mut activity: hull_runtime::ToolActivitySubscription,
-        target: SeatViewTarget,
-        run: RunId,
-        generation: u64,
-        cx: &mut Context<Self>,
-    ) {
-        self.tool_activity_task = Some(cx.spawn(async move |this, cx| {
-            loop {
-                if activity.receiver_mut().changed().await.is_err() {
-                    let _ = this.update(cx, |this, cx| {
-                        this.clear_tool_activity(target, run, generation, cx);
-                    });
-                    break;
-                }
-                let snapshot = activity.snapshot().clone();
-                let terminal = snapshot.phase == hull_runtime::ToolActivityPhase::Finished;
-                let mismatched_run = snapshot.run != run;
-                let _ = this.update(cx, |this, cx| {
-                    this.apply_tool_activity_snapshot(target, run, generation, snapshot, cx);
-                });
-                if terminal || mismatched_run {
-                    break;
-                }
-            }
-        }));
-    }
-
-    fn clear_tool_activity(
-        &mut self,
-        target: SeatViewTarget,
-        run: RunId,
-        generation: u64,
-        cx: &mut Context<Self>,
-    ) {
-        if self.target == target
-            && self.run == Some(run)
-            && self.tool_activity_generation == generation
-        {
-            self.tool_activity = None;
-            self.active_run_waiting = false;
-            cx.notify();
-        }
-    }
-
-    fn apply_tool_activity_snapshot(
-        &mut self,
-        target: SeatViewTarget,
-        run: RunId,
-        generation: u64,
-        snapshot: hull_runtime::ToolActivitySnapshot,
-        cx: &mut Context<Self>,
-    ) {
-        if self.target != target
-            || self.run != Some(run)
-            || self.tool_activity_generation != generation
-        {
-            return;
-        }
-        if snapshot.run != run {
-            self.clear_tool_activity(target, run, generation, cx);
-            return;
-        }
-        if self
-            .tool_activity
-            .as_ref()
-            .is_some_and(|current| snapshot.sequence <= current.sequence)
-        {
-            return;
-        }
-        if self
-            .tool_activity
-            .as_ref()
-            .is_some_and(|current| current.attempt != snapshot.attempt)
-        {
-            apply_activity_attempt_change(
-                &mut self.provisional_text,
-                &mut self.provisional_attempt,
-                &mut self.provisional_sequence,
-                snapshot.attempt,
-            );
-        }
-        self.active_run_waiting = snapshot.phase == hull_runtime::ToolActivityPhase::Pending
-            && self.provisional_text.is_empty();
-        self.tool_activity =
-            (snapshot.phase != hull_runtime::ToolActivityPhase::Finished).then_some(snapshot);
-        cx.notify();
     }
 
     fn watch_run_stream(

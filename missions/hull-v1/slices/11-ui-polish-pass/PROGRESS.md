@@ -10,5 +10,7 @@ The learned screen's evidence list has a padded, accessible “Show all” contr
 
 ## Next
 
+Loader 2 replaces the composer start spinner and renders truthful transcript Working/tool activity from the Runtime activity contract. The previous exact head `43f465b9` passed strict App Clippy and 375 tests (one ignored) and received source review. An isolated real `hi` attempt failed at the provider HTTP response, so no real-provider/tool visual acceptance is claimed. A narrow offscreen-only simulated activity fixture now exercises the same TranscriptView consumer and WaitingMark for light/dark, reduced-motion, narrow and terminal-state visual review. Its new source and captures still require validation. PR #864 remains draft, and the old standalone demo frames are not production evidence.
+
 1. Refresh the README screenshots for sidebar, Inbox, learned, and composer from the running app.
 2. Apply remaining radius-list items by owner, then run the Slice 11 click-through and review.
