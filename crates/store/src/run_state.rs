@@ -220,6 +220,15 @@ pub(super) fn validate_run_terminal_fence(
                 return Err(StoreError::WrongOwner);
             };
             if completed_outcome_matches_run(transaction, task_id, source, run, attempt, fence)? {
+                let has_unsettled_effect: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1
+                        AND state IN ('intent','dispatched','unknown'))",
+                    [run.to_string()],
+                    |row| row.get(0),
+                )?;
+                if has_unsettled_effect {
+                    return Err(StoreError::InvalidTransition);
+                }
                 false
             } else {
                 return Err(StoreError::WrongOwner);
