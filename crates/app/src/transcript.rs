@@ -339,33 +339,18 @@ impl TranscriptView {
                             if this.target != target || this.run != Some(run) {
                                 return;
                             }
-                            let transition = provisional_stream_transition(
+                            if !append_provisional_output(
+                                &mut this.provisional_text,
+                                &mut this.provisional_attempt,
+                                &mut this.provisional_sequence,
                                 event_run_matches,
                                 activity_attempt,
-                                this.provisional_attempt,
-                                this.provisional_sequence,
                                 event.attempt,
                                 event.sequence,
-                            );
-                            let ProvisionalStreamTransition::Append {
-                                reset_text,
-                                reset_sequence,
-                            } = transition
-                            else {
-                                return;
-                            };
-                            if reset_text {
-                                this.provisional_text.clear();
-                            }
-                            if reset_sequence {
-                                this.provisional_sequence = 0;
-                            }
-                            this.provisional_attempt = Some(event.attempt);
-                            if event.sequence <= this.provisional_sequence {
+                                &event.text,
+                            ) {
                                 return;
                             }
-                            this.provisional_sequence = event.sequence;
-                            this.provisional_text.push_str(&event.text);
                             if !event.text.is_empty() {
                                 this.active_run_waiting = false;
                             }
@@ -882,7 +867,6 @@ fn should_show_active_run_waiting(
     has_run && active_run_waiting && provisional_text_empty && !tool_activity_active
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ProvisionalStreamTransition {
     Ignore,
     Append {
@@ -909,6 +893,46 @@ fn provisional_stream_transition(
         reset_text: attempt_changed,
         reset_sequence: attempt_changed || provider_call_restarted,
     }
+}
+
+fn append_provisional_output(
+    text: &mut String,
+    displayed_attempt: &mut Option<AttemptId>,
+    last_sequence: &mut u64,
+    event_run_matches: bool,
+    active_attempt: Option<AttemptId>,
+    event_attempt: AttemptId,
+    event_sequence: u64,
+    delta: &str,
+) -> bool {
+    let ProvisionalStreamTransition::Append {
+        reset_text,
+        reset_sequence,
+    } = provisional_stream_transition(
+        event_run_matches,
+        active_attempt,
+        *displayed_attempt,
+        *last_sequence,
+        event_attempt,
+        event_sequence,
+    )
+    else {
+        return false;
+    };
+
+    if reset_text {
+        text.clear();
+    }
+    if reset_sequence {
+        *last_sequence = 0;
+    }
+    *displayed_attempt = Some(event_attempt);
+    if event_sequence <= *last_sequence {
+        return false;
+    }
+    *last_sequence = event_sequence;
+    text.push_str(delta);
+    true
 }
 
 fn selection_matches(
@@ -1029,8 +1053,8 @@ fn append_content(parts: &mut Vec<String>, content: &[ContentBlock]) {
 #[cfg(test)]
 mod tests {
     use super::{
-        ProvisionalStreamTransition, message_text, provisional_stream_transition, role_label,
-        should_show_active_run_waiting, transcript_truncation_notice,
+        append_provisional_output, message_text, role_label, should_show_active_run_waiting,
+        transcript_truncation_notice,
     };
     use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role};
 
@@ -1088,40 +1112,76 @@ mod tests {
         let earlier = AttemptId::new();
         let current = AttemptId::new();
 
-        assert_eq!(
-            provisional_stream_transition(true, Some(current), Some(earlier), 4, current, 1),
-            ProvisionalStreamTransition::Append {
-                reset_text: true,
-                reset_sequence: true,
-            }
-        );
-        assert_eq!(
-            provisional_stream_transition(true, Some(current), Some(current), 4, earlier, 1),
-            ProvisionalStreamTransition::Ignore
-        );
-        assert_eq!(
-            provisional_stream_transition(false, None, None, 0, current, 1),
-            ProvisionalStreamTransition::Ignore
-        );
+        let mut text = "superseded output".to_owned();
+        let mut displayed_attempt = Some(earlier);
+        let mut last_sequence = 4;
+        assert!(append_provisional_output(
+            &mut text,
+            &mut displayed_attempt,
+            &mut last_sequence,
+            true,
+            Some(current),
+            current,
+            1,
+            "new attempt",
+        ));
+        assert_eq!(text, "new attempt");
+        assert_eq!(displayed_attempt, Some(current));
+        assert_eq!(last_sequence, 1);
+        assert!(!append_provisional_output(
+            &mut text,
+            &mut displayed_attempt,
+            &mut last_sequence,
+            true,
+            Some(current),
+            earlier,
+            5,
+            "stale output",
+        ));
+        assert_eq!(text, "new attempt");
+        assert!(!append_provisional_output(
+            &mut text,
+            &mut displayed_attempt,
+            &mut last_sequence,
+            false,
+            None,
+            current,
+            2,
+            "wrong run",
+        ));
+        assert_eq!(text, "new attempt");
     }
 
     #[test]
     fn provisional_output_accepts_restarted_sequence_within_same_attempt() {
         let attempt = AttemptId::new();
 
-        assert_eq!(
-            provisional_stream_transition(true, Some(attempt), Some(attempt), 3, attempt, 1),
-            ProvisionalStreamTransition::Append {
-                reset_text: false,
-                reset_sequence: true,
-            }
-        );
-        assert_eq!(
-            provisional_stream_transition(true, Some(attempt), Some(attempt), 3, attempt, 4),
-            ProvisionalStreamTransition::Append {
-                reset_text: false,
-                reset_sequence: false,
-            }
-        );
+        let mut text = "first call".to_owned();
+        let mut displayed_attempt = Some(attempt);
+        let mut last_sequence = 3;
+        assert!(append_provisional_output(
+            &mut text,
+            &mut displayed_attempt,
+            &mut last_sequence,
+            true,
+            Some(attempt),
+            attempt,
+            1,
+            " then second call",
+        ));
+        assert_eq!(text, "first call then second call");
+        assert_eq!(last_sequence, 1);
+        assert!(append_provisional_output(
+            &mut text,
+            &mut displayed_attempt,
+            &mut last_sequence,
+            true,
+            Some(attempt),
+            attempt,
+            2,
+            " plus another delta",
+        ));
+        assert_eq!(text, "first call then second call plus another delta");
+        assert_eq!(last_sequence, 2);
     }
 }
