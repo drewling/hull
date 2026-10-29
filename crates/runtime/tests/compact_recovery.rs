@@ -167,6 +167,31 @@ async fn explicit_compact_retry_reuses_saved_identity_after_runtime_restart() {
     let first_command = first["command_id"].as_str().unwrap().to_owned();
     assert_eq!(first["compacted"], true);
     assert_eq!(calls.load(Ordering::SeqCst), 2);
+    let request_dir = data_dir
+        .join("artifacts/seats")
+        .join(project.to_string())
+        .join(seat.to_string())
+        .join("compact-requests");
+    let artifact = fs::read_dir(&request_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(&first_command))
+        })
+        .unwrap();
+    let saved_request: serde_json::Value =
+        serde_json::from_slice(&fs::read(&artifact).unwrap()).unwrap();
+    assert_eq!(
+        saved_request["command_id"].as_str(),
+        Some(first_command.as_str())
+    );
+    assert_eq!(
+        saved_request["what_to_keep"].as_str(),
+        Some("Keep the exact decision and next action.")
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
 
@@ -201,6 +226,24 @@ async fn explicit_compact_retry_reuses_saved_identity_after_runtime_restart() {
         "receipt replay must not dispatch again"
     );
 
+    let unknown_command = CommandId::new();
+    let error = send(
+        &reopened,
+        project,
+        &data_dir,
+        seat,
+        &format!("/compact-retry {unknown_command}"),
+        false,
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("stored conversation checkpoint could not be verified"));
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "unknown identity must not dispatch"
+    );
+
     let second = send(
         &reopened,
         project,
@@ -214,21 +257,6 @@ async fn explicit_compact_retry_reuses_saved_identity_after_runtime_restart() {
     assert_ne!(second["command_id"].as_str(), Some(first_command.as_str()));
     assert_eq!(calls.load(Ordering::SeqCst), 3);
 
-    let request_dir = data_dir
-        .join("artifacts/seats")
-        .join(project.to_string())
-        .join(seat.to_string())
-        .join("compact-requests");
-    let artifact = fs::read_dir(request_dir)
-        .unwrap()
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(&first_command))
-        })
-        .unwrap();
     fs::write(artifact, b"corrupted saved request").unwrap();
     let error = send(
         &reopened,
