@@ -64,6 +64,8 @@ mod tool_effects;
 mod usage;
 #[path = "tests/wake_scheduling.rs"]
 mod wake_scheduling;
+#[path = "tests/work_outcome.rs"]
+mod work_outcome;
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
