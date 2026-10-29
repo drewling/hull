@@ -66,7 +66,7 @@ impl NewWorkComposer {
     }
 
     #[cfg(target_os = "macos")]
-    fn toggle_voice_capture(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_voice_capture(&mut self, cx: &mut Context<Self>) {
         let control_state = match self.voice_state {
             VoiceState::Idle => VoiceControlState::Ready,
             VoiceState::Starting => VoiceControlState::Starting,
