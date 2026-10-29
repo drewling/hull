@@ -834,6 +834,10 @@ fn snooze_undo_and_dictate_share_mounted_keyboard_focus_cycle(test_cx: &mut gpui
         let view = view.read(cx);
         assert!(!view.detail_open, "preserve the actual wide entry state");
         assert!(
+            view.inbox_voice_can_toggle(window),
+            "the visible wide answer must allow Dictate without opening narrow detail"
+        );
+        assert!(
             view.notices.toast.is_some(),
             "Undo toast must be present before traversal"
         );

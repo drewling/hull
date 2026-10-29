@@ -6,6 +6,28 @@ use gpui::{Context, Focusable, Window, px};
 use std::time::Instant;
 
 impl DecisionsView {
+    pub(super) fn inbox_detail_is_visible(&self, window: &Window) -> bool {
+        self.detail_open || window.bounds().size.width >= px(INBOX_DETAIL_BREAKPOINT)
+    }
+
+    pub(super) fn inbox_voice_can_toggle(&self, window: &Window) -> bool {
+        self.inbox_detail_is_visible(window)
+            && self.state.can_answer()
+            && self.editor_decision == self.state.selected
+    }
+
+    fn inbox_voice_action_is_visible(&self, window: &Window) -> bool {
+        match self.inbox_voice.state {
+            voice::VoiceState::Idle | voice::VoiceState::Draft | voice::VoiceState::Failed => {
+                self.inbox_voice_can_toggle(window)
+            }
+            voice::VoiceState::Starting
+            | voice::VoiceState::Recording { .. }
+            | voice::VoiceState::Transcribing { .. } => true,
+            voice::VoiceState::CancellingStart => false,
+        }
+    }
+
     // Tab follows the visible detail, not the narrow-layout navigation flag.
     pub(super) fn handle_inbox_tab_key(
         &mut self,
@@ -14,9 +36,10 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let detail_visible =
-            self.detail_open || window.bounds().size.width >= px(INBOX_DETAIL_BREAKPOINT);
-        if !detail_visible || event.is_held || !event.keystroke.key.eq_ignore_ascii_case("tab") {
+        if !self.inbox_detail_is_visible(window)
+            || event.is_held
+            || !event.keystroke.key.eq_ignore_ascii_case("tab")
+        {
             return false;
         }
         let choice_focused = self.choice_focus_handle.is_focused(window);
@@ -43,7 +66,7 @@ impl DecisionsView {
             current
         };
         let has_snooze_undo = self.snoozed_toast.is_some() && self.notices.toast.is_some();
-        let has_dictate = self.inbox_voice_action_is_visible();
+        let has_dictate = self.inbox_voice_action_is_visible(window);
         let has_voice_stop = matches!(self.inbox_voice.state, voice::VoiceState::Recording { .. });
         let target = inbox_tab_target(
             event.keystroke.modifiers.shift,
