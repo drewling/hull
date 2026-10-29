@@ -90,7 +90,7 @@ fn focusable(
     if let (Some(focus), Some(handler), Some(window)) = (focus, handler, window) {
         div()
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                if is_unmodified_activation(event) {
                     handler(&ClickEvent::default(), window, cx);
                     window.prevent_default();
                     cx.stop_propagation();
@@ -101,6 +101,16 @@ fn focusable(
     } else {
         button
     }
+}
+
+fn is_unmodified_activation(event: &KeyDownEvent) -> bool {
+    !event.is_held
+        && matches!(event.keystroke.key.as_str(), "enter" | "space")
+        && !event.keystroke.modifiers.platform
+        && !event.keystroke.modifiers.control
+        && !event.keystroke.modifiers.alt
+        && !event.keystroke.modifiers.shift
+        && !event.keystroke.modifiers.function
 }
 
 fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyElement> {
