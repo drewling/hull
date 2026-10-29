@@ -33,11 +33,12 @@ use crate::{
     theme::{
         BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, DIALOG_WIDTH, ICON_SIZE,
         LABEL_SIZE, LIST_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
-        PALETTE_SEARCH_HEIGHT, PROJECT_HOME_DECISION_ROW_HEIGHT, PROJECT_HOME_MAX_WIDTH,
-        PROJECT_HOME_ROW_HEIGHT, PROJECT_HOME_SECTION_GAP, PROJECT_LIST_ROW_HEIGHT,
-        SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, SURFACE_RADIUS, TITLE_SIZE,
-        TITLEBAR_CONTENT_LEADING_INSET, TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT,
-        TITLEBAR_TOP_PAD, TITLEBAR_WINDOWED_LEADING_INSET, Theme, spacing,
+        PALETTE_NOTICE_RESERVE_HEIGHT, PALETTE_SEARCH_HEIGHT, PROJECT_HOME_DECISION_ROW_HEIGHT,
+        PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_ROW_HEIGHT, PROJECT_HOME_SECTION_GAP,
+        PROJECT_LIST_ROW_HEIGHT, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH,
+        SURFACE_RADIUS, TITLE_SIZE, TITLEBAR_CONTENT_LEADING_INSET,
+        TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
+        TITLEBAR_WINDOWED_LEADING_INSET, Theme, spacing,
     },
 };
 
@@ -59,9 +60,9 @@ use helpers::{
     sidebar_is_visible, step_wide_focus_target, toggle_sidebar_state, watch_contrast_preference,
 };
 use widgets::{
-    consume_palette_enter_key_up, fixture_appearance, palette_footer, projects_status,
-    provider_usage_footer, sidebar_seat_roster, status_dot, swallow_held_palette_enter,
-    truncate_palette_query,
+    consume_palette_enter_key_up, fixture_appearance, palette_footer, palette_notice,
+    projects_status, provider_usage_footer, sidebar_seat_roster, status_dot,
+    swallow_held_palette_enter, truncate_palette_query,
 };
 mod destination_navigation;
 mod palette_interactions;
