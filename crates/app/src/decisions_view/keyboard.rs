@@ -1,8 +1,7 @@
 //! Keyboard routing for the native inbox.
 
 use super::{DecisionsView, detail};
-use crate::theme::INBOX_DETAIL_BREAKPOINT;
-use gpui::{Context, Focusable, Window, px};
+use gpui::{Context, Focusable, Window};
 use std::time::Instant;
 
 impl DecisionsView {
@@ -34,7 +33,7 @@ impl DecisionsView {
         } else {
             InboxFocusStop::Other
         });
-        if self.handle_inbox_tab_key(event, focus, window, cx) {
+        if self.handle_inbox_tab_key(event, window, cx) {
             return true;
         }
         // Native controls own plain activation keys. Keep Inbox commands on its
@@ -98,54 +97,27 @@ impl DecisionsView {
         }
     }
 
-    // Tab follows the visible detail, not the narrow-layout navigation flag.
+    // Use the rendered order, including header, voice, footer and toast controls.
+    // The editor's NoAction binding prevents text insertion, so perform the same
+    // native traversal here instead of maintaining a separate detail-only cycle.
     pub(super) fn handle_inbox_tab_key(
         &mut self,
         event: &gpui::KeyDownEvent,
-        current: InboxFocusStop,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let detail_visible =
-            self.detail_open || window.bounds().size.width >= px(INBOX_DETAIL_BREAKPOINT);
-        if !detail_visible || event.is_held || !event.keystroke.key.eq_ignore_ascii_case("tab") {
+        if event.is_held
+            || !event.keystroke.key.eq_ignore_ascii_case("tab")
+            || event.keystroke.modifiers.platform
+            || event.keystroke.modifiers.control
+            || event.keystroke.modifiers.alt
+        {
             return false;
         }
-        let choice_focused = self.choice_focus_handle.is_focused(window);
-        let row_focused = self.row_focus_handle.is_focused(window);
-        let snooze_undo_focused = self.snooze_undo_focus_handle.is_focused(window);
-        let has_choices = self.state.selected().is_some_and(|snapshot| {
-            !detail::answer_choices(&snapshot.request, &self.state.draft).is_empty()
-        });
-        let current = if current != InboxFocusStop::Editor && choice_focused {
-            InboxFocusStop::Choices
-        } else if current != InboxFocusStop::Editor && row_focused {
-            InboxFocusStop::Row
-        } else if current != InboxFocusStop::Editor && snooze_undo_focused {
-            InboxFocusStop::SnoozeUndo
-        } else if current != InboxFocusStop::Editor {
-            InboxFocusStop::Other
+        if event.keystroke.modifiers.shift {
+            window.focus_prev(cx);
         } else {
-            current
-        };
-        let has_snooze_undo = self.snoozed_toast.is_some() && self.notices.toast.is_some();
-        let target = inbox_tab_target(
-            event.keystroke.modifiers.shift,
-            current,
-            has_choices,
-            has_snooze_undo,
-        );
-        if (current == InboxFocusStop::SnoozeUndo || target == InboxTabTarget::SnoozeUndo)
-            && let Some(toast) = &mut self.notices.toast
-        {
-            toast.set_focused(target == InboxTabTarget::SnoozeUndo, Instant::now());
-        }
-        match target {
-            InboxTabTarget::Row => self.row_focus_handle.focus(window, cx),
-            InboxTabTarget::Choices => self.choice_focus_handle.focus(window, cx),
-            InboxTabTarget::Editor => self.editor.read(cx).focus_handle(cx).focus(window, cx),
-            InboxTabTarget::SnoozeUndo => self.snooze_undo_focus_handle.focus(window, cx),
-            InboxTabTarget::Unhandled => return false,
+            window.focus_next(cx);
         }
         window.prevent_default();
         cx.notify();
@@ -162,15 +134,6 @@ pub(super) enum InboxKeyAction {
     AnswerSelected,
     RejectSelected,
     Retry,
-    Unhandled,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum InboxTabTarget {
-    Row,
-    Choices,
-    Editor,
-    SnoozeUndo,
     Unhandled,
 }
 
@@ -309,28 +272,6 @@ pub(super) fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute 
         return InboxKeyRoute::PassThrough;
     }
     named_action.map_or(InboxKeyRoute::Fallback, InboxKeyRoute::Action)
-}
-
-pub(super) fn inbox_tab_target(
-    reverse: bool,
-    current: InboxFocusStop,
-    has_choices: bool,
-    has_snooze_undo: bool,
-) -> InboxTabTarget {
-    match (reverse, current) {
-        (false, InboxFocusStop::Row) | (true, InboxFocusStop::Editor) if has_choices => {
-            InboxTabTarget::Choices
-        }
-        (false, InboxFocusStop::Row | InboxFocusStop::Choices)
-        | (true, InboxFocusStop::SnoozeUndo) => InboxTabTarget::Editor,
-        (false, InboxFocusStop::Editor) | (true, InboxFocusStop::Row) if has_snooze_undo => {
-            InboxTabTarget::SnoozeUndo
-        }
-        (false, InboxFocusStop::Editor | InboxFocusStop::SnoozeUndo)
-        | (true, InboxFocusStop::Choices | InboxFocusStop::Editor) => InboxTabTarget::Row,
-        (true, InboxFocusStop::Row) if has_choices => InboxTabTarget::Choices,
-        (true, InboxFocusStop::Row) | (_, InboxFocusStop::Other) => InboxTabTarget::Unhandled,
-    }
 }
 
 pub(super) fn editor_tab_bindings() -> [gpui::KeyBinding; 2] {
