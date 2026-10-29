@@ -415,6 +415,8 @@ fn assert_work_plan_native_focus_traversal(
     test_cx.simulate_keystrokes("shift-tab");
     assert_focused_control(test_cx, "Refresh provider settings");
     test_cx.simulate_keystrokes("shift-tab");
+    assert_focused_control(test_cx, "Context");
+    test_cx.simulate_keystrokes("shift-tab");
     assert_focused_control(test_cx, "Retry");
     test_cx.simulate_keystrokes("shift-tab");
     assert_focused_control(test_cx, "Collapse work plan");
@@ -430,6 +432,8 @@ fn assert_work_plan_native_focus_traversal(
 
     test_cx.simulate_keystrokes("tab");
     assert_focused_control(test_cx, "Retry");
+    test_cx.simulate_keystrokes("tab");
+    assert_focused_control(test_cx, "Context");
     test_cx.simulate_keystrokes("tab");
     test_cx.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
