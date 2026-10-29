@@ -1038,3 +1038,150 @@ fn inbox_cursor_is_bound_to_actor_projects_and_filter_and_freezes_high_water() {
             .is_err()
     );
 }
+
+#[test]
+fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
+    let (_directory, store, project, requester, task, item, fence) = setup();
+    let mut projects = vec![project];
+    let mut decision_scopes = vec![(project, requester, task, item, fence)];
+    for index in 0..2 {
+        let scope = create_inbox_project_scope(&store, index);
+        projects.push(scope.0);
+        decision_scopes.push(scope);
+    }
+    for index in 0..498 {
+        let other = ProjectId::new();
+        store
+            .create_project(CommandId::new(), other, &format!("Inbox scope {index}"))
+            .unwrap();
+        projects.push(other);
+    }
+
+    for index in 0..105 {
+        let (project, requester, task, item, fence) =
+            decision_scopes[index % decision_scopes.len()];
+        let mut decision = request(project, requester, task, item, fence.generation);
+        decision.urgency = if index % 2 == 0 {
+            DecisionUrgency::Urgent
+        } else {
+            DecisionUrgency::Normal
+        };
+        store
+            .create_decision(CreateDecisionInput {
+                command_id: CommandId::new(),
+                actor: Actor::Seat(requester),
+                fence,
+                request: decision,
+            })
+            .unwrap();
+    }
+
+    let first = store
+        .decision_inbox_page(
+            Actor::User,
+            &projects,
+            DecisionInboxFilter::InProgressElsewhere,
+            None,
+            100,
+        )
+        .unwrap();
+    assert_eq!(first.decisions.len(), 100);
+    assert!(
+        first.decisions[..53]
+            .iter()
+            .all(|row| row.request.urgency == DecisionUrgency::Urgent)
+    );
+    assert!(
+        first.decisions[53..]
+            .iter()
+            .all(|row| row.request.urgency == DecisionUrgency::Normal)
+    );
+
+    let cursor = first.next.clone();
+    let second = store
+        .decision_inbox_page(
+            Actor::User,
+            &projects,
+            DecisionInboxFilter::InProgressElsewhere,
+            cursor.clone(),
+            100,
+        )
+        .unwrap();
+    assert_eq!(second.decisions.len(), 5);
+    assert!(second.next.is_none());
+    assert!(
+        second
+            .decisions
+            .iter()
+            .all(|row| row.request.urgency == DecisionUrgency::Normal)
+    );
+
+    let mut changed_membership = projects.clone();
+    changed_membership.pop();
+    assert!(matches!(
+        store.decision_inbox_page(
+            Actor::User,
+            &changed_membership,
+            DecisionInboxFilter::InProgressElsewhere,
+            cursor,
+            100,
+        ),
+        Err(StoreError::InvalidDecisionCursor)
+    ));
+
+    let mut unauthorized = projects;
+    unauthorized.push(ProjectId::new());
+    assert!(matches!(
+        store.decision_inbox_page(
+            Actor::User,
+            &unauthorized,
+            DecisionInboxFilter::InProgressElsewhere,
+            None,
+            100,
+        ),
+        Err(StoreError::ProjectNotFound)
+    ));
+}
+
+fn create_inbox_project_scope(
+    store: &Store,
+    index: usize,
+) -> (ProjectId, SeatId, TaskId, QueueItemId, OwnerFence) {
+    let project = ProjectId::new();
+    let requester = SeatId::new();
+    let task = TaskId::new();
+    let item = QueueItemId::new();
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            &format!("Decision project {index}"),
+        )
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, requester, "Requester", "worker")
+        .unwrap();
+    store
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Inbox work".to_owned(),
+            outcome: "Answer the question".to_owned(),
+            done_condition: "The choice is recorded".to_owned(),
+            first_obligation: item,
+            owner: requester,
+            source_revision: None,
+        })
+        .unwrap();
+    let fence = super::test_acquire_owner(
+        store,
+        project,
+        requester,
+        "inbox-pagination-test",
+        Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
+    )
+    .unwrap()
+    .fence;
+    (project, requester, task, item, fence)
+}
