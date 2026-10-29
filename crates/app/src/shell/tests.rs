@@ -3,18 +3,18 @@ use super::palette_rows::palette_row_child_index;
 use super::project_home_rendering::project_home_activity_label;
 use super::sidebar_rendering::sidebar_seats_for_unconfirmed_status;
 use super::widgets::{
-    disconnected_banner_visible, displayed_inbox_count, status_mark_path, titlebar_leading_inset,
-    visible_inbox_count,
+    disconnected_banner_visible, displayed_inbox_count, inbox_count_is_unknown, status_mark_path,
+    titlebar_leading_inset, visible_inbox_count,
 };
 use super::{
     PaletteFocusTarget, RosterUiState, WideFocusTarget, WideSidebarVisibility,
     consume_palette_enter_key_up, focus_narrow_detail, focus_ring_visibility, focus_roster_seat,
-    increase_contrast_override, is_schedule_shortcut, is_seat_control_shortcut,
-    keyboard_row_is_focused, move_narrow_focus_for_tab, roster_handles_vertical_navigation,
-    seat_accessibility_label, seat_name_has_id_suffix, selected_seat_position,
-    selected_seat_unavailability, set_keyboard_navigation_active, sidebar_is_visible,
-    step_roster_index, step_wide_focus_target, swallow_held_palette_enter, toggle_sidebar_state,
-    truncate_palette_query, truncate_seat_name,
+    inbox_count_project_ids, increase_contrast_override, is_schedule_shortcut,
+    is_seat_control_shortcut, keyboard_row_is_focused, move_narrow_focus_for_tab,
+    roster_handles_vertical_navigation, seat_accessibility_label, seat_name_has_id_suffix,
+    selected_seat_position, selected_seat_unavailability, set_keyboard_navigation_active,
+    sidebar_is_visible, step_roster_index, step_wide_focus_target, swallow_held_palette_enter,
+    toggle_sidebar_state, truncate_palette_query, truncate_seat_name,
 };
 use crate::fixtures::{AppScreen, AppSeat, AppSeatStatus, fixture_snapshot};
 use crate::palette::{PaletteState, app_palette_results};
@@ -1266,6 +1266,8 @@ fn inbox_count_badge_is_hidden_until_a_nonzero_count_is_ready() {
     assert_eq!(visible_inbox_count(InboxCountState::Ready(0)), None);
     assert_eq!(visible_inbox_count(InboxCountState::Failed), None);
     assert_eq!(visible_inbox_count(InboxCountState::Ready(3)), Some(3));
+    assert!(inbox_count_is_unknown(InboxCountState::Failed));
+    assert!(!inbox_count_is_unknown(InboxCountState::Ready(0)));
     assert_eq!(
         displayed_inbox_count(InboxCountState::Ready(7), 1),
         InboxCountState::Ready(6)
@@ -1277,6 +1279,31 @@ fn inbox_count_badge_is_hidden_until_a_nonzero_count_is_ready() {
     assert_eq!(
         displayed_inbox_count(InboxCountState::Loading, 3),
         InboxCountState::Loading
+    );
+}
+
+#[test]
+fn inbox_badge_counts_archived_project_membership_too() {
+    let active = hull_runtime::ProjectListItem {
+        id: hull_core::ProjectId::new(),
+        name: "Active".into(),
+        root: None,
+        created_at: None,
+        order: 0,
+        archived_at: None,
+    };
+    let archived = hull_runtime::ProjectListItem {
+        id: hull_core::ProjectId::new(),
+        name: "Archived".into(),
+        root: None,
+        created_at: None,
+        order: 1,
+        archived_at: Some(hull_core::Timestamp::now()),
+    };
+
+    assert_eq!(
+        inbox_count_project_ids(&[active.clone(), archived.clone()]),
+        vec![active.id, archived.id]
     );
 }
 
