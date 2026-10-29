@@ -74,6 +74,28 @@ async fn request_skill(
         .unwrap();
 }
 
+async fn assert_unavailable_skill_roots(runtime: &Runtime, root: &Path) {
+    for missing_root in [None, Some(root.join("missing-project-root"))] {
+        if let Some(path) = &missing_root {
+            fs::create_dir(path).unwrap();
+        }
+        let project = ProjectId::new();
+        create_skill_project(
+            runtime,
+            project,
+            "unavailable skill root",
+            missing_root.clone(),
+            "no inherited project skills",
+        )
+        .await;
+        if let Some(path) = missing_root {
+            fs::remove_dir(path).unwrap();
+        }
+        assert!(runtime.project_skill_registration(project).await.is_none());
+        assert!(runtime.skill_model_index(project).await.is_none());
+    }
+}
+
 fn write_skill(root: &Path, description: &str, body: &str) {
     let skill_dir = root.join(".agents/skills/review-diff");
     fs::create_dir_all(&skill_dir).unwrap();
@@ -136,6 +158,8 @@ async fn runtime_exposes_skill_metadata_then_loads_the_body_on_request() {
     let other_index = runtime.skill_model_index(other_project).await.unwrap();
     assert!(other_index.contains("Stored project skill"));
     assert!(!other_index.contains("Fallback project skill"));
+    assert!(other_index.contains("HOME is not set"));
+    assert_unavailable_skill_roots(&runtime, root.path()).await;
 
     let first_run = RunId::new();
     request_skill(
