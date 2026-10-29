@@ -13,7 +13,6 @@ fn assert_initial_page_boundaries(
     project: ProjectId,
     seat: SeatId,
     empty: SeatId,
-    foreign_project: ProjectId,
     foreign: SeatId,
 ) {
     assert!(matches!(
@@ -44,7 +43,7 @@ fn recorded_usage_pages_preserve_unknowns_and_reject_changed_or_foreign_snapshot
     let foreign_project = ProjectId::new();
     let foreign = SeatId::new();
     create_roster(&store, foreign_project, &[foreign]);
-    assert_initial_page_boundaries(&store, project, seat, empty, foreign_project, foreign);
+    assert_initial_page_boundaries(&store, project, seat, empty, foreign);
     let operation = store.begin_project_operation(project).unwrap();
     let fence = store
         .acquire_owner(
