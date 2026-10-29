@@ -744,7 +744,7 @@ fn assert_work_plan_native_focus_traversal(
             gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
                 .any(|snapshot| {
-                    snapshot.label() == Some("Collapse work plan")
+                    snapshot.label() == Some("Expand work plan")
                         && snapshot.role() == Some(gpui::Role::Button)
                 })
         });
@@ -764,21 +764,21 @@ fn assert_work_plan_native_focus_traversal(
     test_cx.simulate_keystrokes("shift-tab");
     assert_focused_control(test_cx, "Refresh provider settings");
     test_cx.simulate_keystrokes("shift-tab");
-    assert_focused_control(test_cx, "Retry");
-    test_cx.simulate_keystrokes("shift-tab");
-    assert_focused_control(test_cx, "Collapse work plan");
-    activate_focused_control_with_space(test_cx);
-    assert_focused_control(test_cx, "Expand work plan");
-
-    test_cx.simulate_keystrokes("tab");
-    assert_focused_control(test_cx, "Retry");
+    assert_focused_control(test_cx, "Refresh");
     test_cx.simulate_keystrokes("shift-tab");
     assert_focused_control(test_cx, "Expand work plan");
     activate_focused_control_with_space(test_cx);
     assert_focused_control(test_cx, "Collapse work plan");
 
     test_cx.simulate_keystrokes("tab");
-    assert_focused_control(test_cx, "Retry");
+    assert_focused_control(test_cx, "Refresh");
+    test_cx.simulate_keystrokes("shift-tab");
+    assert_focused_control(test_cx, "Collapse work plan");
+    activate_focused_control_with_space(test_cx);
+    assert_focused_control(test_cx, "Expand work plan");
+
+    test_cx.simulate_keystrokes("tab");
+    assert_focused_control(test_cx, "Refresh");
     test_cx.simulate_keystrokes("tab");
     test_cx.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
