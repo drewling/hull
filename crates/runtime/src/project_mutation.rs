@@ -1,9 +1,10 @@
 use crate::{Runtime, RuntimeError};
 use hull_core::{
-    ContentBlock, ContentHash, FileWriteReceipt, OwnerFence, ProjectId, ProjectRelativePath,
-    RunContext, ToolOutcome,
+    ContentBlock, ContentHash, OwnerFence, ProjectId, ProjectRelativePath, RunContext, ToolOutcome,
 };
-use hull_store::{ProjectMutationCapture, ProjectOperationRef, StagedWriteRecord};
+use hull_store::{
+    FileWriteReceipt, ProjectMutationCapture, ProjectOperationRef, StagedWriteRecord,
+};
 use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 
