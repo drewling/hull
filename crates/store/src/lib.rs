@@ -180,6 +180,7 @@ pub(crate) use wake_commands::{
     WakeClaimCommandReceipt, parse_wake_failure, parse_wake_stop_reason,
 };
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
+pub use work_creation::CreateTaskWithInput;
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
@@ -277,6 +278,8 @@ pub enum StoreError {
     WorkNotFound,
     #[error("task has no executable work input")]
     WorkExecutionInputNotFound,
+    #[error("task input is not eligible for retry")]
+    TaskInputNotRetryable,
     #[error("work execution input is not authorized for this actor")]
     WorkExecutionInputNotAuthorized,
     #[error("work execution input is invalid for the requested project")]
