@@ -1,5 +1,7 @@
 #[path = "decisions.rs"]
 mod decisions;
+#[path = "model_picker.rs"]
+pub(crate) mod model_picker;
 #[path = "new_work.rs"]
 pub(crate) mod new_work;
 #[path = "bootstrap/project_contexts.rs"]

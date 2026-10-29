@@ -203,7 +203,9 @@ impl NewWorkComposer {
             cx.notify();
             return;
         }
-        if let Some(reason) = self.data.default_route_presentation().disabled_reason {
+        if self.model_picker_seat().is_none()
+            && let Some(reason) = self.data.default_route_presentation().disabled_reason
+        {
             self.status.error = Some(reason);
             cx.notify();
             return;

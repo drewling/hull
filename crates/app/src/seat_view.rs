@@ -109,6 +109,7 @@ pub(crate) struct SeatView {
     schedule_focus: FocusHandle,
     composer_focus_handles: ComposerPillFocusHandles,
     window_handle: gpui::AnyWindowHandle,
+    model_picker: Entity<crate::shell::runtime_data::model_picker::ModelPicker>,
     composer_sending: bool,
     composer_error: Option<String>,
     provider_recovery: Option<provider_recovery::Feedback>,
@@ -127,6 +128,7 @@ impl SeatView {
             &self.schedule_focus,
             &handles.project,
             &handles.seat,
+            &handles.model,
             &handles.voice,
             &handles.send,
         ]
@@ -250,6 +252,8 @@ impl SeatView {
         let composer_focus = editor.read(cx).focus_handle(cx);
         composer_focus.focus(window, cx);
         let provider_recovery = provider_recovery::load(&data);
+        let model_picker = crate::shell::runtime_data::model_picker::create(data.clone(), cx);
+        cx.observe(&model_picker, |_, _, cx| cx.notify()).detach();
         Self {
             data,
             target,
@@ -271,6 +275,7 @@ impl SeatView {
             composer_focus_handles: ComposerPillFocusHandles {
                 project: cx.focus_handle(),
                 seat: cx.focus_handle(),
+                model: cx.focus_handle(),
                 voice: cx.focus_handle(),
                 voice_cancel: cx.focus_handle(),
                 voice_stop: cx.focus_handle(),
@@ -279,6 +284,7 @@ impl SeatView {
                 recovery_actions: Vec::new(),
             },
             window_handle,
+            model_picker,
             composer_sending: false,
             composer_error: None,
             provider_recovery,

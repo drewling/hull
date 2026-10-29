@@ -256,6 +256,10 @@ impl Render for SeatView {
                     .collect()
             })
             .unwrap_or_default();
+        self.model_picker.update(cx, |picker, cx| {
+            picker.set_target(self.data.clone(), Some(self.target.seat), cx);
+        });
+        let model_picker = self.model_picker.read(cx);
         let composer = ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
             editor: self.editor.clone(),
@@ -268,23 +272,33 @@ impl Render for SeatView {
             routine_selected: false,
             project: self.data.project_name().to_owned(),
             seat: self.seat.display_name.clone(),
-            model: self.model_label().unwrap_or("Model unavailable").to_owned(),
+            model: model_picker.label(),
+            model_choices: model_picker.choices(),
+            model_menu_open: model_picker.open,
+            model_menu_status: model_picker
+                .error
+                .clone()
+                .or_else(|| model_picker.status.clone()),
             recovery_notice,
             error: self
                 .control_error
                 .clone()
                 .or(feedback.inline_notice)
-                .or_else(|| self.composer_error.clone()),
+                .or_else(|| self.composer_error.clone())
+                .or_else(|| model_picker.error.clone()),
             send_disabled_reason: feedback.disabled_reason.or_else(|| {
                 self.provider_recovery
                     .as_ref()
                     .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
                     .map(|recovery| recovery.message.clone())
             }),
-            notice: self.composer_notice.clone(),
+            notice: self
+                .composer_notice
+                .clone()
+                .or_else(|| model_picker.notice()),
             progress: None,
             sending: self.composer_sending,
-            model_picker_enabled: false,
+            model_picker_enabled: true,
             theme: self.theme,
             schedule_focus: self.schedule_focus.clone(),
             routine_focus: self.schedule_focus.clone(),
@@ -292,6 +306,16 @@ impl Render for SeatView {
             focus_mode: ComposerFocusMode::Inline,
         })
         .handlers(ComposerPillHandlers {
+            model_choice: Some(std::rc::Rc::new(cx.listener(
+                |this, target: &hull_core::SeatModelTarget, _, cx| {
+                    this.model_picker
+                        .update(cx, |picker, cx| picker.select(target.clone(), cx));
+                },
+            ))),
+            model_menu_open: Some(std::rc::Rc::new(cx.listener(|this, open: &bool, _, cx| {
+                this.model_picker
+                    .update(cx, |picker, cx| picker.set_open(*open, cx));
+            }))),
             send: Some(std::rc::Rc::new(cx.listener(|this, _, window, cx| {
                 let _ = window;
                 this.send_message(cx);
