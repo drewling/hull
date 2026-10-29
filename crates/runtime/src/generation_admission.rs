@@ -46,6 +46,7 @@ struct FirstAdmissionInput {
     seat_message: Option<hull_store::SeatMessageAdmissionInput>,
     held_submission: Option<hull_store::HeldGenerateAdmission>,
     wake_admission: Option<hull_store::WakeGenerateAdmission>,
+    seat_model_admission: Option<hull_store::SeatModelAdmission>,
 }
 
 enum FirstAdmission {
@@ -53,10 +54,15 @@ enum FirstAdmission {
     Admitted(Box<AdmissionState>),
 }
 
+const MAX_STALE_SELECTION_RETRIES: usize = 2;
+
+#[allow(clippy::too_many_lines)]
 pub(super) async fn prepare(
     runtime: &Runtime,
     mut input: GenerateInnerInput,
 ) -> Result<AdmissionResult, RuntimeError> {
+    let authored_effort = input.effort;
+    let authored_max_output_tokens = input.max_output_tokens;
     let payload_bytes = match generation_payload::encode(&input) {
         Ok(bytes) => bytes,
         Err(error) => {
@@ -68,7 +74,7 @@ pub(super) async fn prepare(
     let route_plan = input.route_plan.take();
     let held_submission = input.held_submission.take();
     let wake_admission = input.wake_admission.take();
-    let route_registry = input.route_registry.take();
+    let mut route_registry = input.route_registry.take();
 
     let replay = if input.seat_message.is_none() {
         replay_existing(runtime, &input, route_plan.is_none(), payload_hash.clone()).await
@@ -89,7 +95,16 @@ pub(super) async fn prepare(
         return Ok(AdmissionResult::Replayed(outcome));
     }
 
-    let routes = prepare_routes(
+    if input.use_seat_model_selection
+        && input.seat_model_admission.is_none()
+        && let Err(error) =
+            prepare_seat_model_selection(runtime, &mut input, &mut route_registry).await
+    {
+        complete_operation_without_generation(runtime, &mut input).await?;
+        return Err(error);
+    }
+
+    let mut routes = prepare_routes(
         runtime,
         &mut input,
         held_submission.as_ref(),
@@ -111,6 +126,28 @@ pub(super) async fn prepare(
 
     let state_result = if input.retry_interrupted {
         prepare_retry_admission(runtime, &input, &routes, &operation_ref).await
+    } else if input.use_seat_model_selection {
+        match prepare_selected_first_admission_with_retry(
+            runtime,
+            &mut input,
+            &mut routes,
+            payload_hash.clone(),
+            held_submission,
+            wake_admission,
+            route_plan.as_deref(),
+            &operation_ref,
+            authored_effort,
+            authored_max_output_tokens,
+        )
+        .await
+        {
+            Ok(FirstAdmission::Held(outcome)) => {
+                operation.complete_without_generation(runtime).await?;
+                return Ok(AdmissionResult::Replayed(outcome));
+            }
+            Ok(FirstAdmission::Admitted(state)) => Ok(*state),
+            Err(error) => Err(error),
+        }
     } else {
         match prepare_first_admission(
             runtime,
@@ -154,6 +191,126 @@ pub(super) async fn prepare(
             operation,
         },
     )))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn prepare_selected_first_admission_with_retry(
+    runtime: &Runtime,
+    input: &mut GenerateInnerInput,
+    routes: &mut PreparedGenerationRoutes,
+    payload_hash: GeneratePayloadHashV1,
+    held_submission: Option<hull_store::HeldGenerateAdmission>,
+    wake_admission: Option<hull_store::WakeGenerateAdmission>,
+    route_plan: Option<&[(AttemptId, hull_providers::RouteId)]>,
+    operation: &ProjectOperationRef,
+    authored_effort: Option<hull_providers::ProviderEffort>,
+    authored_max_output_tokens: Option<u32>,
+) -> Result<FirstAdmission, RuntimeError> {
+    for retry in 0..=MAX_STALE_SELECTION_RETRIES {
+        let result = prepare_first_admission(
+            runtime,
+            input,
+            routes,
+            payload_hash.clone(),
+            held_submission.clone(),
+            wake_admission.clone(),
+            operation.clone(),
+        )
+        .await;
+        let Err(RuntimeError::Store(hull_store::StoreError::RevisionConflict)) = &result else {
+            return result;
+        };
+        if retry == MAX_STALE_SELECTION_RETRIES
+            || !seat_model_selection_revision_changed(runtime, input).await?
+        {
+            return result;
+        }
+
+        input.effort = authored_effort;
+        input.max_output_tokens = authored_max_output_tokens;
+        input.seat_model_admission = None;
+        let mut registry = None;
+        prepare_seat_model_selection(runtime, input, &mut registry).await?;
+        let selected_registry = registry
+            .as_ref()
+            .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
+        *routes = runtime
+            .prepare_generation_routes(RoutePreparationInput {
+                run: input.run,
+                attempt: input.attempt,
+                scope: &input.scope,
+                route_id: &input.route_id,
+                route_source: &input.route_source,
+                route_plan,
+                wake_admission: wake_admission.as_ref(),
+                tool_dispatch: input.tool_dispatch,
+                route_registry: Some(selected_registry),
+            })
+            .await?;
+        input.route_registry = registry;
+    }
+    Err(RuntimeError::Store(
+        hull_store::StoreError::RevisionConflict,
+    ))
+}
+
+async fn seat_model_selection_revision_changed(
+    runtime: &Runtime,
+    input: &GenerateInnerInput,
+) -> Result<bool, RuntimeError> {
+    let expected_revision = input
+        .seat_model_admission
+        .as_ref()
+        .map(|admission| admission.expected_revision)
+        .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
+    let project = input.scope.project();
+    let seat = input.owner;
+    let current = runtime
+        .store_call(move |store| store.seat_model_selection(project, seat))
+        .await?;
+    Ok(current.revision != expected_revision)
+}
+
+async fn prepare_seat_model_selection(
+    runtime: &Runtime,
+    input: &mut GenerateInnerInput,
+    route_registry: &mut Option<crate::RouteRegistry>,
+) -> Result<(), RuntimeError> {
+    let project = input.scope.project();
+    let owner = input.owner;
+    let selection = runtime
+        .store_call(move |store| store.seat_model_selection(project, owner))
+        .await?;
+    let registry = match route_registry.take() {
+        Some(registry) => registry,
+        None => runtime.route_registry_snapshot()?,
+    };
+    let target = selection
+        .pending
+        .as_ref()
+        .unwrap_or(&selection.current)
+        .clone();
+    let route = crate::seat_model::resolve_target_route(&registry, &target)?;
+    let route_id = hull_providers::RouteId::from(route.route_id.as_str());
+    if let Some(settings) = registry.host_settings.as_ref()
+        && let Some((_, defaults)) = settings
+            .request_defaults
+            .iter()
+            .find(|(configured_route, _)| configured_route == &route_id)
+    {
+        input.effort = input.effort.or(defaults.effort);
+        input.max_output_tokens = input.max_output_tokens.or(defaults.max_output_tokens);
+    }
+    input.route_id = route_id;
+    input.route_source = route.source_revision.clone();
+    input.seat_model_admission = Some(hull_store::SeatModelAdmission {
+        expected_revision: selection.revision,
+        route,
+        target,
+        apply_pending: true,
+    });
+    *route_registry = Some(registry);
+    Ok(())
 }
 
 async fn prepare_routes(
@@ -381,6 +538,7 @@ async fn prepare_first_admission(
         seat_message: input.seat_message.clone(),
         held_submission,
         wake_admission,
+        seat_model_admission: input.seat_model_admission.clone(),
     };
     let decision = runtime
         .store_call(move |store| admit_first_generate(&store, admission_input, &operation))
@@ -408,6 +566,7 @@ async fn prepare_first_admission(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn admit_first_generate(
     store: &hull_store::Store,
     input: FirstAdmissionInput,
@@ -427,6 +586,7 @@ fn admit_first_generate(
         seat_message,
         held_submission,
         wake_admission,
+        seat_model_admission,
     } = input;
     let mut sources = vec![route_source];
     if let Some(wake) = &wake_admission {
@@ -448,6 +608,28 @@ fn admit_first_generate(
             &holder,
             expiry,
             &message,
+            operation,
+        );
+    }
+
+    if let Some(selection) = seat_model_admission {
+        return store.admit_generate_with_seat_model(
+            command_id,
+            &payload_hash,
+            run,
+            attempt,
+            task,
+            &scope,
+            sources,
+            owner,
+            &holder,
+            expiry,
+            hull_store::GenerateSeatModelControl {
+                selection: &selection,
+                held: held_submission.as_ref(),
+                wake: wake_admission.as_ref(),
+                seat_message: None,
+            },
             operation,
         );
     }

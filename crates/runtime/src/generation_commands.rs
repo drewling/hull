@@ -1,8 +1,8 @@
 use super::{GenerateOutcome, Runtime, RuntimeError, StoreError, ToolDispatchMode};
 use crate::{generation_payload, project_operation::ProjectOperationOwner};
 use hull_core::{
-    AttemptId, CommandId, Message, ProjectId, RunId, RunState, Scope, SeatId, SourceRevision,
-    TaskId,
+    AttemptId, CommandId, ContentHash, Message, ProjectId, ProjectRelativePath, RunId, RunState,
+    Scope, SeatId, SourceRevision, TaskId,
 };
 use hull_providers::{ProviderEffort, RouteId};
 use hull_store::{
@@ -10,6 +10,59 @@ use hull_store::{
 };
 
 impl Runtime {
+    /// Generates a fresh turn using the seat's saved route selection, applying any pending target
+    /// atomically with Store admission. Exact command replay is resolved before route lookup.
+    ///
+    /// # Errors
+    /// Returns an error if the selected route cannot be resolved, request preparation fails, or
+    /// Store rejects the generation admission.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn generate_with_seat_model_selection(
+        &self,
+        command_id: CommandId,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: Scope,
+        owner: SeatId,
+        messages: Vec<Message>,
+        max_output_tokens: Option<u32>,
+        effort: Option<ProviderEffort>,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        // This inert revision gives the common payload hash a stable command identity before route
+        // resolution. Admission replaces it with the exact host-local provider-routes snapshot;
+        // this project-relative placeholder is never persisted as route provenance.
+        let source_path = ProjectRelativePath::new("hull-cli/provider-routes.json")
+            .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
+        self.generate(
+            command_id,
+            run,
+            attempt,
+            task,
+            scope,
+            owner,
+            RouteId::from("seat-model-selection"),
+            SourceRevision::new(
+                source_path,
+                ContentHash::sha256(b"pending route resolution"),
+            ),
+            messages,
+            max_output_tokens,
+            effort,
+            false,
+            None,
+            None,
+            None,
+            ToolDispatchMode::Enabled,
+            None,
+            None,
+            None,
+            true,
+            None,
+        )
+        .await
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn generate_or_retry_interrupted(
         &self,
@@ -84,6 +137,8 @@ impl Runtime {
             tool_dispatch,
             None,
             None,
+            None,
+            false,
             None,
         )
         .await
@@ -160,6 +215,8 @@ impl Runtime {
             None,
             None,
             None,
+            false,
+            None,
         )
         .await
     }
@@ -207,6 +264,8 @@ impl Runtime {
                     None,
                     None,
                     None,
+                    false,
+                    None,
                 )
                 .await;
         }
@@ -238,6 +297,8 @@ impl Runtime {
             None,
             None,
             None,
+            false,
+            None,
         )
         .await
     }
@@ -264,7 +325,10 @@ impl Runtime {
         rewrite_pin: Option<super::UserModelRewriteDispatchPin>,
         operation: Option<ProjectOperationOwner>,
         route_registry: Option<super::RouteRegistry>,
+        use_seat_model_selection: bool,
+        seat_model_admission: Option<hull_store::SeatModelAdmission>,
     ) -> Result<CommitReceipt, RuntimeError> {
+        let _tool_activity = self.inner.tool_activity.finish_guard(run);
         let result = Box::pin(self.generate_inner(generation_payload::GenerateInnerInput {
             command_id,
             run,
@@ -286,6 +350,8 @@ impl Runtime {
             seat_message: None,
             operation,
             route_registry,
+            use_seat_model_selection,
+            seat_model_admission,
         }))
         .await;
         self.inner.shell_tasks.finish_run(run).await;
@@ -302,6 +368,7 @@ impl Runtime {
     ) -> Result<GenerateOutcome, RuntimeError> {
         let execution = input.execution;
         let run = execution.run;
+        let _tool_activity = self.inner.tool_activity.finish_guard(run);
         let result = Box::pin(self.generate_inner(generation_payload::GenerateInnerInput {
             command_id: input.command_id,
             run: execution.run,
@@ -323,6 +390,8 @@ impl Runtime {
             seat_message: Some(seat_message),
             operation: None,
             route_registry: None,
+            use_seat_model_selection: false,
+            seat_model_admission: None,
         }))
         .await;
         self.inner.shell_tasks.finish_run(run).await;

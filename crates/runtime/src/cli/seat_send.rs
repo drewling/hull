@@ -138,33 +138,81 @@ pub(super) async fn send(
             json!({ "seat": seat_id, "held": true, "delivery": delivery, "reason": reason }),
         );
     }
-    let data_dir = artifact_root
-        .parent()
-        .ok_or_else(|| CliError("artifact directory has no data directory".into()))?
-        .to_path_buf();
-    let route_config = runtime
-        .blocking_call(move || Ok(crate::load_host_provider_routes(&data_dir)))
-        .await?
-        .map_err(|error| CliError(format!("load host provider routes: {error}")))?;
+    let explicit_route_override = route_id.is_some() || source_path.is_some();
+    let route_config = if explicit_route_override || compact.is_some() {
+        let data_dir = artifact_root
+            .parent()
+            .ok_or_else(|| CliError("artifact directory has no data directory".into()))?
+            .to_path_buf();
+        Some(
+            runtime
+                .blocking_call(move || Ok(crate::load_host_provider_routes(&data_dir)))
+                .await?
+                .map_err(|error| CliError(format!("load host provider routes: {error}")))?,
+        )
+    } else {
+        None
+    };
+    let configured_default = route_config
+        .as_ref()
+        .and_then(|config| config.default_route.as_ref())
+        .map(|route| route.as_str().to_owned());
     let route_id = route_id
         .map(str::to_owned)
+        .or(configured_default)
         .or_else(|| {
-            route_config
-                .default_route
-                .map(|route| route.as_str().to_owned())
+            (compact.is_none() && !explicit_route_override).then_some("seat-model-selection".into())
         })
         .ok_or_else(|| {
             CliError("send needs a default route in provider-routes.json or --route ID".into())
         })?;
     let route = hull_providers::RouteId::from(route_id.as_str());
     let defaults = route_config
-        .request_defaults
-        .iter()
+        .as_ref()
+        .into_iter()
+        .flat_map(|config| config.request_defaults.iter())
         .find(|(configured_route, _)| configured_route == &route)
         .map(|(_, defaults)| *defaults)
         .unwrap_or_default();
-    let effort = effort_override.or(defaults.effort);
-    let max_output_tokens = max_output_tokens_override.or(defaults.max_output_tokens);
+    let effort =
+        effort_override.or_else(|| explicit_route_override.then_some(defaults.effort).flatten());
+    let max_output_tokens = max_output_tokens_override.or_else(|| {
+        explicit_route_override
+            .then_some(defaults.max_output_tokens)
+            .flatten()
+    });
+    let explicit_source_revision = if explicit_route_override {
+        let config = route_config.as_ref().ok_or_else(|| {
+            CliError("explicit route override requires provider route configuration".into())
+        })?;
+        Some(if let Some(source_path) = source_path.as_ref() {
+            let source_display = source_path.display().to_string();
+            let source_path_buf = source_path.to_path_buf();
+            let source = runtime
+                .blocking_call(move || Ok(fs::read(source_path_buf)))
+                .await?
+                .map_err(|error| {
+                    CliError(format!("read route source {source_display}: {error}"))
+                })?;
+            let source_relative = source_path
+                .to_str()
+                .ok_or_else(|| CliError("route source path must be UTF-8".into()))?;
+            SourceRevision::new(
+                ProjectRelativePath::new(source_relative)
+                    .map_err(|error| CliError(error.to_string()))?,
+                ContentHash::sha256(&source),
+            )
+        } else {
+            config.route_source.clone().ok_or_else(|| {
+                CliError(
+                    "send needs a default route source in provider-routes.json or --source FILE"
+                        .into(),
+                )
+            })?
+        })
+    } else {
+        None
+    };
     if let Some(compact) = compact {
         let generation = generation.ok_or_else(|| {
             CliError("seat generation is unknown; refresh the seat projection".into())
@@ -191,28 +239,6 @@ pub(super) async fn send(
         }));
     }
     let message = message.ok_or_else(|| CliError("seat message is unavailable".into()))?;
-    let source_revision = if let Some(source_path) = source_path {
-        let source_display = source_path.display().to_string();
-        let source_path_buf = source_path.to_path_buf();
-        let source = runtime
-            .blocking_call(move || Ok(fs::read(source_path_buf)))
-            .await?
-            .map_err(|error| CliError(format!("read route source {source_display}: {error}")))?;
-        let source_relative = source_path
-            .to_str()
-            .ok_or_else(|| CliError("route source path must be UTF-8".into()))?;
-        SourceRevision::new(
-            ProjectRelativePath::new(source_relative)
-                .map_err(|error| CliError(error.to_string()))?,
-            ContentHash::sha256(&source),
-        )
-    } else {
-        route_config.route_source.ok_or_else(|| {
-            CliError(
-                "send needs a default route source in provider-routes.json or --source FILE".into(),
-            )
-        })?
-    };
     let task = TaskId::new();
     let run = RunId::new();
     runtime
@@ -231,21 +257,42 @@ pub(super) async fn send(
             owner: seat_id,
         })
         .await?;
-    runtime
-        .submit(RuntimeCommand::Generate {
-            command_id: CommandId::new(),
-            run,
-            attempt: AttemptId::new(),
-            task,
-            scope: Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?,
-            owner: seat_id,
-            route,
-            route_source: source_revision,
-            messages: vec![message],
-            max_output_tokens,
-            effort,
-        })
-        .await?;
+    let scope = Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?;
+    let generate_command = CommandId::new();
+    if explicit_route_override {
+        let source_revision = explicit_source_revision.ok_or_else(|| {
+            CliError("explicit route override did not resolve a source revision".into())
+        })?;
+        runtime
+            .submit(RuntimeCommand::Generate {
+                command_id: generate_command,
+                run,
+                attempt: AttemptId::new(),
+                task,
+                scope,
+                owner: seat_id,
+                route,
+                route_source: source_revision,
+                messages: vec![message],
+                max_output_tokens,
+                effort,
+            })
+            .await?;
+    } else {
+        runtime
+            .generate_with_seat_model_selection(
+                generate_command,
+                run,
+                AttemptId::new(),
+                task,
+                scope,
+                seat_id,
+                vec![message],
+                max_output_tokens,
+                effort,
+            )
+            .await?;
+    }
     Ok(json!({ "seat": seat_id, "task": task, "run": run, "held": false, "completed": true }))
 }
 

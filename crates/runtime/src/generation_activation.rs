@@ -147,6 +147,7 @@ async fn activate_prepared(
         },
     )
     .await?;
+    runtime.inner.tool_activity.set_attempt(run, attempt);
     let _ = runtime.inner.admitted.send(RunAdmitted {
         project: scope.project(),
         task,
