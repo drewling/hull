@@ -8,6 +8,40 @@ use hull_core::{
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
+fn assert_initial_page_boundaries(
+    store: &Store,
+    project: ProjectId,
+    seat: SeatId,
+    empty: SeatId,
+    foreign_project: ProjectId,
+    foreign: SeatId,
+) {
+    assert!(matches!(
+        store.seat_usage_page(project, foreign, None, 1),
+        Err(StoreError::SeatNotFound)
+    ));
+    assert_eq!(
+        store
+            .seat_usage_page(project, empty, None, 1)
+            .unwrap()
+            .records,
+        Vec::<UsageRecord>::new()
+    );
+    assert!(matches!(
+        store.seat_usage_page(project, seat, None, 101),
+        Err(StoreError::InvalidUsageCursor)
+    ));
+    let cursor = store
+        .seat_usage_page(project, seat, None, 1)
+        .unwrap()
+        .next_cursor
+        .unwrap();
+    assert!(matches!(
+        store.seat_usage_page(foreign_project, foreign, Some(&cursor), 1),
+        Err(StoreError::InvalidUsageCursor)
+    ));
+}
+
 #[test]
 fn recorded_usage_pages_preserve_unknowns_and_reject_changed_or_foreign_snapshots() {
     let directory = TempDir::new().unwrap();
@@ -19,21 +53,7 @@ fn recorded_usage_pages_preserve_unknowns_and_reject_changed_or_foreign_snapshot
     let foreign_project = ProjectId::new();
     let foreign = SeatId::new();
     create_roster(&store, foreign_project, &[foreign]);
-    assert!(matches!(
-        store.seat_usage_page(project, foreign, None, 1),
-        Err(StoreError::SeatNotFound)
-    ));
-    assert!(
-        store
-            .seat_usage_page(project, empty, None, 1)
-            .unwrap()
-            .records
-            .is_empty()
-    );
-    assert!(matches!(
-        store.seat_usage_page(project, seat, None, 101),
-        Err(StoreError::InvalidUsageCursor)
-    ));
+    assert_initial_page_boundaries(&store, project, seat, empty, foreign_project, foreign);
     let operation = store.begin_project_operation(project).unwrap();
     let fence = store
         .acquire_owner(
@@ -77,10 +97,6 @@ fn recorded_usage_pages_preserve_unknowns_and_reject_changed_or_foreign_snapshot
     assert_eq!(first.records[0].tokens, None);
     assert_eq!(first.records[0].cost, None);
     let cursor = first.next_cursor.unwrap();
-    assert!(matches!(
-        store.seat_usage_page(foreign_project, foreign, Some(&cursor), 1),
-        Err(StoreError::InvalidUsageCursor)
-    ));
     let second = store
         .seat_usage_page(project, seat, Some(&cursor), 1)
         .unwrap();
