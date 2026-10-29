@@ -54,7 +54,7 @@ fn init_previews_missing_and_existing_instructions_without_rewriting() {
 #[cfg(unix)]
 #[test]
 fn init_rejects_unsafe_or_unreadable_instruction_targets_without_work() {
-    use std::os::unix::fs::symlink;
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
     let root = fixture();
     succeeded(&command(root.path()).args(["-p", "/help"]).output().unwrap());
     let before = durable_counts(root.path());
@@ -67,7 +67,6 @@ fn init_rejects_unsafe_or_unreadable_instruction_targets_without_work() {
     fs::create_dir(&target).unwrap();
     assert_preview_fails(root.path(), "regular non-symlink");
     fs::remove_dir(&target).unwrap();
-    use std::os::unix::ffi::OsStrExt;
     let fifo_path = std::ffi::CString::new(target.as_os_str().as_bytes()).unwrap();
     // SAFETY: fifo_path is a live NUL-terminated path in the isolated fixture.
     assert_eq!(unsafe { libc::mkfifo(fifo_path.as_ptr(), 0o600) }, 0);
