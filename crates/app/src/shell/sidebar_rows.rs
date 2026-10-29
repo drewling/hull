@@ -299,7 +299,7 @@ pub(super) fn project_switcher_header(
 pub(super) fn seat_row(
     index: usize,
     seat: AppSeat,
-    _sidebar_width: f32,
+    tree_depth: u16,
     theme: &Theme,
     state: RowState,
     focus_handle: Option<&FocusHandle>,
@@ -335,7 +335,9 @@ pub(super) fn seat_row(
         .accessibility_label(tooltip_text.clone())
         .tooltip(tooltip_text.clone())
         .h(px(if has_task { 44.0 } else { 28.0 }))
-        .pl(px(28.0))
+        .pl(px(crate::theme::SIDEBAR_TREE_LABEL_INSET
+            + crate::theme::spacing::MD
+                * f32::from(tree_depth.saturating_sub(1))))
         .pr(px(8.0))
         .py_0()
         .items_center()

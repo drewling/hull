@@ -521,7 +521,7 @@ pub(super) fn sidebar_seat_roster(
     window: &mut Window,
     cx: &mut Context<AppShell>,
     seats: &[(usize, AppSeat)],
-    sidebar_width: f32,
+    tree_depth: u16,
     theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
@@ -571,7 +571,7 @@ pub(super) fn sidebar_seat_roster(
                 .child(seat_row(
                     seat_index,
                     seat.clone(),
-                    sidebar_width,
+                    tree_depth,
                     &theme,
                     RowState {
                         selected: selection.destination != AppDestination::Inbox

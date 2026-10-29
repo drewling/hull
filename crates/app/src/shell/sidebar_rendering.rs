@@ -353,7 +353,6 @@ pub(super) fn project_list_rows(
                 cx,
                 current_home,
                 seats,
-                sidebar_width,
                 &theme,
                 selection,
                 shell,
@@ -672,7 +671,6 @@ fn project_sidebar_tree(
     cx: &mut Context<AppShell>,
     home: Option<&crate::project_home::ProjectHomeModel>,
     seats: &[AppSeat],
-    sidebar_width: f32,
     theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
@@ -720,7 +718,6 @@ fn project_sidebar_tree(
         cx,
         home,
         &sidebar_seats,
-        sidebar_width,
         theme,
         selection,
         shell,
@@ -1335,7 +1332,6 @@ fn seats_sidebar_section(
     cx: &mut Context<AppShell>,
     home: &crate::project_home::ProjectHomeModel,
     seats: &[AppSeat],
-    sidebar_width: f32,
     theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
@@ -1384,7 +1380,7 @@ fn seats_sidebar_section(
                 window,
                 cx,
                 &flat_seats,
-                sidebar_width,
+                2,
                 theme,
                 selection,
                 shell,
@@ -1438,13 +1434,7 @@ fn seats_sidebar_section(
                         &focus,
                     );
                     rows.extend(sidebar_seat_roster(
-                        window,
-                        cx,
-                        &grouped,
-                        sidebar_width,
-                        theme,
-                        selection,
-                        shell,
+                        window, cx, &grouped, 3, theme, selection, shell,
                     ));
                 }
                 let ungrouped = project_seats
@@ -1490,13 +1480,7 @@ fn seats_sidebar_section(
                         &focus,
                     );
                     rows.extend(sidebar_seat_roster(
-                        window,
-                        cx,
-                        &ungrouped,
-                        sidebar_width,
-                        theme,
-                        selection,
-                        shell,
+                        window, cx, &ungrouped, 3, theme, selection, shell,
                     ));
                 }
             } else if !seats.is_empty() {
@@ -1513,7 +1497,7 @@ fn seats_sidebar_section(
                     window,
                     cx,
                     &flat_seats,
-                    sidebar_width,
+                    2,
                     theme,
                     selection,
                     shell,

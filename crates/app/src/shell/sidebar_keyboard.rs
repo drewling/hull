@@ -248,3 +248,37 @@ pub(super) fn traversal_wrapper(
         .child(row)
         .into_any_element()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::SidebarKeyboardTraversal;
+
+    #[gpui::test]
+    fn tree_arrows_follow_parents_without_entering_a_sibling(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let traversal = SidebarKeyboardTraversal::default();
+            let seats = cx.focus_handle();
+            let pod = cx.focus_handle();
+            let seat = cx.focus_handle();
+            let sibling = cx.focus_handle();
+            let seats_index = traversal.register(seats.clone(), 3, "seats");
+            let pod_index = traversal.register(pod.clone(), 4, "pod");
+            let seat_index = traversal.register(seat, 5, "seat");
+            let sibling_index = traversal.register(sibling, 6, "sibling");
+            traversal.set_parent(pod_index, seats.clone());
+            traversal.set_parent(seat_index, pod);
+            traversal.set_parent(sibling_index, seats);
+
+            assert_eq!(traversal.tree_target(seats_index, "right"), Some(pod_index));
+            assert_eq!(traversal.tree_target(pod_index, "right"), Some(seat_index));
+            assert_eq!(traversal.tree_target(seat_index, "left"), Some(pod_index));
+            assert_eq!(traversal.tree_target(seat_index, "right"), None);
+            assert_eq!(traversal.tree_target(sibling_index, "right"), None);
+            assert_eq!(traversal.tree_target(seat_index, "home"), Some(seats_index));
+            assert_eq!(
+                traversal.tree_target(seat_index, "end"),
+                Some(sibling_index)
+            );
+        });
+    }
+}
