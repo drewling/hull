@@ -41,6 +41,8 @@ pub enum RuntimeError {
     ShuttingDown,
     #[error("run is not active in this Runtime")]
     RunNotActive,
+    #[error("tool activity is already observed for this run")]
+    ToolActivityAlreadyObserved,
     #[error("requested provider route is not configured")]
     UnknownRoute,
     #[error("configured route or adapter does not satisfy required capabilities")]
