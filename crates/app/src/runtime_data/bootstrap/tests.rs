@@ -840,6 +840,14 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     let root = std::env::temp_dir().join(format!("hull-project-list-{}", Uuid::now_v7()));
     let workspace = root.join("workspace");
     fs::create_dir_all(&workspace).expect("workspace folder exists");
+    let commands = workspace.join(".agents/commands");
+    fs::create_dir_all(&commands).expect("command folder exists");
+    let command_name = format!("project-scope-{}", Uuid::now_v7());
+    fs::write(
+        commands.join(format!("{command_name}.md")),
+        "Review $ARGUMENTS",
+    )
+    .expect("project command exists");
     let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
     let data = host.data();
     let listed = block_on_without_tokio(data.load_projects(0, 10));
@@ -869,6 +877,27 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     let selected = data.for_project(project, selected_item.name.clone());
     assert_eq!(selected.project(), project);
     assert_eq!(selected.project_name(), "Selected workspace");
+    let selected_registry = block_on_without_tokio(selected.discover_commands())
+        .expect("selected project commands load");
+    assert_eq!(
+        selected_registry.project_root(),
+        Some(fs::canonicalize(&workspace).unwrap().as_path())
+    );
+    assert!(
+        selected_registry
+            .entries()
+            .iter()
+            .any(|entry| entry.name == command_name)
+    );
+    let startup_registry =
+        block_on_without_tokio(data.discover_commands()).expect("rootless startup commands load");
+    assert_eq!(startup_registry.project_root(), None);
+    assert!(
+        !startup_registry
+            .entries()
+            .iter()
+            .any(|entry| entry.name == command_name)
+    );
     let selection = ProjectSelection::new(project, CommandId::new());
     let loaded = block_on_without_tokio(selected.load_project(selection));
     let seats = loaded
