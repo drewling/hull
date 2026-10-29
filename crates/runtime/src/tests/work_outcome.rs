@@ -67,7 +67,12 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
     assert!(completion.evidence.is_empty());
     assert!(saw_result.load(Ordering::SeqCst));
     assert_eq!(
-        runtime.snapshot(project).await.unwrap().runs[0].state,
+        runtime
+            .run_record(project, run)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
         RunState::Completed
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
