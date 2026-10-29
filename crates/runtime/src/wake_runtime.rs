@@ -1,8 +1,8 @@
 use super::{
-    AttemptId, Capability, CommandId, CommitReceipt, DueWakePage, ProjectId, ProviderEffort,
-    RouteId, RunId, Runtime, RuntimeError, SourceRevision, Timestamp, ToolDispatchMode,
-    WakeBackoffPolicy, WakeClaim, WakeFailure, WakeId, WakeIntent, WakeRetryDecision, WakeState,
-    WakeStopReason, lifecycle, workflows,
+    AttemptId, Capability, CommandId, CommitReceipt, DueWakePage, HostProviderRouteSettings,
+    ProjectId, ProviderEffort, RouteId, RunId, Runtime, RuntimeError, SourceRevision, Timestamp,
+    ToolDispatchMode, WakeBackoffPolicy, WakeClaim, WakeFailure, WakeId, WakeIntent,
+    WakeRetryDecision, WakeState, WakeStopReason, lifecycle, workflows,
 };
 use hull_core::{ContentBlock, Message, MessageId, Role};
 use hull_store::QueueItemState;
@@ -96,6 +96,8 @@ mod handoff_message_tests {
 }
 
 /// Trusted host configuration and durable wake identity for one automatic work dispatch.
+/// `route` and `route_source` are a compatibility snapshot used only when the Runtime has no
+/// host route settings. Normal route selection comes from the target seat's persisted selection.
 #[derive(Clone, Debug)]
 pub struct WakeDispatchInput {
     pub project: ProjectId,
@@ -105,8 +107,8 @@ pub struct WakeDispatchInput {
     pub holder: String,
     pub now: Timestamp,
     pub expires_at: Timestamp,
-    pub route: RouteId,
-    pub route_source: SourceRevision,
+    pub route: Option<RouteId>,
+    pub route_source: Option<SourceRevision>,
     pub effort: Option<ProviderEffort>,
     pub max_output_tokens: Option<u32>,
 }
@@ -193,12 +195,45 @@ impl Runtime {
             });
         }
 
-        let route_registry = self.route_registry_snapshot()?;
+        let mut route_registry = self.route_registry_snapshot()?;
+        if route_registry.host_settings.is_none()
+            && let (Some(route), Some(route_source)) =
+                (input.route.as_ref(), input.route_source.as_ref())
+        {
+            route_registry.host_settings = Some(HostProviderRouteSettings {
+                default_route: Some(route.clone()),
+                route_source: Some(route_source.clone()),
+                configured_routes: vec![route.clone()],
+                ..HostProviderRouteSettings::default()
+            });
+        }
+        let selection_project = input.project;
+        let selection_seat = input.wake.target;
+        let selection = self
+            .store_call(move |store| store.seat_model_selection(selection_project, selection_seat))
+            .await?;
+        let target = selection
+            .pending
+            .as_ref()
+            .unwrap_or(&selection.current)
+            .clone();
+        let selected_route = match crate::seat_model::resolve_target_route(&route_registry, &target)
+        {
+            Ok(route) => route,
+            Err(RuntimeError::SeatModelRouteUnavailable) => {
+                return Ok(WakeDispatchOutcome::Unavailable {
+                    wake: wake_id,
+                    reason: WakeUnavailableReason::RouteUnavailable,
+                });
+            }
+            Err(error) => return Err(error),
+        };
+        let selected_route_id = RouteId::from(selected_route.route_id.as_str());
         if !self.wake_route_ready(
             &route_registry,
             input.project,
-            &input.route,
-            &input.route_source,
+            &selected_route_id,
+            &selected_route.source_revision,
         ) {
             return Ok(WakeDispatchOutcome::Unavailable {
                 wake: wake_id,
@@ -362,8 +397,8 @@ impl Runtime {
                 task,
                 snapshot.scope,
                 input.wake.target,
-                input.route,
-                input.route_source,
+                selected_route_id,
+                selected_route.source_revision.clone(),
                 messages,
                 input.max_output_tokens,
                 input.effort,
@@ -375,6 +410,13 @@ impl Runtime {
                 None,
                 Some(operation),
                 Some(route_registry),
+                true,
+                Some(hull_store::SeatModelAdmission {
+                    expected_revision: selection.revision,
+                    route: selected_route,
+                    target,
+                    apply_pending: true,
+                }),
             )
             .await?;
         Ok(WakeDispatchOutcome::Dispatched {
