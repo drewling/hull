@@ -14,6 +14,8 @@ mod hull_row;
 mod keymap;
 mod launch;
 mod list_nav;
+mod loader_motion;
+mod loader_two;
 mod notices;
 #[cfg(feature = "offscreen-capture")]
 mod offscreen_capture;
@@ -29,6 +31,7 @@ mod sidebar;
 mod theme;
 mod transcript;
 mod user_model_view;
+mod waiting_mark;
 
 use about::AboutWindow;
 use gpui::{
@@ -74,30 +77,11 @@ fn main() {
         .with_assets(assets::AppAssets)
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
-            cx.set_global(keymap::KeymapState::load());
-            cx.bind_keys(routines_view::editor_tab_bindings());
-            cx.bind_keys(decisions_view::inbox_editor_tab_bindings());
-            cx.bind_keys(transcript::undo_confirmation_tab_bindings());
-            cx.on_action(show_about);
-            cx.on_action(quit);
-            cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
-            cx.set_menus(vec![Menu {
-                name: "Hull".into(),
-                items: vec![
-                    MenuItem::action("About Hull", ShowAbout),
-                    MenuItem::separator(),
-                    MenuItem::os_submenu("Services", SystemMenuType::Services),
-                    MenuItem::separator(),
-                    MenuItem::action("Quit Hull", Quit),
-                ],
-                disabled: false,
-            }]);
-            cx.on_window_closed(|cx, _window_id| {
-                if cx.windows().is_empty() {
-                    cx.quit();
-                }
-            })
-            .detach();
+            install_app_commands(cx);
+            #[cfg(feature = "offscreen-capture")]
+            if let Some(offscreen) = &offscreen {
+                offscreen.configure(cx);
+            }
 
             #[cfg_attr(not(feature = "offscreen-capture"), allow(unused_mut))]
             let mut window_size = size(px(1280.), px(800.));
@@ -140,6 +124,33 @@ fn main() {
             }
             let _ = window;
         });
+}
+
+fn install_app_commands(cx: &mut App) {
+    cx.set_global(keymap::KeymapState::load());
+    cx.bind_keys(routines_view::editor_tab_bindings());
+    cx.bind_keys(decisions_view::inbox_editor_tab_bindings());
+    cx.bind_keys(transcript::undo_confirmation_tab_bindings());
+    cx.on_action(show_about);
+    cx.on_action(quit);
+    cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+    cx.set_menus(vec![Menu {
+        name: "Hull".into(),
+        items: vec![
+            MenuItem::action("About Hull", ShowAbout),
+            MenuItem::separator(),
+            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::separator(),
+            MenuItem::action("Quit Hull", Quit),
+        ],
+        disabled: false,
+    }]);
+    cx.on_window_closed(|cx, _window_id| {
+        if cx.windows().is_empty() {
+            cx.quit();
+        }
+    })
+    .detach();
 }
 
 fn show_about(_: &ShowAbout, cx: &mut App) {
