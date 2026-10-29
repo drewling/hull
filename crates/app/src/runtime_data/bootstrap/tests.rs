@@ -24,6 +24,8 @@ use uuid::Uuid;
 
 #[path = "fixtures.rs"]
 mod fixtures;
+#[path = "model_selection_tests.rs"]
+mod model_selection_tests;
 
 pub(crate) use self::fixtures::block_on_without_tokio;
 

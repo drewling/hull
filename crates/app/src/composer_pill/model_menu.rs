@@ -6,7 +6,7 @@ use gpui::{
     App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, Render, Window, div,
     prelude::*, px,
 };
-use gpui_component::{IconName, Selectable, list::ListItem};
+use gpui_component::{Icon, IconName, Selectable, Sizable, list::ListItem, tooltip::Tooltip};
 
 use super::{ModelChoiceListener, ModelPickerChoice};
 use crate::theme::{META_SIZE, Theme, spacing};
@@ -79,20 +79,20 @@ impl ModelMenu {
             || choice.detail.clone(),
             |reason| format!("{} · {reason}", choice.detail),
         );
+        let label = if choice.selected && !enabled(choice) {
+            format!("{} · Saved", choice.label)
+        } else {
+            choice.label.clone()
+        };
         ListItem::new(("model-choice", index))
-            .accessibility_label(format!("{}, {detail}", choice.label))
+            .accessibility_label(format!("{label}, {detail}"))
             .disabled(!enabled(choice))
             .selected(self.selected == index)
             .secondary_selected(self.selected == index)
             .confirmed(choice.selected)
             .check_icon(IconName::Check)
             .text_size(px(META_SIZE))
-            .child(
-                div()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .child(choice.label.clone()),
-            )
+            .child(div().min_w_0().whitespace_normal().child(label))
             .child(
                 div()
                     .min_w_0()
@@ -145,15 +145,22 @@ impl Render for ModelMenu {
                 cx.stop_propagation();
             }))
             .when_some(self.status.clone(), |menu, status| {
+                let label = status.find(": Unknown").map_or_else(
+                    || status.clone(),
+                    |index| status[..index + ": Unknown".len()].to_owned(),
+                );
                 menu.child(
                     div()
+                        .id("model-session-status")
+                        .accessibility_label(status.clone())
                         .min_w_0()
                         .whitespace_normal()
                         .px(px(spacing::SM))
                         .py(px(spacing::XS))
                         .text_size(px(META_SIZE))
                         .text_color(self.theme.text_muted)
-                        .child(status),
+                        .child(label)
+                        .tooltip(move |window, cx| Tooltip::new(status.clone()).build(window, cx)),
                 )
             })
             .children(
@@ -164,12 +171,14 @@ impl Render for ModelMenu {
             )
             .child(
                 ListItem::new("model-settings")
+                    .text_size(px(META_SIZE))
                     .accessibility_label("Open Settings")
                     .selected(self.selected == settings_index)
                     .secondary_selected(self.selected == settings_index)
                     .border_t_1()
                     .border_color(self.theme.border)
                     .child("Open Settings")
+                    .suffix(|_, _| Icon::new(IconName::Settings).small())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.activate(settings_index, window, cx);
                     })),
