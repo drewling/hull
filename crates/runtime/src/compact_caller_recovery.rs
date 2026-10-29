@@ -5,6 +5,7 @@ use hull_core::{
     ArtifactRef, CommandId, ContentHash, OwnerFence, ProjectId, ProjectRelativePath, SeatId,
 };
 use hull_providers::{ProviderEffort, RouteId};
+pub use hull_store::CompactCallerRequestPage;
 use hull_store::ManualCompactCallerRequest;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -30,6 +31,38 @@ struct SavedRequest {
 }
 
 impl Runtime {
+    /// Discovers saved IDs without reading private guidance or selecting one to execute.
+    ///
+    /// Pages are fresh keyset reads, not a filesystem or database snapshot across requests.
+    /// A returned ID does not establish that its artifact exists or that retry is safe.
+    ///
+    /// # Errors
+    /// Rejects unauthorized scope, invalid seats and persistence failures.
+    pub async fn saved_compact_requests(
+        &self,
+        context: &DecisionReadContext,
+        project: ProjectId,
+        seat: SeatId,
+        after: Option<CommandId>,
+    ) -> Result<CompactCallerRequestPage, RuntimeError> {
+        authorize(context, project)?;
+        let _runtime_operation = self.begin_public_operation()?;
+        self.reconcile_project_startup(project, crate::DEFAULT_STARTUP_RECOVERY_LIMIT)
+            .await?;
+        let operation = self.begin_project_operation(project).await?;
+        let reference = operation.reference();
+        let result = self
+            .store_call(move |store| {
+                store.compact_caller_request_page(project, seat, after, &reference)
+            })
+            .await;
+        let completion = operation.complete_without_generation(self).await;
+        match (result, completion) {
+            (Ok(page), Ok(())) => Ok(page),
+            (Err(error), _) | (Ok(_), Err(error)) => Err(error),
+        }
+    }
+
     /// Persists an exact private request before the caller dispatches compaction.
     ///
     /// A retry must recover this identity, not mint another command. This does not authorize

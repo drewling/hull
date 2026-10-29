@@ -157,6 +157,7 @@ pub use user_model::{
 pub use voice::VoiceOperationError;
 mod tools;
 mod wake_runtime;
+pub use compact_caller_recovery::CompactCallerRequestPage;
 pub use hull_store::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, AdoptImportedEvidenceInput,
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CommitReceipt,

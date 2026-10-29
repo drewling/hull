@@ -5,6 +5,25 @@ use crate::{CompactContextInput, DecisionReadContext};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+pub(super) async fn saved(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    after: Option<CommandId>,
+) -> Result<Value, CliError> {
+    let context = DecisionReadContext::for_local_user(vec![project])?;
+    let page = runtime
+        .saved_compact_requests(&context, project, seat, after)
+        .await?;
+    Ok(json!({
+        "project": project,
+        "seat": seat,
+        "commands": page.commands,
+        "next_after": page.next_after,
+        "note": "Saved IDs only. Nothing was run. Explicitly select /compact-retry COMMAND_ID; ordering does not imply retry safety.",
+    }))
+}
+
 pub(super) async fn start(
     runtime: &Runtime,
     input: CompactContextInput,

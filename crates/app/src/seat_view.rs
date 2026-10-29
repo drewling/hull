@@ -822,6 +822,9 @@ impl SeatView {
                 }
                 this.composer_sending = false;
                 match result {
+                    Ok(crate::shell::runtime_data::SeatMessageResult::LocalNotice(notice)) => {
+                        this.composer_notice = Some(notice);
+                    }
                     Ok(crate::shell::runtime_data::SeatMessageResult::Started(started)) => {
                         let editor = this.editor.clone();
                         let window_handle = this.window_handle;
