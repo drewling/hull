@@ -1587,9 +1587,14 @@ fn keyboard_header_refresh_keeps_loaded_inbox_rows_after_runtime_failure(
     });
     window.simulate_event(gpui::KeyUpEvent { keystroke: enter });
     window.update(|_, cx| {
+        let inbox = view.read(cx);
         assert!(
-            view.read(cx).confirmation.is_none(),
-            "Enter on Refresh must not invoke the selected question's Accept command"
+            inbox.confirmation.is_none()
+                && inbox.state.answer_status.is_none()
+                && !inbox.state.answer_in_flight,
+            "Enter on Refresh must not invoke Accept: answer status {:?}, in flight {}",
+            inbox.state.answer_status,
+            inbox.state.answer_in_flight,
         );
     });
     wait_for_status(window, crate::decisions::InboxStatus::Failed);
