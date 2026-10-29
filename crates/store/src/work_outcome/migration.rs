@@ -9,13 +9,15 @@ pub(super) fn apply(transaction: &Transaction<'_>) -> Result<(), StoreError> {
         "CREATE TABLE work_outcomes(
              task_id TEXT PRIMARY KEY REFERENCES work_intents(task_id),
              source_item_id TEXT NOT NULL REFERENCES queue_items(id),
-             source_run_id TEXT NOT NULL REFERENCES runs(run_id),
-             source_attempt_id TEXT NOT NULL REFERENCES attempts(attempt_id),
+             source_run_id TEXT NOT NULL REFERENCES runs(id),
+             source_attempt_id TEXT NOT NULL,
              revision INTEGER NOT NULL CHECK(revision > 0),
              result TEXT NOT NULL,
              actor_json TEXT NOT NULL,
              declared_at TEXT NOT NULL,
-             evidence_json TEXT NOT NULL
+             evidence_json TEXT NOT NULL,
+             FOREIGN KEY(source_run_id,source_attempt_id)
+                 REFERENCES attempts(run_id,attempt_id)
          );
          ALTER TABLE work_acceptances ADD COLUMN outcome_revision INTEGER
              CHECK(outcome_revision IS NULL OR outcome_revision > 0);",
