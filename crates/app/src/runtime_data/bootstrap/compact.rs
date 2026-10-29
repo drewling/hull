@@ -6,6 +6,48 @@ use hull_runtime::{CompactContextInput, DecisionReadContext, commands::CompactCo
 use tokio_util::sync::CancellationToken;
 
 impl RuntimeProjectData {
+    pub(super) async fn saved_compact_notice(
+        &self,
+        seat: RuntimeSeatView,
+        after: Option<CommandId>,
+    ) -> Result<String, String> {
+        if seat.project != self.project {
+            return Err("Select a seat in this project.".to_owned());
+        }
+        let context = DecisionReadContext::for_local_user(vec![self.project])
+            .map_err(|error| error.to_string())?;
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or_else(|| "Reopen the project to read saved compactions.".to_owned())?;
+        let page = self
+            .executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime
+                    .saved_compact_requests(&context, project, seat.seat, after)
+                    .await
+            })
+            .await
+            .map_err(|_| "The saved compaction read was interrupted.".to_owned())?
+            .map_err(|error| error.to_string())?;
+        if page.commands.is_empty() {
+            return Ok("No saved compaction IDs on this page. Nothing was run.".to_owned());
+        }
+        let mut notice = String::from(
+            "Saved compaction IDs. Nothing was run. Ordering does not imply retry safety. Select an ID explicitly:\n",
+        );
+        for command in page.commands {
+            notice.push_str(&format!("/compact-retry {command}\n"));
+        }
+        if let Some(after) = page.next_after {
+            notice.push_str(&format!("Next page: /compact-saved after {after}"));
+        }
+        Ok(notice)
+    }
+
     pub(super) async fn compact_seat_context(
         &self,
         seat: RuntimeSeatView,

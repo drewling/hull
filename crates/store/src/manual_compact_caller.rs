@@ -8,6 +8,9 @@ use hull_core::{ArtifactRef, CommandId, ContentHash, ProjectId, SeatId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
+mod discovery;
+pub use discovery::CompactCallerRequestPage;
+
 const MAX_BINDING_BYTES: usize = 8 * 1024;
 
 /// Immutable binding saved before a caller may dispatch manual compaction.

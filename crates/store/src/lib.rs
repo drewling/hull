@@ -98,7 +98,7 @@ pub use host_conversation::{
 pub(crate) use human_control::ensure_no_project_human_control;
 pub use lifecycle::OwnerLease;
 pub(crate) use lifecycle::parse_seat_lifecycle_state;
-pub use manual_compact_caller::ManualCompactCallerRequest;
+pub use manual_compact_caller::{CompactCallerRequestPage, ManualCompactCallerRequest};
 pub use manual_context_compaction::{
     AdmitManualContextCheckpointInput, ManualContextCheckpointAdmission,
     ManualContextCheckpointIntent, ManualContextCheckpointReceipt, ManualContextCheckpointRequest,

@@ -93,6 +93,10 @@ fn availability(kind: CommandKind, name: &str) -> (&'static str, &'static str) {
             "operation",
             "Requires the original saved command ID; preserves its payload and does not blindly replay uncertain effects",
         ),
+        (CommandKind::BuiltIn, "compact-saved") => (
+            "local",
+            "Lists saved IDs only; continue with /compact-saved after COMMAND_ID, nothing is executed",
+        ),
         (CommandKind::BuiltIn, "undo") => (
             "unavailable",
             "Slash dispatch is not implemented; use hull seat SEAT_ID undo",

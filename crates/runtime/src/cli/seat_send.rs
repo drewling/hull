@@ -23,6 +23,21 @@ pub(super) async fn send(
     max_output_tokens_override: Option<u32>,
     persist_held_delivery: bool,
 ) -> Result<Value, CliError> {
+    if let Some(query) = crate::commands::parse_saved_compact_query(text)
+        .map_err(|error| CliError(error.to_string()))?
+    {
+        if route_id.is_some()
+            || source_path.is_some()
+            || effort_override.is_some()
+            || max_output_tokens_override.is_some()
+        {
+            return Err(CliError(
+                "Saved compaction discovery is read-only; omit generation overrides.".into(),
+            ));
+        }
+        let seat = parse_id::<SeatId>(seat_id, "seat")?;
+        return super::compact::saved(runtime, project, seat, query.after).await;
+    }
     if let Some(command) = crate::commands::parse_compact_retry_command(text)
         .map_err(|error| CliError(error.to_string()))?
     {

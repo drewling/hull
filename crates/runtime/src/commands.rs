@@ -31,6 +31,10 @@ const BUILT_INS: &[(&str, &str)] = &[
     ),
     ("compact", "Compact the current conversation"),
     (
+        "compact-saved",
+        "List saved compaction IDs without running them",
+    ),
+    (
         "compact-retry",
         "Retry a saved compaction by its original command ID",
     ),
@@ -109,6 +113,12 @@ pub struct ExpandedCommand {
 pub struct CompactCommand {
     /// Optional user guidance for the summary. This is never sent as a transcript message.
     pub what_to_keep: Option<String>,
+}
+
+/// A read-only page request, never permission to execute a saved compaction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SavedCompactQuery {
+    pub after: Option<hull_core::CommandId>,
 }
 
 #[derive(Debug, Error, Eq, PartialEq)]
@@ -395,6 +405,32 @@ pub fn parse_compact_retry_command(
         .parse()
         .map(Some)
         .map_err(|_| CommandError::InvalidArguments)
+}
+
+/// Parses `/compact-saved` or `/compact-saved after COMMAND_ID`.
+///
+/// # Errors
+/// Rejects any other arguments instead of interpreting them as guidance or implicit retry.
+pub fn parse_saved_compact_query(text: &str) -> Result<Option<SavedCompactQuery>, CommandError> {
+    let Some(rest) = text.trim_start().strip_prefix("/compact-saved") else {
+        return Ok(None);
+    };
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return Ok(None);
+    }
+    let mut arguments = rest.split_whitespace();
+    let after = match arguments.next() {
+        None => None,
+        Some("after") => {
+            let id = arguments.next().ok_or(CommandError::InvalidArguments)?;
+            if id.len() > 64 || arguments.next().is_some() {
+                return Err(CommandError::InvalidArguments);
+            }
+            Some(id.parse().map_err(|_| CommandError::InvalidArguments)?)
+        }
+        Some(_) => return Err(CommandError::InvalidArguments),
+    };
+    Ok(Some(SavedCompactQuery { after }))
 }
 
 fn skill_entry(skill: &SkillMetadata) -> CommandEntry {
