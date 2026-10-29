@@ -617,18 +617,6 @@ pub(super) fn inbox_count_is_unknown(count: crate::decisions::InboxCountState) -
     count == crate::decisions::InboxCountState::Failed
 }
 
-pub(super) fn displayed_inbox_count(
-    count: crate::decisions::InboxCountState,
-    snoozed_count: usize,
-) -> crate::decisions::InboxCountState {
-    match count {
-        crate::decisions::InboxCountState::Ready(count) => {
-            crate::decisions::InboxCountState::Ready(count.saturating_sub(snoozed_count))
-        }
-        other => other,
-    }
-}
-
 pub(super) fn narrow_sidebar(
     snapshot: &AppSnapshot,
     status_unconfirmed: bool,

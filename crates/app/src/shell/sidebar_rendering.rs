@@ -501,9 +501,13 @@ fn needs_you_sidebar_section(
         }
         ProjectHomeSection::Ready(needs_you) if needs_you.rows.is_empty() => {}
         ProjectHomeSection::Ready(needs_you) => {
-            let exact_count = needs_you.next.is_none().then_some(needs_you.rows.len());
+            let visible_rows = home.visible_needs_you_rows().unwrap_or_default();
+            if visible_rows.is_empty() && needs_you.next.is_none() {
+                return section;
+            }
+            let exact_count = needs_you.next.is_none().then_some(visible_rows.len());
             section = section.child(sidebar_tree_group_heading("Needs you", exact_count, theme));
-            for (index, row) in needs_you.rows.iter().take(5).enumerate() {
+            for (index, row) in visible_rows.iter().take(5).enumerate() {
                 let decision = row.decision.request.id;
                 let title = row.decision.request.question.clone();
                 let weak = shell.clone();

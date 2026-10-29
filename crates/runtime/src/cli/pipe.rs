@@ -271,7 +271,7 @@ async fn load_foreground_host_routes(
         .map_err(|error| CliError(format!("load host provider routes: {error}")))
 }
 
-async fn process_foreground_tick(
+pub(super) async fn process_foreground_tick(
     runtime: &Runtime,
     project: ProjectId,
     host_routes: &crate::HostProviderRoutes,
@@ -282,19 +282,26 @@ async fn process_foreground_tick(
 ) -> Result<(), CliError> {
     let now = runtime.scheduler_now()?;
     let snapshot = runtime.startup_snapshot(project, STARTUP_LIMIT).await?;
-    let due_wakes = runtime
-        .pending_wakes_due(project, now, ROSTER_LIMIT)
+    let mut after = None;
+    loop {
+        let page = runtime
+            .pending_wakes_due_page(project, now, after, hull_store::MAX_DUE_WAKE_PAGE_SIZE)
+            .await?;
+        dispatch_due_foreground_wakes(
+            runtime,
+            project,
+            host_routes,
+            holder,
+            now,
+            page.wakes,
+            wake_retry_after,
+        )
         .await?;
-    dispatch_due_foreground_wakes(
-        runtime,
-        project,
-        host_routes,
-        holder,
-        now,
-        due_wakes,
-        wake_retry_after,
-    )
-    .await?;
+        after = page.next_cursor;
+        if after.is_none() {
+            break;
+        }
+    }
     if idle_policy.enabled {
         reconcile_foreground_idle_seats(
             runtime,
