@@ -244,31 +244,28 @@ pub(super) fn validate_run_terminal_fence(
         if attempt_state == "running" {
             return Err(StoreError::InvalidTransition);
         }
-        let has_running_attempt: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
-            [run.to_string()],
-            |row| row.get(0),
-        )?;
-        if has_running_attempt {
-            return Err(StoreError::InvalidTransition);
-        }
+        ensure_no_running_attempt(transaction, run)?;
         return Ok((parse_id(&project)?, handed_off));
     }
 
-    let has_running_attempt: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
-        [run.to_string()],
-        |row| row.get(0),
-    )?;
-    if has_running_attempt {
-        return Err(StoreError::InvalidTransition);
-    }
-
+    ensure_no_running_attempt(transaction, run)?;
     let run_fence = persisted_run_fence(&owner, generation)?;
     if run_fence != fence || handed_off {
         return Err(StoreError::WrongOwner);
     }
     Ok((parse_id(&project)?, false))
+}
+
+fn ensure_no_running_attempt(transaction: &Transaction<'_>, run: RunId) -> Result<(), StoreError> {
+    let running: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
+        [run.to_string()],
+        |row| row.get(0),
+    )?;
+    if running {
+        return Err(StoreError::InvalidTransition);
+    }
+    Ok(())
 }
 
 fn completed_outcome_matches_run(

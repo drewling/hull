@@ -135,6 +135,10 @@ fn recently_done_is_bounded_ordered_and_cursor_coherent() {
         )
         .expect("accepted work snapshot reads");
     assert_eq!(page.work_cursor, work.cursor);
+    assert!(
+        work.completion.is_none(),
+        "assignment completion and user acceptance do not invent a declared work result"
+    );
 }
 
 #[test]
