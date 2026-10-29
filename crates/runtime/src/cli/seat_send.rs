@@ -3,9 +3,9 @@
 use super::{
     Actor, ArtifactRef, AttemptId, CliError, CommandId, ContentBlock, ContentHash, DeliveryPolicy,
     HeldDeliveryId, HeldDeliveryInput, HeldDeliveryReason, HeldDeliverySource, Message, MessageId,
-    Path, PathBuf, ProjectId, ProjectRelativePath, ProviderEffort, ROSTER_LIMIT, Role, RunId,
-    Runtime, RuntimeCommand, Scope, SeatId, SourceRevision, TaskId, Timestamp, ViewAvailability,
-    json_error, parse_id,
+    Path, PathBuf, ProjectId, ProjectRelativePath, ProviderEffort, ProviderRequestDefaults,
+    ROSTER_LIMIT, Role, RunId, Runtime, RuntimeCommand, Scope, SeatId, SourceRevision, TaskId,
+    Timestamp, ViewAvailability, json_error, parse_id,
 };
 use serde_json::{Value, json};
 use std::{env, fs};
@@ -174,13 +174,13 @@ pub(super) async fn send(
         .find(|(configured_route, _)| configured_route == &route)
         .map(|(_, defaults)| *defaults)
         .unwrap_or_default();
-    let effort =
-        effort_override.or_else(|| explicit_route_override.then_some(defaults.effort).flatten());
-    let max_output_tokens = max_output_tokens_override.or_else(|| {
-        explicit_route_override
-            .then_some(defaults.max_output_tokens)
-            .flatten()
-    });
+    let (effort, max_output_tokens) = send_request_defaults(
+        defaults,
+        explicit_route_override,
+        compact.is_some(),
+        effort_override,
+        max_output_tokens_override,
+    );
     let explicit_source_revision = if explicit_route_override {
         let config = route_config.as_ref().ok_or_else(|| {
             CliError("explicit route override requires provider route configuration".into())
@@ -213,6 +213,43 @@ pub(super) async fn send(
     } else {
         None
     };
+    if compact.is_none() {
+        if explicit_route_override {
+            if explicit_source_revision.is_none() {
+                return Err(CliError(
+                    "explicit route override did not resolve a source revision".into(),
+                ));
+            }
+            let registry = runtime
+                .route_registry_snapshot()
+                .map_err(|error| CliError(format!("route preflight failed: {error}")))?;
+            let route_is_registered = registry
+                .routes
+                .get(&route)
+                .is_some_and(|configured| registry.providers.contains_key(&configured.provider));
+            if !route_is_registered {
+                return Err(CliError(format!(
+                    "route {} is unavailable; no task was created",
+                    route.as_str()
+                )));
+            }
+        } else {
+            let selection = runtime.seat_model_selection(project, seat_id).await?;
+            let selected_status = if selection.selection.pending.is_some() {
+                selection.pending_route.as_ref()
+            } else {
+                Some(&selection.current_route)
+            };
+            if !matches!(
+                selected_status,
+                Some(crate::SeatModelRouteStatus::Configured { .. })
+            ) {
+                return Err(CliError(
+                    "the seat's selected route is unavailable; no task was created".into(),
+                ));
+            }
+        }
+    }
     if let Some(compact) = compact {
         let generation = generation.ok_or_else(|| {
             CliError("seat generation is unknown; refresh the seat projection".into())
@@ -277,7 +314,8 @@ pub(super) async fn send(
                 max_output_tokens,
                 effort,
             })
-            .await?;
+            .await
+            .map_err(|error| generation_cli_error(error, task))?;
     } else {
         runtime
             .generate_with_seat_model_selection(
@@ -291,9 +329,38 @@ pub(super) async fn send(
                 max_output_tokens,
                 effort,
             )
-            .await?;
+            .await
+            .map_err(|error| generation_cli_error(error, task))?;
     }
     Ok(json!({ "seat": seat_id, "task": task, "run": run, "held": false, "completed": true }))
+}
+
+fn generation_cli_error(error: crate::RuntimeError, task: TaskId) -> CliError {
+    match error {
+        crate::RuntimeError::SeatModelRouteUnavailable
+        | crate::RuntimeError::ProviderRouteSettingsChanged => CliError(format!(
+            "task {task} remains pending because its route changed or became unavailable before generation admission; no provider request was sent. The task title contains only the first line of the message, so resubmit the full message after correcting the route."
+        )),
+        error => CliError(error.to_string()),
+    }
+}
+
+fn send_request_defaults(
+    defaults: ProviderRequestDefaults,
+    explicit_route_override: bool,
+    compact: bool,
+    effort_override: Option<ProviderEffort>,
+    max_output_tokens_override: Option<u32>,
+) -> (Option<ProviderEffort>, Option<u32>) {
+    let use_configured_defaults = explicit_route_override || compact;
+    (
+        effort_override.or_else(|| use_configured_defaults.then_some(defaults.effort).flatten()),
+        max_output_tokens_override.or_else(|| {
+            use_configured_defaults
+                .then_some(defaults.max_output_tokens)
+                .flatten()
+        }),
+    )
 }
 
 pub(super) async fn message_for_send(
@@ -337,4 +404,61 @@ pub(super) async fn message_for_send(
             },
         ],
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ProviderEffort, ProviderRequestDefaults, TaskId, generation_cli_error,
+        send_request_defaults,
+    };
+
+    #[test]
+    fn compact_uses_host_route_defaults_without_explicit_route_flags() {
+        let defaults = ProviderRequestDefaults {
+            effort: Some(ProviderEffort::High),
+            max_output_tokens: Some(222),
+        };
+        assert_eq!(
+            send_request_defaults(defaults, false, true, None, None),
+            (Some(ProviderEffort::High), Some(222))
+        );
+    }
+
+    #[test]
+    fn authored_request_options_override_host_route_defaults() {
+        let defaults = ProviderRequestDefaults {
+            effort: Some(ProviderEffort::High),
+            max_output_tokens: Some(222),
+        };
+        assert_eq!(
+            send_request_defaults(defaults, false, true, Some(ProviderEffort::Low), Some(128),),
+            (Some(ProviderEffort::Low), Some(128))
+        );
+    }
+
+    #[test]
+    fn route_change_error_identifies_pending_task_and_unpersisted_prompt() {
+        let task = TaskId::new();
+        let message =
+            generation_cli_error(crate::RuntimeError::SeatModelRouteUnavailable, task).to_string();
+
+        assert!(message.contains(&task.to_string()));
+        assert!(message.contains("remains pending"));
+        assert!(message.contains("no provider request was sent"));
+        assert!(message.contains("only the first line of the message"));
+    }
+
+    #[test]
+    fn generic_store_conflict_does_not_claim_provider_was_not_called() {
+        let task = TaskId::new();
+        let message = generation_cli_error(
+            crate::RuntimeError::Store(hull_store::StoreError::RevisionConflict),
+            task,
+        )
+        .to_string();
+
+        assert!(!message.contains("no provider request was sent"));
+        assert!(!message.contains("remains pending"));
+    }
 }

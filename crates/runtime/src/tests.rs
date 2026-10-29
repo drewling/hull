@@ -3874,5 +3874,268 @@ async fn scheduler_wake_rejects_selection_changed_after_claim_and_retries() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+async fn create_due_wake(runtime: &Runtime, project: ProjectId, seat: SeatId) -> hull_core::WakeId {
+    create_due_wakes(runtime, project, seat, 1)
+        .await
+        .into_iter()
+        .next()
+        .expect("one due wake was requested")
+}
+
+async fn create_due_wakes(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    count: usize,
+) -> Vec<hull_core::WakeId> {
+    use hull_core::{
+        MissedRunPolicy, PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineId,
+        RoutineRevision,
+    };
+
+    let now = Timestamp::now();
+    let authored = runtime
+        .author_routine_input(project, "Reply with hi.".into())
+        .await
+        .unwrap();
+    let mut wakes = Vec::with_capacity(count);
+    for _ in 0..count {
+        let routine = RoutineId::new();
+        runtime
+            .create_routine(CreateRoutineInput {
+                command_id: CommandId::new(),
+                scheduled_at: now,
+                definition: RoutineDefinition {
+                    id: routine,
+                    revision: RoutineRevision::FIRST,
+                    scope: Scope::new(project, None, None).unwrap(),
+                    target: seat,
+                    work: PinnedRoutineWork {
+                        outcome: "Reply with hi".into(),
+                        done_condition: "A short reply is recorded".into(),
+                        payload: authored.payload.clone(),
+                        source_revision: authored.source_revision.clone(),
+                    },
+                    recurrence: Recurrence::OneOff {
+                        at: Timestamp::from_utc(now.as_utc() - chrono::Duration::seconds(1)),
+                    },
+                    enabled: true,
+                    missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                    paused_ranges: Vec::new(),
+                    next_due: None,
+                },
+            })
+            .await
+            .unwrap();
+        let frozen = runtime
+            .prepare_scheduled_occurrence(project, routine, now)
+            .await
+            .unwrap()
+            .expect("the one-off routine is due");
+        let wake = runtime
+            .admit_scheduled_occurrence(project, frozen)
+            .await
+            .unwrap()
+            .occurrence
+            .wake
+            .unwrap();
+        wakes.push(wake);
+    }
+    wakes
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn foreground_tick_pages_past_cooled_due_wakes_and_dispatches_later_page() {
+    let root = tempfile::tempdir().unwrap();
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(WakeSettingsCaptureProvider {
+            observed: observed.clone(),
+        }),
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "foreground-wake-page-boundary".into(),
+            root: Some(root.path().to_path_buf()),
+        })
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("routes/test.toml").unwrap(),
+        ContentHash::sha256(b"foreground-page-route-v1"),
+    );
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
+            route_source: Some(source.clone()),
+            configured_routes: vec![RouteId::from("scripted-route")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+
+    create_due_wakes(
+        &runtime,
+        project,
+        seat,
+        hull_store::MAX_DUE_WAKE_PAGE_SIZE + 1,
+    )
+    .await;
+    let now = runtime.scheduler_now().unwrap();
+    let first = runtime
+        .pending_wakes_due_page(project, now, None, hull_store::MAX_DUE_WAKE_PAGE_SIZE)
+        .await
+        .unwrap();
+    assert_eq!(first.wakes.len(), hull_store::MAX_DUE_WAKE_PAGE_SIZE);
+    assert!(first.next_cursor.is_some());
+    let mut retry_after = first
+        .wakes
+        .iter()
+        .map(|wake| {
+            (
+                wake.id,
+                tokio::time::Instant::now() + Duration::from_secs(60),
+            )
+        })
+        .collect();
+    let host_routes = HostProviderRoutes {
+        routes: Vec::new(),
+        providers: Vec::new(),
+        default_route: Some(RouteId::from("scripted-route")),
+        route_source: Some(source.clone()),
+        request_defaults: Vec::new(),
+        route_summaries: Vec::new(),
+    };
+
+    crate::cli::process_foreground_tick_for_test(
+        &runtime,
+        project,
+        &host_routes,
+        "foreground-page-test",
+        &source,
+        &mut retry_after,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        observed.lock().unwrap().len(),
+        1,
+        "the real foreground tick must skip cooled page-one wakes and dispatch page two"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn scheduler_wake_uses_selected_route_defaults_without_a_selection_race() {
+    use hull_core::SeatModelTarget;
+
+    let root = tempfile::tempdir().unwrap();
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(WakeSettingsCaptureProvider {
+            observed: observed.clone(),
+        }),
+    );
+    let route_b_id = RouteId::from("scripted-route-b");
+    let mut route_b = runtime
+        .inner
+        .route_registry
+        .read()
+        .unwrap()
+        .routes
+        .get(&RouteId::from("scripted-route"))
+        .unwrap()
+        .clone();
+    route_b.id = route_b_id.clone();
+    runtime
+        .inner
+        .route_registry
+        .write()
+        .unwrap()
+        .routes
+        .insert(route_b_id.clone(), route_b);
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "selected-route-defaults".into(),
+            root: Some(std::env::temp_dir()),
+        })
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    let now = Timestamp::now();
+    let wake_id = create_due_wake(&runtime, project, seat).await;
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("routes/test.toml").unwrap(),
+        ContentHash::sha256(b"selected-route-defaults-v1"),
+    );
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
+            route_source: Some(source.clone()),
+            configured_routes: vec![RouteId::from("scripted-route"), route_b_id.clone()],
+            request_defaults: vec![(
+                route_b_id.clone(),
+                ProviderRequestDefaults {
+                    effort: Some(hull_providers::ProviderEffort::High),
+                    max_output_tokens: Some(222),
+                },
+            )],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    let target = SeatModelTarget::Explicit(
+        hull_core::SeatModelRoute::new(route_b_id.as_str(), source.clone()).unwrap(),
+    );
+    runtime
+        .request_seat_model_change(CommandId::new(), project, seat, 0, target)
+        .await
+        .unwrap();
+    let wake = runtime
+        .pending_wakes_due(project, now, 8)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|wake| wake.id == wake_id)
+        .unwrap();
+    let result = runtime
+        .dispatch_wake(WakeDispatchInput {
+            project,
+            wake,
+            claim_command_id: CommandId::new(),
+            generate_command_id: CommandId::new(),
+            holder: "selected-route-defaults".into(),
+            now,
+            expires_at: Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1)),
+            route: Some(RouteId::from("scripted-route")),
+            route_source: Some(source),
+            effort: None,
+            max_output_tokens: None,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(result, WakeDispatchOutcome::Dispatched { .. }));
+    assert_eq!(
+        observed.lock().unwrap().as_slice(),
+        &[WakeSettingsObservation {
+            route_id: route_b_id.as_str().to_owned(),
+            max_output_tokens: Some(222),
+            effort: Some(hull_providers::ProviderEffort::High),
+        }]
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[cfg(unix)]
 mod shell_background;
