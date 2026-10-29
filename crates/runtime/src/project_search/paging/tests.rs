@@ -4,6 +4,30 @@ use serde_json::Value;
 use std::{collections::BTreeSet, fs, path::Path};
 use tokio_util::sync::CancellationToken;
 
+#[cfg(unix)]
+#[test]
+fn unrepresentable_paths_fail_instead_of_aliasing_cursor_names() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let root = tempfile::tempdir().unwrap();
+    let nested = root.path().join(OsString::from_vec(vec![0xff]));
+    fs::create_dir(&nested).unwrap();
+    for path in [root.path(), nested.as_path()] {
+        assert!(matches!(
+            glob_page(GlobPageRequest {
+                project: ProjectId::new(),
+                root: path,
+                path: None,
+                pattern: "*",
+                limit: 2,
+                scan_limit: 20,
+                cursor: None,
+                cancellation: &CancellationToken::new(),
+            }),
+            Err(PageError::Failed)
+        ));
+    }
+}
+
 fn page(root: &Path, project: ProjectId, cursor: Option<&str>, scan_limit: usize) -> Value {
     serde_json::from_str(
         &glob_page(GlobPageRequest {

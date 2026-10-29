@@ -147,6 +147,8 @@ pub(super) fn glob_page(request: GlobPageRequest<'_>) -> Result<String, PageErro
 }
 
 fn scope_key(request: &GlobPageRequest<'_>, root: &Path, base: &Path) -> Result<String, PageError> {
+    let root = root.to_str().ok_or(PageError::Failed)?;
+    let base = base.to_str().ok_or(PageError::Failed)?;
     let query = serde_json::json!({
         "project": request.project,
         "root": root,
