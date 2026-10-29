@@ -67,6 +67,7 @@ mod wake_commands;
 mod wake_queries;
 mod work_creation;
 mod work_lifecycle;
+mod work_outcome;
 mod work_snapshot;
 mod work_validation;
 pub use context_compaction::{
@@ -115,8 +116,8 @@ pub use project_mutation::{
     ProjectMutationSnapshot, ProjectMutationSnapshotState,
 };
 pub use project_recently_done::{
-    MAX_PROJECT_RECENTLY_DONE_ITEMS, ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind,
-    ProjectRecentlyDonePage,
+    MAX_PROJECT_RECENTLY_DONE_ITEMS, ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem,
+    ProjectRecentlyDoneOutcomeKind, ProjectRecentlyDonePage,
 };
 pub(crate) use receipts::{
     attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash, payload_hash,
@@ -146,7 +147,7 @@ pub use project_work::{
     CreateMissionInput, CreateSliceInput, CreateWorkInput, PodRecord, ProjectListItem,
     ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster, QueueItemState, SeatRecord,
     WorkAcceptanceRecord, WorkEvidenceRecord, WorkHandoffRecord, WorkObligationRecord,
-    WorkSnapshot,
+    WorkOutcomeRecord, WorkSnapshot,
 };
 pub use routine::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
@@ -181,6 +182,9 @@ pub(crate) use wake_commands::{
 };
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 pub use work_creation::CreateTaskWithInput;
+pub use work_outcome::{
+    MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS, WorkOutcomeReplayInput,
+};
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
@@ -284,6 +288,8 @@ pub enum StoreError {
     WorkExecutionInputNotAuthorized,
     #[error("work execution input is invalid for the requested project")]
     InvalidWorkExecutionInput,
+    #[error("work completion needs a bounded nonblank result and valid evidence")]
+    InvalidWorkOutcomeInput,
     #[error("work execution input pin changed before admission")]
     WorkExecutionInputChanged,
     #[error("work obligation does not belong to the task")]
