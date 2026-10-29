@@ -261,6 +261,8 @@ impl Runtime {
                 checkpoint_after_verify_hook: Mutex::new(None),
                 #[cfg(test)]
                 wake_after_claim_hook: Mutex::new(None),
+                #[cfg(test)]
+                cli_task_created_hook: Mutex::new(None),
             }),
         })
     }

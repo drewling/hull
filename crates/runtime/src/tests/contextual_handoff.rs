@@ -96,7 +96,6 @@ async fn worker_can_hand_off_active_work_with_context() {
         provider.clone(),
         vec![ToolRegistration::project_handoff_work(project)],
     );
-
     runtime
         .submit(RuntimeCommand::CreateProject {
             command_id: CommandId::new(),
@@ -321,6 +320,17 @@ async fn worker_can_hand_off_active_work_with_context() {
             )
         })
         .count();
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
+            route_source: Some(SourceRevision::new(
+                ProjectRelativePath::new("routes/handoff-test.toml").unwrap(),
+                ContentHash::sha256(b"handoff route"),
+            )),
+            configured_routes: vec![RouteId::from("scripted-route")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
     let stale_dispatch = runtime
         .dispatch_wake(WakeDispatchInput {
             project,
@@ -330,19 +340,22 @@ async fn worker_can_hand_off_active_work_with_context() {
             holder: format!("runtime:wake:{}", wake.id),
             now,
             expires_at: Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(1)),
-            route: RouteId::from("scripted-route"),
-            route_source: SourceRevision::new(
+            route: Some(RouteId::from("scripted-route")),
+            route_source: Some(SourceRevision::new(
                 ProjectRelativePath::new("routes/handoff-test.toml").unwrap(),
                 ContentHash::sha256(b"handoff route"),
-            ),
+            )),
             effort: Some(hull_providers::ProviderEffort::Low),
             max_output_tokens: Some(32),
         })
         .await;
-    assert!(matches!(
-        stale_dispatch,
-        Err(RuntimeError::Store(StoreError::WakeNotEligible))
-    ));
+    assert!(
+        matches!(
+            stale_dispatch,
+            Err(RuntimeError::Store(StoreError::WakeNotEligible))
+        ),
+        "stale handoff dispatch returned {stale_dispatch:?}"
+    );
     assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
     let events_after = runtime
         .events_after(project, EventCursor::ZERO)
@@ -391,11 +404,11 @@ async fn worker_can_hand_off_active_work_with_context() {
             holder: format!("runtime:wake:{}", wake.id),
             now: retry_now,
             expires_at: Timestamp::from_utc(retry_now.as_utc() + chrono::Duration::seconds(30)),
-            route: RouteId::from("scripted-route"),
-            route_source: SourceRevision::new(
+            route: Some(RouteId::from("scripted-route")),
+            route_source: Some(SourceRevision::new(
                 ProjectRelativePath::new("routes/handoff-test.toml").unwrap(),
                 ContentHash::sha256(b"handoff route"),
-            ),
+            )),
             effort: Some(hull_providers::ProviderEffort::Low),
             max_output_tokens: Some(32),
         })

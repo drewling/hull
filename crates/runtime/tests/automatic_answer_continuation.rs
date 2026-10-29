@@ -706,11 +706,11 @@ async fn assert_dispatched_continuation(h: &Harness) {
             holder: format!("automatic-answer-wake:{}", h.wake),
             now: Timestamp::now(),
             expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(30)),
-            route: h.route.clone(),
-            route_source: SourceRevision::new(
+            route: Some(h.route.clone()),
+            route_source: Some(SourceRevision::new(
                 ProjectRelativePath::new("routes/automatic-answer-test.toml").unwrap(),
                 ContentHash::sha256(b"automatic-answer test route"),
-            ),
+            )),
             effort: Some(hull_providers::ProviderEffort::Low),
             max_output_tokens: Some(32),
         })
