@@ -734,7 +734,7 @@ impl TranscriptView {
                 .child(crate::waiting_mark::waiting_mark(
                     crate::theme::WAITING_MARK_HERO_SIZE,
                     theme,
-                    true,
+                    false,
                 ))
                 .child(
                     div()
@@ -755,7 +755,7 @@ impl TranscriptView {
                 .child(crate::waiting_mark::waiting_mark(
                     crate::theme::WAITING_MARK_HERO_SIZE,
                     theme,
-                    true,
+                    false,
                 ))
                 .child(
                     div()
