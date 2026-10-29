@@ -182,6 +182,14 @@ impl Render for AppShell {
                 cx.notify();
             }),
         )
+        .on_action(
+            cx.listener(|this, _: &crate::keymap::OpenSettings, window, cx| {
+                if let Some(composer) = &this.new_work {
+                    composer.update(cx, |composer, cx| composer.close(window, cx));
+                }
+                this.open_settings(window, cx);
+            }),
+        )
         .track_focus(&self.focus_handle)
         .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
             if this.destination == AppDestination::Settings
