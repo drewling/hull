@@ -3,7 +3,7 @@ use futures_util::stream;
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
     ProjectRelativePath, ProviderCallId, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision,
-    TaskId, TodoItem, TodoItemId, TodoStatus,
+    TaskId, TodoItem, TodoItemId, TodoStatus, ToolOutcome,
 };
 use hull_runtime::{
     Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, Provider,
@@ -356,6 +356,47 @@ async fn app_dispatched_seat_uses_shared_web_search_and_project_tools() {
         .transcript_content_page(project, started.run, None, 50, 64 * 1024)
         .await
         .unwrap();
+    let web_search_call_id = transcript
+        .blocks
+        .iter()
+        .flat_map(|block| block.message.content())
+        .find_map(|content| match content {
+            ContentBlock::ToolCall(call)
+                if call.name() == "web_search"
+                    && call.arguments()["query"] == "shared host test" =>
+            {
+                Some(call.id())
+            }
+            _ => None,
+        })
+        .expect("transcript contains the web_search invocation");
+    let web_search_result = transcript
+        .blocks
+        .iter()
+        .flat_map(|block| block.message.content())
+        .find_map(|content| match content {
+            ContentBlock::ToolResult(result) if result.call_id() == web_search_call_id => {
+                Some(result)
+            }
+            _ => None,
+        })
+        .expect("transcript persists a result for the web_search invocation");
+    let ToolOutcome::Success { content } = web_search_result.outcome() else {
+        panic!(
+            "unexpected web_search outcome: {:?}",
+            web_search_result.outcome()
+        );
+    };
+    let search_result = content
+        .iter()
+        .find_map(|block| match block {
+            ContentBlock::Text { text } => serde_json::from_str::<serde_json::Value>(text).ok(),
+            _ => None,
+        })
+        .expect("web_search result contains structured JSON");
+    assert_eq!(search_result["query"], "shared host test");
+    assert_eq!(search_result["status"], "unavailable");
+
     let transcript_dump = format!("{:?}", transcript.blocks);
     for expected in [
         "todo",
@@ -365,8 +406,6 @@ async fn app_dispatched_seat_uses_shared_web_search_and_project_tools() {
         "project.glob",
         "project.list_dir",
         "shell",
-        "shared host test",
-        "unavailable",
         "APP_FLOW_COMMAND_OK",
         "BEFORE",
         "AFTER",
