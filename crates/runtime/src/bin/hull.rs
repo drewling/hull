@@ -256,15 +256,37 @@ async fn execute_auth(
                     continue;
                 }
                 for profile in provider_profiles {
-                    let status = auth::status(data_dir, profile.provider, &profile.route_id)
-                        .await
-                        .map_err(|error| error.to_string())?;
+                    let observation = auth::observe_oauth_profile_credentials(
+                        data_dir,
+                        profile.provider,
+                        &profile.route_id,
+                    )
+                    .await;
+                    let has_saved_session = match observation.state {
+                        auth::OAuthCredentialObservationState::NoSavedSession => Some(false),
+                        auth::OAuthCredentialObservationState::SavedSession { .. } => Some(true),
+                        auth::OAuthCredentialObservationState::LookupUnavailable { .. }
+                        | auth::OAuthCredentialObservationState::Uninspectable { .. } => None,
+                    };
                     statuses.push(json!({
-                        "provider": provider_name(status.provider),
-                        "route": profile.route_id,
+                        "provider": provider_name(observation.provider),
+                        "route": observation.route_id,
                         "configured": true,
-                        "signed_in": status.signed_in,
-                        "expires_at_unix_seconds": status.expires_at_unix_seconds,
+                        // Retain the existing bool for compatibility. The nullable, explicitly
+                        // named field carries the truthful state when local inspection fails.
+                        "signed_in": has_saved_session.unwrap_or(false),
+                        "has_saved_session": has_saved_session,
+                        "expires_at_unix_seconds": match observation.state {
+                            auth::OAuthCredentialObservationState::SavedSession {
+                                access_token_expires_at_unix_seconds,
+                                ..
+                            } => Some(access_token_expires_at_unix_seconds),
+                            _ => None,
+                        },
+                        "credential_observation": {
+                            "observed_at_unix_seconds": observation.observed_at_unix_seconds,
+                            "result": observation.state,
+                        },
                     }));
                 }
             }
