@@ -7,10 +7,68 @@ use super::{
     DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor, DecisionOutboxPage,
     DecisionReadContext, EventCursor, EventPage, ProjectEventSubscription, ProjectId,
     ProjectListPage, ProjectMissionSnapshot, ProjectRoster, RunId, Runtime, RuntimeError, SeatId,
-    SnapshotWithCursor, StoreError,
+    SnapshotWithCursor, StoreError, TaskId,
 };
 
 impl Runtime {
+    /// Reads one run by its exact ID without loading project history.
+    ///
+    /// # Errors
+    /// Returns an error when Runtime is shutting down or Store cannot read or decode the run.
+    pub async fn run_record(
+        &self,
+        project: ProjectId,
+        run: RunId,
+    ) -> Result<Option<hull_store::RunRecord>, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.run_record(project, run))
+            .await
+    }
+
+    /// Reads the latest run for each requested task from one bounded Store snapshot.
+    ///
+    /// # Errors
+    /// Returns an error when Runtime is shutting down, the task set is too large, or Store cannot
+    /// read or decode the requested records.
+    pub async fn latest_runs_for_tasks(
+        &self,
+        project: ProjectId,
+        tasks: Vec<TaskId>,
+    ) -> Result<Vec<hull_store::RunRecord>, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.latest_runs_for_tasks(project, &tasks))
+            .await
+    }
+
+    /// Reads the latest run for one task without loading project history.
+    ///
+    /// # Errors
+    /// Returns an error when Runtime is shutting down or Store cannot read or decode the run.
+    pub async fn latest_run_for_task(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+    ) -> Result<Option<hull_store::RunRecord>, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.latest_run_for_task(project, task))
+            .await
+    }
+
+    /// Reads the complete bounded set of current seat lifecycle rows without materializing the
+    /// project's historical startup snapshot.
+    ///
+    /// # Errors
+    /// Returns a Store error when the roster exceeds the supplied bound or cannot be decoded.
+    pub async fn seat_lifecycle_records(
+        &self,
+        project: ProjectId,
+        max_records: usize,
+    ) -> Result<Vec<hull_store::SeatLifecycleRecord>, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| store.seat_lifecycle_records(project, max_records))
+            .await
+    }
+
     /// Returns the most recently inserted run for a seat in a project.
     ///
     /// This is a targeted lookup for consumers that need one run, not a replacement for the

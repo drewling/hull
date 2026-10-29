@@ -42,8 +42,12 @@ mod process_policy;
 mod project_file_tools;
 #[path = "tests/project_write_invalid_root.rs"]
 mod project_write_invalid_root;
+#[path = "tests/prompt_context.rs"]
+mod prompt_context;
 #[path = "tests/repeated_tool_failure.rs"]
 mod repeated_tool_failure;
+#[path = "tests/seat_credentials.rs"]
+mod seat_credentials;
 #[path = "tests/seat_model.rs"]
 mod seat_model;
 #[path = "tests/skill_tool_fallback_root.rs"]
