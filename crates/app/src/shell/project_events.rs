@@ -958,32 +958,18 @@ mod tests {
             .expect("Runtime starts");
         let (project, _) = open_test_project(&executor, &runtime, root.path(), "Global Inbox");
         create_routed_decision(&executor, &runtime, project, "First question");
-        let initial = executor
-            .block_on(runtime.project_list_snapshot(0, 500))
-            .expect("initial global project snapshot loads");
-        assert!(initial.page.next_offset.is_some());
-        assert!(!initial.page.projects.iter().any(|item| item.id == project));
         let data = runtime_data(runtime.clone(), &executor, project, "Global Inbox");
         test_cx.update(gpui_kit::init);
         let (harness, window) = test_cx.add_window_view(shell_harness_view);
 
-        window.update(|window, cx| {
+        window.update(|_, cx| {
             let shell_entity = harness.read(cx).shell.clone();
             shell_entity.update(cx, |shell, cx| {
                 shell.runtime_data = Some(data.clone());
-                shell.destination = super::super::AppDestination::Inbox;
-                shell.project_items = initial.page.projects.clone();
-                shell.project_list_next_offset = initial.page.next_offset;
-                shell.initialize_inbox(window, cx);
-                shell.start_project_list_event_consumer(data.clone(), initial.cursor, cx);
+                shell.destination = super::super::AppDestination::ProjectHome;
+                shell.request_project_list(cx);
             });
         });
-
-        assert_eq!(
-            window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count),
-            crate::decisions::InboxCountState::Loading,
-            "an incomplete sidebar must not publish a partial count"
-        );
 
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
@@ -997,6 +983,18 @@ mod tests {
                 "initial full-membership count did not load, last state: {count_state:?}"
             );
         }
+
+        window.update(|_, cx| {
+            let shell_entity = harness.read(cx).shell.clone();
+            let shell = shell_entity.read(cx);
+            assert!(shell.destination == super::super::AppDestination::ProjectHome);
+            assert!(shell.project_list_next_offset.is_some());
+            assert!(
+                shell.inbox.is_none(),
+                "startup must not initialize the Inbox view"
+            );
+            assert!(!shell.project_items.iter().any(|item| item.id == project));
+        });
 
         for index in 1..105 {
             create_routed_decision(&executor, &runtime, project, &format!("Question {index}"));
