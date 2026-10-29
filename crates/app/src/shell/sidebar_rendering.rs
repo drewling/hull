@@ -1378,6 +1378,7 @@ fn seats_sidebar_section(
                 &flat_seats,
                 traversal,
                 scroll_start + rows.len(),
+                &seats_focus,
             );
             rows.extend(sidebar_seat_roster(
                 window,
@@ -1410,7 +1411,7 @@ fn seats_sidebar_section(
                     let selected = grouped
                         .iter()
                         .any(|(index, _)| selection.selected_index == Some(*index));
-                    let (heading, open, _focus) = roster_group_row(
+                    let (heading, open, focus) = roster_group_row(
                         window,
                         cx,
                         format!("{}/pod/{}", home.project, pod.id),
@@ -1434,6 +1435,7 @@ fn seats_sidebar_section(
                         &grouped,
                         traversal,
                         scroll_start + rows.len(),
+                        &focus,
                     );
                     rows.extend(sidebar_seat_roster(
                         window,
@@ -1461,7 +1463,7 @@ fn seats_sidebar_section(
                     let selected = ungrouped
                         .iter()
                         .any(|(index, _)| selection.selected_index == Some(*index));
-                    let (heading, open, _focus) = roster_group_row(
+                    let (heading, open, focus) = roster_group_row(
                         window,
                         cx,
                         format!("{}/ungrouped", home.project),
@@ -1485,6 +1487,7 @@ fn seats_sidebar_section(
                         &ungrouped,
                         traversal,
                         scroll_start + rows.len(),
+                        &focus,
                     );
                     rows.extend(sidebar_seat_roster(
                         window,
@@ -1504,6 +1507,7 @@ fn seats_sidebar_section(
                     &flat_seats,
                     traversal,
                     scroll_start + rows.len(),
+                    &seats_focus,
                 );
                 rows.extend(sidebar_seat_roster(
                     window,
@@ -1544,7 +1548,8 @@ fn roster_group_row(
         })
         .read(cx)
         .clone();
-    traversal.register(focus.clone(), scroll_index, key.clone());
+    let position = traversal.register(focus.clone(), scroll_index, key.clone());
+    traversal.set_parent(position, parent.clone());
     let row = super::sidebar_group_rows::render(
         super::sidebar_group_rows::GroupRow {
             key,
@@ -1553,7 +1558,6 @@ fn roster_group_row(
             depth,
             open,
             focus: &focus,
-            parent,
         },
         theme,
         shell,
@@ -1567,6 +1571,7 @@ fn register_sidebar_seat_targets(
     seats: &[(usize, AppSeat)],
     traversal: &SidebarKeyboardTraversal,
     scroll_start: usize,
+    parent: &gpui::FocusHandle,
 ) {
     for (position, (fixture_index, _)) in seats.iter().enumerate() {
         let focus = window
@@ -1577,11 +1582,12 @@ fn register_sidebar_seat_targets(
             )
             .read(cx)
             .clone();
-        traversal.register(
+        let position = traversal.register(
             focus,
             scroll_start + position,
             format!("seat:{fixture_index}"),
         );
+        traversal.set_parent(position, parent.clone());
     }
 }
 

@@ -39,9 +39,49 @@ impl AppShell {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct SidebarKeyboardTraversal(Rc<RefCell<Vec<(FocusHandle, usize, String)>>>);
+pub(super) struct SidebarKeyboardTraversal(
+    Rc<RefCell<Vec<(FocusHandle, usize, String)>>>,
+    Rc<RefCell<Vec<(usize, FocusHandle)>>>,
+);
 
 impl SidebarKeyboardTraversal {
+    pub(super) fn set_parent(&self, position: usize, parent: FocusHandle) {
+        self.1.borrow_mut().push((position, parent));
+    }
+
+    fn tree_target(&self, position: usize, key: &str) -> Option<usize> {
+        let targets = self.0.borrow();
+        let parents = self.1.borrow();
+        match key {
+            "home" => (!targets.is_empty()).then_some(0),
+            "end" => targets.len().checked_sub(1),
+            "right" => {
+                let (focus, _, _) = targets.get(position)?;
+                parents
+                    .iter()
+                    .find_map(|(child, parent)| (parent == focus).then_some(*child))
+            }
+            "left" => {
+                let (_, parent) = parents.iter().find(|(child, _)| *child == position)?;
+                targets.iter().position(|(focus, _, _)| focus == parent)
+            }
+            _ => None,
+        }
+    }
+
+    fn focus_position(
+        &self,
+        position: usize,
+        window: &mut Window,
+        cx: &mut gpui::App,
+        scroll_handle: &ScrollHandle,
+    ) {
+        if let Some((focus, scroll_index, _)) = self.0.borrow().get(position) {
+            focus.focus(window, cx);
+            scroll_handle.scroll_to_item(*scroll_index);
+        }
+    }
+
     pub(super) fn register(
         &self,
         focus: FocusHandle,
@@ -158,9 +198,13 @@ pub(super) fn handle_key(
             traversal.move_to(position, true, window, cx, scroll_handle);
             true
         }
-        "left" => {
-            parent_focus.focus(window, cx);
-            scroll_handle.scroll_to_item(parent_scroll_index);
+        "left" | "right" | "home" | "end" => {
+            if let Some(target) = traversal.tree_target(position, &event.keystroke.key) {
+                traversal.focus_position(target, window, cx, scroll_handle);
+            } else if event.keystroke.key == "left" {
+                parent_focus.focus(window, cx);
+                scroll_handle.scroll_to_item(parent_scroll_index);
+            }
             true
         }
         _ => false,

@@ -27,7 +27,6 @@ pub(super) struct GroupRow<'a> {
     pub depth: u16,
     pub open: bool,
     pub focus: &'a FocusHandle,
-    pub parent: &'a FocusHandle,
 }
 
 pub(super) fn render(
@@ -41,7 +40,6 @@ pub(super) fn render(
     let keyboard_key = group.key.clone();
     let open = group.open;
     let click_focus = group.focus.clone();
-    let parent = group.parent.clone();
     let button = Button::new(group.key)
         .ghost()
         .tab_stop(false)
@@ -104,24 +102,14 @@ pub(super) fn render(
                 return;
             }
             let next = match event.keystroke.key.as_str() {
-                "right" if !open => Some(true),
-                "right" => {
-                    window.focus_next(cx);
-                    None
-                }
-                "left" if open => Some(false),
-                "left" => {
-                    parent.focus(window, cx);
-                    None
-                }
-                "enter" | "return" | "space" => Some(!open),
+                "right" if !open => true,
+                "left" if open => false,
+                "enter" | "return" | "space" => !open,
                 _ => return,
             };
-            if let Some(next) = next {
-                let _ = keyboard_shell.update(cx, |shell, cx| {
-                    shell.set_sidebar_group(keyboard_key.clone(), next, cx)
-                });
-            }
+            let _ = keyboard_shell.update(cx, |shell, cx| {
+                shell.set_sidebar_group(keyboard_key.clone(), next, cx)
+            });
             window.prevent_default();
             cx.stop_propagation();
         })

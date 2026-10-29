@@ -556,24 +556,14 @@ pub(super) fn sidebar_seat_roster(
                 seat,
             } = entry;
             let seat_index = *fixture_index;
-            let focus_handle = if selection.project_overlay_open {
-                Some(
-                    window
-                        .use_keyed_state(
-                            format!("sidebar-project-seat-focus-{seat_index}"),
-                            cx,
-                            |_, cx| cx.focus_handle(),
-                        )
-                        .read(cx)
-                        .clone(),
+            let focus_handle = window
+                .use_keyed_state(
+                    format!("sidebar-project-seat-focus-{seat_index}"),
+                    cx,
+                    |_, cx| cx.focus_handle(),
                 )
-            } else {
-                selection
-                    .overlay_focus
-                    .as_ref()
-                    .filter(|(focused_index, _)| *focused_index == seat_index)
-                    .map(|(_, handle)| handle.clone())
-            };
+                .read(cx)
+                .clone();
             let weak_shell = weak_shell.clone();
             div()
                 .w_full()
@@ -586,19 +576,15 @@ pub(super) fn sidebar_seat_roster(
                     RowState {
                         selected: selection.destination != AppDestination::Inbox
                             && selection.selected_index == Some(seat_index),
-                        keyboard_focused: if selection.project_overlay_open {
-                            focus_handle
-                                .as_ref()
-                                .is_some_and(|focus_handle| focus_handle.is_focused(window))
-                        } else {
-                            keyboard_row_is_focused(
-                                selection.keyboard_navigation_active,
-                                selection.rail_index,
-                                seat_index,
-                            )
-                        },
+                        keyboard_focused: focus_handle.is_focused(window)
+                            || (!selection.project_overlay_open
+                                && keyboard_row_is_focused(
+                                    selection.keyboard_navigation_active,
+                                    selection.rail_index,
+                                    seat_index,
+                                )),
                     },
-                    focus_handle.as_ref(),
+                    Some(&focus_handle),
                     move |_, _, cx| {
                         let _ = weak_shell.update(cx, |shell, cx| {
                             shell.selected_index = Some(seat_index);
