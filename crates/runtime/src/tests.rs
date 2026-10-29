@@ -226,8 +226,15 @@ struct ScriptedProvider {
     calls: Option<Arc<AtomicUsize>>,
 }
 
+#[derive(Debug, Eq, PartialEq)]
+struct WakeSettingsObservation {
+    route_id: String,
+    max_output_tokens: Option<u32>,
+    effort: Option<hull_providers::ProviderEffort>,
+}
+
 struct WakeSettingsCaptureProvider {
-    observed: Arc<Mutex<Vec<(String, Option<u32>, Option<hull_providers::ProviderEffort>)>>>,
+    observed: Arc<Mutex<Vec<WakeSettingsObservation>>>,
 }
 
 struct RetryHistoryProvider {
@@ -903,11 +910,11 @@ impl Provider for WakeSettingsCaptureProvider {
     ) -> ProviderFuture<'_, Result<hull_providers::ProviderStream, ProviderError>> {
         let observed = self.observed.clone();
         Box::pin(async move {
-            observed.lock().unwrap().push((
-                request.route().id.as_str().to_owned(),
-                request.max_output_tokens(),
-                request.effort(),
-            ));
+            observed.lock().unwrap().push(WakeSettingsObservation {
+                route_id: request.route().id.as_str().to_owned(),
+                max_output_tokens: request.max_output_tokens(),
+                effort: request.effort(),
+            });
             let events = stream::iter(vec![
                 Ok(ProviderEvent::TextDelta("settings captured".to_owned())),
                 Ok(ProviderEvent::Completed),
@@ -3841,11 +3848,11 @@ async fn scheduler_wake_rejects_selection_changed_after_claim_and_retries() {
     ));
     assert_eq!(
         observed.lock().unwrap().as_slice(),
-        &[(
-            route_b_id.as_str().to_owned(),
-            Some(222),
-            Some(hull_providers::ProviderEffort::High),
-        )]
+        &[WakeSettingsObservation {
+            route_id: route_b_id.as_str().to_owned(),
+            max_output_tokens: Some(222),
+            effort: Some(hull_providers::ProviderEffort::High),
+        }]
     );
     let selected = runtime.seat_model_selection(project, seat).await.unwrap();
     assert_eq!(selected.selection.revision, 1);
