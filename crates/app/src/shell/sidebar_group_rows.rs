@@ -2,8 +2,8 @@
 
 use super::{AppShell, Theme, sidebar_tree_state::SidebarTreeState};
 use gpui::{
-    AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::FluentBuilder, px,
+    AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled,
+    WeakEntity, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
     Icon, IconName, Sizable,
