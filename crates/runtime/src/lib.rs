@@ -22,6 +22,7 @@ mod generation_setup;
 mod hook_runtime;
 mod hooks;
 pub mod host_config;
+mod host_conversation;
 pub mod lifecycle;
 mod loop_stop;
 mod manual_compaction;
@@ -90,6 +91,7 @@ pub use host_config::{
     ProviderRequestDefaults, configured_oauth_profiles, host_provider_routes_path,
     initialize_host_provider_routes, load_host_provider_routes, open_host_runtime,
 };
+pub use host_conversation::HostConversationSubmission;
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, CommandId,
     EventCursor, LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode,
@@ -163,18 +165,19 @@ pub use hull_store::{
     DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
     DecisionOutboxPage, DeleteRoutineInput, DueWakePage, EditRoutineInput, EnsureNativeSeatReceipt,
     EventPage, EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput,
-    HeldDeliveryPage, ImportedEvidenceSource, MAX_DUE_WAKE_PAGE_SIZE,
-    MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ModelSourcePage, ModelSourcePageCursor,
-    PendingWorkObligations, PodRecord, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
-    ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, ProjectListChangePage,
-    ProjectListItem, ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot,
-    ProjectOperationRef, ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind,
-    ProjectRecentlyDonePage, ProjectRecord, ProjectRoster, ProposalTerminalTransition,
-    RecoveryStart, RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput,
-    RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
-    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt,
-    SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store, StoreError,
-    UserModelSnapshot, WakeFailure, WakeIntent, WorkSnapshot,
+    HeldDeliveryPage, HostConversationDraft, HostConversationTurn, HostConversationTurnState,
+    ImportedEvidenceSource, MAX_DUE_WAKE_PAGE_SIZE, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE,
+    ModelSourcePage, ModelSourcePageCursor, PendingWorkObligations, PodRecord,
+    ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadDesignation,
+    ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
+    ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectOperationRef,
+    ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind, ProjectRecentlyDonePage,
+    ProjectRecord, ProjectRoster, ProposalTerminalTransition, RecoveryStart,
+    RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput,
+    RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
+    RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt, SeatRecord, SeatTurnLimit,
+    SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure,
+    WakeIntent, WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
@@ -972,10 +975,12 @@ impl Runtime {
         &self,
         input: generation_payload::GenerateInnerInput,
     ) -> Result<GenerateOutcome, RuntimeError> {
-        let activation = match generation_activation::activate(self, input).await? {
+        let mut activation = match generation_activation::activate(self, input).await? {
             generation_activation::ActivationResult::Handled(outcome) => return Ok(outcome),
             generation_activation::ActivationResult::Started(activation) => *activation,
         };
+        let prompt_messages =
+            prompt_context::prepare_generation_instructions(self, &mut activation).await?;
         let generation_activation::GenerationActivation {
             _tool_activity,
             run,
@@ -1010,13 +1015,6 @@ impl Runtime {
             operation: operation_owner,
         } = activation;
         let operation_ref = operation_owner.reference();
-        let prompt_messages = self
-            .prompt_instruction_messages(
-                scope.project(),
-                owner,
-                has_tools && tool_dispatch != ToolDispatchMode::Disabled,
-            )
-            .await?;
 
         let prior_hook_calls = hook_runtime::hook_audit_call_ids(&transcript_history);
         let hooks_already_ran = !prior_hook_calls.is_empty();
@@ -1191,6 +1189,7 @@ impl Runtime {
                     .collect::<Vec<_>>();
             conversation.extend(projected_transcript.iter().cloned());
             let mut transcript_sequence = prior_transcript_sequence;
+            let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
             let configured_limit = if seat_message.is_some() {
                 SeatTurnLimit::Unlimited
             } else {
@@ -1423,6 +1422,10 @@ impl Runtime {
                             }
                             let mut summary_source = source_prefix.clone();
                             context_compaction::prune_old_tool_outputs(&mut summary_source);
+                            let what_to_keep = compaction_hooks.prepare(
+                                self, &context, attempt, &source_prefix,
+                                &mut transcript_sequence, cancellation.clone(), operation_ref.clone(),
+                            ).await?;
                             let summary_result = self
                                 .summarize_history_prefix(context_compaction::SummaryRequest {
                                     run,
@@ -1432,7 +1435,7 @@ impl Runtime {
                                     older: summary_source,
                                     limits: compaction_limits,
                                     effort,
-                                    what_to_keep: None,
+                                    what_to_keep,
                                     cancellation: cancellation.clone(),
                                 })
                                 .await;
