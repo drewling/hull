@@ -717,7 +717,7 @@ impl TranscriptView {
             .border_b_1()
             .border_color(theme.border)
             .child(div().flex_1());
-        toolbar = self.append_activity_statuses(
+        toolbar = Self::append_activity_statuses(
             toolbar,
             theme,
             run_waiting_with_content,
@@ -735,7 +735,6 @@ impl TranscriptView {
     }
 
     fn append_activity_statuses(
-        &self,
         mut toolbar: gpui::Div,
         theme: &Theme,
         run_waiting: bool,
