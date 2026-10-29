@@ -424,6 +424,7 @@ async fn app_dispatched_seat_uses_shared_web_search_and_project_tools() {
 
 #[tokio::test]
 async fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_request() {
+    let _credential = OpenAiApiKeyGuard::fixture();
     let temp = tempfile::tempdir().unwrap();
     let data_dir = temp.path().join("data");
     let project_root = temp.path().join("project");
@@ -431,7 +432,6 @@ async fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_
     fs::create_dir_all(&project_root).unwrap();
 
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
     let route_config = json!({
         "default_route": "app-hook-proof",
@@ -449,12 +449,6 @@ async fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_
         serde_json::to_vec(&route_config).unwrap(),
     )
     .unwrap();
-    fs::write(
-        project_root.join("hooks.json"),
-        r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"cat >/dev/null; exit 2"}]}]}}"#,
-    )
-    .unwrap();
-
     let project = ProjectId::new();
     let store = Store::open(data_dir.join("hull.sqlite")).unwrap();
     store
@@ -465,39 +459,59 @@ async fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_
 
     let mut host = RuntimeHost::start_at(data_dir).unwrap();
     let data = host.data();
-    let run = RunId::new();
-    let task = TaskId::new();
-    let started = data
-        .start_work(WorkStartPlan {
-            create: CreateWorkInput {
-                command_id: CommandId::new(),
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "Verify App hook veto".into(),
-                outcome: "A configured prompt hook prevents provider dispatch".into(),
-                done_condition: "The veto is recorded and no provider request is sent".into(),
-                first_obligation: QueueItemId::new(),
-                owner: SeatId::new(),
-                source_revision: None,
-            },
-            seat_request_id: CommandId::new(),
-            explicit_seat: None,
-            authored_message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Do not send this prompt to the provider.".into(),
-                }],
-            ),
-            pin_command: CommandId::new(),
-            run,
-            attempt: AttemptId::new(),
-            generate_command: CommandId::new(),
-        })
+
+    let control_listener = listener.try_clone().unwrap();
+    let control_server = std::thread::spawn(move || {
+        let (mut stream, _) = control_listener.accept().unwrap();
+        let mut request_prefix = [0; 5];
+        std::io::Read::read_exact(&mut stream, &mut request_prefix).unwrap();
+        assert_eq!(&request_prefix, b"POST ");
+        let body = concat!(
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Loopback control reached\"}\n\n",
+            "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        std::io::Write::write_all(&mut stream, response.as_bytes()).unwrap();
+    });
+    let control = data
+        .start_work(app_hook_work_plan(
+            project,
+            "Verify loopback provider control",
+            "Reach the local loopback control endpoint.",
+        ))
         .await
         .unwrap();
+    let control_run = control.run;
+    control.completion.await.unwrap().unwrap();
+    control_server.join().unwrap();
+    let control_transcript = data
+        .runtime
+        .transcript_content_page(project, control_run, None, 50, 64 * 1024)
+        .await
+        .unwrap();
+    assert!(format!("{:?}", control_transcript.blocks).contains("Loopback control reached"));
+
+    fs::write(
+        project_root.join("hooks.json"),
+        r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"cat >/dev/null; exit 2"}]}]}}"#,
+    )
+    .unwrap();
+    let started = data
+        .start_work(app_hook_work_plan(
+            project,
+            "Verify App hook veto",
+            "Do not send this prompt to the provider.",
+        ))
+        .await
+        .unwrap();
+    let run = started.run;
     started.completion.await.unwrap().unwrap();
 
+    listener.set_nonblocking(true).unwrap();
     assert!(matches!(
         listener.accept(),
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
@@ -512,4 +526,54 @@ async fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_
     assert!(transcript_dump.contains("hull_hook.UserPromptSubmitComplete: vetoed"));
 
     host.shutdown_and_join();
+}
+
+fn app_hook_work_plan(project: ProjectId, title: &str, prompt: &str) -> WorkStartPlan {
+    WorkStartPlan {
+        create: CreateWorkInput {
+            command_id: CommandId::new(),
+            task: TaskId::new(),
+            scope: Scope::new(project, None, None).unwrap(),
+            title: title.into(),
+            outcome: "A configured prompt hook controls provider dispatch".into(),
+            done_condition: "The applied hook result is visible in the transcript".into(),
+            first_obligation: QueueItemId::new(),
+            owner: SeatId::new(),
+            source_revision: None,
+        },
+        seat_request_id: CommandId::new(),
+        explicit_seat: None,
+        authored_message: Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: prompt.into(),
+            }],
+        ),
+        pin_command: CommandId::new(),
+        run: RunId::new(),
+        attempt: AttemptId::new(),
+        generate_command: CommandId::new(),
+    }
+}
+
+struct OpenAiApiKeyGuard(Option<std::ffi::OsString>);
+
+impl OpenAiApiKeyGuard {
+    fn fixture() -> Self {
+        let original = std::env::var_os("OPENAI_API_KEY");
+        // The route in this test is loopback-only, and the fixture key is never logged or sent
+        // outside the local positive-control request.
+        unsafe { std::env::set_var("OPENAI_API_KEY", "fixture-only-not-a-secret") };
+        Self(original)
+    }
+}
+
+impl Drop for OpenAiApiKeyGuard {
+    fn drop(&mut self) {
+        match self.0.take() {
+            Some(value) => unsafe { std::env::set_var("OPENAI_API_KEY", value) },
+            None => unsafe { std::env::remove_var("OPENAI_API_KEY") },
+        }
+    }
 }
