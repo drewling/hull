@@ -1249,6 +1249,28 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
         .unwrap();
 
     let declaration = CommandId::new();
+    let completion_effect = EffectId::new();
+    store
+        .record_effect_intent(
+            CommandId::new(),
+            run,
+            attempt,
+            completion_effect,
+            ToolCallId::new(),
+            "project.complete_work",
+            ContentHash::sha256(b"completion arguments"),
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    store
+        .mark_effect_dispatched(
+            CommandId::new(),
+            completion_effect,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
     let receipt = store
         .declare_work_completed_with_permit(
             declaration,
@@ -1390,6 +1412,24 @@ fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen(
             AttemptState::Completed,
             fence,
             &operation.as_ref(),
+        )
+        .unwrap();
+    assert!(matches!(
+        store.transition_run(
+            CommandId::new(),
+            run,
+            RunState::Completed,
+            fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::InvalidTransition)
+    ));
+    store
+        .settle_effect(
+            CommandId::new(),
+            completion_effect,
+            hull_core::ToolOutcome::Success { content: vec![] },
+            fence,
         )
         .unwrap();
     store
