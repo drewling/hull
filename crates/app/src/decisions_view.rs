@@ -57,7 +57,9 @@ use crate::{
 };
 
 actions!(hull_inbox, [ShowInbox]);
-const INBOX_TAB_ORDER: [&str; 4] = ["Waiting on you", "Elsewhere", "Answered", "Refresh"];
+const INBOX_FILTER_ORDER: [&str; 3] = ["Waiting on you", "Elsewhere", "Answered"];
+#[cfg(test)]
+const INBOX_FOCUS_ORDER: [&str; 4] = ["Refresh", "Waiting on you", "Elsewhere", "Answered"];
 
 pub(crate) struct InboxCountInvalidated {
     pub snoozed_decisions: HashSet<DecisionId>,
