@@ -328,6 +328,7 @@ impl Runtime {
         use_seat_model_selection: bool,
         seat_model_admission: Option<hull_store::SeatModelAdmission>,
     ) -> Result<CommitReceipt, RuntimeError> {
+        let _tool_activity = self.inner.tool_activity.finish_guard(run);
         let result = Box::pin(self.generate_inner(generation_payload::GenerateInnerInput {
             command_id,
             run,
@@ -367,6 +368,7 @@ impl Runtime {
     ) -> Result<GenerateOutcome, RuntimeError> {
         let execution = input.execution;
         let run = execution.run;
+        let _tool_activity = self.inner.tool_activity.finish_guard(run);
         let result = Box::pin(self.generate_inner(generation_payload::GenerateInnerInput {
             command_id: input.command_id,
             run: execution.run,
