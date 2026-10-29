@@ -140,29 +140,8 @@ impl CommandRegistry {
         user_root: Option<&Path>,
         skills: &SkillRegistry,
     ) -> Self {
-        let mut candidates = Vec::new();
         let mut diagnostics = Vec::new();
-        let mut limit_reported = false;
-        for (scope, root) in [
-            (CommandScope::Project, project_root),
-            (CommandScope::User, user_root),
-        ] {
-            let Some(root) = root else { continue };
-            for (folder_priority, folder) in [".agents/commands", ".claude/commands"]
-                .into_iter()
-                .enumerate()
-            {
-                let directory = root.join(folder);
-                discover_directory(
-                    &directory,
-                    scope,
-                    (usize::from(scope == CommandScope::User) * 2) + folder_priority,
-                    &mut candidates,
-                    &mut diagnostics,
-                    &mut limit_reported,
-                );
-            }
-        }
+        let mut candidates = discover_candidates(project_root, user_root, &mut diagnostics);
 
         candidates.sort_by(|left, right| {
             left.priority
@@ -450,8 +429,47 @@ fn expand_arguments(body: &str, arguments: &[String]) -> Result<String, CommandE
     Ok(expanded)
 }
 
+fn discover_candidates(
+    project_root: Option<&Path>,
+    user_root: Option<&Path>,
+    diagnostics: &mut Vec<CommandDiagnostic>,
+) -> Vec<Candidate> {
+    let mut candidates = Vec::new();
+    let mut limit_reported = false;
+    for (scope, root) in [
+        (CommandScope::Project, project_root),
+        (CommandScope::User, user_root),
+    ] {
+        let Some(root) = root else { continue };
+        for (folder_priority, folder) in [".agents/commands", ".claude/commands"]
+            .into_iter()
+            .enumerate()
+        {
+            let directory = root.join(folder);
+            let source_label = format!(
+                "{} {folder}",
+                match scope {
+                    CommandScope::Project => "project",
+                    CommandScope::User => "user",
+                }
+            );
+            discover_directory(
+                &directory,
+                &source_label,
+                scope,
+                (usize::from(scope == CommandScope::User) * 2) + folder_priority,
+                &mut candidates,
+                diagnostics,
+                &mut limit_reported,
+            );
+        }
+    }
+    candidates
+}
+
 fn discover_directory(
     directory: &Path,
+    source_label: &str,
     scope: CommandScope,
     priority: usize,
     candidates: &mut Vec<Candidate>,
@@ -464,7 +482,7 @@ fn discover_directory(
         Err(_) => {
             diagnostics.push(CommandDiagnostic {
                 source: directory.to_path_buf(),
-                message: "command directory could not be read".to_owned(),
+                message: format!("{source_label} command directory could not be read"),
                 kind: CommandDiagnosticKind::IncompleteDiscovery,
             });
             return;
@@ -481,7 +499,7 @@ fn discover_directory(
     if had_entry_error {
         diagnostics.push(CommandDiagnostic {
             source: directory.to_path_buf(),
-            message: "one or more command directory entries could not be read".to_owned(),
+            message: format!("one or more entries in {source_label} could not be read"),
             kind: CommandDiagnosticKind::IncompleteDiscovery,
         });
     }
@@ -501,7 +519,7 @@ fn discover_directory(
                 diagnostics.push(CommandDiagnostic {
                     source: directory.to_path_buf(),
                     message: format!(
-                        "command discovery reached its {MAX_COMMANDS}-command limit; additional commands may be undiscovered"
+                        "command discovery reached its {MAX_COMMANDS}-command limit; additional commands may be undiscovered in {source_label}"
                     ),
                     kind: CommandDiagnosticKind::IncompleteDiscovery,
                 });
@@ -530,7 +548,7 @@ fn discover_directory(
             });
             continue;
         }
-        let description = command_description(path, diagnostics);
+        let description = command_description(path, source_label, diagnostics);
         candidates.push(Candidate {
             entry: CommandEntry {
                 name: name.to_owned(),
@@ -545,12 +563,16 @@ fn discover_directory(
     }
 }
 
-fn command_description(path: &Path, diagnostics: &mut Vec<CommandDiagnostic>) -> String {
+fn command_description(
+    path: &Path,
+    source_label: &str,
+    diagnostics: &mut Vec<CommandDiagnostic>,
+) -> String {
     let fallback = String::new();
     let Ok(metadata) = fs::symlink_metadata(path) else {
         diagnostics.push(CommandDiagnostic {
             source: path.to_path_buf(),
-            message: "command metadata could not be read".to_owned(),
+            message: format!("command metadata in {source_label} could not be read"),
             kind: CommandDiagnosticKind::IncompleteDiscovery,
         });
         return fallback;
@@ -566,24 +588,41 @@ fn command_description(path: &Path, diagnostics: &mut Vec<CommandDiagnostic>) ->
     let Ok(file) = File::open(path) else {
         diagnostics.push(CommandDiagnostic {
             source: path.to_path_buf(),
-            message: "command metadata could not be read".to_owned(),
+            message: format!("command metadata in {source_label} could not be read"),
             kind: CommandDiagnosticKind::IncompleteDiscovery,
         });
         return fallback;
     };
-    let mut prefix = String::new();
+    let mut bytes = Vec::new();
     if file
         .take(MAX_COMMAND_METADATA_BYTES)
-        .read_to_string(&mut prefix)
+        .read_to_end(&mut bytes)
         .is_err()
     {
         diagnostics.push(CommandDiagnostic {
             source: path.to_path_buf(),
-            message: "command metadata could not be read".to_owned(),
+            message: format!("command metadata in {source_label} could not be read"),
             kind: CommandDiagnosticKind::IncompleteDiscovery,
         });
         return fallback;
     }
+    let prefix = match std::str::from_utf8(&bytes) {
+        Ok(prefix) => prefix,
+        Err(error) if error.error_len().is_none() => {
+            let Ok(prefix) = std::str::from_utf8(&bytes[..error.valid_up_to()]) else {
+                return fallback;
+            };
+            prefix
+        }
+        Err(_) => {
+            diagnostics.push(CommandDiagnostic {
+                source: path.to_path_buf(),
+                message: format!("command metadata in {source_label} could not be read"),
+                kind: CommandDiagnosticKind::IncompleteDiscovery,
+            });
+            return fallback;
+        }
+    };
     let mut lines = prefix.lines();
     if lines.next().is_none_or(|line| line.trim() != "---") {
         return fallback;
@@ -861,12 +900,39 @@ mod tests {
             .filter(|diagnostic| diagnostic.kind == CommandDiagnosticKind::IncompleteDiscovery)
             .collect::<Vec<_>>();
         assert_eq!(incomplete.len(), 1);
-        assert_eq!(incomplete[0].message, "command directory could not be read");
+        assert_eq!(
+            incomplete[0].message,
+            "project .agents/commands command directory could not be read"
+        );
+        let warning = registry.incomplete_discovery_warning().unwrap();
+        assert!(warning.contains("Some commands may be missing"));
+        assert!(warning.contains("project .agents/commands"));
+        assert!(!warning.contains(temp.path().to_string_lossy().as_ref()));
+    }
+
+    #[test]
+    fn valid_multibyte_metadata_at_the_byte_limit_is_not_reported_as_unreadable() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let commands = project.join(".agents/commands");
+        fs::create_dir_all(&commands).unwrap();
+
+        let mut content = b"---\ndescription: ".to_vec();
+        let metadata_limit = usize::try_from(MAX_COMMAND_METADATA_BYTES).unwrap();
+        content.resize(metadata_limit - 1, b'a');
+        content.extend_from_slice("é\n---\nbody".as_bytes());
+        assert!(std::str::from_utf8(&content).is_ok());
+        fs::write(commands.join("long-metadata.md"), content).unwrap();
+
+        let registry = CommandRegistry::discover(Some(&project), None, &SkillRegistry::default());
+
         assert!(
             registry
-                .incomplete_discovery_warning()
-                .is_some_and(|warning| warning.contains("Some commands may be missing"))
+                .entries()
+                .iter()
+                .any(|entry| entry.name == "long-metadata")
         );
+        assert_eq!(registry.incomplete_discovery_warning(), None);
     }
 
     #[test]
