@@ -72,7 +72,7 @@ impl ComposerPill {
                     let action_focus = return_focus.clone();
                     move |mut menu, _, _| {
                         if let Some(status) = status {
-                            menu = menu.item(PopupMenuItem::new(status).disabled(true));
+                            menu = menu.item(model_menu::status_item(status, &row_theme));
                         }
                         for choice in choices {
                             menu = menu.item(model_menu::choice_item(
