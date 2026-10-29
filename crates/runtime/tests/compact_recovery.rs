@@ -245,6 +245,18 @@ async fn explicit_compact_retry_reuses_saved_identity_after_runtime_restart() {
         "unknown identity must not dispatch"
     );
 
+    send(
+        &reopened,
+        project,
+        &data_dir,
+        seat,
+        "Record the next completed action.",
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+
     let second = send(
         &reopened,
         project,
@@ -256,7 +268,7 @@ async fn explicit_compact_retry_reuses_saved_identity_after_runtime_restart() {
     .await
     .unwrap();
     assert_ne!(second["command_id"].as_str(), Some(first_command.as_str()));
-    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
 
     fs::write(artifact, b"corrupted saved request").unwrap();
     let error = send(
@@ -272,7 +284,7 @@ async fn explicit_compact_retry_reuses_saved_identity_after_runtime_restart() {
     assert!(error.contains("stored conversation checkpoint could not be verified"));
     assert_eq!(
         calls.load(Ordering::SeqCst),
-        3,
+        4,
         "corrupt recovery must fail closed"
     );
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
