@@ -652,44 +652,9 @@ impl NewWorkComposer {
             #[cfg(not(target_os = "macos"))]
             voice_discard: None,
             #[cfg(target_os = "macos")]
-            voice_hold_press: Some(Rc::new(cx.listener(|this, _, _, cx| {
-                if cx
-                    .try_global::<crate::voice_preferences::VoicePreferences>()
-                    .is_none_or(|preferences| preferences.hold_to_talk)
-                    && this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Idle
-                {
-                    this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Pending;
-                    this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
-                    let generation = this.dictate_key_generation;
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor()
-                            .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
-                            .await;
-                        let _ = this.update(cx, |this, cx| {
-                            if this.dictate_key_phase
-                                == crate::voice_controls::DictateKeyPhase::Pending
-                                && this.dictate_key_generation == generation
-                            {
-                                this.dictate_key_phase =
-                                    crate::voice_controls::DictateKeyPhase::Holding;
-                                this.begin_voice_capture(cx);
-                            }
-                        });
-                    })
-                    .detach();
-                }
-            }))),
+            voice_hold_press: Some(voice::hold_press_handler(cx)),
             #[cfg(target_os = "macos")]
-            voice_hold_release: Some(Rc::new(cx.listener(|this, _, _, cx| {
-                if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending {
-                    this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
-                    this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
-                }
-                if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Holding {
-                    this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
-                    this.toggle_voice_capture(cx);
-                }
-            }))),
+            voice_hold_release: Some(voice::hold_release_handler(cx)),
             #[cfg(not(target_os = "macos"))]
             voice_hold_press: None,
             #[cfg(not(target_os = "macos"))]
