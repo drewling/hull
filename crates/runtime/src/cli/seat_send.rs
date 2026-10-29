@@ -78,9 +78,13 @@ pub(super) async fn send(
         ));
     }
     if let Some(reason) = held_reason {
-        if route_id.is_some() {
+        if route_id.is_some()
+            || source_path.is_some()
+            || effort_override.is_some()
+            || max_output_tokens_override.is_some()
+        {
             return Err(CliError(
-                "cannot hold a seat send with --route; after handback, submit the message again with --route"
+                "cannot hold a seat send with --route, --source, --effort, or --max-output-tokens; after handback, submit the message again with the desired options"
                     .into(),
             ));
         }

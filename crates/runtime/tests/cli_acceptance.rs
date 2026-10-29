@@ -132,36 +132,47 @@ async fn cli_send_and_transcript_use_runtime_facade_and_survive_runtime_restart(
         "--json".into(),
     ])
     .unwrap();
+    let held_option_cases = [
+        vec!["--route", "cli-test-route"],
+        vec!["--source", "Cargo.toml"],
+        vec!["--effort", "low"],
+        vec!["--max-output-tokens", "64"],
+    ];
+    for options in held_option_cases {
+        let mut arguments = vec!["seat".into(), seat_argument.clone(), "send".into()];
+        arguments.extend(options.into_iter().map(str::to_owned));
+        arguments.extend(["Say hello".into(), "--json".into()]);
+        let request = parse_args(&arguments).unwrap();
+        let error = cli::execute(
+            &runtime,
+            project,
+            &directory.path().join("artifacts"),
+            &request.command,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("cannot hold a seat send with"));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(
+            runtime
+                .held_delivery_page(project, seat, None, 10)
+                .await
+                .unwrap()
+                .records
+                .is_empty(),
+            "a command-scoped override rejected before recording must not create a held delivery"
+        );
+    }
+
     let held_request = parse_args(&[
         "seat".into(),
         seat_argument.clone(),
         "send".into(),
-        "--source".into(),
-        "Cargo.toml".into(),
         "Say hello".into(),
         "--json".into(),
     ])
     .unwrap();
-    let route_error = cli::execute(
-        &runtime,
-        project,
-        &directory.path().join("artifacts"),
-        &request.command,
-    )
-    .await
-    .unwrap_err()
-    .to_string();
-    assert!(route_error.contains("cannot hold a seat send with --route"));
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert!(
-        runtime
-            .held_delivery_page(project, seat, None, 10)
-            .await
-            .unwrap()
-            .records
-            .is_empty(),
-        "an explicit route rejected before recording must not create a held delivery"
-    );
 
     let send_result = cli::execute(
         &runtime,
