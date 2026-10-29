@@ -5,6 +5,39 @@ use super::{
 use gpui::{InteractiveElement, WeakEntity};
 use std::{cell::RefCell, rc::Rc};
 
+impl AppShell {
+    pub(super) fn handle_project_flyout_dismissal(
+        &mut self,
+        key: &str,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if !self.project_overlay_open || !matches!(key, "escape" | "tab") {
+            return false;
+        }
+        self.project_overlay_open = false;
+        if let Some(trigger_focus) = self.project_overlay_return_focus.take() {
+            let reverse = event.keystroke.modifiers.shift;
+            if key == "tab" {
+                cx.on_next_frame(window, move |_, window, cx| {
+                    trigger_focus.focus(window, cx);
+                    if reverse {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                });
+            } else {
+                trigger_focus.focus(window, cx);
+            }
+        }
+        window.prevent_default();
+        cx.notify();
+        true
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct SidebarKeyboardTraversal(Rc<RefCell<Vec<(FocusHandle, usize, String)>>>);
 

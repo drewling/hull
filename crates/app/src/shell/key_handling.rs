@@ -37,25 +37,7 @@ impl AppShell {
             self.handle_palette_key_down(event, window, cx);
             return;
         }
-        if self.project_overlay_open && matches!(normalized_key.as_str(), "escape" | "tab") {
-            self.project_overlay_open = false;
-            if let Some(trigger_focus) = self.project_overlay_return_focus.take() {
-                let reverse = event.keystroke.modifiers.shift;
-                if normalized_key == "tab" {
-                    cx.on_next_frame(window, move |_, window, cx| {
-                        trigger_focus.focus(window, cx);
-                        if reverse {
-                            window.focus_prev(cx);
-                        } else {
-                            window.focus_next(cx);
-                        }
-                    });
-                } else {
-                    trigger_focus.focus(window, cx);
-                }
-            }
-            window.prevent_default();
-            cx.notify();
+        if self.handle_project_flyout_dismissal(&normalized_key, event, window, cx) {
             return;
         }
         if self.snapshot.screen == crate::fixtures::AppScreen::Loading {
