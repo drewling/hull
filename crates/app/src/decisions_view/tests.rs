@@ -667,6 +667,8 @@ fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui:
         )
     });
 
+    window.simulate_resize(gpui::size(px(1440.), px(900.)));
+
     let snoozed_id = window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.load_task = None;
@@ -691,7 +693,7 @@ fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui:
             view.state.status = crate::decisions::InboxStatus::Ready;
             view.state.inbox_count = crate::decisions::InboxCountState::Ready(3);
             assert!(view.state.select(Some(snoozed_id)));
-            view.detail_open = true;
+            assert!(!view.detail_open, "wide entry keeps narrow detail closed");
             view.row_focus_handle.focus(window, cx);
             view.snooze_selected(window, cx);
             assert!(view.state.snoozed.contains(&snoozed_id));
@@ -706,17 +708,8 @@ fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui:
     let (snoozed_id, following_id) = snoozed_id;
     window.update(|window, cx| window.draw(cx).clear(cx));
     window.update(|window, cx| {
-        view.update(cx, |view, _cx| {
-            // Initial focus can close detail in narrow test windows. Re-open it after that
-            // callback without replacing the focus established by the actual Snooze action.
-            view.detail_open = true;
-        });
-        window.draw(cx).clear(cx);
-    });
-
-    window.update(|window, cx| {
         let view = view.read(cx);
-        assert!(view.detail_open, "detail must remain open for Tab routing");
+        assert!(!view.detail_open, "preserve the actual wide entry state");
         assert!(
             view.notices.toast.is_some(),
             "Undo toast must be present before traversal"
@@ -735,7 +728,10 @@ fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui:
         window.update(|window, cx| window.draw(cx).clear(cx));
         window.update(|window, cx| {
             let view = view.read(cx);
-            assert!(view.detail_open, "detail closed before Tab {index}");
+            assert!(
+                !view.detail_open,
+                "Tab {index} changed narrow navigation state"
+            );
             assert!(
                 view.snoozed_toast.is_some(),
                 "snooze Undo state disappeared before Tab {index}"
