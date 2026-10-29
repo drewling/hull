@@ -125,7 +125,6 @@ impl AppLaunch {
         if fixture.is_some() && data_dir.is_none() {
             return Err("--capture-fixture requires --data-dir".to_owned());
         }
-
         let fixture = fixture.map(|screen| {
             fixture_snapshot_with_seat_count(screen, seat_count.unwrap_or(DEFAULT_SEAT_COUNT))
         });

@@ -85,10 +85,6 @@ pub(crate) struct StartedRun {
     pub owner: SeatId,
     pub run: RunId,
     pub attempt: AttemptId,
-    #[expect(
-        dead_code,
-        reason = "The dependent TranscriptView consumer is staged separately and not yet integrated."
-    )]
     pub tool_activity: Option<hull_runtime::ToolActivitySubscription>,
     pub provisional: broadcast::Receiver<ProvisionalOutput>,
     pub completion: oneshot::Receiver<Result<CommandReceipt, RuntimeError>>,
