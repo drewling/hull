@@ -64,7 +64,7 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
     assert_eq!(completion.result, "Recorded explicit completion");
     assert_eq!(completion.actor, hull_core::Actor::Seat(seat));
     assert!(!completion.accepted);
-    assert!(completion.evidence.is_empty());
+    assert_eq!(completion.evidence, [] as [hull_core::ArtifactRef; 0]);
     assert!(saw_result.load(Ordering::SeqCst));
     assert_eq!(
         runtime
