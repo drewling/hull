@@ -263,18 +263,19 @@ async fn execute_auth(
                     )
                     .await;
                     let has_saved_session = match observation.state {
-                        auth::OAuthCredentialObservationState::NoSavedSession => Some(false),
-                        auth::OAuthCredentialObservationState::SavedSession { .. } => Some(true),
+                        auth::OAuthCredentialObservationState::NoSavedSession => false,
+                        auth::OAuthCredentialObservationState::SavedSession { .. } => true,
                         auth::OAuthCredentialObservationState::LookupUnavailable { .. }
-                        | auth::OAuthCredentialObservationState::Uninspectable { .. } => None,
+                        | auth::OAuthCredentialObservationState::Uninspectable { .. } => {
+                            return Err("could not inspect OAuth credential status".to_owned());
+                        }
                     };
                     statuses.push(json!({
                         "provider": provider_name(observation.provider),
                         "route": observation.route_id,
                         "configured": true,
-                        // Retain the existing bool for compatibility. The nullable, explicitly
-                        // named field carries the truthful state when local inspection fails.
-                        "signed_in": has_saved_session.unwrap_or(false),
+                        // Preserve the legacy boolean only when local inspection produced a known result.
+                        "signed_in": has_saved_session,
                         "has_saved_session": has_saved_session,
                         "expires_at_unix_seconds": match observation.state {
                             auth::OAuthCredentialObservationState::SavedSession {
