@@ -1,6 +1,6 @@
 //! CSS-keyframe timing and projected 2D geometry for the Loader 2 study.
 
-const CELL: f32 = 33.0;
+pub(super) const CELL_SIZE: f32 = 24.0;
 const PI: f32 = std::f32::consts::PI;
 
 const TRAIL_KEYFRAMES: [(f32, [f32; 4]); 9] = [
@@ -17,9 +17,9 @@ const TRAIL_KEYFRAMES: [(f32, [f32; 4]); 9] = [
 
 const MOVER_KEYFRAMES: [(f32, f32, f32, f32, f32); 5] = [
     (0.00, 0.0, 0.0, 0.0, 0.0),
-    (0.25, CELL, 0.0, 0.0, PI),
-    (0.50, CELL, CELL, -PI, PI),
-    (0.75, 0.0, CELL, -PI, 2.0 * PI),
+    (0.25, CELL_SIZE, 0.0, 0.0, PI),
+    (0.50, CELL_SIZE, CELL_SIZE, -PI, PI),
+    (0.75, 0.0, CELL_SIZE, -PI, 2.0 * PI),
     (1.00, 0.0, 0.0, 0.0, 2.0 * PI),
 ];
 
@@ -58,8 +58,8 @@ pub(super) fn mover_at(phase: f32) -> Mover {
             return Mover {
                 x: lerp(from_x, to_x, edge),
                 y: lerp(from_y, to_y, edge),
-                flip_scale_x: rotate_y.cos().abs().max(0.08),
-                flip_scale_y: rotate_x.cos().abs().max(0.08),
+                flip_scale_x: rotate_y.cos(),
+                flip_scale_y: rotate_x.cos(),
             };
         }
     }
@@ -67,8 +67,8 @@ pub(super) fn mover_at(phase: f32) -> Mover {
     Mover {
         x,
         y,
-        flip_scale_x: rotate_y.cos().abs().max(0.08),
-        flip_scale_y: rotate_x.cos().abs().max(0.08),
+        flip_scale_x: rotate_y.cos(),
+        flip_scale_y: rotate_x.cos(),
     }
 }
 
@@ -106,7 +106,7 @@ fn bezier(t: f32, control_1: f32, control_2: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{CELL, css_ease, mover_at, trail_at};
+    use super::{CELL_SIZE, css_ease, mover_at, trail_at};
 
     #[test]
     fn trail_accumulates_four_opaque_tiles_at_half_cycle_then_clears() {
@@ -120,21 +120,23 @@ mod tests {
     #[test]
     fn mover_uses_css_edge_keyframes_and_alternates_flip_axes() {
         let right = mover_at(0.25);
-        assert_eq!((right.x, right.y), (CELL, 0.0));
-        assert!((right.flip_scale_x - 1.0).abs() < 0.001);
+        assert_eq!((right.x, right.y), (CELL_SIZE, 0.0));
+        assert!((right.flip_scale_x + 1.0).abs() < 0.001);
         assert!((right.flip_scale_y - 1.0).abs() < 0.001);
 
         let bottom = mover_at(0.5);
-        assert_eq!((bottom.x, bottom.y), (CELL, CELL));
+        assert_eq!((bottom.x, bottom.y), (CELL_SIZE, CELL_SIZE));
+        assert!((bottom.flip_scale_x + 1.0).abs() < 0.001);
+        assert!((bottom.flip_scale_y + 1.0).abs() < 0.001);
 
         let left = mover_at(0.75);
-        assert_eq!((left.x, left.y), (0.0, CELL));
+        assert_eq!((left.x, left.y), (0.0, CELL_SIZE));
         assert!((left.flip_scale_x - 1.0).abs() < 0.001);
-        assert!((left.flip_scale_y - 1.0).abs() < 0.001);
+        assert!((left.flip_scale_y + 1.0).abs() < 0.001);
 
         let halfway_down_first_edge = mover_at(0.125);
         assert_eq!(halfway_down_first_edge.y, 0.0);
-        assert!(halfway_down_first_edge.x > 0.0 && halfway_down_first_edge.x < CELL);
+        assert!(halfway_down_first_edge.x > 0.0 && halfway_down_first_edge.x < CELL_SIZE);
         assert!(halfway_down_first_edge.flip_scale_x < 1.0);
     }
 

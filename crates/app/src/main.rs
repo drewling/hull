@@ -15,6 +15,8 @@ mod launch;
 mod list_nav;
 mod loader_demo;
 mod loader_motion;
+mod loader_one;
+mod loader_two;
 mod notices;
 #[cfg(feature = "offscreen-capture")]
 mod offscreen_capture;
@@ -111,7 +113,7 @@ fn main() {
                         title: Some(
                             match window_mode {
                                 LaunchMode::App => "Hull",
-                                LaunchMode::Loader2Demo => "Hull · Loader 2 motion study",
+                                LaunchMode::Loader2Demo => "Hull · Loader studies",
                             }
                             .into(),
                         ),
