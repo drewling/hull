@@ -898,7 +898,9 @@ fn clicking_an_answer_choice_selects_it_without_submitting(cx: &mut gpui::TestAp
         vec![],
     )
     .expect("test runtime");
-    let executor = tokio::runtime::Builder::new_multi_thread()
+    // This view-only fixture asserts synchronous submission, not Store admission.
+    // Do not let a background rejection clear pending_answer before that assertion.
+    let executor = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("test executor");
@@ -991,6 +993,36 @@ fn clicking_an_answer_choice_selects_it_without_submitting(cx: &mut gpui::TestAp
         )),
         "Enter on a focused choice submits that choice rather than the default answer"
     );
+
+    // Now explicitly drive the real adapter. The view-only question is absent
+    // from Store, so this also verifies why pending_answer is not a durable receipt.
+    let (data, input) = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.data.clone(),
+            view.state.pending_answer.clone().expect("pending input"),
+        )
+    });
+    window.run_until_parked();
+    let result = executor.block_on(data.answer_decision(input));
+    assert!(matches!(
+        result,
+        Err(crate::shell::runtime_data::AnswerSubmissionError::Rejected(
+            _
+        ))
+    ));
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let state = &view.read(cx).state;
+        assert!(state.pending_answer.is_none());
+        assert!(!state.answer_in_flight);
+        assert!(
+            state
+                .answer_status
+                .as_deref()
+                .is_some_and(|status| status.starts_with("Answer rejected:"))
+        );
+    });
 }
 
 #[gpui::test]
