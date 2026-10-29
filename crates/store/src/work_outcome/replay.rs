@@ -8,6 +8,7 @@ use hull_core::{
 use rusqlite::{Connection, OptionalExtension};
 
 /// Trusted caller identity and submitted bytes for an exact completion replay.
+#[derive(Clone, Copy)]
 pub struct WorkOutcomeReplayInput<'a> {
     pub command_id: CommandId,
     pub scope: &'a Scope,

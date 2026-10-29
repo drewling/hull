@@ -404,8 +404,9 @@ pub(super) fn validate_completed_outcome_attempt_fence(
     attempt: hull_core::AttemptId,
     fence: OwnerFence,
 ) -> Result<ProjectId, StoreError> {
+    type OutcomeRunRow = (String, String, String, Option<String>, Option<String>);
     validate_fence(transaction, fence)?;
-    let row: Option<(String, String, String, Option<String>, Option<String>)> = transaction
+    let row: Option<OutcomeRunRow> = transaction
         .query_row(
             "SELECT project_id,state,task_id,source_queue_item_id,current_attempt_id FROM runs WHERE id=?1",
             [run.to_string()],
