@@ -3,6 +3,9 @@ use super::*;
 impl HullConversationView {
     pub(super) fn render_composer(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let editor_text = self.editor.read(cx).value();
+        let send_disabled = self.sending
+            || self.history_load != HistoryLoad::Ready
+            || editor_text.trim().is_empty();
         let estimated_lines = editor_text
             .lines()
             .map(|line| line.chars().count().max(1).div_ceil(APPROX_CHARS_PER_LINE))
@@ -76,10 +79,26 @@ impl HullConversationView {
                     )
                     .child(
                         Button::new("hull-chat-send")
-                            .label(if self.sending { "Sending…" } else { "Send" })
-                            .primary()
-                            .small()
-                            .disabled(self.sending || self.history_load != HistoryLoad::Ready)
+                            .icon(if self.sending {
+                                IconName::LoaderCircle
+                            } else {
+                                IconName::ArrowUp
+                            })
+                            .accessibility_label("Send message to Hull")
+                            .tooltip("Send message to Hull")
+                            .size(px(COMPOSER_ACTION_SIZE))
+                            .rounded_full()
+                            .bg(if send_disabled {
+                                theme.selected
+                            } else {
+                                theme.accent
+                            })
+                            .text_color(if send_disabled {
+                                theme.text_muted
+                            } else {
+                                theme.on_accent
+                            })
+                            .disabled(send_disabled)
                             .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
                     ),
             )
