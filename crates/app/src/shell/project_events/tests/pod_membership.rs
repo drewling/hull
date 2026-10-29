@@ -10,10 +10,15 @@ fn mounted_project_events_update_pod_membership_after_move_and_unassign(
     test_cx: &mut gpui::TestAppContext,
 ) {
     let root = tempfile::tempdir().expect("test data directory");
-    let (executor, runtime) = runtime_and_executor(root.path());
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("Runtime executor starts");
+    let store = Store::open(root.path().join("hull.sqlite")).expect("test Store opens");
+    let runtime = Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![])
+        .expect("Runtime shares the test Store coordinator");
     let (project, _) = open_test_project(&executor, &runtime, root.path(), "Pod events");
     add_test_seat(&executor, &runtime, project, "Builder");
-    let store = Store::open(root.path().join("hull.sqlite")).expect("test Store opens");
     let seat = store
         .project_roster(project, 100)
         .expect("roster loads")
