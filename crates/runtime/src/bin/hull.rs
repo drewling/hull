@@ -88,15 +88,9 @@ async fn run() -> Result<(), (String, bool)> {
     let _headless_keychain_guard = cli::suppress_keychain_prompts_for_command(&request.command)
         .map_err(|error| (error.to_string(), json_output))?;
     let artifact_root = data_dir.join("artifacts");
-    let opened = if matches!(&request.command, CliCommand::SeatSend { text, .. } if cli::is_help_request(text))
-    {
-        cli::open_help_runtime(&data_dir).await
-    } else if matches!(&request.command, CliCommand::WorkCreate { .. }) {
-        cli::open_runtime_for_work_create(&data_dir).await
-    } else {
-        cli::open_runtime(&data_dir).await
-    };
-    let (runtime, project) = opened.map_err(|error| (error.to_string(), json_output))?;
+    let (runtime, project) = open_command_runtime(&data_dir, &request.command)
+        .await
+        .map_err(|error| (error.to_string(), json_output))?;
 
     if let CliCommand::Run { idle_after_seconds } = request.command {
         cli::run_foreground(&runtime, project, &data_dir, idle_after_seconds)
@@ -146,6 +140,19 @@ async fn run() -> Result<(), (String, bool)> {
             .map_err(|error| (error.to_string(), json_output))?
     );
     Ok(())
+}
+
+async fn open_command_runtime(
+    data_dir: &Path,
+    command: &CliCommand,
+) -> Result<(hull_runtime::Runtime, hull_core::ProjectId), cli::CliError> {
+    match command {
+        CliCommand::SeatSend { text, .. } if cli::is_help_request(text) => {
+            cli::open_help_runtime(data_dir).await
+        }
+        CliCommand::WorkCreate { .. } => cli::open_runtime_for_work_create(data_dir).await,
+        _ => cli::open_runtime(data_dir).await,
+    }
 }
 
 async fn install_voice_model(data_dir: &Path, json_output: bool) -> Result<(), (String, bool)> {
