@@ -898,7 +898,9 @@ fn clicking_an_answer_choice_selects_it_without_submitting(cx: &mut gpui::TestAp
         vec![],
     )
     .expect("test runtime");
-    let executor = tokio::runtime::Builder::new_multi_thread()
+    // This view-only fixture asserts synchronous submission, not Store admission.
+    // Do not let a background rejection clear pending_answer before that assertion.
+    let executor = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("test executor");
@@ -991,6 +993,31 @@ fn clicking_an_answer_choice_selects_it_without_submitting(cx: &mut gpui::TestAp
         )),
         "Enter on a focused choice submits that choice rather than the default answer"
     );
+
+    // Drive the original queued submission, using the same bounded dual-executor
+    // pump as the Runtime-backed refresh test below. No second command is submitted.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        window.run_until_parked();
+        if window.update(|_, cx| !view.read(cx).state.answer_in_flight) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "original answer did not settle"
+        );
+        executor.block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        });
+    }
+    window.update(|_, cx| {
+        let state = &view.read(cx).state;
+        assert!(state.pending_answer.is_none());
+        assert!(!state.answer_in_flight);
+        assert!(state.answer_status.as_deref().is_some_and(|status| {
+            status.starts_with("Answer rejected: The question is no longer available.")
+        }));
+    });
 }
 
 #[gpui::test]

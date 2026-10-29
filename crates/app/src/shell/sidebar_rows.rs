@@ -439,6 +439,7 @@ pub(super) fn project_switcher_only(
     theme: &Theme,
     switcher: AnyElement,
     provider_usage: &[crate::provider_usage::ProviderUsage],
+    conversation_row: AnyElement,
 ) -> impl IntoElement {
     div()
         .w(px(width))
@@ -450,6 +451,7 @@ pub(super) fn project_switcher_only(
         .border_r_1()
         .border_color(theme.border)
         .child(switcher)
+        .child(conversation_row)
         .when(width > SIDEBAR_RAIL_WIDTH, |sidebar| {
             sidebar
                 .child(
