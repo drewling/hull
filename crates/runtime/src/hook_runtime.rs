@@ -1,11 +1,16 @@
 use super::bounded_process::{ProcessRunConfig, run_bounded_process};
 use super::{
-    AttemptId, CancellationToken, CommandId, ContentBlock, ContentHash, EffectId, HashSet, Message,
+    AttemptId, CancellationToken, CommandId, ContentBlock, ContentHash, EffectId, Message,
     MessageId, PathBuf, PreToolUseSpec, ProviderError, Role, RunContext, Runtime, RuntimeError,
     Timestamp, ToolCall, ToolCallId, ToolOutcome, ToolResult, hook_diagnostic_message, hooks,
     project_shell_environment, tool_outcome_class, tool_schema,
 };
 use hull_store::ProjectOperationRef;
+
+mod audit;
+mod precompact;
+pub(super) use audit::{hook_audit_call_ids, is_hook_audit_message};
+pub(super) use precompact::AutomaticCompactionHooks;
 
 struct HookExecutionSpec<'a> {
     paths: &'a hooks::HookConfigPaths,
@@ -573,6 +578,7 @@ impl Runtime {
                 "event": handler.event.as_str(), "source": handler.source.label(),
                 "order": handler.order, "effect_id": effect_id.to_string(),
                 "arguments_hash": command_hash.as_str(),
+                "source_prefix_hash": event_input.get("source_prefix_hash"),
             }),
         )
         .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
@@ -926,47 +932,5 @@ impl Runtime {
         )
         .await?;
         Ok((transcript, sequence))
-    }
-}
-
-pub(super) fn hook_audit_call_ids(messages: &[Message]) -> HashSet<ToolCallId> {
-    messages
-        .iter()
-        .flat_map(Message::content)
-        .filter_map(|block| match block {
-            ContentBlock::ToolCall(call)
-                if matches!(
-                    call.name(),
-                    "hull_hook.SessionStart"
-                        | "hull_hook.UserPromptSubmit"
-                        | "hull_hook.PreToolUse"
-                ) =>
-            {
-                Some(call.id())
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-pub(super) fn is_hook_audit_message(
-    message: &Message,
-    hook_call_ids: &HashSet<ToolCallId>,
-) -> bool {
-    match message.role() {
-        Role::Assistant => message.content().iter().any(|block| {
-            matches!(block, ContentBlock::ToolCall(call)
-                if matches!(call.name(), "hull_hook.SessionStart" | "hull_hook.UserPromptSubmit" | "hull_hook.PreToolUse"))
-        }),
-        Role::Tool => message.content().iter().any(|block| {
-            matches!(block, ContentBlock::ToolResult(result)
-                if hook_call_ids.contains(&result.call_id()))
-        }),
-        Role::System => message.content().iter().any(|block| {
-            matches!(block, ContentBlock::Text { text }
-                if text.starts_with("hull_hook.SessionStartComplete:")
-                    || text.starts_with("hull_hook.UserPromptSubmitComplete:"))
-        }),
-        Role::User => false,
     }
 }
