@@ -181,7 +181,24 @@ pub(super) fn pending_queue_item_id(
     parse_id(&id)
 }
 
-pub(super) fn ensure_no_unsettled_effects(
+pub(super) fn validate_cancel_run_attempt_fence(
+    transaction: &Transaction<'_>,
+    run: RunId,
+    attempt: hull_core::AttemptId,
+    fence: OwnerFence,
+) -> Result<bool, StoreError> {
+    match validate_run_attempt_fence(transaction, run, attempt, fence) {
+        Ok((_, handed_off_source)) => Ok(handed_off_source),
+        Err(StoreError::WrongOwner) => {
+            validate_completed_outcome_attempt_fence(transaction, run, attempt, fence)?;
+            ensure_no_unsettled_effects(transaction, run)?;
+            Ok(true)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn ensure_no_unsettled_effects(
     transaction: &Transaction<'_>,
     run: RunId,
 ) -> Result<(), StoreError> {
