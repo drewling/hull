@@ -195,23 +195,9 @@ pub(super) fn inbox_tab_target(
     let Some(index) = order.iter().position(|stop| *stop == current) else {
         return InboxTabTarget::Unhandled;
     };
-    if reverse && current == InboxFocusStop::Row {
-        return stops
-            .after_editor
-            .last()
-            .or_else(|| stops.before_editor.first())
-            .copied()
-            .map_or(InboxTabTarget::Unhandled, |stop| match stop {
-                InboxFocusStop::Row => InboxTabTarget::Row,
-                InboxFocusStop::Choices => InboxTabTarget::Choices,
-                InboxFocusStop::Dictate => InboxTabTarget::Dictate,
-                InboxFocusStop::VoiceStop => InboxTabTarget::VoiceStop,
-                InboxFocusStop::Editor => InboxTabTarget::Editor,
-                InboxFocusStop::SnoozeUndo => InboxTabTarget::SnoozeUndo,
-                InboxFocusStop::Other => InboxTabTarget::Unhandled,
-            });
-    }
-    let target = if reverse {
+    let target = if reverse && current == InboxFocusStop::Row {
+        order.last().copied()
+    } else if reverse {
         index.checked_sub(1).map(|index| order[index])
     } else {
         order.get(index + 1).copied().or(Some(InboxFocusStop::Row))
