@@ -174,11 +174,34 @@ impl Runtime {
         if snapshot.scope.project() != project || snapshot.task != task || messages.is_empty() {
             return Err(RuntimeError::InvalidWorkExecutionInput);
         }
+        self.write_task_execution_input_artifact(project, task, messages)
+            .await
+    }
+
+    /// Writes an immutable input artifact before an atomic task-and-input Store admission.
+    ///
+    /// The artifact may be orphaned if the later Store transaction fails. Artifacts are never
+    /// removed by this path because a receipt replay or another durable reference may own them.
+    ///
+    /// # Errors
+    /// Returns an error if the input is invalid, too large, or cannot be written.
+    pub async fn write_task_execution_input_artifact(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+        messages: Vec<Message>,
+    ) -> Result<ArtifactRef, RuntimeError> {
+        if messages.is_empty() || messages.len() > 128 {
+            return Err(RuntimeError::InvalidWorkExecutionInput);
+        }
         let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
             version: 1,
             messages,
         })
         .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+        if bytes.len() > super::MAX_PROJECT_FILE_BYTES {
+            return Err(RuntimeError::InvalidWorkExecutionInput);
+        }
         let path = ProjectRelativePath::new(format!("{project}/work-execution-inputs/{task}.json"))
             .map_err(|_| RuntimeError::InvalidWorkExecutionInput)?;
         let artifact = ArtifactRef {
@@ -191,6 +214,49 @@ impl Runtime {
         self.blocking_call(move || super::write_artifact(&artifact_path, &bytes))
             .await?;
         Ok(artifact)
+    }
+
+    /// Reads an ordinary or W2a task's pinned authored input from its project-scoped artifact.
+    ///
+    /// # Errors
+    /// Returns an error when the task/project is invalid, the pin is absent, or the artifact fails
+    /// integrity or schema validation.
+    pub async fn task_execution_input(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+    ) -> Result<WorkExecutionInputV1, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let artifact = self
+            .store_call(move |store| store.task_execution_input(project, task))
+            .await?
+            .ok_or(RuntimeError::Store(
+                crate::StoreError::WorkExecutionInputNotFound,
+            ))?;
+        let artifact_root = self.inner.artifact_root.clone();
+        self.blocking_call(move || read_work_execution_input(&artifact_root, project, &artifact))
+            .await
+    }
+
+    /// Reads the pinned user input only when the task has exactly one eligible pending owner and
+    /// no admitted run, then verifies the artifact before the caller retries that same task.
+    ///
+    /// # Errors
+    /// Returns a Store error if the task is not safely retryable, or an artifact error if the
+    /// durable input is unavailable or fails integrity validation.
+    pub async fn retryable_task_execution_input(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+        owner: hull_core::SeatId,
+    ) -> Result<WorkExecutionInputV1, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let artifact = self
+            .store_call(move |store| store.task_execution_input_for_retry(project, task, owner))
+            .await?;
+        let artifact_root = self.inner.artifact_root.clone();
+        self.blocking_call(move || read_work_execution_input(&artifact_root, project, &artifact))
+            .await
     }
 
     #[allow(

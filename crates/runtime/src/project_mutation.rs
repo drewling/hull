@@ -2,7 +2,9 @@ use crate::{Runtime, RuntimeError};
 use hull_core::{
     ContentBlock, ContentHash, OwnerFence, ProjectId, ProjectRelativePath, RunContext, ToolOutcome,
 };
-use hull_store::{ProjectOperationRef, StagedWriteRecord};
+use hull_store::{
+    FileWriteReceipt, ProjectMutationCapture, ProjectOperationRef, StagedWriteRecord,
+};
 use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 
@@ -14,6 +16,15 @@ pub(crate) struct ProjectMutationContext {
     pub(crate) run: RunContext,
     pub(crate) tool_round: u64,
     pub(crate) operation: ProjectOperationRef,
+}
+
+struct PreparedProjectWriteInstall {
+    project: ProjectId,
+    root: PathBuf,
+    context: ProjectMutationContext,
+    path: ProjectRelativePath,
+    capture: ProjectMutationCapture,
+    prepared: FileWriteReceipt,
 }
 
 impl ProjectMutationContext {
@@ -88,10 +99,27 @@ impl Runtime {
         let prepare_root = root.clone();
         let prepare_path = path.clone();
         let prepare_bytes = bytes.clone();
-        let prepared = self
-            .store_call(move |store| {
+        let command_id = hull_core::CommandId::new();
+        let prepared = if capture.undo_unavailable_on_install {
+            self.store_call(move |store| {
+                store.prepare_staged_write_for_mutation_round(
+                    command_id,
+                    prepare_root,
+                    project,
+                    run,
+                    prepare_path,
+                    install_expected_hash,
+                    &prepare_bytes,
+                    fence,
+                    &operation,
+                    tool_round,
+                )
+            })
+            .await
+        } else {
+            self.store_call(move |store| {
                 store.prepare_staged_write(
-                    hull_core::CommandId::new(),
+                    command_id,
                     prepare_root,
                     project,
                     run,
@@ -102,7 +130,8 @@ impl Runtime {
                     &operation,
                 )
             })
-            .await;
+            .await
+        };
         let prepared = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {
@@ -115,10 +144,38 @@ impl Runtime {
             return Err(RuntimeError::EffectOutcomeUncertain);
         }
 
-        let command = prepared.command_id;
+        self.install_project_write_for_turn(PreparedProjectWriteInstall {
+            project,
+            root,
+            context: context.clone(),
+            path,
+            capture,
+            prepared,
+        })
+        .await
+    }
+
+    async fn install_project_write_for_turn(
+        &self,
+        input: PreparedProjectWriteInstall,
+    ) -> Result<Option<StagedWriteRecord>, RuntimeError> {
+        let PreparedProjectWriteInstall {
+            project,
+            root,
+            context,
+            path,
+            capture,
+            prepared,
+        } = input;
+        let run = context.run.run;
+        let fence = context.fence();
+        let seat = fence.seat;
+        let tool_round = context.tool_round;
         let operation = context.operation.clone();
         let installed = self
-            .store_call(move |store| store.install_staged_write(root, command, fence, &operation))
+            .store_call(move |store| {
+                store.install_staged_write(root, prepared.command_id, fence, &operation)
+            })
             .await;
         match installed {
             Ok(record) if record.status == hull_core::FileWriteStatus::Installed => {
@@ -142,7 +199,7 @@ impl Runtime {
                 Ok(Some(record))
             }
             Ok(record) => {
-                self.discard_capture_if_new(project, context, &path, capture.newly_captured)
+                self.discard_capture_if_new(project, &context, &path, capture.newly_captured)
                     .await;
                 Ok(Some(record))
             }

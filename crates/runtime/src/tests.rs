@@ -20,6 +20,8 @@ use std::{
 };
 use tokio::sync::Notify;
 
+#[path = "tests/cli_task_input.rs"]
+mod cli_task_input;
 #[path = "tests/context_compaction_runtime.rs"]
 mod context_compaction_runtime;
 #[path = "tests/contextual_handoff.rs"]
