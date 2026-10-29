@@ -290,7 +290,6 @@ pub const CHIP_HEIGHT: f32 = 20.0;
 pub const LIST_ROW_HEIGHT: f32 = 32.0;
 pub const ICON_SIZE: f32 = 16.0;
 pub const ICON_SIZE_SM: f32 = 12.0;
-pub const RAIL_ICON_BOX_SIZE: f32 = 32.0;
 pub const RAIL_ICON_SIZE: f32 = 18.0;
 pub const PROJECT_COUNT_BADGE_HEIGHT: f32 = 12.0;
 pub const PROJECT_COUNT_BADGE_MIN_WIDTH: f32 = 12.0;
