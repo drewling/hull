@@ -487,7 +487,7 @@ fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_reques
         r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"cat >/dev/null; exit 2"}]}]}}"#,
     )
     .unwrap();
-    let veto = run_app_hook_child("veto", &data_dir, false);
+    let veto = run_app_hook_child("veto", &data_dir, true);
     assert!(
         veto.status.success(),
         "veto child failed: {}{}",
