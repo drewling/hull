@@ -935,6 +935,116 @@ mod tests {
             .expect("Runtime drains after Inbox event refresh");
     }
 
+    #[gpui::test]
+    fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        let root = tempfile::tempdir().expect("test data directory");
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("Runtime executor starts");
+        let store = Store::open(root.path().join("hull.sqlite")).expect("test Store opens");
+        for index in 0..500 {
+            store
+                .create_project(
+                    CommandId::new(),
+                    ProjectId::new(),
+                    &format!("Filler {index:03}"),
+                )
+                .expect("filler project is persisted");
+        }
+        let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![])
+            .expect("Runtime starts");
+        let (project, _) = open_test_project(&executor, &runtime, root.path(), "Global Inbox");
+        create_routed_decision(&executor, &runtime, project, "First question");
+        let data = runtime_data(runtime.clone(), &executor, project, "Global Inbox");
+        test_cx.update(gpui_kit::init);
+        let (harness, window) = test_cx.add_window_view(shell_harness_view);
+
+        window.update(|_, cx| {
+            let shell_entity = harness.read(cx).shell.clone();
+            shell_entity.update(cx, |shell, cx| {
+                shell.runtime_data = Some(data.clone());
+                shell.destination = super::super::AppDestination::ProjectHome;
+                shell.request_project_list(cx);
+            });
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            pump_runtime_window(&executor, window);
+            let count_state = window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count);
+            if count_state == crate::decisions::InboxCountState::Ready(1) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "initial full-membership count did not load, last state: {count_state:?}"
+            );
+        }
+
+        window.update(|_, cx| {
+            let shell_entity = harness.read(cx).shell.clone();
+            let shell = shell_entity.read(cx);
+            assert!(shell.destination == super::super::AppDestination::ProjectHome);
+            assert!(shell.project_list_next_offset.is_some());
+            assert!(
+                shell.inbox.is_none(),
+                "startup must not initialize the Inbox view"
+            );
+            assert!(!shell.project_items.iter().any(|item| item.id == project));
+        });
+
+        for index in 1..105 {
+            create_routed_decision(&executor, &runtime, project, &format!("Question {index}"));
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            pump_runtime_window(&executor, window);
+            let count_state = window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count);
+            if count_state == crate::decisions::InboxCountState::Ready(105) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "event refresh did not load all projects, last state: {count_state:?}"
+            );
+        }
+
+        window.update(|window, cx| {
+            let shell_entity = harness.read(cx).shell.clone();
+            shell_entity.update(cx, |shell, cx| shell.enter_inbox(window, cx));
+        });
+        assert_eq!(
+            window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count),
+            crate::decisions::InboxCountState::Loading,
+            "re-entering Inbox starts a fresh full-membership count"
+        );
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            pump_runtime_window(&executor, window);
+            let count_state = window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count);
+            if count_state == crate::decisions::InboxCountState::Ready(105) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "navigation refresh did not restore the full count, last state: {count_state:?}"
+            );
+        }
+
+        window.update(|_, cx| {
+            let shell = harness.read(cx).shell.read(cx);
+            assert!(shell.destination == super::super::AppDestination::Inbox);
+            assert!(!shell.project_items.iter().any(|item| item.id == project));
+        });
+        executor
+            .block_on(runtime.shutdown(ShutdownMode::Drain))
+            .expect("Runtime drains after global Inbox refresh");
+    }
+
     #[test]
     fn reconnect_uses_last_ack_while_applied_projection_can_be_ahead() {
         let acknowledged = EventCursor::new(10);
