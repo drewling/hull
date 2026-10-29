@@ -543,13 +543,23 @@ impl AppShell {
         let Some(data) = self.host_runtime_data() else {
             return;
         };
+        let selected_project = self.runtime_data.as_ref().map(RuntimeProjectData::project);
+        tracing::info!(offset, ?selected_project, "project list request scheduled");
         self.inbox_count_epoch = self.inbox_count_epoch.wrapping_add(1);
         self.inbox_count = crate::decisions::InboxCountState::Loading;
         self.project_list_loading = true;
         self.project_list_error = false;
         let task = cx.spawn(async move |this, cx| {
+            tracing::info!(offset, "project list UI task started");
             let outcome = data.load_project_list_snapshot(offset, 500).await;
-            let _ = this.update(cx, |shell, cx| shell.finish_project_list_load(outcome, cx));
+            let succeeded = outcome.result.is_ok();
+            tracing::info!(offset, succeeded, "project list UI task resolved");
+            if this
+                .update(cx, |shell, cx| shell.finish_project_list_load(outcome, cx))
+                .is_err()
+            {
+                tracing::warn!(offset, "project list completion could not update the shell");
+            }
         });
         self.project_list_task = Some(task);
         cx.notify();
@@ -797,6 +807,11 @@ impl AppShell {
         outcome: ProjectListSnapshotLoadOutcome,
         cx: &mut Context<Self>,
     ) {
+        tracing::info!(
+            offset = outcome.offset,
+            succeeded = outcome.result.is_ok(),
+            "project list completion applied to the shell"
+        );
         let completed_initial_load = outcome.offset == 0 && outcome.result.is_ok();
         self.project_list_loading = false;
         let mut should_refresh_inbox_count = false;

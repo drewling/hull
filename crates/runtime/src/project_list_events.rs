@@ -100,8 +100,19 @@ impl Runtime {
         limit: usize,
     ) -> Result<ProjectListSnapshot, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.project_list_snapshot(offset, limit))
-            .await
+        let started = std::time::Instant::now();
+        tracing::info!(offset, limit, "project list Store call dispatched");
+        let result = self
+            .store_call(move |store| store.project_list_snapshot(offset, limit))
+            .await;
+        tracing::info!(
+            offset,
+            limit,
+            elapsed_ms = started.elapsed().as_millis(),
+            succeeded = result.is_ok(),
+            "project list Store call completed"
+        );
+        result
     }
 
     /// Starts a bounded scan of the shared journal and captures its finite high-water cursor.

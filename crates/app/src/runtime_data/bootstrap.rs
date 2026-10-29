@@ -1183,30 +1183,62 @@ impl RuntimeHostData {
         offset: usize,
         limit: usize,
     ) -> ProjectListSnapshotLoadOutcome {
+        let started = std::time::Instant::now();
+        tracing::info!(offset, limit, "project list snapshot admission requested");
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
             ReadAdmission::Busy => {
+                tracing::info!(offset, limit, "project list snapshot admission busy");
                 return ProjectListSnapshotLoadOutcome {
                     offset,
                     result: Err(ProjectLoadError::Busy),
                 };
             }
             ReadAdmission::Closed => {
+                tracing::info!(offset, limit, "project list snapshot admission closed");
                 return ProjectListSnapshotLoadOutcome {
                     offset,
                     result: Err(ProjectLoadError::ExecutorStopped),
                 };
             }
         };
+        tracing::info!(offset, limit, "project list snapshot admitted");
         let runtime = self.runtime.clone();
         let task = self.executor.spawn(async move {
             let _guard = guard;
-            runtime.project_list_snapshot(offset, limit).await
+            let runtime_started = std::time::Instant::now();
+            tracing::info!(offset, limit, "project list runtime query started");
+            runtime
+                .project_list_snapshot(offset, limit)
+                .await
+                .inspect(|_| {
+                    tracing::info!(
+                        offset,
+                        limit,
+                        elapsed_ms = runtime_started.elapsed().as_millis(),
+                        "project list runtime query resolved"
+                    );
+                })
+                .inspect_err(|_| {
+                    tracing::info!(
+                        offset,
+                        limit,
+                        elapsed_ms = runtime_started.elapsed().as_millis(),
+                        "project list runtime query failed"
+                    );
+                })
         });
         let result = task
             .await
             .map_err(map_join_error)
             .and_then(|result| result.map_err(ProjectLoadError::from));
+        tracing::info!(
+            offset,
+            limit,
+            elapsed_ms = started.elapsed().as_millis(),
+            succeeded = result.is_ok(),
+            "project list snapshot load completed"
+        );
         ProjectListSnapshotLoadOutcome { offset, result }
     }
 
