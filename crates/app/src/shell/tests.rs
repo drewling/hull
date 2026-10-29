@@ -197,28 +197,33 @@ fn escape_dismisses_import_notice_after_palette_and_sidebar_overlay(
         );
     });
 
-    window.update(|window, cx| {
-        let shell = harness.read(cx).shell.clone();
-        shell.update(cx, |shell, cx| {
-            shell.destination = super::AppDestination::Inbox;
-            shell.portable_import_notice = Some(super::PortableImportNotice {
-                message: "Could not import this folder".to_owned(),
-                choose_folder: true,
+    for destination in [
+        super::AppDestination::Inbox,
+        super::AppDestination::HullConversation,
+    ] {
+        window.update(|window, cx| {
+            let shell = harness.read(cx).shell.clone();
+            shell.update(cx, |shell, cx| {
+                shell.destination = destination;
+                shell.portable_import_notice = Some(super::PortableImportNotice {
+                    message: "Could not import this folder".to_owned(),
+                    choose_folder: true,
+                });
+                shell.focus_handle.focus(window, cx);
             });
-            shell.focus_handle.focus(window, cx);
         });
-    });
-    window.simulate_keystrokes("escape");
-    window.update(|_, cx| {
-        assert!(
-            harness
-                .read(cx)
-                .shell
-                .read(cx)
-                .portable_import_notice
-                .is_none()
-        );
-    });
+        window.simulate_keystrokes("escape");
+        window.update(|_, cx| {
+            assert!(
+                harness
+                    .read(cx)
+                    .shell
+                    .read(cx)
+                    .portable_import_notice
+                    .is_none()
+            );
+        });
+    }
 }
 
 #[gpui::test]
