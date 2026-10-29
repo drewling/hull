@@ -287,6 +287,10 @@ pub const ICON_SIZE: f32 = 16.0;
 pub const ICON_SIZE_SM: f32 = 12.0;
 /// The coloured status dot in chips and rows.
 pub const STATUS_DOT_SIZE: f32 = 6.0;
+/// Loader 2 slots preserve the same footprint across active waiting states.
+pub const WAITING_MARK_INLINE_SIZE: f32 = 16.0;
+pub const TRANSCRIPT_STATUS_ROW_HEIGHT: f32 = 36.0;
+pub const WAITING_MARK_HERO_SIZE: f32 = 48.0;
 /// The seat chat column (seat-view spec: centred, max 720).
 pub const CHAT_COLUMN_MAX_WIDTH: f32 = 720.0;
 /// The composer pill.

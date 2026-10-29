@@ -4,7 +4,6 @@ use gpui::{
     App, ClickEvent, Entity, FocusHandle, Focusable, RenderOnce, Styled, Window, div, prelude::*,
     px,
 };
-use gpui_component::spinner::Spinner;
 use gpui_component::{
     Disableable, Icon, IconName, Selectable, Sizable,
     button::{Button, ButtonVariants},
@@ -14,9 +13,11 @@ use gpui_component::{
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::theme::{
     COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM,
-    META_SIZE, RECOVERY_NOTICE_MIN_MESSAGE_WIDTH, SURFACE_RADIUS, Theme, spacing,
+    META_SIZE, RECOVERY_NOTICE_MIN_MESSAGE_WIDTH, SURFACE_RADIUS, Theme, WAITING_MARK_INLINE_SIZE,
+    spacing,
 };
 use crate::voice_controls::{VoiceControlHandlers, VoiceControlState, render_voice_controls};
+use crate::waiting_mark::waiting_mark;
 
 const MIN_LINES: usize = 3;
 const MAX_LINES: usize = 10;
@@ -41,12 +42,14 @@ fn truncate_chip_label(label: &str) -> String {
 
 fn progress_indicator(progress: String, theme: &Theme) -> impl IntoElement {
     div()
+        .id("composer-progress-status")
+        .role(gpui::Role::Status)
         .flex()
         .items_center()
         .gap(px(spacing::ICON_GAP))
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
-        .child(Spinner::new().small().color(theme.text_muted.into()))
+        .child(waiting_mark(WAITING_MARK_INLINE_SIZE, theme, true))
         .child(progress)
 }
 
