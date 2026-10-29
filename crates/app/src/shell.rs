@@ -12,6 +12,7 @@ use gpui_component::{
     popover::Popover, tooltip::Tooltip,
 };
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::time::Duration;
 use std::{rc::Rc, sync::Arc};
 
@@ -33,13 +34,14 @@ use crate::{
     theme::{
         BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, DIALOG_WIDTH, ICON_SIZE,
         LABEL_SIZE, LIST_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
-        PALETTE_SEARCH_HEIGHT, PROJECT_COUNT_BADGE_DOT_SIZE, PROJECT_COUNT_BADGE_HEIGHT,
-        PROJECT_COUNT_BADGE_MIN_WIDTH, PROJECT_COUNT_BADGE_PAD_X, PROJECT_COUNT_BADGE_TEXT_SIZE,
-        PROJECT_HOME_DECISION_ROW_HEIGHT, PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_ROW_HEIGHT,
-        PROJECT_HOME_SECTION_GAP, PROJECT_LIST_ROW_HEIGHT, RAIL_ICON_BOX_SIZE, RAIL_ICON_SIZE,
-        SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, SURFACE_RADIUS, TITLE_SIZE,
-        TITLEBAR_CONTENT_LEADING_INSET, TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT,
-        TITLEBAR_TOP_PAD, TITLEBAR_WINDOWED_LEADING_INSET, Theme, spacing,
+        PALETTE_NOTICE_RESERVE_HEIGHT, PALETTE_SEARCH_HEIGHT, PROJECT_COUNT_BADGE_DOT_SIZE,
+        PROJECT_COUNT_BADGE_HEIGHT, PROJECT_COUNT_BADGE_MIN_WIDTH, PROJECT_COUNT_BADGE_PAD_X,
+        PROJECT_COUNT_BADGE_TEXT_SIZE, PROJECT_HOME_DECISION_ROW_HEIGHT, PROJECT_HOME_MAX_WIDTH,
+        PROJECT_HOME_ROW_HEIGHT, PROJECT_HOME_SECTION_GAP, PROJECT_LIST_ROW_HEIGHT,
+        RAIL_ICON_BOX_SIZE, RAIL_ICON_SIZE, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH,
+        SURFACE_RADIUS, TITLE_SIZE, TITLEBAR_CONTENT_LEADING_INSET,
+        TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
+        TITLEBAR_WINDOWED_LEADING_INSET, Theme, spacing,
     },
 };
 
@@ -61,9 +63,9 @@ use helpers::{
     sidebar_is_visible, step_wide_focus_target, toggle_sidebar_state, watch_contrast_preference,
 };
 use widgets::{
-    consume_palette_enter_key_up, fixture_appearance, palette_footer, projects_status,
-    provider_usage_footer, sidebar_seat_roster, status_dot, swallow_held_palette_enter,
-    truncate_palette_query,
+    consume_palette_enter_key_up, fixture_appearance, palette_footer, palette_notice,
+    projects_status, provider_usage_footer, sidebar_seat_roster, status_dot,
+    swallow_held_palette_enter, truncate_palette_query,
 };
 mod destination_navigation;
 mod palette_interactions;
@@ -157,7 +159,8 @@ pub struct AppShell {
     project_list_event_task: Option<Task<()>>,
     project_picker_task: Option<Task<()>>,
     inbox_count: crate::decisions::InboxCountState,
-    inbox_snoozed_count: usize,
+    session_snoozed_decisions: HashSet<hull_core::DecisionId>,
+    session_snooze_undo: Option<hull_core::DecisionId>,
     inbox_count_task: Option<Task<()>>,
     inbox_count_epoch: u64,
     project_command_task: Option<Task<()>>,
@@ -322,7 +325,8 @@ impl AppShell {
             project_list_event_task: None,
             project_picker_task: None,
             inbox_count: crate::decisions::InboxCountState::Loading,
-            inbox_snoozed_count: 0,
+            session_snoozed_decisions: HashSet::new(),
+            session_snooze_undo: None,
             inbox_count_task: None,
             inbox_count_epoch: 0,
             project_command_task: None,
@@ -671,7 +675,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.project_list_loading = false;
-        let mut count_is_complete = false;
+        let mut should_refresh_inbox_count = false;
         let mut snapshot_cursor = None;
         if let Ok(snapshot) = outcome.result {
             if outcome.offset == 0 {
@@ -685,13 +689,13 @@ impl AppShell {
             }
             self.project_list_next_offset = page.next_offset;
             self.project_list_error = false;
-            count_is_complete = self.project_list_next_offset.is_none();
+            should_refresh_inbox_count = outcome.offset == 0;
         } else {
             self.project_list_error = true;
             self.inbox_count = crate::decisions::InboxCountState::Failed;
         }
         drop(self.project_list_task.take());
-        if count_is_complete {
+        if should_refresh_inbox_count {
             self.refresh_inbox_count(cx);
         }
         if let (Some(cursor), Some(data)) = (snapshot_cursor, self.runtime_data.clone())
@@ -699,43 +703,6 @@ impl AppShell {
         {
             self.start_project_list_event_consumer(data, cursor, cx);
         }
-        cx.notify();
-    }
-
-    fn refresh_inbox_count(&mut self, cx: &mut Context<Self>) {
-        self.inbox_count_epoch = self.inbox_count_epoch.wrapping_add(1);
-        self.inbox_count = crate::decisions::InboxCountState::Loading;
-        if self.project_list_next_offset.is_some() {
-            cx.notify();
-            return;
-        }
-        let Some(data) = self.runtime_data.clone() else {
-            self.inbox_count = crate::decisions::InboxCountState::Failed;
-            cx.notify();
-            return;
-        };
-        let projects = self
-            .project_items
-            .iter()
-            .filter(|project| project.archived_at.is_none())
-            .map(|project| project.id)
-            .collect::<Vec<_>>();
-        let epoch = self.inbox_count_epoch;
-        let task = cx.spawn(async move |this, cx| {
-            let outcome = data.load_inbox_count(projects).await;
-            let _ = this.update(cx, |shell, cx| {
-                if shell.inbox_count_epoch != epoch {
-                    return;
-                }
-                drop(shell.inbox_count_task.take());
-                shell.inbox_count = match outcome.result {
-                    Ok(count) => crate::decisions::InboxCountState::Ready(count),
-                    Err(_) => crate::decisions::InboxCountState::Failed,
-                };
-                cx.notify();
-            });
-        });
-        self.inbox_count_task = Some(task);
         cx.notify();
     }
 
@@ -902,7 +869,10 @@ impl AppShell {
                     apply_keymap_shortcuts(&mut items, keymap);
                 }
                 match registry {
-                    Ok(registry) => append_prompt_commands(&mut items, registry.entries()),
+                    Ok(registry) => {
+                        shell.palette_notice = registry.incomplete_discovery_warning();
+                        append_prompt_commands(&mut items, registry.entries());
+                    }
                     Err(error) => shell.palette_notice = Some(error),
                 }
                 shell.palette.replace_items(items);
@@ -956,6 +926,10 @@ impl AppShell {
             cx.notify();
         }
     }
+}
+
+fn inbox_count_project_ids(projects: &[hull_runtime::ProjectListItem]) -> Vec<ProjectId> {
+    projects.iter().map(|project| project.id).collect()
 }
 
 #[cfg(test)]
