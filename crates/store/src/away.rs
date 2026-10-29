@@ -9,7 +9,9 @@ use crate::{
     save_receipt,
 };
 
-const MAX_PRESENCE_EVENT_PAYLOAD_BYTES: usize = 1024 * 1024;
+// The previous bounded scan admitted any single event up to its 32 MiB total byte ceiling.
+// Keep that compatibility bound while streaming an otherwise unbounded journal.
+const MAX_PRESENCE_EVENT_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
 
 impl Store {
     /// Returns the current app-wide presence policy reconstructed from the durable owner journal.
@@ -151,9 +153,11 @@ pub(super) fn load_presence(
     transaction: &Transaction<'_>,
     requested_interval: Option<AwayIntervalId>,
 ) -> Result<(AwayPolicy, Option<AwayInterval>), StoreError> {
+    let max_event_bytes = i64::try_from(MAX_PRESENCE_EVENT_PAYLOAD_BYTES)
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let duplicate_interval: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM events WHERE project_id IS NULL AND json_extract(payload,'$.aggregate.kind')='away_policy' AND json_extract(payload,'$.event.kind')='away_policy_changed' AND json_extract(payload,'$.event.data.change.kind')='away_started' GROUP BY json_extract(payload,'$.event.data.change.interval') HAVING COUNT(*)>1)",
-        [],
+        "SELECT EXISTS(SELECT 1 FROM events WHERE project_id IS NULL AND CASE WHEN length(CAST(payload AS BLOB))<=?1 THEN json_extract(payload,'$.aggregate.kind')='away_policy' AND json_extract(payload,'$.event.kind')='away_policy_changed' AND json_extract(payload,'$.event.data.change.kind')='away_started' ELSE 0 END GROUP BY CASE WHEN length(CAST(payload AS BLOB))<=?1 THEN json_extract(payload,'$.event.data.change.interval') END HAVING COUNT(*)>1)",
+        [max_event_bytes],
         |row| row.get(0),
     )?;
     if duplicate_interval {
@@ -162,17 +166,13 @@ pub(super) fn load_presence(
     let mut statement = transaction.prepare(
         "SELECT cursor,CASE WHEN length(CAST(payload AS BLOB))<=?1 THEN payload END,length(CAST(payload AS BLOB)) FROM events WHERE project_id IS NULL ORDER BY cursor ASC",
     )?;
-    let rows = statement.query_map(
-        [i64::try_from(MAX_PRESENCE_EVENT_PAYLOAD_BYTES)
-            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?],
-        |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, i64>(2)?,
-            ))
-        },
-    )?;
+    let rows = statement.query_map([max_event_bytes], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, Option<String>>(1)?,
+            row.get::<_, i64>(2)?,
+        ))
+    })?;
     let mut requested: Option<AwayInterval> = None;
     let mut policy = AwayPolicy::default();
     for row in rows {
@@ -434,6 +434,28 @@ mod tests {
         assert_eq!(store.away_policy().unwrap().revision.get(), 3);
         assert_eq!(store.away_policy().unwrap().mode, PresenceMode::Present);
         assert_eq!(store.away_interval(interval).unwrap().unwrap().id, interval);
+    }
+
+    #[test]
+    fn presence_policy_keeps_accepting_events_larger_than_one_megabyte() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("large-presence-event.sqlite3");
+        let store = Store::open(&database).unwrap();
+        drop(store);
+
+        append_owner_global_user_model_events(&database, 1);
+        let connection = rusqlite::Connection::open(&database).unwrap();
+        let padding = " ".repeat(1024 * 1024 + 1);
+        connection
+            .execute(
+                "UPDATE events SET payload=payload || ?1 WHERE cursor=(SELECT MAX(cursor) FROM events)",
+                [padding],
+            )
+            .unwrap();
+        drop(connection);
+
+        let reopened = Store::open(&database).unwrap();
+        assert_eq!(reopened.away_policy().unwrap(), AwayPolicy::default());
     }
 
     #[test]
