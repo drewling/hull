@@ -45,7 +45,7 @@ impl HullConversationController {
         async move { task.await.map_err(|_| RuntimeError::StoreWorkerFailed)? }
     }
 
-    /// Marks interrupted host turns uncertain. Call once when the shared host runtime starts.
+    /// Recovers interrupted turns before the first view history load. Navigation never calls this.
     pub(crate) async fn recover_after_restart(&self) -> Result<usize, RuntimeError> {
         let runtime = self.runtime.clone();
         self.executor
