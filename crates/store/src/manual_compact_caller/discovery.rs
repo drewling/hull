@@ -42,7 +42,8 @@ impl Store {
                     project.to_string(),
                     seat.to_string(),
                     after,
-                    i64::try_from(PAGE_SIZE + 1).unwrap_or(i64::MAX)
+                    i64::try_from(PAGE_SIZE + 1)
+                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?
                 ],
                 |row| row.get::<_, String>(0),
             )?;
