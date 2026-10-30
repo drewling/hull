@@ -1,6 +1,6 @@
 use super::{
-    Arc, CommandId, HostProviderRouteSettings, Mutex, Notify, PathBuf, ProjectId, ReadTracker,
-    Reads, Runtime, RuntimeCommand, RuntimeError, RuntimeProjectData, StoreError, mpsc, oneshot,
+    Arc, CommandId, HostProviderRouteSettings, Mutex, PathBuf, ProjectId, ReadTracker, Runtime,
+    RuntimeCommand, RuntimeError, RuntimeProjectData, StoreError, mpsc, oneshot,
     open_host_runtime,
 };
 use super::{ProjectRecoveryIssue, ProjectRuntimeContexts};
@@ -67,14 +67,7 @@ impl RuntimeHost {
                             return;
                         }
                     };
-                let tracker = Arc::new(ReadTracker {
-                    reads: Mutex::new(Reads {
-                        accepting: true,
-                        active: 0,
-                        foreground: 0,
-                    }),
-                    changed: Notify::new(),
-                });
+                let tracker = Arc::new(ReadTracker::new());
                 let wake_routes = route_settings.clone();
                 let project_contexts = Arc::new(ProjectRuntimeContexts::new(
                     root.clone(),
@@ -151,9 +144,10 @@ impl RuntimeHost {
     }
 
     pub(crate) fn hull_conversation_controller(&self) -> super::super::HullConversationController {
-        super::super::HullConversationController::new(
+        super::super::HullConversationController::from_host(
             self.data.runtime.clone(),
             self.data.executor.clone(),
+            self.data.tracker.clone(),
         )
     }
 

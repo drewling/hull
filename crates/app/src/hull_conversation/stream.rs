@@ -68,6 +68,20 @@ pub(super) enum HistoryAction {
     ShowUnavailable,
 }
 
+pub(super) fn submission_error_needs_reconciliation(
+    submitted_command: CommandId,
+    submitted_generation: u64,
+    active_command: Option<CommandId>,
+    active_generation: u64,
+    turn: Option<&HostConversationTurn>,
+) -> bool {
+    submitted_generation == active_generation
+        && active_command == Some(submitted_command)
+        && !turn.is_some_and(|turn| {
+            turn.command_id == submitted_command && turn.state != HostConversationTurnState::Pending
+        })
+}
+
 pub(super) fn reduce_history(result: Result<Option<HostConversationTurn>, ()>) -> HistoryAction {
     match result {
         Ok(Some(turn)) if turn.state == HostConversationTurnState::Pending => {
@@ -94,6 +108,55 @@ mod tests {
             state,
             failure: None,
         }
+    }
+
+    #[test]
+    fn late_submission_error_yields_to_terminal_turn_and_stale_generation() {
+        let id = command("settled");
+        for state in [
+            HostConversationTurnState::Completed,
+            HostConversationTurnState::Failed,
+            HostConversationTurnState::Uncertain,
+        ] {
+            let terminal = turn(id, state);
+            assert!(!submission_error_needs_reconciliation(
+                id,
+                7,
+                Some(id),
+                7,
+                Some(&terminal),
+            ));
+        }
+
+        assert!(!submission_error_needs_reconciliation(
+            id,
+            6,
+            Some(id),
+            7,
+            None,
+        ));
+        let other = command("other");
+        assert!(!submission_error_needs_reconciliation(
+            id,
+            7,
+            Some(other),
+            7,
+            Some(&turn(other, HostConversationTurnState::Completed)),
+        ));
+        assert!(submission_error_needs_reconciliation(
+            id,
+            7,
+            Some(id),
+            7,
+            Some(&turn(id, HostConversationTurnState::Pending)),
+        ));
+        assert!(submission_error_needs_reconciliation(
+            id,
+            7,
+            Some(id),
+            7,
+            None,
+        ));
     }
 
     fn event(
