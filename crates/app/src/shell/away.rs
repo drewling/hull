@@ -215,6 +215,7 @@ impl AppShell {
             .return_destination
             .take()
             .unwrap_or(AppDestination::ProjectHome);
+        let focus_before_dismiss = window.focused(cx);
         let return_focus = self
             .away
             .return_focus
@@ -225,7 +226,18 @@ impl AppShell {
         } else {
             self.set_destination(destination, cx);
         }
-        cx.on_next_frame(window, move |_, window, cx| return_focus.focus(window, cx));
+        let navigation_generation = self.away.navigation_generation;
+        cx.on_next_frame(window, move |shell, window, cx| {
+            let focus_unchanged = window
+                .focused(cx)
+                .is_none_or(|focused| Some(focused) == focus_before_dismiss);
+            if shell.destination == destination
+                && shell.away.navigation_generation == navigation_generation
+                && focus_unchanged
+            {
+                return_focus.focus(window, cx);
+            }
+        });
     }
 
     pub(crate) fn away_footer_status(&self) -> AwayFooterStatus {
