@@ -130,6 +130,23 @@ impl Store {
         })
     }
 
+    /// Returns the most recently returned interval, even when a newer interval is active.
+    ///
+    /// Returns `None` until the first valid return is recorded. The complete presence journal
+    /// is validated in one read transaction, just as for an explicitly requested interval.
+    ///
+    /// # Errors
+    /// Returns an error if the owner journal is malformed or exceeds its per-event bound.
+    pub fn latest_returned_away_interval(&self) -> Result<Option<AwayInterval>, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let (_, _, returned) = replay_presence(&transaction, None)?;
+            transaction.commit()?;
+            Ok(returned)
+        })
+    }
+
     /// Returns an interval reconstructed from its start and optional return events.
     ///
     /// # Errors
@@ -145,14 +162,22 @@ impl Store {
     }
 }
 
-#[allow(
-    clippy::too_many_lines,
-    reason = "This bounded read assembles the authorized presence snapshot and its intervals from one consistent transaction."
-)]
 pub(super) fn load_presence(
     transaction: &Transaction<'_>,
     requested_interval: Option<AwayIntervalId>,
 ) -> Result<(AwayPolicy, Option<AwayInterval>), StoreError> {
+    let (policy, requested, _) = replay_presence(transaction, requested_interval)?;
+    Ok((policy, requested))
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "This bounded read validates presence history and reconstructs requested and returned intervals in one transaction."
+)]
+fn replay_presence(
+    transaction: &Transaction<'_>,
+    requested_interval: Option<AwayIntervalId>,
+) -> Result<(AwayPolicy, Option<AwayInterval>, Option<AwayInterval>), StoreError> {
     let max_event_bytes = i64::try_from(MAX_PRESENCE_EVENT_PAYLOAD_BYTES)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let duplicate_interval: bool = transaction.query_row(
@@ -174,6 +199,8 @@ pub(super) fn load_presence(
         ))
     })?;
     let mut requested: Option<AwayInterval> = None;
+    let mut active: Option<AwayInterval> = None;
+    let mut latest_returned = None;
     let mut policy = AwayPolicy::default();
     for row in rows {
         let (stored_cursor, payload, payload_bytes) = row?;
@@ -220,15 +247,17 @@ pub(super) fn load_presence(
                 if event_cursor == EventCursor::ZERO {
                     return Err(StoreError::MalformedRecord);
                 }
+                let started = AwayInterval {
+                    id: interval,
+                    policy_revision,
+                    started_at: occurred_at,
+                    start_cursor: event_cursor,
+                    ended: None,
+                };
                 if requested_interval == Some(interval) {
-                    requested = Some(AwayInterval {
-                        id: interval,
-                        policy_revision,
-                        started_at: envelope.occurred_at,
-                        start_cursor: event_cursor,
-                        ended: None,
-                    });
+                    requested = Some(started.clone());
                 }
+                active = Some(started);
                 policy = AwayPolicy {
                     revision: policy_revision,
                     mode: PresenceMode::Away,
@@ -248,17 +277,16 @@ pub(super) fn load_presence(
                 {
                     return Err(StoreError::MalformedRecord);
                 }
+                let mut returned = active.take().ok_or(StoreError::MalformedRecord)?;
+                returned.ended = Some(AwayIntervalEnd {
+                    returned_at: occurred_at,
+                    end_cursor: event_cursor,
+                    policy_revision,
+                });
                 if requested_interval == Some(interval) {
-                    let saved = requested
-                        .as_mut()
-                        .filter(|saved| saved.ended.is_none())
-                        .ok_or(StoreError::MalformedRecord)?;
-                    saved.ended = Some(AwayIntervalEnd {
-                        returned_at: occurred_at,
-                        end_cursor: event_cursor,
-                        policy_revision,
-                    });
+                    requested = Some(returned.clone());
                 }
+                latest_returned = Some(returned);
                 policy = AwayPolicy {
                     revision: policy_revision,
                     mode: PresenceMode::Present,
@@ -267,8 +295,12 @@ pub(super) fn load_presence(
             }
         }
     }
-    Ok((policy, requested))
+    Ok((policy, requested, latest_returned))
 }
+
+#[cfg(test)]
+#[path = "away_return_tests.rs"]
+mod return_tests;
 
 #[cfg(test)]
 mod tests {
