@@ -38,6 +38,46 @@ async fn run_crash_child_if_requested() {
     panic!("child generation returned without reaching the post-write crash point");
 }
 
+fn assert_child_crashed_after_checkpoint_write(
+    root: &Path,
+    project: &ProjectId,
+    seat: &SeatId,
+    task: &TaskId,
+    run: &RunId,
+) {
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg("checkpoint_written_before_admission_is_ignored_after_process_restart")
+        .arg("--nocapture")
+        .env(CHILD_ROOT, root)
+        .env(CHILD_PROJECT, serde_json::to_string(&project).unwrap())
+        .env(CHILD_SEAT, serde_json::to_string(&seat).unwrap())
+        .env(CHILD_TASK, serde_json::to_string(&task).unwrap())
+        .env(CHILD_RUN, serde_json::to_string(&run).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(
+        child.status.code(),
+        Some(86),
+        "child must exit at the deterministic post-write, pre-admission crash point; stdout: {}; stderr: {}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+fn read_only_crash_checkpoint(
+    root: &Path,
+    project: &ProjectId,
+    seat: &SeatId,
+) -> context_compaction::SummaryCheckpoint {
+    let continuity = root
+        .join("artifacts")
+        .join(format!("seats/{project}/{seat}/continuity"));
+    let mut files = std::fs::read_dir(continuity).unwrap();
+    let checkpoint_path = files.next().unwrap().unwrap().path();
+    assert!(files.next().is_none(), "only the crash artifact exists");
+    serde_json::from_slice(&std::fs::read(checkpoint_path).unwrap()).unwrap()
+}
+
 #[tokio::test]
 async fn checkpoint_written_before_admission_is_ignored_after_process_restart() {
     run_crash_child_if_requested().await;
@@ -59,24 +99,7 @@ async fn checkpoint_written_before_admission_is_ignored_after_process_restart() 
     create_project_and_task(&runtime, project, seat, task).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
-
-    let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .arg("checkpoint_written_before_admission_is_ignored_after_process_restart")
-        .arg("--nocapture")
-        .env(CHILD_ROOT, root.path())
-        .env(CHILD_PROJECT, serde_json::to_string(&project).unwrap())
-        .env(CHILD_SEAT, serde_json::to_string(&seat).unwrap())
-        .env(CHILD_TASK, serde_json::to_string(&task).unwrap())
-        .env(CHILD_RUN, serde_json::to_string(&run).unwrap())
-        .output()
-        .unwrap();
-    assert_eq!(
-        child.status.code(),
-        Some(86),
-        "child must exit at the deterministic post-write, pre-admission crash point; stdout: {}; stderr: {}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
+    assert_child_crashed_after_checkpoint_write(root.path(), &project, &seat, &task, &run);
 
     let calls = Arc::new(AtomicUsize::new(0));
     let observed_requests = Arc::new(Mutex::new(Vec::new()));
@@ -97,18 +120,7 @@ async fn checkpoint_written_before_admission_is_ignored_after_process_restart() 
         Vec::new(),
         "a written artifact without Store admission is not a checkpoint after restart"
     );
-    let continuity = root
-        .path()
-        .join("artifacts")
-        .join(format!("seats/{project}/{seat}/continuity"));
-    let mut orphan_files = std::fs::read_dir(&continuity).unwrap();
-    let orphan_path = orphan_files.next().unwrap().unwrap().path();
-    assert!(
-        orphan_files.next().is_none(),
-        "only the crash artifact exists"
-    );
-    let orphan: context_compaction::SummaryCheckpoint =
-        serde_json::from_slice(&std::fs::read(orphan_path).unwrap()).unwrap();
+    let orphan = read_only_crash_checkpoint(root.path(), &project, &seat);
 
     reopened
         .submit(RuntimeCommand::RetryInterrupted {
