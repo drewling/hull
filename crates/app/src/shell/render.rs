@@ -629,7 +629,7 @@ impl AppShell {
                 let dto_changed = self.seat_view_dto.as_ref() != Some(&runtime_seat);
                 let theme_key = (theme.dark, theme.increase_contrast);
                 let theme_changed = self.seat_view_theme_key != Some(theme_key);
-                if let Some(view) = &self.seat_view {
+                let view = if let Some(view) = &self.seat_view {
                     if target_changed || dto_changed {
                         view.update(cx, |view, cx| {
                             view.set_target(data, target, runtime_seat.clone(), window, cx);
@@ -639,6 +639,7 @@ impl AppShell {
                         view.update(cx, |view, cx| view.set_theme(theme, cx));
                     }
                     view.update(cx, |view, cx| view.set_role(role.clone(), cx));
+                    view.clone()
                 } else {
                     let view = cx.new(|cx| {
                         SeatViewEntity::new(data, target, runtime_seat.clone(), theme, window, cx)
@@ -647,25 +648,18 @@ impl AppShell {
                     let _ = self
                         .seat_control_subscription
                         .replace(seat_control_feedback::observe_seat_view(&view, cx));
-                    self.seat_view = Some(view);
-                }
-                if self
+                    self.seat_view = Some(view.clone());
+                    view
+                };
+                if let Some(started) = self
                     .pending_run_stream
-                    .as_ref()
-                    .is_some_and(|run| run.project == target.project && run.owner == target.seat)
+                    .take_if(|run| run.project == target.project && run.owner == target.seat)
                 {
-                    let started = self.pending_run_stream.take().expect("matching run exists");
-                    if let Some(view) = &self.seat_view {
-                        view.update(cx, |view, cx| view.attach_started_run(started, cx));
-                    }
+                    view.update(cx, |view, cx| view.attach_started_run(started, cx));
                 }
                 self.seat_view_theme_key = Some(theme_key);
                 self.seat_view_dto = Some(runtime_seat);
-                div()
-                    .flex_1()
-                    .h_full()
-                    .child(self.seat_view.clone().expect("seat view initialized"))
-                    .into_any_element()
+                div().flex_1().h_full().child(view).into_any_element()
             } else {
                 empty_state("Seat unavailable", "Select a seat from the sidebar.", theme)
                     .into_any_element()

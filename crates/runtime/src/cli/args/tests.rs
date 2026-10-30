@@ -162,6 +162,43 @@ fn parser_accepts_explicit_voice_model_install_command() {
 }
 
 #[test]
+fn parser_accepts_presence_transitions_and_briefing() {
+    assert!(usage().contains("pass the returned next cursor unchanged"));
+    assert_eq!(
+        parse_args(&["presence".into(), "set".into(), "away".into()])
+            .unwrap()
+            .command,
+        CliCommand::PresenceSet {
+            mode: hull_core::PresenceMode::Away,
+        }
+    );
+    assert_eq!(
+        parse_args(&["presence".into(), "set".into(), "present".into()])
+            .unwrap()
+            .command,
+        CliCommand::PresenceSet {
+            mode: hull_core::PresenceMode::Present,
+        }
+    );
+    assert_eq!(
+        parse_args(&["briefing".into(), "--json".into()]).unwrap(),
+        CliRequest {
+            json: true,
+            command: CliCommand::Briefing { cursor: None },
+        }
+    );
+    assert_eq!(
+        parse_args(&["briefing".into(), "--cursor".into(), "opaque-cursor".into(),])
+            .unwrap()
+            .command,
+        CliCommand::Briefing {
+            cursor: Some("opaque-cursor".into()),
+        }
+    );
+    assert!(parse_args(&["presence".into(), "set".into(), "maybe".into()]).is_err());
+}
+
+#[test]
 fn parser_rejects_unknown_commands_with_usage() {
     let error = parse_args(&["unknown".into()]).unwrap_err();
     assert!(error.0.contains("Usage: hull"));
