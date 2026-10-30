@@ -1,11 +1,21 @@
 use super::{
     AttemptId, AttemptRouteSnapshot, CommitReceipt, GenerateAdmission, GeneratePayloadHashV1,
-    OwnerFence, ProjectOperationRef, RunId, Store, StoreError, TransactionBehavior,
-    load_run_context, parse_id, payload_hash, replay_receipt, start_attempt_in_transaction,
-    validate_run_owner_fence_for_attempt_start,
+    InterruptedRunDecisionLink, OwnerFence, ProjectOperationRef, RunId, Store, StoreError,
+    TransactionBehavior, load_run_context, parse_id, payload_hash, replay_receipt,
+    start_attempt_in_transaction, validate_run_owner_fence_for_attempt_start,
 };
 use hull_core::CommandId;
 use rusqlite::params;
+
+fn retry_receipt_hash(
+    payload: &GeneratePayloadHashV1,
+    pin: Option<&InterruptedRunDecisionLink>,
+) -> Result<hull_core::ContentHash, StoreError> {
+    match pin {
+        Some(pin) => payload_hash("runtime.retry_decision.v1", &(payload, pin)),
+        None => payload_hash("runtime.generate.v1", payload),
+    }
+}
 
 impl Store {
     /// Atomically admits a fresh Generate command as a retry of an interrupted run.
@@ -30,8 +40,63 @@ impl Store {
         fence: OwnerFence,
         operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
+        self.admit_interrupted_generate_pinned(
+            command_id,
+            external_payload_hash,
+            run,
+            attempt,
+            route,
+            fence,
+            operation,
+            None,
+        )
+    }
+
+    /// Retries only the exact interrupted attempt associated with the supplied decision pin.
+    ///
+    /// The complete immutable pin is bound to the command receipt. Replays precede current-stop
+    /// validation; first admission validates the pin and starts the attempt in one transaction.
+    ///
+    /// # Errors
+    /// Returns a payload conflict for changed replay inputs, or an invalid transition for a stale
+    /// or mismatched decision pin. Fence and database errors are returned unchanged.
+    #[allow(clippy::too_many_arguments)]
+    pub fn admit_interrupted_generate_for_decision(
+        &self,
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+        pin: &InterruptedRunDecisionLink,
+        attempt: AttemptId,
+        route: &AttemptRouteSnapshot,
+        fence: OwnerFence,
+        operation: &ProjectOperationRef,
+    ) -> Result<CommitReceipt, StoreError> {
+        self.admit_interrupted_generate_pinned(
+            command_id,
+            external_payload_hash,
+            pin.run,
+            attempt,
+            route,
+            fence,
+            operation,
+            Some(pin),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn admit_interrupted_generate_pinned(
+        &self,
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+        run: RunId,
+        attempt: AttemptId,
+        route: &AttemptRouteSnapshot,
+        fence: OwnerFence,
+        operation: &ProjectOperationRef,
+        pin: Option<&InterruptedRunDecisionLink>,
+    ) -> Result<CommitReceipt, StoreError> {
         let _operation_use = operation.enter_run(self, run)?;
-        let receipt_hash = payload_hash("runtime.generate.v1", external_payload_hash)?;
+        let receipt_hash = retry_receipt_hash(external_payload_hash, pin)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -53,6 +118,17 @@ impl Store {
                 return Ok(receipt);
             }
 
+            if let Some(expected) = pin
+                && crate::decision::load_current_link(
+                    &transaction,
+                    operation.project(),
+                    expected.decision,
+                )?
+                .as_ref()
+                    != Some(expected)
+            {
+                return Err(StoreError::InvalidTransition);
+            }
             let (_, retrying_interrupted_run) =
                 validate_run_owner_fence_for_attempt_start(&transaction, run, fence)?;
             if !retrying_interrupted_run {
@@ -91,7 +167,30 @@ impl Store {
         command_id: CommandId,
         external_payload_hash: &GeneratePayloadHashV1,
     ) -> Result<Option<GenerateAdmission>, StoreError> {
-        let receipt_hash = payload_hash("runtime.generate.v1", external_payload_hash)?;
+        self.replay_generate_pinned(command_id, external_payload_hash, None)
+    }
+
+    /// Replays an exact decision retry before inspecting current stop or provider configuration.
+    ///
+    /// # Errors
+    /// Returns a command payload conflict when any pin field or payload differs from the receipt,
+    /// or a database/record error if persisted replay data cannot be read.
+    pub fn replay_generate_for_decision(
+        &self,
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+        pin: &InterruptedRunDecisionLink,
+    ) -> Result<Option<GenerateAdmission>, StoreError> {
+        self.replay_generate_pinned(command_id, external_payload_hash, Some(pin))
+    }
+
+    fn replay_generate_pinned(
+        &self,
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+        pin: Option<&InterruptedRunDecisionLink>,
+    ) -> Result<Option<GenerateAdmission>, StoreError> {
+        let receipt_hash = retry_receipt_hash(external_payload_hash, pin)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
