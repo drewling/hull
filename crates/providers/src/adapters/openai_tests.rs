@@ -316,8 +316,8 @@ async fn streams_text_usage_and_bearer_auth_from_local_fixture() {
     assert!(matches!(events[1], Ok(ProviderEvent::Usage(ref usage))
     if usage.input == 7
         && usage.output == 3
-        && usage.cache_read == 2
-        && usage.cache_write == 1
+        && usage.cache_read == Some(2)
+        && usage.cache_write == Some(1)
         && usage.cache_write_details.as_ref().is_some_and(|details|
             matches!(details, hull_core::CacheWriteDetails::OpenAi {
                 cache_write_30m: Some(1), cache_write_12h: Some(0)

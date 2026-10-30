@@ -45,3 +45,29 @@ fn latest_returned_interval_survives_restart_and_new_active_interval() {
         store.away_interval(next).unwrap()
     );
 }
+#[test]
+fn latest_returned_interval_rejects_a_malformed_owner_journal() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("presence.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let interval = AwayIntervalId::new();
+    change_presence(&store, interval, PresenceMode::Away);
+    change_presence(&store, interval, PresenceMode::Present);
+    drop(store);
+
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    let changed = connection
+        .execute(
+            "UPDATE events SET payload=json_set(payload,'$.cursor',0) WHERE cursor=(SELECT MAX(cursor) FROM events WHERE project_id IS NULL AND json_extract(payload,'$.aggregate.kind')='away_policy')",
+            [],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+    drop(connection);
+
+    let store = Store::open(&database).unwrap();
+    assert!(matches!(
+        store.latest_returned_away_interval(),
+        Err(StoreError::MalformedRecord)
+    ));
+}

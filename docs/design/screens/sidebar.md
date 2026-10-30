@@ -61,6 +61,21 @@ Up and Down move between visible rows. Right opens a closed row, or moves to its
 - **Error:** an inline "Couldn't load seats" row with Retry under that project, nothing else changes. If pod grouping fails to load, keep the successfully loaded flat Seats roster rather than inventing groups.
 - **Narrow rail (900 wide):** the rail shows project icons only. Their badge is the project's rolled-up count. Clicking opens the tree as an overlay.
 
+## Project actions menu (open state)
+
+Today the `...` button toggles an inline row of four small ghost buttons under the project row (Move up, Rename, Move down, Archive or Restore). It is not a menu, it pushes the tree down, and it was never captured open. Build target is a real popover menu. The actions stay as they are, nothing is added.
+
+- **Trigger.** The `...` button at the right of the project row, tooltip and accessible name "Project actions". Hidden until row hover, row selected, keyboard focus or menu open, as today. While the menu is open it stays visible with the selected fill.
+- **Surface.** gpui-component popover menu anchored below the trigger, right edge aligned to the trigger, `SURFACE_RADIUS`, 1 px `border`, `raised` fill, shadow as other popovers. Width fits the longest label, minimum 160 px. Items at `CONTROL_HEIGHT` 28, `BODY_SIZE`, `spacing::SM` side padding, full-width hover on the item. No icons. The tree below does not move.
+- **Items, in order.** 1 Rename. 2 Move up. 3 Move down. Divider. 4 Archive (Restore for an archived project). Same order as the Zed and Linear context menus put reorder and edit actions first and the state change last after a divider.
+- **Destructive styling.** None. Archive is reversible, so it keeps normal ink, not red, and needs no confirm. If a delete is ever added it goes last, red, with its own divider and a confirm.
+- **Disabled.** Move up is disabled on the first project, Move down on the last, shown muted rather than hidden, with a tooltip "Already first" or "Already last". All items disabled with the shared loader on the trigger while a project command runs.
+- **Keyboard.** Enter or Space on the focused trigger opens it with focus on Rename. Up and Down move, Enter runs and closes, Esc closes and returns focus to the trigger, Tab closes. Typing a letter jumps to the item starting with it. Menu stays open on hover-out until a click outside or Esc.
+- **Rename** closes the menu and opens the existing rename dialog.
+- **Evidence.** Window-only light and dark frames at the exact head: menu open on a middle project (all four items active), on the first project (Move up disabled), and with keyboard focus on an item.
+
+Sources: Zed project panel context menu, Linear sidebar item menu, gpui-component popover menu (read only). Code today: `crates/app/src/shell/sidebar_rendering.rs` (`project_menu`).
+
 ## Data today
 
 - Runtime roster data now projects pod names and seat pod IDs. Group by returned pod names only when multiple pods exist; show unassigned seats under Ungrouped and never expose raw pod IDs. With one or no pods, keep seats flat.
