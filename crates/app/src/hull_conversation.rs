@@ -1032,7 +1032,7 @@ mod tests {
         let command = CommandId::new();
         let copy_id = format!("hull-copy-{command}");
         let partial_id = format!("hull-unconfirmed-partial-{command}");
-        let (view, window) = test_cx.add_window_view(|window, cx| {
+        let (_view, window) = test_cx.add_window_view(|window, cx| {
             let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
             view.update(cx, |view, _| {
                 view.history_load = HistoryLoad::Ready;
@@ -1054,6 +1054,5 @@ mod tests {
         window.run_until_parked();
         assert!(window.debug_bounds(&partial_id).is_some());
         assert!(window.debug_bounds(&copy_id).is_none());
-        drop(view);
     }
 }
