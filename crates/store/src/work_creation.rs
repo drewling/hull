@@ -38,6 +38,8 @@ impl Store {
         Ok(super::RoutineSendStageBinding {
             command_id: input.command_id,
             input_hash: hash.as_str().to_owned(),
+            held_message: None,
+            held_seat: None,
         })
     }
 
@@ -180,6 +182,7 @@ impl Store {
                 command_id: binding.command_id,
                 input_hash: &binding.input_hash,
                 stage: super::RoutineSendStage::WorkCreated,
+                held_delivery: None,
             }),
         )
     }

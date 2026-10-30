@@ -119,6 +119,8 @@ impl Store {
                 owner,
                 seat_message: None,
             })?,
+            held_message: None,
+            held_seat: None,
         })
     }
 
@@ -150,6 +152,8 @@ impl Store {
                 owner,
                 seat_message: Some(message),
             })?,
+            held_message: Some(message.clone()),
+            held_seat: Some(owner),
         })
     }
 
@@ -302,6 +306,7 @@ impl Store {
                 command_id,
                 input_hash: &binding.input_hash,
                 stage: super::RoutineSendStage::GenerateAdmitted,
+                held_delivery: None,
             }),
         )
         .and_then(expect_generate_admission)
@@ -495,6 +500,7 @@ impl Store {
                 command_id,
                 input_hash: &binding.input_hash,
                 stage: super::RoutineSendStage::Held,
+                held_delivery: Some(message.delivery),
             }),
         )
     }
@@ -542,7 +548,8 @@ impl Store {
                     super::RoutineSendStage::GenerateAdmitted,
                 ],
                 super::RoutineSendStage::WorkCreated
-                | super::RoutineSendStage::IntentRecorded => {
+                | super::RoutineSendStage::IntentRecorded
+                | super::RoutineSendStage::Retired => {
                     return Err(StoreError::InvalidRoutineSendIntent);
                 }
             };
@@ -573,6 +580,16 @@ impl Store {
             command_id,
             &receipt_hash,
         )? {
+            if let Some(held) = held {
+                super::routine_send::reconcile_routine_held_delivery(
+                    &transaction,
+                    held.project,
+                    held.delivery,
+                    &receipt,
+                    super::routine_send::RoutineHeldResolution::GenerateAdmitted,
+                    Some(held),
+                )?;
+            }
             if routine.is_some()
                 && !matches!(
                     routine_stage,
@@ -1020,6 +1037,16 @@ impl Store {
                 guard,
                 super::RoutineSendStage::GenerateAdmitted,
                 &receipt,
+            )?;
+        }
+        if let Some(held) = held {
+            super::routine_send::reconcile_routine_held_delivery(
+                &transaction,
+                held.project,
+                held.delivery,
+                &receipt,
+                super::routine_send::RoutineHeldResolution::GenerateAdmitted,
+                Some(held),
             )?;
         }
         transaction.execute(
