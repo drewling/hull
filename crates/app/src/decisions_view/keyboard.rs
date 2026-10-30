@@ -145,7 +145,7 @@ impl DecisionsView {
                 InboxFocusStop::Choices
             } else if self.row_focus_handle.is_focused(window) {
                 InboxFocusStop::Row
-            } else if self.snooze_undo_focus_handle.is_focused(window) {
+            } else if self.snooze_undo_focus_handle.contains_focused(window, cx) {
                 InboxFocusStop::SnoozeUndo
             } else if self.editor.read(cx).focus_handle(cx).is_focused(window) {
                 InboxFocusStop::Editor

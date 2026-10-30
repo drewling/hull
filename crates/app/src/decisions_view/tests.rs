@@ -712,7 +712,7 @@ fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui:
                 let dictate_focused = view.voice_focus_handle.is_focused(window);
                 let editor_focused = view.editor.read(cx).focus_handle(cx).is_focused(window);
                 let row_focused = view.row_focus_handle.is_focused(window);
-                let is_undo = view.snooze_undo_focus_handle.is_focused(window);
+                let is_undo = view.snooze_undo_focus_handle.contains_focused(window, cx);
                 saw_choices |= choices_focused;
                 saw_dictate |= dictate_focused;
                 saw_editor |= editor_focused;
