@@ -259,8 +259,8 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
         tokens: Some(hull_core::TokenUsage {
             input: 10,
             output: 5,
-            cache_read: 0,
-            cache_write: 0,
+            cache_read: Some(0),
+            cache_write: Some(0),
             cache_write_details: None,
         }),
         cost: None,
@@ -294,8 +294,8 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     reported.tokens = Some(hull_core::TokenUsage {
         input: 12,
         output: 6,
-        cache_read: 1,
-        cache_write: 0,
+        cache_read: Some(1),
+        cache_write: Some(0),
         cache_write_details: None,
     });
     reported.status = hull_core::UsageStatus::ProviderReported;
@@ -390,8 +390,8 @@ fn usage_reports_upgrade_monotonically_with_revision_and_attempt_authority() {
     unknown.tokens = Some(hull_core::TokenUsage {
         input: 11,
         output: 4,
-        cache_read: 0,
-        cache_write: 0,
+        cache_read: Some(0),
+        cache_write: Some(0),
         cache_write_details: None,
     });
     unknown.status = hull_core::UsageStatus::Estimated;
