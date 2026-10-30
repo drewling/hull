@@ -460,7 +460,10 @@ pub(super) fn settings_sidebar_row(
                         .w(px(crate::sidebar::STATUS_SLOT))
                         .flex()
                         .justify_center()
-                        .child("⚙"),
+                        .child(settings_sidebar_icon(
+                            theme,
+                            crate::theme::SIDEBAR_NAV_ICON_SIZE,
+                        )),
                 )
                 .child("Settings"),
         )
@@ -776,11 +779,17 @@ pub(super) fn narrow_sidebar(
                 .justify_center()
                 .accessibility_label("Settings and shortcuts")
                 .tooltip("Settings and shortcuts")
-                .child("⚙")
+                .child(settings_sidebar_icon(&theme, crate::theme::ICON_SIZE))
                 .on_click(move |_, window, cx| {
                     let _ = settings_shell.update(cx, |shell, cx| shell.open_settings(window, cx));
                 }),
         )
+}
+
+fn settings_sidebar_icon(theme: &Theme, size: f32) -> impl IntoElement {
+    Icon::new(IconName::Settings)
+        .size(px(size))
+        .text_color(theme.text_muted)
 }
 
 pub(super) fn rail_seat_row(
