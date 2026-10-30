@@ -51,7 +51,7 @@ Keyboard: J and K move across all rows in page order, Enter opens, Cmd-N opens N
 
 ## Conversational voice (future, not in current delivery)
 
-Conversational voice is intended as a mode of the same Hull conversation, not a new agent. The transcript remains the record, with clear listening, thinking and speaking states and visible stop and mute controls. It needs its own screen spec before implementation. The current host-only chat has no microphone control.
+Conversational voice is intended as a mode of the same Hull conversation, not a new agent. The transcript remains the record, with clear listening, thinking and speaking states and visible stop and mute controls. It needs its own screen spec before implementation. The current conversation has no microphone control.
 
 ## Cut
 

@@ -2,7 +2,7 @@
 
 User job: "Talk to Hull without choosing a project." Hull is the primary chat and delegates project work to seats. The first shipped increment is genuine host-only plain-text chat without delegation yet. Inbox remains structured questions, and project-local leads remain seats. Until delegation lands the composer states: "Chat only for now. Hull cannot delegate project work from this conversation yet."
 
-Build target: [seat-view chat](seat-view.md) without seat chrome. References are Codex home chat, Linear Ask and OpenCode desktop chat. Designer-approved first-increment exception: a host-only composer matches existing theme tokens and the composer treatment, without fake project chips or a microphone. Shared ComposerPill adoption belongs to the later routing increment.
+Build target: [seat-view chat](seat-view.md) without seat chrome. References are Codex home chat, Linear Ask and OpenCode desktop chat. The first increment uses a composer matching existing theme tokens and treatment, without fake project chips or a microphone. Shared ComposerPill adoption belongs to the routing increment.
 
 ## Layout and interaction
 
