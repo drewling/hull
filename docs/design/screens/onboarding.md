@@ -18,16 +18,16 @@ No illustrations, no hero art, no carousel, no progress bar.
 |---|---|---|---|
 | 1 Add a project | "Pick the folder your team will work in." | Primary "Add project" (folder picker, same action as File > New project and the sidebar Add project row). No shortcut is assigned here: Cmd-N is New work. One primary on the screen, so it moves to step 2 once step 1 is done. | A project exists. Row shows the folder name and path (middle-truncated). |
 | 2 Connect a provider | "Agents need a model provider to run." | "Connect" opens the same provider connect rows as Settings > Providers, inline under the row, not a new dialog. | At least one provider is connected. Row shows its name. |
-| 3 Give the team work | "Describe what you want done." | Inline field with the New work sheet's fields collapsed: placeholder "What should the team do?", project fixed to the one just added. Enter submits through the same New work path. | New work is submitted for the new project (ad-hoc, seat auto). Onboarding closes and that project's run opens. |
+| 3 Give the team work | "Describe what you want done." | Inline field, placeholder "What should the team do?". Enter sends the ask to Hull, the primary chat, with the new project named. Hull delegates it to seats. | The ask is sent. Onboarding closes and the Hull conversation opens with that turn and its routing rows. |
 
 Seat choice is not a step. Agents create and size the seats the work needs ([sidebar.md](sidebar.md) Display only). Show it as one muted line under step 3 once a project exists: "Seats are set up for you based on the work." No picker, no generate button. If a later slice adds seat templates, it adds a row here.
 
-Steps may be done in any order, but only the first undone step has the primary button. Step 3 does not use the Hull conversation, which is chat only for now ([hull.md](hull.md)). If New work cannot run yet, step 3 shows "Not available yet" and the page ends after step 2. Step 3 stays disabled with the hint "Add a project first" until step 1 is done. Provider is not required to submit: if none is connected, submitting shows the Provider-needed error below instead of failing silently.
+Steps may be done in any order, but only the first undone step has the primary button. Step 3 goes to Hull, which is the primary chat and delegates project work to seats ([hull.md](hull.md)). The shipped first increment of Hull is chat only and shows a notice that it cannot delegate yet. Until delegation lands, step 3 shows "Not available yet" and the page ends after step 2. Step 3 stays disabled with the hint "Add a project first" until step 1 is done. Provider is not required to submit: if none is connected, submitting shows the Provider-needed error below instead of failing silently.
 
 ## Skip and resume
 
 - **Skip a step.** Each row has a quiet "Skip" text button visible on hover and focus, and always in the keyboard order. A skipped row shows "Skipped" muted with "Do now" in place of Skip.
-- **Skip setup.** Leaves onboarding for the empty app: the project's home if a project exists, otherwise the empty project state ("No project open", Add project button).
+- **Skip setup.** Leaves onboarding for the empty app: the Hull conversation if a project exists, otherwise the empty project state ("No project open", Add project button).
 - **Resume.** Progress is derived from real state (projects exist, provider connected), never stored as a flag, so it cannot go stale. If there are still no projects at next launch, onboarding shows again with the done rows ticked. Once a project exists, it never reappears on its own. Settings has no "replay onboarding".
 - **Quit mid-flow.** Nothing to save. The unsent step 3 draft follows the normal draft rule (kept across restart).
 
@@ -62,6 +62,6 @@ Recommended owner: slice **04 UI and seat view** (screens and empty states), not
 Smallest increment, in this order, each one shippable:
 1. **Add project.** The page with step 1 live (reusing the existing picker and `create_project_from_root`), steps 2 and 3 shown but disabled with their hints, plus Skip setup and the picker-failed state. Replaces today's bare "No project open".
 2. **Connect provider.** Step 2 live using the existing provider connection options and connect outcome, with the connecting and failed states.
-3. **First work.** Step 3 inline field submitting through New work.
+3. **First work.** Step 3 inline field sending to Hull (after Hull delegation lands).
 
 Evidence needed per increment: window-only light and dark frames at the candidate head for fresh, step done, picker or provider failure. Mark fixtures SIMULATED unless from a real fresh host.
