@@ -17,8 +17,97 @@ pub struct CreateTaskWithInput {
     pub input: ArtifactRef,
 }
 
+fn persist_create_work(
+    transaction: &rusqlite::Transaction<'_>,
+    input: &CreateWorkInput,
+    payload_hash: &str,
+) -> Result<CommitReceipt, StoreError> {
+    validate_scope_parents(transaction, &input.scope)?;
+    validate_seat_membership(transaction, input.scope.project(), input.owner)?;
+    transaction.execute(
+        "INSERT INTO tasks(id,project_id,title) VALUES(?1,?2,?3)",
+        params![
+            input.task.to_string(),
+            input.scope.project().to_string(),
+            input.title
+        ],
+    )?;
+    transaction.execute(
+        "INSERT INTO queue_items(id,task_id,owner,state) VALUES(?1,?2,?3,'pending')",
+        params![
+            input.first_obligation.to_string(),
+            input.task.to_string(),
+            input.owner.to_string()
+        ],
+    )?;
+    transaction.execute(
+        "INSERT INTO work_intents(task_id,project_id,mission_id,slice_id,outcome,done_condition,source_revision_json,revision) VALUES(?1,?2,?3,?4,?5,?6,?7,1)",
+        params![
+            input.task.to_string(),
+            input.scope.project().to_string(),
+            input.scope.mission().map(|id| id.to_string()),
+            input.scope.slice().map(|id| id.to_string()),
+            input.outcome,
+            input.done_condition,
+            serde_json::to_string(&input.source_revision)?
+        ],
+    )?;
+    let first = append_event(
+        transaction,
+        &input.scope,
+        AggregateId::Task(input.task),
+        1,
+        input.command_id,
+        Actor::User,
+        DomainEvent::TaskCreated {
+            task: input.task,
+            title: input.title.clone(),
+        },
+    )?;
+    append_event(
+        transaction,
+        &input.scope,
+        AggregateId::QueueItem(input.first_obligation),
+        1,
+        input.command_id,
+        Actor::User,
+        DomainEvent::QueueItemCreated {
+            task: input.task,
+            item: input.first_obligation,
+            owner: input.owner,
+            predecessor: None,
+        },
+    )?;
+    let last = append_event(
+        transaction,
+        &input.scope,
+        AggregateId::Task(input.task),
+        2,
+        input.command_id,
+        Actor::User,
+        DomainEvent::WorkIntentRecorded {
+            task: input.task,
+            outcome: input.outcome.clone(),
+            done_condition: input.done_condition.clone(),
+            source_revision: input.source_revision.clone(),
+        },
+    )?;
+    let receipt = CommitReceipt {
+        command_id: input.command_id,
+        first_cursor: Some(first),
+        last_cursor: Some(last),
+        task: Some(input.task),
+        queue_item: Some(input.first_obligation),
+    };
+    save_receipt(transaction, payload_hash, &receipt)?;
+    Ok(receipt)
+}
+
 impl Store {
-    /// Computes the canonical CreateWork commitment Runtime must freeze before creation.
+    /// Computes the canonical `CreateWork` commitment Runtime must freeze before creation.
+    ///
+    /// # Errors
+    /// Returns an error if the input cannot be serialized into its canonical commitment.
     pub fn routine_create_work_stage_binding(
         input: &CreateWorkInput,
     ) -> Result<super::RoutineSendStageBinding, StoreError> {
@@ -162,6 +251,10 @@ impl Store {
     }
 
     /// Creates routine work and advances its durable operation stage in the same transaction.
+    ///
+    /// # Errors
+    /// Returns an error if the intent binding conflicts, the operation is unauthorized, or the
+    /// work creation transaction fails.
     pub fn create_work_for_routine(
         &self,
         operation_id: CommandId,
@@ -206,7 +299,8 @@ impl Store {
             ),
         )?;
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(guard) = routine {
                 let current = super::routine_send::validate_routine_send_stage(
                     &transaction,
@@ -220,7 +314,9 @@ impl Store {
                     ],
                 )?;
                 if current != super::RoutineSendStage::IntentRecorded {
-                    if let Some(receipt) = replay_receipt(&transaction, input.command_id, &payload_hash)? {
+                    if let Some(receipt) =
+                        replay_receipt(&transaction, input.command_id, &payload_hash)?
+                    {
                         transaction.commit()?;
                         return Ok(receipt);
                     }
@@ -240,80 +336,7 @@ impl Store {
                 }
                 return Ok(receipt);
             }
-            validate_scope_parents(&transaction, &input.scope)?;
-            validate_seat_membership(&transaction, input.scope.project(), input.owner)?;
-            transaction.execute(
-                "INSERT INTO tasks(id,project_id,title) VALUES(?1,?2,?3)",
-                params![input.task.to_string(), input.scope.project().to_string(), input.title],
-            )?;
-            transaction.execute(
-                "INSERT INTO queue_items(id,task_id,owner,state) VALUES(?1,?2,?3,'pending')",
-                params![
-                    input.first_obligation.to_string(),
-                    input.task.to_string(),
-                    input.owner.to_string()
-                ],
-            )?;
-            transaction.execute(
-                "INSERT INTO work_intents(task_id,project_id,mission_id,slice_id,outcome,done_condition,source_revision_json,revision) VALUES(?1,?2,?3,?4,?5,?6,?7,1)",
-                params![
-                    input.task.to_string(),
-                    input.scope.project().to_string(),
-                    input.scope.mission().map(|id| id.to_string()),
-                    input.scope.slice().map(|id| id.to_string()),
-                    input.outcome,
-                    input.done_condition,
-                    serde_json::to_string(&input.source_revision)?
-                ],
-            )?;
-            let first = append_event(
-                &transaction,
-                &input.scope,
-                AggregateId::Task(input.task),
-                1,
-                input.command_id,
-                Actor::User,
-                DomainEvent::TaskCreated {
-                    task: input.task,
-                    title: input.title,
-                },
-            )?;
-            append_event(
-                &transaction,
-                &input.scope,
-                AggregateId::QueueItem(input.first_obligation),
-                1,
-                input.command_id,
-                Actor::User,
-                DomainEvent::QueueItemCreated {
-                    task: input.task,
-                    item: input.first_obligation,
-                    owner: input.owner,
-                    predecessor: None,
-                },
-            )?;
-            let last = append_event(
-                &transaction,
-                &input.scope,
-                AggregateId::Task(input.task),
-                2,
-                input.command_id,
-                Actor::User,
-                DomainEvent::WorkIntentRecorded {
-                    task: input.task,
-                    outcome: input.outcome,
-                    done_condition: input.done_condition,
-                    source_revision: input.source_revision,
-                },
-            )?;
-            let receipt = CommitReceipt {
-                command_id: input.command_id,
-                first_cursor: Some(first),
-                last_cursor: Some(last),
-                task: Some(input.task),
-                queue_item: Some(input.first_obligation),
-            };
-            save_receipt(&transaction, &payload_hash, &receipt)?;
+            let receipt = persist_create_work(&transaction, &input, &payload_hash)?;
             if let Some(guard) = routine {
                 super::routine_send::advance_routine_send(
                     &transaction,

@@ -31,12 +31,12 @@ pub struct BeginRoutineSendInput {
 /// Route-specific Store transaction commitments frozen before side effects begin.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RoutineSendBindings {
-    /// Present only for the NewWork route, paired with `generate`.
+    /// Present only for the `NewWork` route, paired with `generate`.
     pub create_work: Option<RoutineSendStageBinding>,
-    /// Present only for the ActiveTask message route. Its single atomic admission may record
+    /// Present only for the `ActiveTask` message route. Its single atomic admission may record
     /// either a Held receipt or a Generate receipt.
     pub held: Option<RoutineSendStageBinding>,
-    /// Present only for the NewWork route after CreateWork has committed.
+    /// Present only for the `NewWork` route after `CreateWork` has committed.
     pub generate: Option<RoutineSendStageBinding>,
 }
 
@@ -45,9 +45,9 @@ pub struct RoutineSendBindings {
 pub struct RoutineSendStageBinding {
     pub command_id: CommandId,
     pub input_hash: String,
-    /// Exact user message and held-delivery identity for an ActiveTask route.
+    /// Exact user message and held-delivery identity for an `ActiveTask` route.
     pub held_message: Option<SeatMessageAdmissionInput>,
-    /// Target seat for the ActiveTask held message.
+    /// Target seat for the `ActiveTask` held message.
     pub held_seat: Option<SeatId>,
 }
 
@@ -108,51 +108,95 @@ pub(crate) enum RoutineHeldResolution {
     Retired,
 }
 
-/// Reconciles a routine-held message with its authoritative Store transition in the same
-/// transaction that submitted or retired the held delivery. Unlinked generic deliveries are
-/// intentionally unaffected.
-pub(crate) fn reconcile_routine_held_delivery(
+struct RoutineHeldDeliveryRow {
+    stage: String,
+    bindings_json: String,
+    held_receipt_json: Option<String>,
+    generate_receipt_json: Option<String>,
+    retirement_receipt_json: Option<String>,
+}
+
+struct ValidatedRoutineHeldRecord {
+    record: HeldDeliveryRecord,
+    expected: SeatMessageAdmissionInput,
+    seat: SeatId,
+}
+
+fn load_routine_held_delivery_row(
     transaction: &Transaction<'_>,
     project: ProjectId,
     delivery: HeldDeliveryId,
-    receipt: &CommitReceipt,
-    resolution: RoutineHeldResolution,
-    expected_admission: Option<&super::HeldGenerateAdmission>,
-) -> Result<(), StoreError> {
-    let row: Option<(
-        String,
-        String,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-    )> = transaction
+) -> Result<Option<RoutineHeldDeliveryRow>, StoreError> {
+    transaction
         .query_row(
             "SELECT stage,bindings_json,held_receipt_json,generate_receipt_json,
                     retirement_receipt_json
              FROM routine_send_operations WHERE project_id=?1 AND held_delivery_id=?2",
             params![project.to_string(), delivery.to_string()],
             |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
+                Ok(RoutineHeldDeliveryRow {
+                    stage: row.get(0)?,
+                    bindings_json: row.get(1)?,
+                    held_receipt_json: row.get(2)?,
+                    generate_receipt_json: row.get(3)?,
+                    retirement_receipt_json: row.get(4)?,
+                })
             },
         )
-        .optional()?;
-    let Some((
-        stage,
-        bindings_json,
-        held_receipt_json,
-        generate_receipt_json,
-        retirement_receipt_json,
-    )) = row
-    else {
-        return Ok(());
-    };
-    let bindings: RoutineSendBindings = serde_json::from_str(&bindings_json)?;
+        .optional()
+        .map_err(StoreError::from)
+}
+
+fn persist_routine_held_resolution(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    delivery: HeldDeliveryId,
+    current_stage: &str,
+    next_stage: RoutineSendStage,
+    receipt_column: &str,
+    existing_receipt_json: Option<&str>,
+    receipt: &CommitReceipt,
+) -> Result<(), StoreError> {
+    if current_stage == next_stage.as_str() {
+        let existing: CommitReceipt = existing_receipt_json
+            .ok_or(StoreError::MalformedRecord)
+            .and_then(|json| serde_json::from_str(json).map_err(StoreError::from))?;
+        return if existing == *receipt {
+            Ok(())
+        } else {
+            Err(StoreError::CommandPayloadConflict)
+        };
+    }
+    if current_stage != RoutineSendStage::Held.as_str() || existing_receipt_json.is_some() {
+        return Err(StoreError::InvalidTransition);
+    }
+    let sql = format!(
+        "UPDATE routine_send_operations SET stage=?1,{receipt_column}=?2,updated_at=?3
+         WHERE project_id=?4 AND held_delivery_id=?5 AND stage='held'"
+    );
+    let changed = transaction.execute(
+        &sql,
+        params![
+            next_stage.as_str(),
+            serde_json::to_string(receipt)?,
+            timestamp_text(Timestamp::now()),
+            project.to_string(),
+            delivery.to_string(),
+        ],
+    )?;
+    if changed != 1 {
+        return Err(StoreError::RevisionConflict);
+    }
+    Ok(())
+}
+
+fn validate_routine_held_record(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    delivery: HeldDeliveryId,
+    bindings: &RoutineSendBindings,
+    held_receipt_json: Option<&str>,
+) -> Result<ValidatedRoutineHeldRecord, StoreError> {
     let binding = bindings.held.as_ref().ok_or(StoreError::MalformedRecord)?;
     let expected = binding
         .held_message
@@ -160,7 +204,6 @@ pub(crate) fn reconcile_routine_held_delivery(
         .ok_or(StoreError::MalformedRecord)?;
     let seat = binding.held_seat.ok_or(StoreError::MalformedRecord)?;
     let held_receipt: CommitReceipt = held_receipt_json
-        .as_deref()
         .ok_or(StoreError::MalformedRecord)
         .and_then(|json| serde_json::from_str(json).map_err(StoreError::from))?;
     if expected.delivery != delivery
@@ -191,31 +234,60 @@ pub(crate) fn reconcile_routine_held_delivery(
     {
         return Err(StoreError::CommandPayloadConflict);
     }
-    if let Some(expected_admission) = expected_admission {
-        if expected_admission.project != project
-            || expected_admission.delivery != delivery
-            || expected_admission.seat != seat
-            || expected_admission.payload != expected.payload
-        {
-            return Err(StoreError::CommandPayloadConflict);
-        }
-    }
-    let (next_stage, receipt_column, expected_command) = match (resolution, record.disposition) {
-        (
-            RoutineHeldResolution::GenerateAdmitted,
-            HeldDeliveryDisposition::Submitted { new_command, .. },
-        ) => (
-            RoutineSendStage::GenerateAdmitted,
-            "generate_receipt_json",
-            new_command,
-        ),
-        (RoutineHeldResolution::Retired, HeldDeliveryDisposition::Retired { command, .. }) => (
-            RoutineSendStage::Retired,
-            "retirement_receipt_json",
-            command,
-        ),
-        _ => return Err(StoreError::InvalidTransition),
+    Ok(ValidatedRoutineHeldRecord {
+        record,
+        expected: expected.clone(),
+        seat,
+    })
+}
+
+/// Reconciles a routine-held message with its authoritative Store transition in the same
+/// transaction that submitted or retired the held delivery. Unlinked generic deliveries are
+/// intentionally unaffected.
+pub(crate) fn reconcile_routine_held_delivery(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    delivery: HeldDeliveryId,
+    receipt: &CommitReceipt,
+    resolution: RoutineHeldResolution,
+    expected_admission: Option<&super::HeldGenerateAdmission>,
+) -> Result<(), StoreError> {
+    let Some(row) = load_routine_held_delivery_row(transaction, project, delivery)? else {
+        return Ok(());
     };
+    let bindings: RoutineSendBindings = serde_json::from_str(&row.bindings_json)?;
+    let validated = validate_routine_held_record(
+        transaction,
+        project,
+        delivery,
+        &bindings,
+        row.held_receipt_json.as_deref(),
+    )?;
+    if let Some(expected_admission) = expected_admission
+        && (expected_admission.project != project
+            || expected_admission.delivery != delivery
+            || expected_admission.seat != validated.seat
+            || expected_admission.payload != validated.expected.payload)
+    {
+        return Err(StoreError::CommandPayloadConflict);
+    }
+    let (next_stage, receipt_column, expected_command) =
+        match (resolution, validated.record.disposition) {
+            (
+                RoutineHeldResolution::GenerateAdmitted,
+                HeldDeliveryDisposition::Submitted { new_command, .. },
+            ) => (
+                RoutineSendStage::GenerateAdmitted,
+                "generate_receipt_json",
+                new_command,
+            ),
+            (RoutineHeldResolution::Retired, HeldDeliveryDisposition::Retired { command, .. }) => (
+                RoutineSendStage::Retired,
+                "retirement_receipt_json",
+                command,
+            ),
+            _ => return Err(StoreError::InvalidTransition),
+        };
     if expected_command != receipt.command_id {
         return Err(StoreError::CommandPayloadConflict);
     }
@@ -225,46 +297,25 @@ pub(crate) fn reconcile_routine_held_delivery(
             .checked_add(1)
             .ok_or(StoreError::MalformedRecord)?;
         if resolution != RoutineHeldResolution::GenerateAdmitted
-            || record.revision != expected_revision
+            || validated.record.revision != expected_revision
         {
             return Err(StoreError::RevisionConflict);
         }
     }
     let existing_receipt_json = match resolution {
-        RoutineHeldResolution::GenerateAdmitted => generate_receipt_json.as_deref(),
-        RoutineHeldResolution::Retired => retirement_receipt_json.as_deref(),
+        RoutineHeldResolution::GenerateAdmitted => row.generate_receipt_json.as_deref(),
+        RoutineHeldResolution::Retired => row.retirement_receipt_json.as_deref(),
     };
-    if stage == next_stage.as_str() {
-        let existing: CommitReceipt = existing_receipt_json
-            .ok_or(StoreError::MalformedRecord)
-            .and_then(|json| serde_json::from_str(json).map_err(StoreError::from))?;
-        return if existing == *receipt {
-            Ok(())
-        } else {
-            Err(StoreError::CommandPayloadConflict)
-        };
-    }
-    if stage != RoutineSendStage::Held.as_str() || existing_receipt_json.is_some() {
-        return Err(StoreError::InvalidTransition);
-    }
-    let sql = format!(
-        "UPDATE routine_send_operations SET stage=?1,{receipt_column}=?2,updated_at=?3
-         WHERE project_id=?4 AND held_delivery_id=?5 AND stage='held'"
-    );
-    let changed = transaction.execute(
-        &sql,
-        params![
-            next_stage.as_str(),
-            serde_json::to_string(receipt)?,
-            timestamp_text(Timestamp::now()),
-            project.to_string(),
-            delivery.to_string(),
-        ],
-    )?;
-    if changed != 1 {
-        return Err(StoreError::RevisionConflict);
-    }
-    Ok(())
+    persist_routine_held_resolution(
+        transaction,
+        project,
+        delivery,
+        &row.stage,
+        next_stage,
+        receipt_column,
+        existing_receipt_json,
+        receipt,
+    )
 }
 
 /// Checks the immutable intent and advances it in the caller's transaction, alongside the
@@ -294,21 +345,26 @@ pub(crate) fn advance_routine_send(
         return Err(StoreError::CommandPayloadConflict);
     }
     validate_stage_binding(&serde_json::from_str(&bindings_json)?, guard)?;
-    let allowed = match (stage.as_str(), guard.stage, next_stage) {
-        ("intent_recorded", RoutineSendStage::WorkCreated, RoutineSendStage::WorkCreated)
-        | (
+    let allowed = matches!(
+        (stage.as_str(), guard.stage, next_stage),
+        (
+            "intent_recorded",
+            RoutineSendStage::WorkCreated,
+            RoutineSendStage::WorkCreated
+        ) | (
             "intent_recorded",
             RoutineSendStage::Held,
             RoutineSendStage::Held | RoutineSendStage::GenerateAdmitted,
-        )
-        | (
+        ) | (
             "work_created",
             RoutineSendStage::GenerateAdmitted,
             RoutineSendStage::GenerateAdmitted,
+        ) | (
+            "held",
+            RoutineSendStage::Held,
+            RoutineSendStage::GenerateAdmitted
         )
-        | ("held", RoutineSendStage::Held, RoutineSendStage::GenerateAdmitted) => true,
-        _ => false,
-    };
+    );
     if !allowed {
         return Err(StoreError::InvalidRoutineSendIntent);
     }
@@ -415,6 +471,166 @@ fn valid_input_hash(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+struct RoutineSendBeginPlan {
+    bindings_json: String,
+    payload_hash: String,
+    held_delivery_id: Option<String>,
+}
+
+fn validate_routine_send_begin(
+    project: ProjectId,
+    payload_version: u32,
+    payload_json: &str,
+    bindings: &RoutineSendBindings,
+) -> Result<RoutineSendBeginPlan, StoreError> {
+    let bindings_json = serde_json::to_string(bindings)?;
+    let new_work_route =
+        bindings.create_work.is_some() && bindings.held.is_none() && bindings.generate.is_some();
+    let active_task_route =
+        bindings.create_work.is_none() && bindings.held.is_some() && bindings.generate.is_none();
+    let malformed_binding =
+        [
+            bindings.create_work.as_ref(),
+            bindings.held.as_ref(),
+            bindings.generate.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|binding| !valid_input_hash(&binding.input_hash))
+            || bindings.create_work.as_ref().is_some_and(|binding| {
+                binding.held_message.is_some() || binding.held_seat.is_some()
+            })
+            || bindings.generate.as_ref().is_some_and(|binding| {
+                binding.held_message.is_some() || binding.held_seat.is_some()
+            })
+            || bindings.held.as_ref().is_some_and(|binding| {
+                binding.held_message.as_ref().is_none_or(|message| {
+                    message.delivery.as_uuid().is_nil()
+                        || message.source.command != binding.command_id
+                        || message.source.actor != Actor::User
+                }) || binding.held_seat.is_none()
+            })
+            || (new_work_route
+                && bindings
+                    .create_work
+                    .as_ref()
+                    .map(|binding| binding.command_id)
+                    == bindings.generate.as_ref().map(|binding| binding.command_id));
+    if payload_version != 1
+        || payload_json.is_empty()
+        || payload_json.len() + bindings_json.len() > MAX_ROUTINE_SEND_PAYLOAD_BYTES
+        || !serde_json::from_str::<serde_json::Value>(payload_json)?.is_object()
+        || !(new_work_route || active_task_route)
+        || malformed_binding
+    {
+        return Err(StoreError::InvalidRoutineSendIntent);
+    }
+    let hash = payload_hash(
+        "routine_send.intent.v1",
+        &(project, payload_version, payload_json, &bindings_json),
+    )?
+    .as_str()
+    .to_owned();
+    let held_delivery_id = bindings
+        .held
+        .as_ref()
+        .and_then(|binding| binding.held_message.as_ref())
+        .map(|message| message.delivery.to_string());
+    Ok(RoutineSendBeginPlan {
+        bindings_json,
+        payload_hash: hash,
+        held_delivery_id,
+    })
+}
+
+fn ensure_routine_child_commands_available(
+    transaction: &Transaction<'_>,
+    bindings: &RoutineSendBindings,
+) -> Result<(), StoreError> {
+    for command_id in [
+        bindings.create_work.as_ref(),
+        bindings.held.as_ref(),
+        bindings.generate.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|binding| binding.command_id.to_string())
+    {
+        let receipt_exists: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM receipts WHERE command_id=?1)",
+            [&command_id],
+            |row| row.get(0),
+        )?;
+        let collision: bool = transaction.query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM routine_send_operations
+                WHERE json_extract(bindings_json,'$.create_work.command_id')=?1
+                   OR json_extract(bindings_json,'$.held.command_id')=?1
+                   OR json_extract(bindings_json,'$.generate.command_id')=?1
+             )",
+            [&command_id],
+            |row| row.get(0),
+        )?;
+        if receipt_exists || collision {
+            return Err(StoreError::CommandPayloadConflict);
+        }
+    }
+    Ok(())
+}
+
+fn ensure_routine_held_delivery_available(
+    transaction: &Transaction<'_>,
+    delivery_id: Option<&str>,
+) -> Result<(), StoreError> {
+    let Some(delivery_id) = delivery_id else {
+        return Ok(());
+    };
+    let already_recorded: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM held_deliveries WHERE id=?1)",
+        [delivery_id],
+        |row| row.get(0),
+    )?;
+    let already_reserved: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM routine_send_operations WHERE held_delivery_id=?1)",
+        [delivery_id],
+        |row| row.get(0),
+    )?;
+    if already_recorded || already_reserved {
+        return Err(StoreError::HeldDeliveryConflict);
+    }
+    Ok(())
+}
+
+fn insert_routine_send_intent(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    operation_id: CommandId,
+    payload_version: u32,
+    payload_json: &str,
+    bindings: &RoutineSendBindings,
+    plan: &RoutineSendBeginPlan,
+) -> Result<RoutineSendIntent, StoreError> {
+    ensure_routine_child_commands_available(transaction, bindings)?;
+    ensure_routine_held_delivery_available(transaction, plan.held_delivery_id.as_deref())?;
+    transaction.execute(
+        "INSERT INTO routine_send_operations(
+            operation_id,project_id,payload_version,payload_json,payload_hash,bindings_json,
+            held_delivery_id,stage,created_at,updated_at
+         ) VALUES(?1,?2,?3,?4,?5,?6,?7,'intent_recorded',?8,?8)",
+        params![
+            operation_id.to_string(),
+            project.to_string(),
+            i64::from(payload_version),
+            payload_json,
+            plan.payload_hash,
+            plan.bindings_json,
+            plan.held_delivery_id,
+            timestamp_text(Timestamp::now()),
+        ],
+    )?;
+    load_routine_send(transaction, project, operation_id)?.ok_or(StoreError::MalformedRecord)
+}
+
 /// Authorized view of one immutable routine-send operation and its authoritative Store receipts.
 /// Terminal payloads and receipts remain available for exact replay and audit until project
 /// deletion; no automatic retention interval is applied.
@@ -427,7 +643,7 @@ pub struct RoutineSendIntent {
     pub payload_hash: String,
     pub bindings: RoutineSendBindings,
     pub stage: RoutineSendStage,
-    /// Present after CreateWork commits; never means the lead received the request.
+    /// Present after `CreateWork` commits; never means the lead received the request.
     pub work_receipt: Option<CommitReceipt>,
     /// Present after a Held delivery is recorded; it does not prove provider dispatch.
     pub held_receipt: Option<CommitReceipt>,
@@ -455,40 +671,72 @@ pub struct RoutineSendPage {
     pub next: Option<RoutineSendCursor>,
 }
 
-fn routine_send_record(
-    operation_id: &str,
-    project: &str,
+struct RoutineSendDbRow {
+    operation_id: String,
+    project: String,
     payload_version: i64,
-    payload_json: &str,
-    payload_hash: &str,
-    bindings_json: &str,
-    stage: &str,
-    work_receipt_json: Option<&str>,
-    held_receipt_json: Option<&str>,
-    generate_receipt_json: Option<&str>,
-    retirement_receipt_json: Option<&str>,
-    created_at: &str,
-    updated_at: &str,
-) -> Result<RoutineSendIntent, StoreError> {
+    payload_json: String,
+    payload_hash: String,
+    bindings_json: String,
+    stage: String,
+    work_receipt_json: Option<String>,
+    held_receipt_json: Option<String>,
+    generate_receipt_json: Option<String>,
+    retirement_receipt_json: Option<String>,
+    created_at: String,
+    updated_at: String,
+    sequence: i64,
+}
+
+impl RoutineSendDbRow {
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            operation_id: row.get(0)?,
+            project: row.get(1)?,
+            payload_version: row.get(2)?,
+            payload_json: row.get(3)?,
+            payload_hash: row.get(4)?,
+            bindings_json: row.get(5)?,
+            stage: row.get(6)?,
+            work_receipt_json: row.get(7)?,
+            held_receipt_json: row.get(8)?,
+            generate_receipt_json: row.get(9)?,
+            retirement_receipt_json: row.get(10)?,
+            created_at: row.get(11)?,
+            updated_at: row.get(12)?,
+            sequence: row.get(13)?,
+        })
+    }
+}
+
+fn routine_send_record(row: RoutineSendDbRow) -> Result<RoutineSendIntent, StoreError> {
     Ok(RoutineSendIntent {
-        operation_id: super::parse_id(operation_id)?,
-        project: super::parse_id(project)?,
-        payload_version: u32::try_from(payload_version)
+        operation_id: super::parse_id(&row.operation_id)?,
+        project: super::parse_id(&row.project)?,
+        payload_version: u32::try_from(row.payload_version)
             .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-        payload_json: payload_json.to_owned(),
-        payload_hash: payload_hash.to_owned(),
-        bindings: serde_json::from_str(bindings_json)?,
-        stage: RoutineSendStage::parse(stage)?,
-        work_receipt: work_receipt_json.map(serde_json::from_str).transpose()?,
-        held_receipt: held_receipt_json.map(serde_json::from_str).transpose()?,
-        generate_receipt: generate_receipt_json
+        payload_json: row.payload_json,
+        payload_hash: row.payload_hash,
+        bindings: serde_json::from_str(&row.bindings_json)?,
+        stage: RoutineSendStage::parse(&row.stage)?,
+        work_receipt: row
+            .work_receipt_json
             .map(serde_json::from_str)
             .transpose()?,
-        retirement_receipt: retirement_receipt_json
+        held_receipt: row
+            .held_receipt_json
             .map(serde_json::from_str)
             .transpose()?,
-        created_at: parse_timestamp(created_at)?,
-        updated_at: parse_timestamp(updated_at)?,
+        generate_receipt: row
+            .generate_receipt_json
+            .map(serde_json::from_str)
+            .transpose()?,
+        retirement_receipt: row
+            .retirement_receipt_json
+            .map(serde_json::from_str)
+            .transpose()?,
+        created_at: parse_timestamp(&row.created_at)?,
+        updated_at: parse_timestamp(&row.updated_at)?,
     })
 }
 
@@ -502,149 +750,38 @@ fn load_routine_send(
     project: ProjectId,
     operation_id: CommandId,
 ) -> Result<Option<RoutineSendIntent>, StoreError> {
-    let raw: Option<(
-        String,
-        String,
-        i64,
-        String,
-        String,
-        String,
-        String,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        String,
-        String,
-        i64,
-    )> = transaction
+    let raw: Option<RoutineSendDbRow> = transaction
         .query_row(
             &format!("{ROUTINE_SEND_SELECT} WHERE project_id=?1 AND operation_id=?2"),
             params![project.to_string(), operation_id.to_string()],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                    row.get(7)?,
-                    row.get(8)?,
-                    row.get(9)?,
-                    row.get(10)?,
-                    row.get(11)?,
-                    row.get(12)?,
-                    row.get(13)?,
-                ))
-            },
+            RoutineSendDbRow::read,
         )
         .optional()?;
-    raw.map(|row| {
-        routine_send_record(
-            &row.0,
-            &row.1,
-            row.2,
-            &row.3,
-            &row.4,
-            &row.5,
-            &row.6,
-            row.7.as_deref(),
-            row.8.as_deref(),
-            row.9.as_deref(),
-            row.10.as_deref(),
-            &row.11,
-            &row.12,
-        )
-    })
-    .transpose()
+    raw.map(routine_send_record).transpose()
 }
 
 impl Store {
     /// Durably records an immutable routine-send plan before any work or delivery side effect.
     /// Exact retries return the existing stage. Reusing the operation ID for a changed payload
     /// fails with `CommandPayloadConflict`.
+    ///
+    /// # Errors
+    /// Returns an error if the request is malformed, the operation ID conflicts, the project is
+    /// unavailable, or persistence fails.
     pub fn begin_routine_send(
         &self,
         input: BeginRoutineSendInput,
         operation: &ProjectOperationRef,
     ) -> Result<RoutineSendIntent, StoreError> {
+        let BeginRoutineSendInput {
+            operation_id,
+            payload_version,
+            payload_json,
+            bindings,
+        } = input;
         let project = operation.project();
         let _operation_use = operation.enter(self, project)?;
-        let bindings_json = serde_json::to_string(&input.bindings)?;
-        let new_work_route = input.bindings.create_work.is_some()
-            && input.bindings.held.is_none()
-            && input.bindings.generate.is_some();
-        let active_task_route = input.bindings.create_work.is_none()
-            && input.bindings.held.is_some()
-            && input.bindings.generate.is_none();
-        if input.payload_version != 1
-            || input.payload_json.is_empty()
-            || input.payload_json.len() + bindings_json.len() > MAX_ROUTINE_SEND_PAYLOAD_BYTES
-            || !serde_json::from_str::<serde_json::Value>(&input.payload_json)?.is_object()
-            || !(new_work_route || active_task_route)
-            || [
-                input.bindings.create_work.as_ref(),
-                input.bindings.held.as_ref(),
-                input.bindings.generate.as_ref(),
-            ]
-            .into_iter()
-            .flatten()
-            .any(|binding| !valid_input_hash(&binding.input_hash))
-            || input
-                .bindings
-                .create_work
-                .as_ref()
-                .is_some_and(|binding| binding.held_message.is_some())
-            || input
-                .bindings
-                .generate
-                .as_ref()
-                .is_some_and(|binding| binding.held_message.is_some())
-            || input.bindings.held.as_ref().is_some_and(|binding| {
-                binding.held_message.as_ref().is_none_or(|message| {
-                    message.delivery.as_uuid().is_nil()
-                        || message.source.command != binding.command_id
-                        || message.source.actor != super::Actor::User
-                }) || binding.held_seat.is_none()
-            })
-            || input
-                .bindings
-                .create_work
-                .as_ref()
-                .is_some_and(|binding| binding.held_seat.is_some())
-            || input
-                .bindings
-                .generate
-                .as_ref()
-                .is_some_and(|binding| binding.held_seat.is_some())
-            || (new_work_route
-                && input
-                    .bindings
-                    .create_work
-                    .as_ref()
-                    .map(|binding| binding.command_id)
-                    == input
-                        .bindings
-                        .generate
-                        .as_ref()
-                        .map(|binding| binding.command_id))
-        {
-            return Err(StoreError::InvalidRoutineSendIntent);
-        }
-        let hash = payload_hash(
-            "routine_send.intent.v1",
-            &(
-                project,
-                input.payload_version,
-                &input.payload_json,
-                &bindings_json,
-            ),
-        )?;
-        let hash_text = hash.as_str();
-        let version = i64::from(input.payload_version);
-        let now = timestamp_text(Timestamp::now());
+        let plan = validate_routine_send_begin(project, payload_version, &payload_json, &bindings)?;
 
         self.with_connection(|connection| {
             let transaction =
@@ -657,12 +794,12 @@ impl Store {
             if !project_exists {
                 return Err(StoreError::ProjectNotFound);
             }
-            let existing = load_routine_send(&transaction, project, input.operation_id)?;
+            let existing = load_routine_send(&transaction, project, operation_id)?;
             if let Some(existing) = existing {
-                if existing.payload_version != input.payload_version
-                    || existing.payload_hash != hash_text
-                    || existing.payload_json != input.payload_json
-                    || existing.bindings != input.bindings
+                if existing.payload_version != payload_version
+                    || existing.payload_hash != plan.payload_hash
+                    || existing.payload_json != payload_json
+                    || existing.bindings != bindings
                 {
                     return Err(StoreError::CommandPayloadConflict);
                 }
@@ -672,94 +809,31 @@ impl Store {
             let operation_project: Option<String> = transaction
                 .query_row(
                     "SELECT project_id FROM routine_send_operations WHERE operation_id=?1",
-                    [input.operation_id.to_string()],
+                    [operation_id.to_string()],
                     |row| row.get(0),
                 )
                 .optional()?;
             if operation_project.is_some() {
                 return Err(StoreError::CommandPayloadConflict);
             }
-            let child_command_ids = [
-                input.bindings.create_work.as_ref(),
-                input.bindings.held.as_ref(),
-                input.bindings.generate.as_ref(),
-            ]
-            .into_iter()
-            .flatten()
-            .map(|binding| binding.command_id.to_string())
-            .collect::<Vec<_>>();
-            for child_command_id in child_command_ids {
-                let receipt_exists: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM receipts WHERE command_id=?1)",
-                    [&child_command_id],
-                    |row| row.get(0),
-                )?;
-                if receipt_exists {
-                    return Err(StoreError::CommandPayloadConflict);
-                }
-                let collision: bool = transaction.query_row(
-                    "SELECT EXISTS(
-                        SELECT 1 FROM routine_send_operations
-                        WHERE json_extract(bindings_json,'$.create_work.command_id')=?1
-                           OR json_extract(bindings_json,'$.held.command_id')=?1
-                           OR json_extract(bindings_json,'$.generate.command_id')=?1
-                     )",
-                    [&child_command_id],
-                    |row| row.get(0),
-                )?;
-                if collision {
-                    return Err(StoreError::CommandPayloadConflict);
-                }
-            }
-            let held_delivery_id = input
-                .bindings
-                .held
-                .as_ref()
-                .and_then(|binding| binding.held_message.as_ref())
-                .map(|message| message.delivery.to_string());
-            if let Some(delivery_id) = &held_delivery_id {
-                let already_recorded: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM held_deliveries WHERE id=?1)",
-                    [delivery_id],
-                    |row| row.get(0),
-                )?;
-                if already_recorded {
-                    return Err(StoreError::HeldDeliveryConflict);
-                }
-                let already_reserved: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM routine_send_operations WHERE held_delivery_id=?1)",
-                    [delivery_id],
-                    |row| row.get(0),
-                )?;
-                if already_reserved {
-                    return Err(StoreError::HeldDeliveryConflict);
-                }
-            }
-            transaction.execute(
-                "INSERT INTO routine_send_operations(
-                    operation_id,project_id,payload_version,payload_json,payload_hash,bindings_json,
-                    held_delivery_id,stage,
-                    created_at,updated_at
-                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,'intent_recorded',?8,?8)",
-                params![
-                    input.operation_id.to_string(),
-                    project.to_string(),
-                    version,
-                    input.payload_json,
-                    hash_text,
-                    bindings_json,
-                    held_delivery_id,
-                    now,
-                ],
+            let record = insert_routine_send_intent(
+                &transaction,
+                project,
+                operation_id,
+                payload_version,
+                &payload_json,
+                &bindings,
+                &plan,
             )?;
-            let record = load_routine_send(&transaction, project, input.operation_id)?
-                .ok_or(StoreError::MalformedRecord)?;
             transaction.commit()?;
             Ok(record)
         })
     }
 
     /// Loads one operation only through an authorized project operation reference.
+    ///
+    /// # Errors
+    /// Returns an error if the operation permit is invalid or the persisted record is malformed.
     pub fn get_routine_send(
         &self,
         operation_id: CommandId,
@@ -779,6 +853,10 @@ impl Store {
     /// New intents receive greater insertion sequences and may appear on later pages; operations
     /// reaching `GenerateAdmitted` disappear. Restart from no cursor after draining to discover
     /// later inserts. A missing record is not evidence that no provider dispatch occurred.
+    ///
+    /// # Errors
+    /// Returns an error if the page size is invalid, the operation permit is invalid, or a stored
+    /// record cannot be decoded.
     pub fn list_unresolved_routine_sends(
         &self,
         after: Option<RoutineSendCursor>,
@@ -803,24 +881,7 @@ impl Store {
             ))?;
             let rows = statement.query_map(
                 params![project.to_string(), after_sequence, page_limit],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, String>(6)?,
-                        row.get::<_, Option<String>>(7)?,
-                        row.get::<_, Option<String>>(8)?,
-                        row.get::<_, Option<String>>(9)?,
-                        row.get::<_, Option<String>>(10)?,
-                        row.get::<_, String>(11)?,
-                        row.get::<_, String>(12)?,
-                        row.get::<_, i64>(13)?,
-                    ))
-                },
+                RoutineSendDbRow::read,
             )?;
             let mut records = rows.collect::<Result<Vec<_>, _>>()?;
             let has_more = records.len() > limit;
@@ -828,29 +889,13 @@ impl Store {
                 records.truncate(limit);
             }
             let next_sequence = if has_more {
-                records.last().map(|row| row.13)
+                records.last().map(|row| row.sequence)
             } else {
                 None
             };
             let items = records
                 .into_iter()
-                .map(|row| {
-                    routine_send_record(
-                        &row.0,
-                        &row.1,
-                        row.2,
-                        &row.3,
-                        &row.4,
-                        &row.5,
-                        &row.6,
-                        row.7.as_deref(),
-                        row.8.as_deref(),
-                        row.9.as_deref(),
-                        row.10.as_deref(),
-                        &row.11,
-                        &row.12,
-                    )
-                })
+                .map(routine_send_record)
                 .collect::<Result<Vec<_>, _>>()?;
             let next = next_sequence.map(|sequence| RoutineSendCursor { sequence });
             Ok(RoutineSendPage {
@@ -1554,7 +1599,7 @@ mod tests {
         );
         assert_eq!(
             store
-                .create_work_for_routine(operation_id, &begun.payload_hash, create_work, operation,)
+                .create_work_for_routine(operation_id, &begun.payload_hash, create_work, &operation)
                 .unwrap(),
             created,
             "exact CreateWork retry must return its original receipt"
@@ -1927,7 +1972,7 @@ mod tests {
             std::thread::spawn(move || {
                 let permit = store.begin_project_operation(project).unwrap();
                 barrier.wait();
-                store.begin_routine_send(input, permit.as_ref()).unwrap()
+                store.begin_routine_send(input, &permit.as_ref()).unwrap()
             })
         });
         let [left_handle, right_handle] = results;

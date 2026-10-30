@@ -11,7 +11,7 @@ use super::{
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize)]
+#[derive(Clone, Copy, Serialize)]
 struct RoutineAdmissionBinding<'a> {
     command_id: CommandId,
     external_payload_hash: &'a GeneratePayloadHashV1,
@@ -93,6 +93,9 @@ impl Store {
     /// Computes the canonical semantic Generate commitment Runtime freezes before admission.
     /// Renewable holder/expiry values are deliberately excluded; Store validates the current
     /// lease on first admission and exact replay returns the prior receipt without reactivation.
+    ///
+    /// # Errors
+    /// Returns an error if the semantic input cannot be serialized into its canonical commitment.
     #[allow(clippy::too_many_arguments)]
     pub fn routine_generate_stage_binding(
         command_id: CommandId,
@@ -125,6 +128,9 @@ impl Store {
     }
 
     /// Computes the canonical user-message admission commitment Runtime freezes before delivery.
+    ///
+    /// # Errors
+    /// Returns an error if the semantic input cannot be serialized into its canonical commitment.
     #[allow(clippy::too_many_arguments)]
     pub fn routine_seat_message_stage_binding(
         command_id: CommandId,
@@ -255,6 +261,10 @@ impl Store {
     }
 
     /// Atomically admits a routine-bound Generate and advances its durable operation receipt.
+    ///
+    /// # Errors
+    /// Returns an error if the operation binding conflicts, admission is stale or unauthorized,
+    /// or persistence fails.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub fn admit_generate_for_routine(
         &self,
@@ -444,6 +454,10 @@ impl Store {
     }
 
     /// Atomically admits a routine-bound seat message and records its Held or Generate receipt.
+    ///
+    /// # Errors
+    /// Returns an error if the operation binding conflicts, admission is stale or unauthorized,
+    /// or persistence fails.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub fn admit_seat_message_for_routine(
         &self,
