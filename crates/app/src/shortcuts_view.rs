@@ -873,7 +873,40 @@ fn render_row(
     } else {
         row
     };
-    let left = div()
+    let left = render_row_description(binding, id, conflict, pending_conflict, notice, theme);
+    let result = row.child(left);
+    render_row_actions(
+        result,
+        ShortcutRow {
+            binding,
+            display,
+            keystroke,
+            conflict,
+            edit,
+            selected,
+            undo,
+            notice,
+        },
+        customized,
+        theme,
+        weak,
+        &ConflictFocus {
+            window,
+            swap: swap_focus,
+            cancel: cancel_focus,
+        },
+    )
+}
+
+fn render_row_description(
+    binding: &'static ActionBinding,
+    id: ActionId,
+    conflict: Option<(ActionId, ActionId)>,
+    pending_conflict: Option<(ActionId, ActionId)>,
+    notice: Option<&str>,
+    theme: &Theme,
+) -> gpui::Div {
+    div()
         .flex_1()
         .flex()
         .flex_col()
@@ -907,29 +940,7 @@ fn render_row(
                     .text_color(theme.status_error)
                     .child(notice.to_owned()),
             )
-        });
-    let result = row.child(left);
-    render_row_actions(
-        result,
-        ShortcutRow {
-            binding,
-            display,
-            keystroke,
-            conflict,
-            edit,
-            selected,
-            undo,
-            notice,
-        },
-        customized,
-        theme,
-        weak,
-        &ConflictFocus {
-            window,
-            swap: swap_focus,
-            cancel: cancel_focus,
-        },
-    )
+        })
 }
 
 fn render_conflict_hint(theme: &Theme) -> gpui::Div {
@@ -977,8 +988,8 @@ fn render_row_actions(
     }
     result = result.child(render_shortcut_chip(
         row.binding,
-        row.display,
-        row.keystroke,
+        &row.display,
+        row.keystroke.as_ref(),
         recording,
         theme,
         weak,
@@ -1062,8 +1073,8 @@ fn render_conflict_detail(
 
 fn render_shortcut_chip(
     binding: &ActionBinding,
-    display: String,
-    keystroke: Option<Keystroke>,
+    display: &str,
+    keystroke: Option<&Keystroke>,
     recording: bool,
     theme: &Theme,
     weak: &gpui::WeakEntity<ShortcutsView>,
@@ -1078,13 +1089,12 @@ fn render_shortcut_chip(
     };
     let button = Button::new(format!("shortcut-chip-{}", binding.id.key()))
         .min_w(px(CONTROL_HEIGHT_SM))
-        .when_some(label, |button, label| button.label(label))
-        .when_some(
-            keystroke.clone().filter(|_| !recording),
-            |button, stroke| button.child(Kbd::new(stroke)),
-        )
+        .when_some(label, Button::label)
+        .when_some(keystroke.filter(|_| !recording), |button, stroke| {
+            button.child(Kbd::new(stroke.clone()))
+        })
         .when(keystroke.is_none() && !recording, |button| {
-            button.label(display.clone())
+            button.label(display.to_owned())
         })
         .accessibility_label(if recording {
             format!("Recording shortcut for {}", binding.label)
@@ -1164,10 +1174,10 @@ fn spoken_keystroke_label(stroke: &Keystroke) -> String {
         key if key.len() == 1 => key.to_uppercase(),
         key => {
             let mut chars = key.chars();
-            chars
-                .next()
-                .map(|first| format!("{}{}", first.to_uppercase(), chars.as_str()))
-                .unwrap_or_else(|| key.to_owned())
+            chars.next().map_or_else(
+                || key.to_owned(),
+                |first| format!("{}{}", first.to_uppercase(), chars.as_str()),
+            )
         }
     };
     parts.push(key);
