@@ -333,6 +333,12 @@ fn model_menu_preserves_keyboard_target_across_refresh_and_falls_back_when_disab
             2,
             "unsaved keyboard target survives transient loading"
         );
+        menu.update(cx, |menu, cx| menu.step(false, cx));
+        assert_eq!(
+            menu.read(cx).selected,
+            1,
+            "restore saved target for navigation checks"
+        );
     });
     assert_navigation_skips_disabled_routes(&view, window);
     refresh_menu_after_credential_timeout(&view, menu_id, window, 1, false, true);
