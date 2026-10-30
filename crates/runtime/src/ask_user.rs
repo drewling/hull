@@ -70,6 +70,7 @@ pub(super) fn tool_registration(
             },
             "options": {
                 "type": "array",
+                "description": "Provide at least two distinct choices for the Inbox question.",
                 "maxItems": MAX_OPTIONS,
                 "items": {
                     "type": "string",
@@ -219,7 +220,9 @@ impl RuntimeTool for AskUserTool {
             let run = context.run.run;
             let operation_for_store = operation.clone();
             let result = tokio::select! {
-                () = cancellation.cancelled() => return Ok(ToolOutcome::Cancelled),
+                () = cancellation.cancelled() => {
+                    return Ok(unknown_outcome());
+                },
                 result = store_workers.call_for_run(
                     store,
                     operation.clone(),
@@ -247,10 +250,7 @@ impl RuntimeTool for AskUserTool {
                     "runtime_unavailable",
                     "The Inbox service is no longer available.",
                 )),
-                Err(_) => Ok(tool_error(
-                    "decision_not_recorded",
-                    "The Inbox question could not be recorded.",
-                )),
+                Err(_) => Ok(unknown_outcome()),
             }
         })
     }
@@ -388,9 +388,21 @@ fn store_error(error: &StoreError) -> ToolOutcome {
             "This tool call conflicts with an existing Inbox request.",
         );
     }
+    if error.is_kind(&StoreError::InvalidDecision)
+        || error.is_kind(&StoreError::InvalidDecisionState)
+    {
+        return tool_error(
+            "invalid_question",
+            "The Inbox question is not valid for this project.",
+        );
+    }
+    unknown_outcome()
+}
+
+fn unknown_outcome() -> ToolOutcome {
     tool_error(
-        "decision_not_recorded",
-        "The Inbox question could not be recorded.",
+        "outcome_unknown",
+        "The Inbox outcome is unknown. Check the Inbox before retrying this ask.",
     )
 }
 
@@ -550,6 +562,14 @@ mod tests {
                     "unexpected": true
                 }}]
             })
+        ));
+    }
+
+    #[test]
+    fn ask_user_unclassified_store_failures_do_not_claim_the_decision_was_not_recorded() {
+        assert!(matches!(
+            store_error(&StoreError::RecoveryRequired),
+            ToolOutcome::Error { code, .. } if code == "outcome_unknown"
         ));
     }
 }
