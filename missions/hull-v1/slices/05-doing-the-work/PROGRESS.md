@@ -5,6 +5,16 @@ State 2026-10-28: in progress.
 ## Current state
 Release-app takeover and handback follow-up waits on ui-impl's Take control/Hand back palette dispatch, then core-qa's re-proof; PR #795 includes project-lead Routine intent routing, stable target discovery, and crash-safe payload/schema fixes in the current local branch. Post-merge Runtime and App strict checks and full suites pass; the updated branch is ready to push and await exact-head CI. Full model-backed acceptance and scheduler catch-up remain separate gaps.
 
+## Routines user journey checks
+
+Target checks for the next routine code PR, not claims of existing proof. Use disposable project data and an injected clock for missed-run and failure paths. Capture through the authorized QA route.
+
+- **Empty:** Open Routines for a project with none. See "No routines yet" and a usable New routine action; invoking it starts creation without scheduling anything by itself.
+- **Enabled and paused:** With one enabled and one paused routine, each row names its routine and visibly distinguishes Active from Paused. Pause and resume update only the selected routine after the action succeeds.
+- **Next run:** An enabled routine with a known schedule shows its next occurrence and time zone from its saved schedule. A paused, unresolved or unavailable schedule does not display a fabricated next run; show the corresponding truthful state.
+- **Missed run:** With the app stopped or the machine asleep in a controlled fixture, advance past multiple scheduled times and resume. Verify the latest eligible occurrence within the inclusive 24-hour window is admitted once, earlier missed times are recorded as coalesced or skipped, and paused times do not become catch-up work. Inspect the actual occurrence history and work receipt, not just the next-run label; no execution is claimed while asleep or quit. Overlap and human-control holds follow the scheduler contract and are not silently dispatched.
+- **Failure:** Inject a list or schedule-preview failure. Show a truthful unavailable or error state and an actionable retry where supported, without losing existing routine data or claiming a run succeeded. On retry success, show refreshed data. Execution failure must be shown only when recorded as a failure.
+
 ## Built
 
 - Core and Store: work, decisions, routine definitions, immutable revisions and occurrences, execution admission, replay and fencing. Store lifecycle history includes each routine's latest terminal success or failure timestamp, while uncertain and interrupted outcomes remain excluded from that summary.
