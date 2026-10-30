@@ -53,6 +53,13 @@ pub fn parse_args(args: &[String]) -> Result<CliRequest, CliError> {
                 routine: (*routine).to_owned(),
             },
             ["inbox"] => CliCommand::Inbox,
+            ["presence", "set", "away"] => CliCommand::PresenceSet {
+                mode: hull_core::PresenceMode::Away,
+            },
+            ["presence", "set", "present"] => CliCommand::PresenceSet {
+                mode: hull_core::PresenceMode::Present,
+            },
+            ["briefing"] => CliCommand::Briefing,
             ["voice", "install"] => CliCommand::VoiceInstall,
             ["inbox", "answer", decision, option] => CliCommand::InboxAnswer {
                 decision: (*decision).to_owned(),
@@ -291,7 +298,7 @@ fn parse_u64(value: &str, label: &str) -> Result<u64, CliError> {
 
 #[must_use]
 pub fn usage() -> &'static str {
-    "Usage: hull [--json] -p [PROMPT] [--output-format stream-json] | run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID usage [--limit N] [--after CURSOR_JSON] | seat ID context [--system-prompt TEXT] [--append-system-prompt TEXT] | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID retry TASK_ID | seat ID stop | seat ID undo | seat ID turn-limit N|unlimited|default | task input TASK_ID [--project ID] | projects | mission create NAME | mission list | mission slice MISSION_ID NAME | work create [--seat ID] [--project ID] PROMPT | work list [--project ID] | work status TASK_ID [--project ID] | routine create DEFINITION.json | routine list | routine pause ROUTINE_ID | routine run-now ROUTINE_ID | inbox [answer DECISION OPTION [RESPONSE]] | voice install"
+    "Usage: hull [--json] -p [PROMPT] [--output-format stream-json] | run [--idle-after-seconds N] | status | seats | seat ID transcript | seat ID usage [--limit N] [--after CURSOR_JSON] | seat ID context [--system-prompt TEXT] [--append-system-prompt TEXT] | seat ID send [--route ID] [--source FILE] [--effort LEVEL] [--max-output-tokens N] TEXT | seat ID retry TASK_ID | seat ID stop | seat ID undo | seat ID turn-limit N|unlimited|default | task input TASK_ID [--project ID] | projects | mission create NAME | mission list | mission slice MISSION_ID NAME | work create [--seat ID] [--project ID] PROMPT | work list [--project ID] | work status TASK_ID [--project ID] | routine create DEFINITION.json | routine list | routine pause ROUTINE_ID | routine run-now ROUTINE_ID | inbox [answer DECISION OPTION [RESPONSE]] | presence set away|present | briefing | voice install"
 }
 
 #[cfg(test)]
