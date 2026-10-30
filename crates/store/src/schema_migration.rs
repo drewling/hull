@@ -568,7 +568,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
                  operation_id TEXT NOT NULL UNIQUE,
                  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
                  payload_version INTEGER NOT NULL CHECK(payload_version > 0),
-                 payload_json TEXT NOT NULL,
+                 payload_json TEXT,
                  payload_hash TEXT NOT NULL,
                  bindings_json TEXT NOT NULL,
                  held_delivery_id TEXT UNIQUE,
@@ -580,17 +580,22 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
                  retirement_receipt_json TEXT,
                  created_at TEXT NOT NULL,
                  updated_at TEXT NOT NULL,
-                 CHECK((stage='intent_recorded' AND work_receipt_json IS NULL
+                 CHECK((stage='intent_recorded' AND payload_json IS NOT NULL
+                            AND work_receipt_json IS NULL
                             AND held_receipt_json IS NULL AND generate_receipt_json IS NULL
                             AND retirement_receipt_json IS NULL)
-                    OR (stage='work_created' AND work_receipt_json IS NOT NULL
+                    OR (stage='work_created' AND payload_json IS NOT NULL
+                            AND work_receipt_json IS NOT NULL
                             AND held_receipt_json IS NULL AND generate_receipt_json IS NULL
                             AND retirement_receipt_json IS NULL)
-                    OR (stage='held' AND held_receipt_json IS NOT NULL
+                    OR (stage='held' AND payload_json IS NOT NULL
+                            AND held_receipt_json IS NOT NULL
                             AND generate_receipt_json IS NULL AND retirement_receipt_json IS NULL)
-                    OR (stage='generate_admitted' AND generate_receipt_json IS NOT NULL
+                    OR (stage='generate_admitted' AND payload_json IS NULL
+                            AND generate_receipt_json IS NOT NULL
                             AND retirement_receipt_json IS NULL)
-                    OR (stage='retired' AND held_receipt_json IS NOT NULL
+                    OR (stage='retired' AND payload_json IS NULL
+                            AND held_receipt_json IS NOT NULL
                             AND generate_receipt_json IS NULL AND retirement_receipt_json IS NOT NULL))
              );
              CREATE INDEX routine_send_operations_unresolved
