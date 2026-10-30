@@ -412,7 +412,7 @@ impl SeatView {
         let model_picker = self.model_picker.read(cx);
         let recovery =
             super::compact_recovery::is_explicit_recovery(self.editor.read(cx).value().as_ref());
-        let composer = ComposerPill::new(ComposerPillProps {
+        ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
             editor: self.editor.clone(),
             input_label: format!("Message {}", self.seat.display_name),
@@ -485,8 +485,7 @@ impl SeatView {
                 this.handle_voice_key_down(event, window, cx);
             }))),
             ..Self::composer_handlers(cx)
-        });
-        composer
+        })
     }
 }
 
