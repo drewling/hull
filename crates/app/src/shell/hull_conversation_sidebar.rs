@@ -26,6 +26,7 @@ pub(super) fn row(
         "Hull conversation"
     };
     let mut row = HullRow::new(id, theme)
+        .debug_selector(|| id.to_owned())
         .selected(active)
         .track_focus(&focus)
         .focusable()
