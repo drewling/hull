@@ -68,3 +68,9 @@ Hull has about 20 named actions, so use Zeron's grouped list, not Zed's six-colu
 ## Evidence for the PR
 
 Window-only captures, light and dark, at 900 and 1600: default, recording with its inline hint, pending conflict with Swap/Cancel, a file conflict, no filter match, and file error. Include an AE-diffed before and after for a rebind made by keyboard only.
+
+## Exact values for S1 and S5 (UI1)
+
+- **S1 title.** Page title "Settings", `PAGE_TITLE_SIZE`, `PAGE_TITLE_LINE`, semibold, `text`. Under it the first section heading "Shortcuts" `TITLE_SIZE` semibold `text`, `mt(spacing::LG)`, with the muted instruction line under it (`BODY_SIZE`, `spacing::XXS`). The header button "Open keymap file" is on the section heading line, right aligned. The window or tab title also reads "Settings". If a direct Shortcuts destination is added later, only then is the page title "Shortcuts".
+- **S5 group labels.** General, Work, Seat, Inbox, Navigation: `META_SIZE`, `text_muted`, semibold, not uppercase, `mt(spacing::LG)` above the first group-after-the-first and `mb(spacing::XS)` below. The first group sits `spacing::MD` under the section heading. Rows keep `BODY_SIZE` `text`, so the label is quieter than its rows.
+- **Check.** Light and dark, one frame each, at 900 and 1600 wide, group labels visibly lighter than row text.

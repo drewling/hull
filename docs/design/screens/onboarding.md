@@ -93,3 +93,39 @@ Smallest increment, in this order, each one shippable:
 3. **First work.** Step 3 inline field sends the first ask to Hull, the primary surface.
 
 Evidence needed per increment: window-only light and dark frames at the candidate head for fresh, step done, picker or provider failure. Mark fixtures SIMULATED unless from a real fresh host.
+
+## Exact values for UI1 (build from these, no guessing)
+
+Tokens come from `theme.rs`. New tokens are marked NEW and go in `theme.rs`. Words are product-partner's final copy above.
+
+**Page.** Column 560 px wide, 40 px side padding, centred, 96 px top padding, `bg`. Column items are separated by `spacing::LG` (24). Title "Start your first team" `PAGE_TITLE_SIZE` semibold `text`, one line, then `spacing::XS` and the intro `BODY_SIZE` `text_muted`, wrapping to the column.
+
+**Active step block** (first undone step only), `mt(spacing::XL)`:
+- Step name `TITLE_SIZE` semibold `text`. Under it, `spacing::XXS` gap, one `BODY_SIZE` `text_muted` line.
+- Control area `mt(spacing::MD)`. Primary button full width, `ONBOARDING_PRIMARY_HEIGHT` 36 px (NEW, `CONTROL_HEIGHT` + 8), `CONTROL_RADIUS`, kit primary, label `BODY_SIZE` medium `on_accent`. Hover, pressed, focus come from the kit primary. Disabled is the kit disabled primary, label unchanged, reason line under it.
+- Reason or status line under the control, `mt(spacing::XS)`, `META_SIZE`. Colours: info `text_muted`, failure `status_error`, needs sign in `status_waiting`.
+
+**Later steps.** One line each under the active block, `mt(spacing::MD)`, `META_SIZE` `text_muted`, no icon, no hairline. Done steps sit above the active block, one line, `META_SIZE` `text_muted`, a 12 px `Check` icon in `text_muted`, `spacing::ICON_GAP` to the text, result in `text` ("my-folder", "Anthropic connected"). Done lines are `h(20)`, stacked with `spacing::XXS`.
+
+**Skip.** Per-step "Skip" and the footer "Skip setup" are text-only, `META_SIZE`, `text_muted`, hover `text`, focus uses the shared `keyboard_focus_ring`, `CONTROL_RADIUS`, 24 px hit height, `px(spacing::XS)`. Per-step Skip sits right-aligned on the step name line. "Skip setup" is the last item, centred, `mt(spacing::XL)`. A skipped step shows "Skipped" `META_SIZE` `text_faint` and a "Do now" text link in the same style.
+
+**Provider step, five states.** The control and status line change, the block layout does not. Provider name is from the connect outcome, never guessed.
+
+| State | Primary control | Status line (META) |
+|---|---|---|
+| Not connected | primary "Connect" | none, the sentence under the step name explains it |
+| Connecting | primary "Connecting…" disabled, `WAITING_MARK_INLINE_SIZE` waiting mark left of the label, `spacing::ICON_GAP` | muted "Connecting…" only if the label is not enough, show Cancel (quiet link, right of the status) only if the flow can cancel |
+| Connected | block collapses to a done line "{provider} connected" | if the default route is unchanged, the done line carries a second muted line "Your current route is unchanged." and an outline small "Use {provider}" only if the real route action exists |
+| Failed | outline "Retry" (not primary), "Skip" stays | `status_error`: "Could not connect {provider}. Try again." plus a safe reason on the next line, `text_muted`, when known |
+| Sign in again | primary "Sign in" when supported | `status_waiting`: "Sign in to {provider} again." |
+| Connected, refresh failed | done line "{provider} connected" | `status_waiting`: "{provider} connected, but provider settings could not refresh." and a ghost small "Refresh settings" when that action exists |
+
+**Add project failures.** Under the primary, `META_SIZE` `status_error`: "Could not open the folder picker." with outline small "Retry" to the right, same line when it fits. Cancel shows nothing.
+
+**Step 3.** Composer-style field in the block: `raised` fill, 1 px `border`, `SURFACE_RADIUS`, `p(spacing::SM)`, `COMPOSER_INPUT_SIZE`, min height 72, placeholder "What should the team do?". Send is the 28 px round accent button bottom right, as in Hull chat. Disabled hint "Add a project first" `META_SIZE` `text_muted` under the field.
+
+**Runtime unavailable.** Replaces the whole block: "Hull's runtime is not running." `TITLE_SIZE` semibold, outline "Retry" under it, `spacing::MD`.
+
+**Focus and keyboard.** Tab order: active primary, active Skip, later-step "Do now" links, "Skip setup". Focus starts on the active primary. Enter activates. Esc closes only an inline provider panel. Tooltips: none needed, every control is labelled. Accessible name for done lines "Add a project, done, {folder}".
+
+**Frames.** Window-only light and dark: fresh, project done, provider failed, provider sign in again, narrow (about 700 px).
