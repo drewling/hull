@@ -28,6 +28,8 @@ Live calls that still shape the build. Older history is in git. Add new entries 
 
 ## User model and autonomy
 
+- **2026-10-30 Inbox learning starts forward.** New sources and re-enabled learning start at the recorded project journal head, with no automatic backfill while learning was off. An explicit later user action can opt into historical evidence.
+
 - **2026-10-22 User model caps:** 16 KiB and 64 beliefs active; imports `.txt`, `.md`, JSONL up to 2 MiB a file; active plus one previous revision kept.
 - **2026-10-23 Holdout bar (Tayo).** Keep 50 scorable lineages. Score the current 38 now. Grow from Hull's own journal only; accept slice 06 at 50, then re-score. No more labelling.
 - **2026-10-25 One autonomy switch (Tayo, updated 2026-10-26).** Seats do ordinary project and machine work without approval prompts. Shell and configured MCP are ordinary tools. There is no ask-first list or per-action approval gate. Keep project-root checks and a transcript record of everything. This supersedes the separate self-answer/evaluation unlock and six-class approval design. Existing holdout work measures quality, not permission.
