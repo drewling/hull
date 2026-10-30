@@ -32,8 +32,6 @@ pub(super) fn project_home_view(
             shell,
             new_work_shortcut,
             project_home_title_focus,
-            window,
-            cx,
         ));
     if let Some(model) = model {
         content = content.child(project_home_sections(
@@ -248,12 +246,10 @@ fn project_home_header(
     shell: &gpui::WeakEntity<AppShell>,
     new_work_shortcut: Option<String>,
     project_home_title_focus: &gpui::FocusHandle,
-    window: &mut Window,
-    cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
     let metadata = project_home_metadata(model, theme);
     let root_recovery = model.and_then(|model| {
-        super::project_root_recovery::project_root_recovery_notice(model, theme, shell, window, cx)
+        super::project_root_recovery::project_root_recovery_notice(model, theme, shell)
     });
     let weak = shell.clone();
     div()
