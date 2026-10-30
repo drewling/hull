@@ -217,7 +217,7 @@ mod lead_plan_tests {
         let value: serde_json::Value = serde_json::from_str(text).unwrap();
         assert!(value["omitted_items"].as_u64().unwrap() > 0);
         let items = value["data"]["items"].as_array().unwrap();
-        assert!(!items.is_empty());
+        assert_ne!(items.as_slice(), []);
         for (retained, original) in items.iter().zip(&full_plan.items) {
             assert_eq!(*retained, serde_json::to_value(original).unwrap());
         }
