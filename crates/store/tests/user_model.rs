@@ -1324,7 +1324,7 @@ fn schema_seventeen_migrates_user_model_tables_without_changing_journal_high_wat
         .unwrap();
     connection
         .execute_batch(
-            "DROP TABLE work_outcomes; ALTER TABLE work_acceptances DROP COLUMN outcome_revision; DROP INDEX manual_compact_caller_requests_by_seat; DROP TABLE manual_compact_caller_requests; DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns;",
+            "DROP TABLE work_outcomes; ALTER TABLE work_acceptances DROP COLUMN outcome_revision; DROP INDEX manual_compact_caller_requests_by_seat; DROP TABLE manual_compact_caller_requests; DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns; DROP TABLE routine_send_command_reservations; DROP TABLE routine_send_operations;",
         )
         .unwrap();
     connection.pragma_update(None, "user_version", 17).unwrap();
@@ -1381,6 +1381,8 @@ fn schema_v37_with_seat_model_columns_gains_missing_undo_marker_before_v38() {
              DROP TABLE host_conversation_turns;
              DROP INDEX manual_compact_caller_requests_by_seat;
              DROP TABLE manual_compact_caller_requests;
+             DROP TABLE routine_send_command_reservations;
+             DROP TABLE routine_send_operations;
              PRAGMA user_version=37;",
         )
         .unwrap();
