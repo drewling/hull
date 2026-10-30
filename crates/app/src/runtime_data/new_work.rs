@@ -863,7 +863,8 @@ mod tests {
         window.update(|_, cx| {
             let picker = composer.read(cx).model_picker.clone();
             picker.update(cx, |picker, cx| {
-                picker.error = Some("Couldn't load the saved model selection.".to_owned());
+                picker.error =
+                    Some("Could not load the saved model selection. Try again.".to_owned());
                 cx.notify();
             });
         });
