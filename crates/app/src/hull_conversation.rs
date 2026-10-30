@@ -1148,6 +1148,7 @@ mod tests {
         let (host, window) = test_cx.add_window_view(|window, cx| {
             let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
             view.update(cx, |view, _| {
+                view.load_task.take();
                 view.history_load = HistoryLoad::Ready;
                 view.turns.push(HostConversationTurn {
                     command_id: command,
@@ -1165,6 +1166,7 @@ mod tests {
 
         window.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(800.)));
         window.run_until_parked();
+        window.update(|window, cx| window.draw(cx).clear(cx));
         assert!(window.debug_bounds(partial_id).is_some());
         assert!(window.debug_bounds(copy_id).is_none());
         assert!(window.update(|_, cx| {
