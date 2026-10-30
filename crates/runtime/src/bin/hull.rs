@@ -147,8 +147,11 @@ async fn open_command_runtime(
     command: &CliCommand,
 ) -> Result<(hull_runtime::Runtime, hull_core::ProjectId), cli::CliError> {
     match command {
+        CliCommand::SeatUsage { .. } => cli::open_help_runtime(data_dir).await,
         CliCommand::SeatSend { text, .. }
-            if cli::is_help_request(text) || cli::is_init_request(text) =>
+            if cli::is_help_request(text)
+                || cli::is_init_request(text)
+                || hull_runtime::commands::is_saved_compact_request(text) =>
         {
             cli::open_help_runtime(data_dir).await
         }

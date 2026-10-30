@@ -32,6 +32,7 @@ mod handoff_context;
 mod host_conversation;
 mod human_control;
 mod lifecycle;
+mod manual_compact_caller;
 mod manual_context_compaction;
 mod migration;
 mod persistence;
@@ -62,6 +63,8 @@ mod team_composition;
 mod todo;
 mod transcript;
 mod usage;
+mod usage_read;
+pub use usage_read::{SeatUsageCursor, SeatUsagePage};
 mod user_model;
 mod wake_claim;
 mod wake_commands;
@@ -98,6 +101,7 @@ pub use host_conversation::{
 pub(crate) use human_control::ensure_no_project_human_control;
 pub use lifecycle::OwnerLease;
 pub(crate) use lifecycle::parse_seat_lifecycle_state;
+pub use manual_compact_caller::{CompactCallerRequestPage, ManualCompactCallerRequest};
 pub use manual_context_compaction::{
     AdmitManualContextCheckpointInput, ManualContextCheckpointAdmission,
     ManualContextCheckpointIntent, ManualContextCheckpointReceipt, ManualContextCheckpointRequest,
@@ -194,7 +198,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 40;
+pub const CURRENT_SCHEMA_VERSION: i64 = 41;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -203,6 +207,10 @@ type HandoffQueueRow = (String, String, String, Option<String>, Option<String>);
 
 #[derive(Debug, Error)]
 pub enum StoreError {
+    #[error("invalid usage page limit or cursor scope")]
+    InvalidUsageCursor,
+    #[error("project changed since the usage page was read; restart without --after")]
+    StaleUsageCursor,
     #[error("database coordinator is already running")]
     CoordinatorAlreadyRunning,
     #[error("linked SQLite {found} is below required version 3.51.3")]

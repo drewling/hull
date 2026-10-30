@@ -166,7 +166,7 @@ pub(super) async fn prepare(
         apply_selected_route_request_defaults(&mut input, route_registry.as_ref());
     }
 
-    let mut routes = prepare_routes(
+    let mut routes = match prepare_routes(
         runtime,
         &mut input,
         held_submission.as_ref(),
@@ -174,7 +174,14 @@ pub(super) async fn prepare(
         wake_admission.as_ref(),
         route_registry.as_ref(),
     )
-    .await?;
+    .await
+    {
+        Ok(routes) => routes,
+        Err(error) => {
+            complete_operation_without_generation(runtime, &mut input).await?;
+            return Err(error);
+        }
+    };
 
     let operation = match input.operation.take() {
         Some(operation) => operation,

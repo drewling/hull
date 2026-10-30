@@ -10,6 +10,7 @@ mod bounded_process;
 pub mod cli;
 mod command_submission;
 pub mod commands;
+mod compact_caller_recovery;
 mod context_compaction;
 mod delegation;
 pub mod diagnostics;
@@ -62,6 +63,7 @@ mod runtime_lifecycle;
 mod runtime_read;
 mod seat_credentials;
 pub mod seat_model;
+pub mod seat_usage;
 mod seat_view;
 mod shell;
 mod skill_preparation;
@@ -157,6 +159,7 @@ pub use user_model::{
 pub use voice::VoiceOperationError;
 mod tools;
 mod wake_runtime;
+pub use compact_caller_recovery::CompactCallerRequestPage;
 pub use hull_store::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, AdoptImportedEvidenceInput,
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CommitReceipt,
