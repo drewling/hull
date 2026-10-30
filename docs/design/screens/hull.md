@@ -60,6 +60,19 @@ Annotated crop on real Zeron frames: `~/.jcode/scratch/sbs/chat-running-annotate
 
 "Stopped" is final copy from product-partner. Every other word already exists.
 
+## User journey acceptance
+
+These checks describe the target, not evidence that it ships. QA uses a disposable Runtime and an approved route. For real model checks use Claude Haiku 5.5 at low effort with a tiny prompt such as "hi". Never use owner data as a fixture. Record the exact build, route, observed result and any untested state. Do not start a duplicate proof while another owner is running it.
+
+- **Empty:** Open Hull with no history. The greeting and composer appear, and choosing a suggested prompt fills the draft without sending it.
+- **Send:** Enter "hi" and Send. One user message appears and one assistant reply completes; navigating away and back preserves the conversation and any new unsent draft.
+- **Streaming:** During a real or controlled streaming turn, provisional text appears while the status says the reply is pending. Typing a new draft remains possible and does not submit it. If a tiny live reply completes too quickly, use a controlled stream for this state and report that separately.
+- **Stop:** During an active controlled or live stream, activate Stop. Partial text remains, "Stopped" appears after the turn stops, Send returns, and no automatic resend occurs. Check Escape only when the binding is implemented.
+- **Copy:** Copy a completed or stopped assistant reply and verify the clipboard equals the visible text. For a code block, verify its Copy action copies the block, not the whole conversation.
+- **Safe retry:** With a controlled known-undelivered failure, retain input and partial text, show the real failure and Retry, and verify one explicit Retry creates one new attempt. A permanent error offers only a relevant recovery action.
+- **Uncertain:** With a controlled interrupted or uncertain delivery, retain the input and partial output, show "Could not confirm the reply. This message was not resent.", offer no resend Retry, and observe no automatic redispatch.
+- **Attachments, when the Runtime path lands:** Paste a small supported PNG or JPEG into the draft. See its preview and the first-image metadata note before sending; remove it and verify the text and other images remain. Send a tiny image with a tiny prompt on each route actually claimed to support images, and verify the persisted transcript references the same image after restart. Use a fake provider for malformed or oversized images, unsupported or unknown capability, dispatch failure and uncertain outcome: each must show an honest error, preserve the draft and never silently resend or drop an image. File picker, drag and drop, PDF and text files are not part of the first paste-only contract. Do not claim route support from fake tests alone.
+
 ## Context usage and compaction (seat view and Hull chat)
 
 Annotated crop on real Zeron frames (context-usage): `~/.jcode/scratch/sbs/context-indicator-annotated.png`. Spec only. Claude Code Desktop has a similar glance control, with no cache-hit readout, and Hull matches that. The detailed breakdown stays in the existing /context inspector.
