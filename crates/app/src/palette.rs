@@ -627,6 +627,32 @@ mod tests {
     }
 
     #[test]
+    fn open_hull_is_searchable_and_activates_as_navigation() {
+        let snapshot = fixture_snapshot(AppScreen::Populated);
+        let items = app_palette_results(&snapshot, None, None);
+        assert!(
+            items
+                .iter()
+                .any(|item| { item.id == PaletteResultId::Command(PaletteCommandId::OpenHull) })
+        );
+
+        let mut palette = PaletteState::new(items);
+        palette.set_query("Open Hull");
+        palette.open();
+
+        assert_eq!(
+            palette.selected_id(),
+            Some(&PaletteResultId::Command(PaletteCommandId::OpenHull))
+        );
+        assert_eq!(
+            palette.handle_key(PaletteKey::Enter),
+            Some(super::PaletteEffect::Execute(PaletteResultId::Command(
+                PaletteCommandId::OpenHull
+            )))
+        );
+    }
+
+    #[test]
     fn running_seat_detail_omits_separator_when_age_is_empty() {
         let mut snapshot = fixture_snapshot(AppScreen::Populated);
         snapshot.seats[0].status = crate::fixtures::AppSeatStatus::Running;
