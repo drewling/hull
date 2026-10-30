@@ -519,11 +519,10 @@ pub(super) fn settings_sidebar_row(
                         .w(px(crate::sidebar::STATUS_SLOT))
                         .flex()
                         .justify_center()
-                        .child(
-                            Icon::new(IconName::Settings)
-                                .size(px(RAIL_ICON_SIZE))
-                                .text_color(theme.text_faint),
-                        ),
+                        .child(settings_sidebar_icon(
+                            theme,
+                            crate::theme::SIDEBAR_NAV_ICON_SIZE,
+                        )),
                 )
                 .child("Settings"),
         )
@@ -845,11 +844,7 @@ fn rail_settings_button(
                 .justify_center()
                 .accessibility_label("Settings and shortcuts")
                 .tooltip("Settings and shortcuts")
-                .child(
-                    Icon::new(IconName::Settings)
-                        .size(px(RAIL_ICON_SIZE))
-                        .text_color(theme.text_faint),
-                )
+                .child(settings_sidebar_icon(&theme, crate::theme::ICON_SIZE))
                 .on_click(move |_, window, cx| {
                     let _ = settings_shell.update(cx, |shell, cx| {
                         shell.project_overlay_open = false;
@@ -920,6 +915,12 @@ pub(super) fn rail_seat_list(
     })
     .flex_1()
     .w_full()
+}
+
+fn settings_sidebar_icon(theme: &Theme, size: f32) -> impl IntoElement {
+    Icon::new(IconName::Settings)
+        .size(px(size))
+        .text_color(theme.text_muted)
 }
 
 pub(super) fn rail_seat_row(
@@ -1426,21 +1427,24 @@ pub(super) fn detail_header(
                     div()
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
-                        .child(format!("· {pod} · model unavailable")),
+                        .child(format!("· {pod}")),
                 ),
         )
-        .child(detail_status_pill(seat, theme))
-        .child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_faint)
-                .flex_shrink_0()
-                .child("cost unavailable"),
-        )
-        .child(disabled_detail_action("Control", theme))
+        // This fallback header appears without a live Runtime seat view, so a
+        // persisted status such as Running is not evidence of current activity.
+        .child(detail_status_pill(
+            AppSeatStatus::Unknown,
+            "Unavailable",
+            theme,
+        ))
+        .child(disabled_detail_action())
 }
 
-pub(super) fn detail_status_pill(seat: &AppSeat, theme: &Theme) -> impl IntoElement {
+pub(super) fn detail_status_pill(
+    status: AppSeatStatus,
+    label: &'static str,
+    theme: &Theme,
+) -> impl IntoElement {
     div()
         .h(px(24.))
         .px(px(8.))
@@ -1450,13 +1454,12 @@ pub(super) fn detail_status_pill(seat: &AppSeat, theme: &Theme) -> impl IntoElem
         .rounded(px(CONTROL_RADIUS))
         .bg(theme.surface)
         .text_size(px(META_SIZE))
-        .text_color(theme.status_mark_color(seat.status, true))
+        .text_color(theme.status_mark_color(status, true))
         .flex_shrink_0()
-        .child(status_mark(
-            seat.status,
-            theme.status_mark_color(seat.status, true),
-        ))
-        .child(seat.status.label())
+        .when(status != AppSeatStatus::Unknown, |pill| {
+            pill.child(status_mark(status, theme.status_mark_color(status, true)))
+        })
+        .child(label)
 }
 
 pub(super) fn status_mark(status: AppSeatStatus, color: gpui::Rgba) -> impl IntoElement {
@@ -1485,19 +1488,13 @@ pub(super) fn status_mark_path(status: AppSeatStatus) -> &'static str {
     }
 }
 
-pub(super) fn disabled_detail_action(label: &'static str, theme: &Theme) -> impl IntoElement {
-    div()
-        .h(px(CONTROL_HEIGHT))
-        .px(px(spacing::XS))
-        .flex()
-        .items_center()
-        .rounded(px(CONTROL_RADIUS))
-        .border_1()
-        .border_color(theme.border)
-        .text_size(px(META_SIZE))
-        .text_color(theme.text_faint)
-        .flex_shrink_0()
-        .child(label)
+pub(super) fn disabled_detail_action() -> impl IntoElement {
+    Button::new("seat-control-unavailable")
+        .label("Control")
+        .small()
+        .outline()
+        .disabled(true)
+        .accessibility_label("Control unavailable without a live seat")
 }
 
 pub(super) fn empty_state(title: &'static str, body: &'static str, theme: &Theme) -> gpui::Div {
