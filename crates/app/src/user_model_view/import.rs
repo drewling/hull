@@ -72,7 +72,7 @@ impl UserModelView {
                     }
                 }));
         }
-        let control = control.child(
+        control.child(
             Button::new(id)
                 .label(label)
                 .small()
@@ -83,8 +83,7 @@ impl UserModelView {
                 .on_click(move |_, _, cx| {
                     let _ = open.update(cx, UserModelView::open_import_picker);
                 }),
-        );
-        control
+        )
     }
 
     pub(super) fn open_import_picker(&mut self, cx: &mut Context<Self>) {

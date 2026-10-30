@@ -76,7 +76,7 @@ impl Render for UserModelView {
             .flex()
             .flex_col()
             .gap(px(spacing::LG))
-            .child(self.render_header(&theme))
+            .child(Self::render_header(&theme))
             .child(self.render_control_bar(&theme, window, cx))
             .child(
                 div()
@@ -114,7 +114,7 @@ impl Render for UserModelView {
 }
 
 impl UserModelView {
-    fn render_header(&self, theme: &Theme) -> impl IntoElement {
+    fn render_header(theme: &Theme) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
@@ -345,12 +345,15 @@ impl UserModelView {
             .text_color(theme.text_muted)
             .child(summary)
             .when(new_choices > 0, |this| {
-                let count = self
+                let has_more = self
                     .bundle
                     .as_ref()
-                    .is_some_and(|bundle| bundle.evidence.next.is_some())
-                    .then(|| format!("{new_choices}+"))
-                    .unwrap_or_else(|| new_choices.to_string());
+                    .is_some_and(|bundle| bundle.evidence.next.is_some());
+                let count = if has_more {
+                    format!("{new_choices}+")
+                } else {
+                    new_choices.to_string()
+                };
                 this.child(format!(
                     "{count} new {} since the last update.",
                     choice_word(new_choices)
