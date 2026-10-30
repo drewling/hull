@@ -36,7 +36,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 
 ### Building
 
-- While iterating, use `cargo check -p <crate>` and `cargo fmt`.
+- While iterating and before handoff, use `scripts/cargo-gate cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo fmt`.
 - Seats open reviewed PRs against main. Core-app-split runs one combined build, Clippy and test pass on the integration preview every few ready or merged PRs, or when a seat needs a running build. Run `scripts/integrate-check` and use `scripts/cargo-gate` for the build, Clippy and tests. Share the artifact with QA. If a pass fails, name the affected crate and hold only its PR.
 - Never build or test a branch with no change since its last green run. For combined validation, the integrated head is the branch for this rule.
 - All worktrees share one target directory, `/Users/light/.hull-target` (set in `.cargo/config.toml`). Apple Silicon uses Xcode's ld-prime linker. Do not override the target directory or run `cargo clean`. Binaries are in `/Users/light/.hull-target/{debug,release}/`.
