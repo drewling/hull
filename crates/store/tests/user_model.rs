@@ -1323,7 +1323,9 @@ fn schema_seventeen_migrates_user_model_tables_without_changing_journal_high_wat
         )
         .unwrap();
     connection
-        .execute_batch("DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns;")
+        .execute_batch(
+            "DROP INDEX manual_compact_caller_requests_by_seat; DROP TABLE manual_compact_caller_requests; DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns;",
+        )
         .unwrap();
     connection.pragma_update(None, "user_version", 17).unwrap();
     drop(connection);
