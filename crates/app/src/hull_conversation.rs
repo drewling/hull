@@ -610,13 +610,8 @@ impl HullConversationView {
         let stream_reconciling = self.stream_reconciling.clone();
         let streaming_command = self.streaming_command;
         let streaming_text = self.streaming_text.clone();
-        let mut messages = div()
-            .w_full()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(list(self.list.clone(), move |index, _, _| {
+        let mut messages = div().w_full().flex_1().min_h_0().flex().flex_col().child(
+            list(self.list.clone(), move |index, _, _| {
                 turns.get(index).map_or_else(
                     || div().into_any(),
                     |turn| {
@@ -649,7 +644,11 @@ impl HullConversationView {
                         .into_any()
                     },
                 )
-            }));
+            })
+            .w_full()
+            .flex_1()
+            .min_h_0(),
+        );
         if self.history_load == HistoryLoad::Loading {
             messages = messages.child(
                 div()
