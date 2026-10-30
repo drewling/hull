@@ -88,7 +88,7 @@ pub struct HostProviderRoutes {
 }
 
 /// Immutable host-side route selection data retained alongside the loaded Runtime.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct HostProviderRouteSettings {
     pub default_route: Option<RouteId>,
     pub route_source: Option<SourceRevision>,
