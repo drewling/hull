@@ -4,7 +4,9 @@ slice: 13-hull-hands-work-to-project-leads
 mission: hull-v1
 status: active
 stage: wip
+created: 2026-10-30
 intent: "Let Tayo ask Hull to hand work to a project lead and follow it to completion."
+depends_on: []
 ---
 
 # Slice 13: Hull hands work to project leads
