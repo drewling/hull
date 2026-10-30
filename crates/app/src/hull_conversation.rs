@@ -20,13 +20,12 @@ use gpui_component::{
     Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
     input::{InputEvent, Textarea, TextareaState},
-    scroll::ScrollableElement,
     spinner::Spinner,
 };
 use hull_core::CommandId;
 use hull_runtime::{
-    HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationSubmission,
-    HostConversationTurn, HostConversationTurnState,
+    HostConversationStreamEvent, HostConversationSubmission, HostConversationTurn,
+    HostConversationTurnState,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -82,11 +81,11 @@ pub(crate) struct HullConversationView {
     local_errors: HashSet<CommandId>,
     stream_generation: u64,
     stream_reconciling: HashSet<CommandId>,
-    _stream_task: Option<Task<()>>,
-    _reconcile_task: Option<Task<()>>,
+    stream_task: Option<Task<()>>,
+    reconcile_task: Option<Task<()>>,
     copied_command: Option<CommandId>,
     copy_generation: u64,
-    _copy_task: Option<Task<()>>,
+    copy_task: Option<Task<()>>,
     window_handle: gpui::AnyWindowHandle,
     active: bool,
     unread: bool,
@@ -135,11 +134,11 @@ impl HullConversationView {
             local_errors: HashSet::new(),
             stream_generation: 0,
             stream_reconciling: HashSet::new(),
-            _stream_task: None,
-            _reconcile_task: None,
+            stream_task: None,
+            reconcile_task: None,
             copied_command: None,
             copy_generation: 0,
-            _copy_task: None,
+            copy_task: None,
             window_handle: window.window_handle(),
             active: false,
             unread: false,
@@ -309,7 +308,7 @@ impl HullConversationView {
         self.copy_generation = self.copy_generation.wrapping_add(1);
         let generation = self.copy_generation;
         self.copied_command = Some(command);
-        self._copy_task = Some(cx.spawn(async move |this, cx| {
+        let _ = self.copy_task.replace(cx.spawn(async move |this, cx| {
             tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
             let _ = this.update(cx, |this, cx| {
                 if this.copy_generation == generation {
@@ -329,7 +328,7 @@ impl HullConversationView {
     ) {
         let controller = self.controller.clone();
         let weak = cx.entity().downgrade();
-        self._stream_task = Some(cx.spawn(async move |this, cx| {
+        let _ = self.stream_task.replace(cx.spawn(async move |this, cx| {
             let mut backoff = Duration::from_secs(1);
             let mut receiver_closed = false;
             loop {
@@ -362,8 +361,9 @@ impl HullConversationView {
                             mark_stream_reconciling(&weak, cx, command, generation);
                             match reconcile_stream(&weak, &controller, command, generation, cx).await {
                                 ReconcileResult::Settled => break,
-                                ReconcileResult::Pending => backoff = (backoff * 2).min(Duration::from_secs(8)),
-                                ReconcileResult::Unavailable => backoff = (backoff * 2).min(Duration::from_secs(8)),
+                                ReconcileResult::Pending | ReconcileResult::Unavailable => {
+                                    backoff = (backoff * 2).min(Duration::from_secs(8));
+                                }
                             }
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => {
@@ -371,12 +371,13 @@ impl HullConversationView {
                             mark_stream_reconciling(&weak, cx, command, generation);
                             match reconcile_stream(&weak, &controller, command, generation, cx).await {
                                 ReconcileResult::Settled => break,
-                                ReconcileResult::Pending => backoff = (backoff * 2).min(Duration::from_secs(8)),
-                                ReconcileResult::Unavailable => backoff = (backoff * 2).min(Duration::from_secs(8)),
+                                ReconcileResult::Pending | ReconcileResult::Unavailable => {
+                                    backoff = (backoff * 2).min(Duration::from_secs(8));
+                                }
                             }
                         }
                     },
-                    _ = tokio::time::sleep(backoff) => {
+                    () = tokio::time::sleep(backoff) => {
                         if stream_needs_reconciliation(&weak, cx, command, generation) {
                             match reconcile_stream(&weak, &controller, command, generation, cx).await {
                                 ReconcileResult::Settled => break,
@@ -548,7 +549,7 @@ impl HullConversationView {
         let generation = self.stream_generation;
         let controller = self.controller.clone();
         let weak = cx.entity().downgrade();
-        self._reconcile_task = Some(cx.spawn(async move |_, cx| {
+        let _ = self.reconcile_task.replace(cx.spawn(async move |_, cx| {
             let _ = reconcile_stream(&weak, &controller, command, generation, cx).await;
         }));
     }
@@ -576,7 +577,7 @@ impl HullConversationView {
                         render_turn(
                             turn,
                             &theme,
-                            weak.clone(),
+                            &weak,
                             copied_command == Some(turn.command_id),
                             local_errors.contains(&turn.command_id),
                             (turn.state == HostConversationTurnState::Pending
@@ -872,7 +873,7 @@ async fn reconcile_stream(
 fn render_turn(
     turn: &HostConversationTurn,
     theme: &Theme,
-    weak: gpui::WeakEntity<HullConversationView>,
+    weak: &gpui::WeakEntity<HullConversationView>,
     copied: bool,
     local_error: bool,
     response_text: Option<(String, bool)>,
@@ -896,60 +897,77 @@ fn render_turn(
                     .child(turn.user_text.clone()),
             ),
         )
-        .when_some(response_text, |this, (text, unconfirmed)| {
+        .when_some(response_text, |this, response| {
+            this.child(render_response(turn, theme, weak, copied, response))
+        })
+        .child(render_turn_status(turn, theme, weak, local_error))
+}
+
+fn render_response(
+    turn: &HostConversationTurn,
+    theme: &Theme,
+    weak: &gpui::WeakEntity<HullConversationView>,
+    copied: bool,
+    (text, unconfirmed): (String, bool),
+) -> gpui::Div {
+    let command = turn.command_id;
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XS))
+        .when(unconfirmed, |this| {
             this.child(
                 div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XS))
-                    .when(unconfirmed, |this| {
-                        this.child(
-                            div()
-                                .id(format!("hull-unconfirmed-partial-{command}"))
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text_muted)
-                                .child("Unconfirmed partial reply"),
-                        )
-                    })
-                    .child(
-                        div()
-                            .w_full()
-                            .text_size(px(BODY_SIZE))
-                            .text_color(if unconfirmed {
-                                theme.text_muted
-                            } else {
-                                theme.text
-                            })
-                            .child(text.clone()),
-                    )
-                    .when(
-                        !unconfirmed && turn.state == HostConversationTurnState::Completed,
-                        |this| {
-                            this.child(
-                                div().w_full().flex().justify_end().child(
-                                    Button::new(format!("hull-copy-{}", turn.command_id))
-                                        .label(if copied { "Copied" } else { "Copy" })
-                                        .small()
-                                        .ghost()
-                                        .when(!copied, |button| button.tooltip("Copy answer"))
-                                        .on_click({
-                                            let weak = weak.clone();
-                                            move |_, _, cx| {
-                                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                                    text.clone(),
-                                                ));
-                                                let _ = weak.update(cx, |this, cx| {
-                                                    this.show_copied(command, cx);
-                                                });
-                                            }
-                                        }),
-                                ),
-                            )
-                        },
-                    ),
+                    .id(format!("hull-unconfirmed-partial-{command}"))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Unconfirmed partial reply"),
             )
         })
+        .child(
+            div()
+                .w_full()
+                .text_size(px(BODY_SIZE))
+                .text_color(if unconfirmed {
+                    theme.text_muted
+                } else {
+                    theme.text
+                })
+                .child(text.clone()),
+        )
+        .when(
+            !unconfirmed && turn.state == HostConversationTurnState::Completed,
+            |this| {
+                this.child(
+                    div().w_full().flex().justify_end().child(
+                        Button::new(format!("hull-copy-{command}"))
+                            .label(if copied { "Copied" } else { "Copy" })
+                            .small()
+                            .ghost()
+                            .when(!copied, |button| button.tooltip("Copy answer"))
+                            .on_click({
+                                let weak = weak.clone();
+                                move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                                    let _ = weak.update(cx, |this, cx| {
+                                        this.show_copied(command, cx);
+                                    });
+                                }
+                            }),
+                    ),
+                )
+            },
+        )
+}
+
+fn render_turn_status(
+    turn: &HostConversationTurn,
+    theme: &Theme,
+    weak: &gpui::WeakEntity<HullConversationView>,
+    local_error: bool,
+) -> gpui::Div {
+    div()
         .when(
             turn.state == HostConversationTurnState::Pending && !local_error,
             |this| {
@@ -1018,6 +1036,16 @@ mod tests {
     use super::*;
     use hull_runtime::{Runtime, Store};
 
+    struct ConversationHost {
+        view: Entity<HullConversationView>,
+    }
+
+    impl Render for ConversationHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.view.clone())
+        }
+    }
+
     #[gpui::test]
     fn failed_turn_partial_is_labeled_and_has_no_copy_action(test_cx: &mut gpui::TestAppContext) {
         test_cx.update(gpui_kit::init);
@@ -1033,7 +1061,7 @@ mod tests {
         let command = CommandId::new();
         let copy_id = format!("hull-copy-{command}");
         let partial_id = format!("hull-unconfirmed-partial-{command}");
-        let (_view, window) = test_cx.add_window_view(|window, cx| {
+        let (host, window) = test_cx.add_window_view(|window, cx| {
             let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
             view.update(cx, |view, _| {
                 view.history_load = HistoryLoad::Ready;
@@ -1048,12 +1076,19 @@ mod tests {
                     .insert(command, "partial output".to_owned());
                 view.list.splice(0..0, 1);
             });
-            view
+            ConversationHost { view }
         });
 
         window.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(800.)));
         window.run_until_parked();
         assert!(window.debug_bounds(&partial_id).is_some());
         assert!(window.debug_bounds(&copy_id).is_none());
+        assert!(window.update(|_, cx| {
+            host.read(cx)
+                .view
+                .read(cx)
+                .partial_text
+                .contains_key(&command)
+        }));
     }
 }
