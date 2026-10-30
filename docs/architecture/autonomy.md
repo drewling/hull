@@ -12,7 +12,7 @@ Seats work inside their project and on the machine without per-action approval. 
 
 What the user asks Hull to do is the authorization. Spending money and client-facing sends are not default approval gates. No consequence category automatically creates an approval prompt or inbox hold. There is no monetary approval, spending cap on seats or seat-count cap, including agent-created seats. Show actual cost per mission and seat. Unattended seats run unlimited by default; limits are opt-in through the headless CLI only.
 
-The default base, lead and operator prompt layers each carry the same soft guidance: "Avoid irreversible harm outside the project and think twice before anything that cannot be undone." This discourages careless actions, not a block, approval requirement or decision-inbox hold. Questions needed to understand the user's work remain ordinary decisions, not an approval taxonomy.
+The default seat prompt carries soft guidance: "Avoid irreversible harm outside the project and think twice before anything that cannot be undone." This discourages careless actions, not a block, approval requirement or decision-inbox hold. Questions needed to understand the user's work remain ordinary decisions, not an approval taxonomy. Runtime calls configured providers; provider and source configuration remain the boundary for the current behavior.
 
 ## Runtime and Store seam
 
