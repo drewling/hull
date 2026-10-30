@@ -84,7 +84,13 @@ fn model_rates(provider: &str, model: &str) -> Option<ModelRates> {
 pub fn calculate_usage_cost(provider: &str, model: &str, usage: TokenUsage) -> Option<CostAmount> {
     let rates = model_rates(provider, model)?;
     let cache_read = usage.cache_read?;
-    let cache_write = usage.cache_write?;
+    // For cost estimation only, treat an absent total and absent bucket details as no billable
+    // writes. Keep the persisted field unknown so the usage display remains honest.
+    let cache_write = match (usage.cache_write, usage.cache_write_details) {
+        (Some(count), _) => count,
+        (None, None) => 0,
+        (None, Some(_)) => return None,
+    };
     if rates
         .max_input_tokens
         .is_some_and(|maximum| usage.input > maximum)
@@ -311,6 +317,27 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn omitted_cache_write_without_bucket_details_keeps_provider_cost_estimates() {
+        let anthropic = TokenUsage {
+            input: 1_000_000,
+            output: 0,
+            cache_read: Some(0),
+            cache_write: None,
+            cache_write_details: None,
+        };
+        let openai = TokenUsage {
+            input: 100_000,
+            output: 0,
+            cache_read: Some(0),
+            cache_write: None,
+            cache_write_details: None,
+        };
+
+        assert!(calculate_usage_cost("anthropic", "claude-sonnet-5-5", anthropic).is_some());
+        assert!(calculate_usage_cost("openai", "gpt-6.1-sol", openai).is_some());
     }
 
     #[test]

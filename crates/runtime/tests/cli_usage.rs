@@ -197,6 +197,7 @@ async fn recorded_usage_cli_is_local_paginated_truthful_and_project_authorized()
     let text = succeeded(&output);
     for expected in [
         "Historical cache-field presence is unknown",
+        "Older versions saved omitted cache counts as zero",
         "not an invoice",
         "historical-catalog",
         "Recorded tokens:",

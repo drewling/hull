@@ -439,6 +439,8 @@ fn usage_record_keeps_unknowns_explicit_and_costs_exact() {
         "cache_write": 0
     }))
     .unwrap();
+    assert_eq!(legacy_tokens.cache_read, Some(2));
+    assert_eq!(legacy_tokens.cache_write, Some(0));
     assert_eq!(legacy_tokens.cache_write_details, None);
     assert!(
         serde_json::to_value(legacy_tokens)
