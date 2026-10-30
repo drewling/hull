@@ -278,7 +278,7 @@ impl UserModelView {
             expansion = expansion.child(render_belief_evidence_line(line, theme));
         }
         if total > EVIDENCE_PREVIEW {
-            expansion = expansion.child(self.render_evidence_expand_button(
+            expansion = expansion.child(Self::render_evidence_expand_button(
                 row_id, dimension, index, total, show_all, theme, cx,
             ));
         }
@@ -286,7 +286,6 @@ impl UserModelView {
     }
 
     fn render_evidence_expand_button(
-        &self,
         row_id: &BeliefRowId,
         dimension: hull_core::ModelDimension,
         index: usize,
