@@ -4,6 +4,7 @@ use super::RuntimeProjectData;
 use hull_core::{CommandId, OwnerFence, SeatView as RuntimeSeatView, ViewAvailability};
 use hull_runtime::{CompactContextInput, DecisionReadContext, commands::CompactCommand};
 use std::fmt::Write as _;
+use tokio_util::sync::CancellationToken;
 
 impl RuntimeProjectData {
     pub(super) async fn saved_compact_notice(

@@ -1,6 +1,6 @@
 use super::{RuntimeProjectData, SeatMessageResult, StartedRun, message_blocks};
 use hull_core::{
-    AttemptId, CommandId, HeldDeliveryId, Message, MessageId, Role, RunId, TaskId, ViewAvailability,
+    AttemptId, CommandId, HeldDeliveryId, Message, MessageId, Role, RunId, ViewAvailability,
 };
 use hull_runtime::{DeliverSeatMessageInput, SeatMessageDelivery, SeatMessageExecution};
 use tokio::sync::oneshot;
