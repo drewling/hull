@@ -62,6 +62,23 @@ fn has_unseen_return_activity(
     has_activity && seen_snapshot != Some(snapshot)
 }
 
+fn should_mark_snapshot_seen(
+    destination: AppDestination,
+    snapshot: (AwayIntervalId, EventCursor),
+    current_snapshot: Option<(AwayIntervalId, EventCursor)>,
+    context_loaded: bool,
+    page_loading: bool,
+    has_error: bool,
+    has_activity: bool,
+) -> bool {
+    destination == AppDestination::AwayBriefing
+        && current_snapshot == Some(snapshot)
+        && context_loaded
+        && !page_loading
+        && !has_error
+        && has_activity
+}
+
 impl AwayUiState {
     fn begin_policy_request(&mut self) -> u64 {
         self.policy_request_id = self.policy_request_id.wrapping_add(1);
@@ -114,9 +131,6 @@ impl AwayUiState {
         self.navigation_generation = self.navigation_generation.wrapping_add(1);
         if self.page_loading {
             self.invalidate_briefing_request();
-        }
-        if self.returned_interval == ReturnedIntervalState::Loading {
-            self.invalidate_returned_interval_request();
         }
         if to == AppDestination::AwayBriefing {
             self.return_destination = Some(from);
@@ -367,7 +381,6 @@ impl AppShell {
 
     fn load_latest_returned_interval(&mut self, data: RuntimeProjectData, cx: &mut Context<Self>) {
         let request_id = self.away.begin_returned_interval_request();
-        let navigation_generation = self.away.navigation_generation;
         self.away.invalidate_briefing_request();
         self.away.returned_interval = ReturnedIntervalState::Loading;
         self.away.briefing_error = None;
@@ -375,9 +388,7 @@ impl AppShell {
         cx.spawn(async move |_, cx| {
             let result = data.load_latest_returned_away_interval().await;
             let _ = weak.update(cx, |shell, cx| {
-                if !shell.away.is_current_returned_interval_request(request_id)
-                    || shell.away.navigation_generation != navigation_generation
-                {
+                if !shell.away.is_current_returned_interval_request(request_id) {
                     return;
                 }
                 shell.away.returned_interval = ReturnedIntervalState::Checked;
@@ -531,7 +542,36 @@ impl AppShell {
         &self,
         theme: &Theme,
         shell: &gpui::WeakEntity<AppShell>,
+        cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        if let Some(snapshot) = self.away.snapshot_high_water
+            && should_mark_snapshot_seen(
+                self.destination,
+                snapshot,
+                self.away.snapshot_high_water,
+                self.away.context.is_some(),
+                self.away.page_loading,
+                self.away.briefing_error.is_some(),
+                !self.away.items.is_empty() || self.away.next.is_some(),
+            )
+        {
+            let weak = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = weak.update(cx, |shell, _cx| {
+                    if should_mark_snapshot_seen(
+                        shell.destination,
+                        snapshot,
+                        shell.away.snapshot_high_water,
+                        shell.away.context.is_some(),
+                        shell.away.page_loading,
+                        shell.away.briefing_error.is_some(),
+                        !shell.away.items.is_empty() || shell.away.next.is_some(),
+                    ) {
+                        shell.away.seen_snapshot = Some(snapshot);
+                    }
+                });
+            });
+        }
         let mut content = div().flex().flex_col().w_full().gap(px(spacing::MD)).child(
             div()
                 .flex()
@@ -749,6 +789,57 @@ mod tests {
 
         assert!(!state.finish_return_briefing_load(snapshot, true, false));
         assert!(!state.open_after_return);
+    }
+
+    #[test]
+    fn navigation_during_returned_interval_lookup_keeps_reopen_data_loading() {
+        let mut state = AwayUiState::default();
+        let request_id = state.begin_returned_interval_request();
+        state.returned_interval = super::ReturnedIntervalState::Loading;
+
+        state.prepare_navigation_change(
+            super::AppDestination::ProjectHome,
+            super::AppDestination::Settings,
+        );
+
+        assert!(state.is_current_returned_interval_request(request_id));
+        assert_eq!(
+            state.returned_interval,
+            super::ReturnedIntervalState::Loading
+        );
+    }
+
+    #[test]
+    fn cached_briefing_is_seen_only_after_its_visible_snapshot_renders() {
+        let snapshot = (AwayIntervalId::new(), EventCursor::new(7));
+
+        assert!(!super::should_mark_snapshot_seen(
+            super::AppDestination::ProjectHome,
+            snapshot,
+            Some(snapshot),
+            true,
+            false,
+            false,
+            true,
+        ));
+        assert!(super::should_mark_snapshot_seen(
+            super::AppDestination::AwayBriefing,
+            snapshot,
+            Some(snapshot),
+            true,
+            false,
+            false,
+            true,
+        ));
+        assert!(!super::should_mark_snapshot_seen(
+            super::AppDestination::AwayBriefing,
+            snapshot,
+            Some(snapshot),
+            true,
+            false,
+            true,
+            true,
+        ));
     }
 
     #[test]
