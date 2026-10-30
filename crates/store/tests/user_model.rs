@@ -454,6 +454,49 @@ fn retry_of_committed_answer_does_not_reactivate_removed_learning_source() {
     assert_eq!(cursor.checkpoint_cursor, project_head);
 }
 
+#[test]
+fn schema_41_migration_backfills_active_source_cursor_without_history() {
+    let fixture = fixture();
+    let project = match &fixture.scope {
+        ModelScope::Project(project) => *project,
+        ModelScope::OwnerGlobal => unreachable!("fixture is project-scoped"),
+    };
+    let expected_state = enable_learning(&fixture);
+    let source = source(&fixture, ModelSourceId::new());
+    let evidence = episode(&fixture, &source, "migration-cursor-backfill");
+    fixture
+        .store
+        .record_evidence(RecordEvidenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            fence: None,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state,
+            source: source.clone(),
+            episode: evidence,
+        })
+        .unwrap();
+    let database = fixture.database.clone();
+    drop(fixture.store);
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection.pragma_update(None, "user_version", 41).unwrap();
+    drop(connection);
+
+    let migrated = Store::open(&database).unwrap();
+    let cursor = migrated
+        .user_behavior_cursor(project, fixture.model, source.id())
+        .unwrap();
+    let project_head = migrated
+        .events_after(project, EventCursor::new(0), 100)
+        .unwrap()
+        .next_cursor;
+    assert_eq!(cursor.enable_cursor, project_head);
+    assert_eq!(cursor.checkpoint_cursor, project_head);
+    assert_eq!(cursor.checkpoint_revision, 0);
+    assert_eq!(cursor.control_revision, 1);
+}
+
 fn record(
     fixture: &Fixture,
     expected_state: ModelStateRevision,
