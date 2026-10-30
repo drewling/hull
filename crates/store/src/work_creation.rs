@@ -20,7 +20,8 @@ pub struct CreateTaskWithInput {
 fn persist_create_work(
     transaction: &rusqlite::Transaction<'_>,
     input: &CreateWorkInput,
-    payload_hash: &str,
+    payload_hash: &hull_core::ContentHash,
+    routine_operation: Option<CommandId>,
 ) -> Result<CommitReceipt, StoreError> {
     validate_scope_parents(transaction, &input.scope)?;
     validate_seat_membership(transaction, input.scope.project(), input.owner)?;
@@ -99,7 +100,11 @@ fn persist_create_work(
         task: Some(input.task),
         queue_item: Some(input.first_obligation),
     };
-    save_receipt(transaction, payload_hash, &receipt)?;
+    if let Some(operation_id) = routine_operation {
+        super::save_routine_receipt(transaction, payload_hash, &receipt, operation_id)?;
+    } else {
+        save_receipt(transaction, payload_hash, &receipt)?;
+    }
     Ok(receipt)
 }
 
@@ -336,7 +341,12 @@ impl Store {
                 }
                 return Ok(receipt);
             }
-            let receipt = persist_create_work(&transaction, &input, &payload_hash)?;
+            let receipt = persist_create_work(
+                &transaction,
+                &input,
+                &payload_hash,
+                routine.map(|guard| guard.operation_id),
+            )?;
             if let Some(guard) = routine {
                 super::routine_send::advance_routine_send(
                     &transaction,
