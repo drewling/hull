@@ -113,6 +113,53 @@ fn seed_reports(data: &Path, project: ProjectId, seat: SeatId) {
     }
 }
 
+fn assert_usage_records(first: &Value, last: &Value) {
+    assert_eq!(first["page"]["records"].as_array().unwrap().len(), 1);
+    assert_eq!(first["historical_cache_field_presence"], "unknown");
+    assert_eq!(
+        first["page"]["records"][0]["tokens"]["cache_read"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        first["page"]["records"][0]["tokens"]["cache_write"],
+        serde_json::Value::Null
+    );
+    assert_eq!(last["page"]["records"][0]["report_key"], "b");
+    assert_eq!(last["page"]["records"][0]["tokens"]["cache_read"], 0);
+    assert_eq!(last["page"]["records"][0]["tokens"]["cache_write"], 0);
+    assert_eq!(last["page"]["latest_completed"]["report_key"], "b");
+    assert_eq!(
+        last["page"]["summary"]["tokens"]["cache_read"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        last["page"]["summary"]["tokens"]["cache_write"],
+        serde_json::Value::Null
+    );
+    assert_eq!(last["page"]["records"][0]["cost"]["micros"], 100);
+    assert_eq!(last["historical_cache_field_presence"], "unknown");
+    assert!(last["page"]["next_cursor"].is_null());
+}
+
+fn assert_usage_text(text: &str, continuation: &str) {
+    for expected in [
+        "Historical cache-field presence is unknown",
+        "Older versions saved omitted cache counts as zero",
+        "Cost estimates treat omitted cache counters as zero",
+        "not an invoice",
+        "historical-catalog",
+        "Recorded tokens:",
+        "Seat cache totals across recorded reports",
+        "Cache read: Not reported",
+        "Cache write: Not reported",
+        "More records. Continue with --after",
+    ] {
+        assert!(text.contains(expected), "missing {expected}: {text}");
+    }
+    assert!(continuation.contains("Cache read: 0 tokens"));
+    assert!(continuation.contains("Cache write: 0 tokens"));
+}
+
 #[tokio::test]
 async fn recorded_usage_cli_is_local_paginated_truthful_and_project_authorized() {
     let root = fixture();
@@ -159,63 +206,23 @@ async fn recorded_usage_cli_is_local_paginated_truthful_and_project_authorized()
         .output()
         .unwrap();
     let first: Value = serde_json::from_str(succeeded(&output)).unwrap();
-    assert_eq!(first["page"]["records"].as_array().unwrap().len(), 1);
-    assert_eq!(first["historical_cache_field_presence"], "unknown");
-    assert_eq!(
-        first["page"]["records"][0]["tokens"]["cache_read"],
-        serde_json::Value::Null
-    );
-    assert_eq!(
-        first["page"]["records"][0]["tokens"]["cache_write"],
-        serde_json::Value::Null
-    );
     let cursor = first["page"]["next_cursor"].to_string();
     let output = command(root.path())
         .args(["seat", &seat_text, "usage", "--after", &cursor, "--json"])
         .output()
         .unwrap();
     let last: Value = serde_json::from_str(succeeded(&output)).unwrap();
-    assert_eq!(last["page"]["records"][0]["report_key"], "b");
-    assert_eq!(last["page"]["records"][0]["tokens"]["cache_read"], 0);
-    assert_eq!(last["page"]["records"][0]["tokens"]["cache_write"], 0);
-    assert_eq!(last["page"]["latest_completed"]["report_key"], "b");
-    assert_eq!(
-        last["page"]["summary"]["tokens"]["cache_read"],
-        serde_json::Value::Null
-    );
-    assert_eq!(
-        last["page"]["summary"]["tokens"]["cache_write"],
-        serde_json::Value::Null
-    );
-    assert_eq!(last["page"]["records"][0]["cost"]["micros"], 100);
-    assert_eq!(last["historical_cache_field_presence"], "unknown");
-    assert!(last["page"]["next_cursor"].is_null());
+    assert_usage_records(&first, &last);
     let output = command(root.path())
         .args(["seat", &seat_text, "usage", "--limit", "1"])
         .output()
         .unwrap();
     let text = succeeded(&output);
-    for expected in [
-        "Historical cache-field presence is unknown",
-        "Older versions saved omitted cache counts as zero",
-        "Cost estimates treat omitted cache counters as zero",
-        "not an invoice",
-        "historical-catalog",
-        "Recorded tokens:",
-        "Seat cache totals across recorded reports",
-        "Cache read: Not reported",
-        "Cache write: Not reported",
-        "More records. Continue with --after",
-    ] {
-        assert!(text.contains(expected), "missing {expected}: {text}");
-    }
-    let text = command(root.path())
+    let continuation = command(root.path())
         .args(["seat", &seat_text, "usage", "--after", &cursor])
         .output()
         .unwrap();
-    let text = succeeded(&text);
-    assert!(text.contains("Cache read: 0 tokens"));
-    assert!(text.contains("Cache write: 0 tokens"));
+    assert_usage_text(text, succeeded(&continuation));
     let denied = command(root.path())
         .args(["seat", &foreign.to_string(), "usage", "--json"])
         .output()
