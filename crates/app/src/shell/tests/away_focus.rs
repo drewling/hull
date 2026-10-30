@@ -28,6 +28,9 @@ fn opening_away_briefing_focuses_done(test_cx: &mut gpui::TestAppContext) {
             })
             .read(cx)
             .clone();
-        assert_eq!(window.focused(cx), Some(done_focus));
+        assert!(
+            window.focused(cx) == Some(done_focus),
+            "opening Away briefing should focus its Done button"
+        );
     });
 }
