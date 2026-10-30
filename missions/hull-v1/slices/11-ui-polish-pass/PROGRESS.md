@@ -153,6 +153,23 @@ Read `shortcuts_view.rs`, `shell/widgets.rs`, `shell/sidebar_rows.rs`, `shell/si
 
 Other: sidebar `+` now has a tooltip ("New project. Press Tab to focus."), project actions button has "Project actions", needs-you titles have a tooltip (`sidebar_rendering.rs:894`), so those audit rows are fixed.
 
+## Sidebar keyboard review at 42fe0dcf (source only, app not run, Slice 12 item 4)
+
+Read `shell/sidebar_rendering.rs` (project, mission and slice row handlers), `shell/sidebar_keyboard.rs` (`handle_key`, flyout dismissal), `shell/key_handling.rs` (roster Up, Down, Tab, Enter) and the New project button.
+
+Works: Up and Down walk the tree through one `SidebarKeyboardTraversal`, Left goes to the parent and Right to the first child, Home and End jump (tree rows), Enter on a project switches to it and returns focus to the flyout trigger, Tab or Esc closes the flyout and restores focus, Down from New project enters the tree, `is_held` is ignored everywhere, focus ring and scroll-to-item follow focus.
+
+| # | Finding | Fix | Owner |
+|---|---|---|---|
+| K1 | Mission and slice rows (`sidebar_rendering.rs:1141`, `:1242`) have their own key handlers with no Home and End, while seat and pod rows (`sidebar_keyboard::handle_key`) have them. Same tree, two behaviours. | Route mission and slice rows through `traversal_wrapper` too. | ui-impl |
+| K2 | Project row Left does nothing when the flyout is closed (wide sidebar), but collapses the tree in the flyout. Right in the wide sidebar only moves focus. | Fine if intended. Otherwise make Left collapse and Right expand in both, matching the flyout. State it in sidebar.md either way. | ui-impl |
+| K3 | Project row Enter works only `if active` (not archived), and nothing handles Space on any custom row handler. Whether the kit Button handles Space on its own is not verified from source. | One QA keyboard frame: focus a project row, press Space. Add "space" beside "enter" if it does nothing. | core-qa, ui-impl |
+| K4 | The "up" and "up if active && flyout" branches at `:274` and `:278` are identical, dead duplicate. | Delete one. | ui-impl |
+| K5 | New project tooltip reads "New project. Press Tab to focus." The button is invisible until hover or focus, and the instruction is shown to mouse users who do not need it. | Tooltip "New project", keep the focus reveal. | ui-impl |
+| K6 | "Collapse and Expand swap": there is no labelled Collapse or Expand control at this head. `project_tree_expanded` changes only through Right and Left in the flyout, and is forced true when the flyout opens. I cannot review a swap that is not in the source. | Say which control this meant, or whether it is a later change. | main-lead |
+
+Focus order from source: Settings gear and project header row, New project, project rows, then the open project's tree (Missions, slices, pods, seats), Routines, What Hull has learned, Settings, footer. No trap found. Not verified: actual tab stop count, and Shift-Tab out of the flyout, both need one QA keyboard frame sequence.
+
 ## Interaction states audit, sidebar and seat view (source read at origin/main, not run)
 
 `HullRow` gives hover, selected and pressed (`Theme::list_row`), and focus ring plus tab stop only when `.focusable()` or `.track_focus()` is set. `Button` brings its own states. Gaps:
