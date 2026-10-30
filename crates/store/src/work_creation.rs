@@ -18,6 +18,29 @@ pub struct CreateTaskWithInput {
 }
 
 impl Store {
+    /// Computes the canonical CreateWork commitment Runtime must freeze before creation.
+    pub fn routine_create_work_stage_binding(
+        input: &CreateWorkInput,
+    ) -> Result<super::RoutineSendStageBinding, StoreError> {
+        let hash = payload_hash(
+            "create_work",
+            &(
+                input.task,
+                &input.scope,
+                &input.title,
+                &input.outcome,
+                &input.done_condition,
+                input.first_obligation,
+                input.owner,
+                &input.source_revision,
+            ),
+        )?;
+        Ok(super::RoutineSendStageBinding {
+            command_id: input.command_id,
+            input_hash: hash.as_str().to_owned(),
+        })
+    }
+
     /// Creates a mission in a project and records its event and receipt atomically.
     ///
     /// # Errors
@@ -148,11 +171,15 @@ impl Store {
             return Err(StoreError::InvalidOperationPermit);
         }
         let _operation_use = operation.enter(self, input.scope.project())?;
+        let binding = Self::routine_create_work_stage_binding(&input)?;
         self.create_work_inner(
             input,
             Some(super::routine_send::RoutineSendStageGuard {
                 operation_id,
                 payload_hash: expected_payload_hash,
+                command_id: binding.command_id,
+                input_hash: &binding.input_hash,
+                stage: super::RoutineSendStage::WorkCreated,
             }),
         )
     }
@@ -182,9 +209,14 @@ impl Store {
                     &transaction,
                     input.scope.project(),
                     guard,
-                    &[super::RoutineSendStage::IntentRecorded, super::RoutineSendStage::WorkCreated],
+                    &[
+                        super::RoutineSendStage::IntentRecorded,
+                        super::RoutineSendStage::WorkCreated,
+                        super::RoutineSendStage::Held,
+                        super::RoutineSendStage::GenerateAdmitted,
+                    ],
                 )?;
-                if current == super::RoutineSendStage::WorkCreated {
+                if current != super::RoutineSendStage::IntentRecorded {
                     if let Some(receipt) = replay_receipt(&transaction, input.command_id, &payload_hash)? {
                         transaction.commit()?;
                         return Ok(receipt);
