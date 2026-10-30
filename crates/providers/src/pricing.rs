@@ -83,9 +83,10 @@ fn model_rates(provider: &str, model: &str) -> Option<ModelRates> {
 /// half-up, after summing every token category into USD micros.
 pub fn calculate_usage_cost(provider: &str, model: &str, usage: TokenUsage) -> Option<CostAmount> {
     let rates = model_rates(provider, model)?;
-    let cache_read = usage.cache_read?;
-    // For cost estimation only, treat an absent total and absent bucket details as no billable
-    // writes. Keep the persisted field unknown so the usage display remains honest.
+    // For cost estimation only, treat omitted cache counters as zero. Keep persisted fields
+    // unknown so usage displays remain honest. Cache writes stay ambiguous when bucket details
+    // exist without a total.
+    let cache_read = usage.cache_read.unwrap_or_default();
     let cache_write = match (usage.cache_write, usage.cache_write_details) {
         (Some(count), _) => count,
         (None, None) => 0,
@@ -320,24 +321,34 @@ mod tests {
     }
 
     #[test]
-    fn omitted_cache_write_without_bucket_details_keeps_provider_cost_estimates() {
+    fn omitted_cache_counters_are_zero_only_for_cost_estimates() {
         let anthropic = TokenUsage {
             input: 1_000_000,
             output: 0,
-            cache_read: Some(0),
+            cache_read: None,
             cache_write: None,
             cache_write_details: None,
         };
         let openai = TokenUsage {
             input: 100_000,
             output: 0,
-            cache_read: Some(0),
+            cache_read: None,
             cache_write: None,
             cache_write_details: None,
         };
 
-        assert!(calculate_usage_cost("anthropic", "claude-sonnet-5-5", anthropic).is_some());
-        assert!(calculate_usage_cost("openai", "gpt-6.1-sol", openai).is_some());
+        assert_eq!(
+            calculate_usage_cost("anthropic", "claude-sonnet-5-5", anthropic)
+                .unwrap()
+                .micros,
+            2_000_000
+        );
+        assert_eq!(
+            calculate_usage_cost("openai", "gpt-6.1-sol", openai)
+                .unwrap()
+                .micros,
+            200_000
+        );
     }
 
     #[test]

@@ -5,7 +5,7 @@ use hull_core::{ProjectId, SeatId};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
-const DISCLOSURE: &str = "Recorded reports only, not complete per-turn accounting. Older versions saved omitted cache counts as zero, so legacy zero values cannot be distinguished from provider-reported zero; seat totals may include these ambiguous legacy values. Input counter semantics differ by provider. Recorded cost is an API-equivalent estimate, not an invoice or subscription charge. No cache hit rate or savings inferred. Empty reports do not mean zero usage. Local bootstrap may create project identity/metadata, but creates no work and contacts no provider.";
+const DISCLOSURE: &str = "Recorded reports only, not complete per-turn accounting. Older versions saved omitted cache counts as zero, so legacy zero values cannot be distinguished from provider-reported zero; seat totals may include these ambiguous legacy values. Cost estimates treat omitted cache counters as zero, while usage displays still say Not reported. Input counter semantics differ by provider. Recorded cost is an API-equivalent estimate, not an invoice or subscription charge. No cache hit rate or savings inferred. Empty reports do not mean zero usage. Local bootstrap may create project identity/metadata, but creates no work and contacts no provider.";
 
 pub(super) fn parse(seat: &str, args: &[&str]) -> Result<CliCommand, CliError> {
     let mut limit = None;
