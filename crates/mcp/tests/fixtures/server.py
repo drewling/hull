@@ -62,11 +62,13 @@ def is_stalled_call(message):
     return message.get("method") == "tools/call" and text == "stall"
 
 
-def mark_stalled_response_completed(message):
-    marker = os.environ.get("MCP_STALL_COMPLETED")
+def mark_stalled_response_attempt_finished(message, outcome):
+    marker = os.environ.get("MCP_STALL_RESPONSE_ATTEMPT")
     if marker and is_stalled_call(message):
-        with open(marker, "w", encoding="utf-8"):
-            pass
+        temporary_marker = f"{marker}.tmp"
+        with open(temporary_marker, "w", encoding="utf-8") as handle:
+            handle.write(outcome)
+        os.replace(temporary_marker, marker)
 
 
 def mark_started():
@@ -88,7 +90,7 @@ def run_stdio():
                 continue
             if response is not None:
                 print(json.dumps(response, separators=(",", ":")), flush=True)
-                mark_stalled_response_completed(message)
+                mark_stalled_response_attempt_finished(message, "write_returned")
     finally:
         with open(os.environ["MCP_EXIT_MARKER"], "w", encoding="utf-8"):
             pass
@@ -112,15 +114,25 @@ class Handler(BaseHTTPRequestHandler):
         message = json.loads(self.rfile.read(length))
         response = dispatch(message)
         body = b"" if response is None else json.dumps(response, separators=(",", ":")).encode()
-        self.send_response(202 if response is None else 200)
-        self.send_header("Mcp-Session-Id", "hull-mcp-fixture-session")
-        if body:
-            self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        if body:
-            self.wfile.write(body)
-        mark_stalled_response_completed(message)
+        write_outcome = "send_attempted"
+        try:
+            self.send_response(202 if response is None else 200)
+            self.send_header("Mcp-Session-Id", "hull-mcp-fixture-session")
+            if body:
+                self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if body:
+                write_outcome = "write_attempted"
+                self.wfile.write(body)
+                write_outcome = "write_returned"
+        except OSError:
+            write_outcome = (
+                "write_raised" if write_outcome == "write_attempted" else "send_raised"
+            )
+            raise
+        finally:
+            mark_stalled_response_attempt_finished(message, write_outcome)
 
     def log_message(self, _format, *_args):
         pass
