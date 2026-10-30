@@ -1,5 +1,5 @@
 use super::{
-    EventCursor, ProjectId, Store, StoreError, TaskId, Timestamp, current_cursor, parse_id,
+    Actor, EventCursor, ProjectId, Store, StoreError, TaskId, Timestamp, current_cursor, parse_id,
     parse_timestamp, validate_project_exists,
 };
 use rusqlite::{TransactionBehavior, params};
@@ -14,6 +14,17 @@ pub enum ProjectRecentlyDoneOutcomeKind {
     Accepted,
 }
 
+/// Explicit agent-authored completion linked to the exact revision the user accepted.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectRecentlyDoneCompletion {
+    pub revision: u64,
+    pub result: String,
+    pub actor: Actor,
+    pub declared_at: Timestamp,
+    /// Whether this completion revision is the one immediately preceding the accepted revision.
+    pub current: bool,
+}
+
 /// A work item whose authored outcome was accepted by the project user.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectRecentlyDoneItem {
@@ -25,6 +36,9 @@ pub struct ProjectRecentlyDoneItem {
     pub accepted_revision: u64,
     /// Time the user accepted the completed work. This is not the final queue-close timestamp.
     pub accepted_at: Timestamp,
+    /// Generated completion record explicitly linked to this acceptance, if one exists.
+    /// Legacy acceptances without a linked declaration have no completion record.
+    pub completion: Option<ProjectRecentlyDoneCompletion>,
 }
 
 /// Bounded, project-scoped accepted-work page and durable cursor from one Store read transaction.
@@ -37,12 +51,49 @@ pub struct ProjectRecentlyDonePage {
     pub work_cursor: EventCursor,
 }
 
+fn decode_completion(
+    accepted_revision: i64,
+    linked_revision: Option<i64>,
+    completion_revision: Option<i64>,
+    result: Option<String>,
+    actor: Option<String>,
+    declared_at: Option<String>,
+) -> Result<Option<ProjectRecentlyDoneCompletion>, StoreError> {
+    match (
+        linked_revision,
+        completion_revision,
+        result,
+        actor,
+        declared_at,
+    ) {
+        (None, None, None, None, None) => Ok(None),
+        (Some(linked), Some(revision), Some(result), Some(actor), Some(declared_at))
+            if linked == revision =>
+        {
+            let revision = u64::try_from(revision)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            let accepted_revision = u64::try_from(accepted_revision)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            Ok(Some(ProjectRecentlyDoneCompletion {
+                revision,
+                result,
+                actor: serde_json::from_str(&actor)?,
+                declared_at: parse_timestamp(&declared_at)?,
+                current: revision.checked_add(1) == Some(accepted_revision),
+            }))
+        }
+        _ => Err(StoreError::MalformedRecord),
+    }
+}
+
 impl Store {
     /// Reads up to five currently accepted work items for Project Home Recently done.
     ///
     /// This intentionally exposes only the accepted-work subset. Queue closure alone is not task
-    /// acceptance, and the authored outcome is not generated result text. `accepted_at` is the
-    /// durable user-acceptance time. The page and `work_cursor` share one SQLite read transaction.
+    /// acceptance, and the authored outcome is not generated result text. If a completion record
+    /// was explicitly linked to the accepted revision, it is returned separately; legacy
+    /// acceptances without that link have no completion record. `accepted_at` is the durable
+    /// user-acceptance time. The page and `work_cursor` share one SQLite read transaction.
     ///
     /// # Errors
     /// Returns an error if the project is missing, the database cannot be read, or persisted
@@ -60,10 +111,13 @@ impl Store {
                 .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
             let rows = {
                 let mut statement = transaction.prepare(
-                    "SELECT t.id,t.title,w.outcome,a.revision,a.accepted_at
+                    "SELECT t.id,t.title,w.outcome,a.revision,a.accepted_at,a.outcome_revision,
+                            o.revision,o.result,o.actor_json,o.declared_at
                      FROM tasks t
                      JOIN work_intents w ON w.task_id=t.id AND w.project_id=t.project_id
                      JOIN work_acceptances a ON a.task_id=w.task_id AND a.revision=w.revision
+                     LEFT JOIN work_outcomes o
+                       ON o.task_id=a.task_id AND o.revision=a.outcome_revision
                      WHERE t.project_id=?1
                        AND EXISTS(
                          SELECT 1 FROM queue_items q
@@ -88,15 +142,38 @@ impl Store {
                             row.get::<_, String>(2)?,
                             row.get::<_, i64>(3)?,
                             row.get::<_, String>(4)?,
+                            row.get::<_, Option<i64>>(5)?,
+                            row.get::<_, Option<i64>>(6)?,
+                            row.get::<_, Option<String>>(7)?,
+                            row.get::<_, Option<String>>(8)?,
+                            row.get::<_, Option<String>>(9)?,
                         ))
                     })?
                     .collect::<Result<Vec<_>, _>>()?
             };
             let has_more = rows.len() > MAX_PROJECT_RECENTLY_DONE_ITEMS;
             let mut items = Vec::with_capacity(rows.len().min(MAX_PROJECT_RECENTLY_DONE_ITEMS));
-            for (task_text, title, accepted_outcome, revision, accepted_at) in
-                rows.into_iter().take(MAX_PROJECT_RECENTLY_DONE_ITEMS)
+            for (
+                task_text,
+                title,
+                accepted_outcome,
+                revision,
+                accepted_at,
+                linked_outcome_revision,
+                completion_revision,
+                completion_result,
+                completion_actor,
+                completion_declared_at,
+            ) in rows.into_iter().take(MAX_PROJECT_RECENTLY_DONE_ITEMS)
             {
+                let completion = decode_completion(
+                    revision,
+                    linked_outcome_revision,
+                    completion_revision,
+                    completion_result,
+                    completion_actor,
+                    completion_declared_at,
+                )?;
                 items.push(ProjectRecentlyDoneItem {
                     task: parse_id(&task_text)?,
                     title,
@@ -106,6 +183,7 @@ impl Store {
                         StoreError::caused(StoreError::MalformedRecord, source)
                     })?,
                     accepted_at: parse_timestamp(&accepted_at)?,
+                    completion,
                 });
             }
             transaction.commit()?;

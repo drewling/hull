@@ -552,5 +552,12 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         transaction.execute_batch("PRAGMA user_version=40;")?;
         transaction.commit()?;
     }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 40 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        super::work_outcome::migrate_schema(&transaction)?;
+        transaction.execute_batch("PRAGMA user_version=41;")?;
+        transaction.commit()?;
+    }
     Ok(())
 }
