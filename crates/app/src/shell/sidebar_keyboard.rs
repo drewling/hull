@@ -248,4 +248,24 @@ mod tests {
             );
         });
     }
+
+    #[gpui::test]
+    fn collapsed_group_does_not_expose_hidden_children_to_right_arrow(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let traversal = SidebarKeyboardTraversal::default();
+            let collapsed_group = cx.focus_handle();
+            let next_group = cx.focus_handle();
+            let collapsed_position = traversal.register(collapsed_group.clone(), 4, "build-team");
+            let next_position = traversal.register(next_group, 5, "review-team");
+
+            // A collapsed group renders no child targets, so right-arrow is a leaf operation.
+            assert_eq!(traversal.tree_target(collapsed_position, "right"), None);
+            assert_eq!(
+                traversal.tree_target(collapsed_position, "end"),
+                Some(next_position)
+            );
+        });
+    }
 }

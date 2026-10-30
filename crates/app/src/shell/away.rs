@@ -58,6 +58,28 @@ fn has_unseen_return_activity(
 }
 
 impl AwayUiState {
+    fn record_presence_change(&mut self, requested_mode: PresenceMode, succeeded: bool) {
+        if requested_mode == PresenceMode::Present && succeeded {
+            self.open_after_return = true;
+        }
+    }
+
+    fn finish_return_briefing_load(
+        &mut self,
+        snapshot: (AwayIntervalId, EventCursor),
+        has_activity: bool,
+        append: bool,
+    ) -> bool {
+        if !self.open_after_return {
+            return false;
+        }
+        let should_open = has_unseen_return_activity(snapshot, self.seen_snapshot, has_activity);
+        if has_activity || !append {
+            self.open_after_return = false;
+        }
+        should_open
+    }
+
     fn footer_status(&self) -> AwayFooterStatus {
         if self.presence_work == PresenceWorkState::LoadingPolicy
             || self.policy.is_none() && self.status_error.is_none()
@@ -178,9 +200,7 @@ impl AppShell {
                         "Away mode could not be changed: {error}. Current status is being refreshed."
                     ));
                 }
-                if requested_mode == PresenceMode::Present && succeeded {
-                    shell.away.open_after_return = true;
-                }
+                shell.away.record_presence_change(requested_mode, succeeded);
                 shell.away.presence_work = PresenceWorkState::LoadingPolicy;
                 Self::fetch_away_policy(data.clone(), true, cx);
                 cx.notify();
@@ -313,17 +333,14 @@ impl AppShell {
                         shell.away.items.extend(page.items);
                         shell.away.next = page.next;
                         shell.away.briefing_error = None;
-                        if shell.away.open_after_return {
-                            if has_unseen_return_activity(
-                                snapshot,
-                                shell.away.seen_snapshot,
-                                has_activity,
-                            ) {
-                                shell.set_destination(AppDestination::AwayBriefing, cx);
-                            }
-                            if has_activity || !append {
-                                shell.away.open_after_return = false;
-                            }
+                        if shell.away.finish_return_briefing_load(snapshot, has_activity, append) {
+                            shell.set_destination(AppDestination::AwayBriefing, cx);
+                        }
+                        if shell.destination == AppDestination::AwayBriefing
+                            && shell.away.context.is_some()
+                            && shell.away.briefing_error.is_none()
+                        {
+                            shell.away.seen_snapshot = Some(snapshot);
                         }
                     }
                     Err(error) => {
@@ -477,7 +494,7 @@ impl AppShell {
 
 #[cfg(test)]
 mod tests {
-    use super::has_unseen_return_activity;
+    use super::{AwayUiState, has_unseen_return_activity};
     use hull_core::{AwayIntervalId, EventCursor};
 
     #[test]
@@ -486,6 +503,34 @@ mod tests {
         assert!(has_unseen_return_activity(snapshot, None, true));
         assert!(!has_unseen_return_activity(snapshot, Some(snapshot), true));
         assert!(!has_unseen_return_activity(snapshot, None, false));
+    }
+
+    #[test]
+    fn away_return_opens_only_a_successful_unseen_briefing() {
+        let snapshot = (AwayIntervalId::new(), EventCursor::new(7));
+        let mut state = AwayUiState::default();
+
+        state.record_presence_change(PresenceMode::Present, false);
+        assert!(!state.finish_return_briefing_load(snapshot, true, false));
+
+        state.record_presence_change(PresenceMode::Present, true);
+        assert!(state.finish_return_briefing_load(snapshot, true, false));
+        assert!(!state.open_after_return);
+        state.seen_snapshot = Some(snapshot);
+
+        state.record_presence_change(PresenceMode::Present, true);
+        assert!(!state.finish_return_briefing_load(snapshot, true, false));
+        assert!(!state.open_after_return);
+    }
+
+    #[test]
+    fn empty_return_briefing_does_not_interrupt_navigation() {
+        let snapshot = (AwayIntervalId::new(), EventCursor::new(7));
+        let mut state = AwayUiState::default();
+        state.record_presence_change(PresenceMode::Present, true);
+
+        assert!(!state.finish_return_briefing_load(snapshot, false, false));
+        assert!(!state.open_after_return);
     }
 }
 
