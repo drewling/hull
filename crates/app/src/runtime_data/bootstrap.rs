@@ -58,7 +58,7 @@ use hull_runtime::{
     open_host_runtime,
 };
 use hull_runtime::{CreateWorkInput, StoreError};
-pub(crate) use project_contexts::ProjectRecoveryIssue;
+pub(crate) use project_contexts::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
 use project_contexts::{ProjectRuntimeContext, ProjectRuntimeContexts};
 use std::{
     future::Future,

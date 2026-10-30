@@ -1,0 +1,155 @@
+use super::*;
+use crate::project_home::ProjectRootRecoveryFeedback;
+
+impl AppShell {
+    pub(super) fn retry_project_root_recovery(&mut self, cx: &mut Context<Self>) {
+        let Some(data) = self.runtime_data.clone() else {
+            return;
+        };
+        let Some(home) = self.project_home.as_mut() else {
+            return;
+        };
+        if home.project != data.project() || !home.begin_root_recovery() {
+            return;
+        }
+
+        let selection = home.selection;
+        let project = data.project();
+        let window_handle = self.window_handle;
+        cx.notify();
+        let task = cx.spawn(async move |this, cx| {
+            let outcome = data.retry_project_root_recovery().await;
+            let update = this.update(cx, |shell, cx| {
+                shell.project_root_recovery_task.take();
+                let same_project = shell
+                    .project_home
+                    .as_ref()
+                    .is_some_and(|home| home.project == project)
+                    && shell
+                        .runtime_data
+                        .as_ref()
+                        .is_some_and(|data| data.project() == project);
+                let return_focus = shell
+                    .project_home
+                    .as_ref()
+                    .is_some_and(|home| home.project == project && home.selection == selection);
+                if !same_project {
+                    return None;
+                }
+                if let Some(home) = shell.project_home.as_mut() {
+                    home.finish_root_recovery(outcome);
+                }
+                if outcome == runtime_data::ProjectRootRecoveryOutcome::Recovered {
+                    let title_focus = shell.project_home_title_focus.clone();
+                    shell.request_project_home_load(cx);
+                    return_focus.then_some(title_focus)
+                } else {
+                    cx.notify();
+                    None
+                }
+            });
+            if let Ok(Some(title_focus)) = update {
+                let _ = cx.update_window(window_handle, |_, window, app| {
+                    title_focus.focus(window, app);
+                });
+            }
+        });
+        self.project_root_recovery_task = Some(task);
+    }
+}
+
+pub(super) fn project_root_recovery_notice(
+    model: &ProjectHomeModel,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> Option<AnyElement> {
+    let issue = model.root_recovery_issue?;
+    let path = model.root_recovery_path.as_deref()?.display().to_string();
+    let checking = model.root_recovery_feedback == ProjectRootRecoveryFeedback::Checking;
+    let (heading, helper) = match issue {
+        runtime_data::ProjectRecoveryIssue::MissingRoot => (
+            "Project folder not found",
+            "Put the folder back at this path, then try again.",
+        ),
+        runtime_data::ProjectRecoveryIssue::RootUnavailable => (
+            "Project folder unavailable",
+            "Make sure the folder is accessible, then try again.",
+        ),
+        runtime_data::ProjectRecoveryIssue::ContextUnavailable
+        | runtime_data::ProjectRecoveryIssue::StartupRecoveryPaused => return None,
+    };
+    let result = match model.root_recovery_feedback {
+        ProjectRootRecoveryFeedback::Idle | ProjectRootRecoveryFeedback::Checking => None,
+        ProjectRootRecoveryFeedback::StillMissing => Some("Still not found."),
+        ProjectRootRecoveryFeedback::StillUnavailable => Some("Still unavailable."),
+        ProjectRootRecoveryFeedback::CouldNotCheck => Some("Could not check the folder."),
+        ProjectRootRecoveryFeedback::CouldNotFinishRecovery => Some("Could not finish recovery."),
+    };
+    Some(
+        div()
+            .id("project-root-recovery-notice")
+            .w_full()
+            .flex()
+            .items_start()
+            .gap(px(spacing::SM))
+            .child(
+                Icon::new(IconName::TriangleAlert)
+                    .size(px(ICON_SIZE))
+                    .text_color(theme.status_waiting),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XXS))
+                    .child(
+                        div()
+                            .text_size(px(BODY_SIZE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.status_waiting)
+                            .child(heading),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_size(px(META_SIZE))
+                            .font_family("monospace")
+                            .text_color(theme.text_muted)
+                            .child(path),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(helper),
+                    )
+                    .when_some(result, |this, result| {
+                        this.child(
+                            div()
+                                .role(gpui::Role::Status)
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.status_error)
+                                .child(result),
+                        )
+                    }),
+            )
+            .child(
+                Button::new("retry-project-root-recovery")
+                    .label(if checking { "Checking…" } else { "Try again" })
+                    .small()
+                    .ghost()
+                    .tab_stop(true)
+                    .disabled(checking)
+                    .on_click({
+                        let weak = shell.clone();
+                        move |_, _, cx| {
+                            let _ =
+                                weak.update(cx, |shell, cx| shell.retry_project_root_recovery(cx));
+                        }
+                    }),
+            )
+            .into_any_element(),
+    )
+}

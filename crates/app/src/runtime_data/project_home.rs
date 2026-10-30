@@ -1,7 +1,10 @@
 //! Project-home Runtime adapters. Each section retains its own read result so partial data is
 //! represented honestly instead of turning a failed query into an empty section.
 
-use super::{ProjectLoadError, ProjectRecoveryIssue, ReadAdmission, RuntimeProjectData};
+use super::{
+    ProjectLoadError, ProjectRecoveryIssue, ProjectRootRecoveryOutcome, ReadAdmission,
+    RuntimeProjectData,
+};
 use hull_core::{ProjectId, SeatViewSnapshot, Timestamp, TodoPlan, ViewAvailability};
 use hull_runtime::ProjectRoster;
 use hull_runtime::{DecisionInboxFilter, DecisionInboxPage, DecisionReadContext, Runtime};
@@ -23,6 +26,8 @@ pub(crate) struct ProjectHomeLoadOutcome {
     pub todo_plans: Result<Vec<ProjectHomeTodo>, ProjectLoadError>,
     pub recently_done: Result<ProjectRecentlyDoneSnapshot, ProjectLoadError>,
     pub folder_issue: Option<ProjectRecoveryIssue>,
+    /// False when the Store root or filesystem health could not be conclusively observed.
+    pub folder_health_confirmed: bool,
     pub recovery_issue: Option<ProjectRecoveryIssue>,
     pub observed_at: Timestamp,
 }
@@ -58,6 +63,21 @@ impl RuntimeProjectData {
         task.await.unwrap_or_else(|error| {
             ProjectHomeLoadOutcome::task_failed(selection, std::sync::Arc::new(error))
         })
+    }
+
+    pub async fn retry_project_root_recovery(&self) -> ProjectRootRecoveryOutcome {
+        let Some(guard) = self.tracker.begin_operation() else {
+            return ProjectRootRecoveryOutcome::CouldNotCheck;
+        };
+        let project_contexts = self.project_contexts.clone();
+        let project = self.project;
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                project_contexts.retry_project_root_recovery(project).await
+            })
+            .await
+            .unwrap_or(ProjectRootRecoveryOutcome::CouldNotCheck)
     }
 
     pub async fn restore_default_project_lead(
@@ -101,16 +121,21 @@ impl RuntimeProjectData {
     }
 }
 
-async fn observed_project_root_issue(roster: &ProjectRoster) -> Option<ProjectRecoveryIssue> {
+async fn observed_project_root_issue(
+    roster: &ProjectRoster,
+) -> (Option<ProjectRecoveryIssue>, bool) {
     match roster.project.root.clone() {
-        None => Some(ProjectRecoveryIssue::MissingRoot),
-        Some(root) => tokio::task::spawn_blocking(move || match std::fs::canonicalize(root) {
-            Ok(root) if root.is_dir() => None,
-            _ => Some(ProjectRecoveryIssue::RootUnavailable),
-        })
-        .await
-        .ok()
-        .flatten(),
+        None => (Some(ProjectRecoveryIssue::MissingRoot), true),
+        Some(root) => match super::project_contexts::canonical_project_root(root).await {
+            Ok(_) => (None, true),
+            Err(super::project_contexts::RootHealth::Missing) => {
+                (Some(ProjectRecoveryIssue::MissingRoot), true)
+            }
+            Err(super::project_contexts::RootHealth::Unavailable) => {
+                (Some(ProjectRecoveryIssue::RootUnavailable), true)
+            }
+            Err(super::project_contexts::RootHealth::Unknown) => (None, false),
+        },
     }
 }
 
@@ -190,9 +215,9 @@ async fn load_project_home_sources(
     );
     let roster = roster.map_err(Arc::new);
     let needs_you = needs_you.map_err(Arc::new);
-    let folder_issue = match &roster {
+    let (folder_issue, folder_health_confirmed) = match &roster {
         Ok(roster) => observed_project_root_issue(roster).await,
-        Err(_) => None,
+        Err(_) => (None, false),
     };
     let archived = (folder_issue.is_some() || cached_issue.is_some())
         && project_is_archived(&runtime, project).await == Some(true);
@@ -211,6 +236,7 @@ async fn load_project_home_sources(
         todo_plans,
         recently_done,
         folder_issue,
+        folder_health_confirmed,
         recovery_issue,
         observed_at: Timestamp::now(),
     }
@@ -253,6 +279,7 @@ impl ProjectHomeLoadOutcome {
             todo_plans: Err(ProjectLoadError::Busy),
             recently_done: Err(ProjectLoadError::Busy),
             folder_issue: None,
+            folder_health_confirmed: false,
             recovery_issue: None,
             observed_at: Timestamp::now(),
         }
@@ -270,6 +297,7 @@ impl ProjectHomeLoadOutcome {
             todo_plans: Err(ProjectLoadError::ExecutorStopped),
             recently_done: Err(ProjectLoadError::ExecutorStopped),
             folder_issue: None,
+            folder_health_confirmed: false,
             recovery_issue: None,
             observed_at: Timestamp::now(),
         }
@@ -287,6 +315,7 @@ impl ProjectHomeLoadOutcome {
             todo_plans: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             recently_done: Err(ProjectLoadError::TaskFailed(error)),
             folder_issue: None,
+            folder_health_confirmed: false,
             recovery_issue: None,
             observed_at: Timestamp::now(),
         }
@@ -303,7 +332,7 @@ mod tests {
     use uuid::Uuid;
 
     #[tokio::test]
-    async fn project_home_separates_missing_root_observation_from_scheduler_recovery() {
+    async fn project_home_retries_missing_and_unavailable_roots_before_recovery() {
         let temp = tempfile::tempdir().expect("fixture directory is created");
         let data_dir = temp.path().join("data");
         let secondary_root = temp.path().join("secondary-root");
@@ -329,7 +358,7 @@ mod tests {
 
         assert_eq!(
             outcome.folder_issue,
-            Some(super::super::ProjectRecoveryIssue::RootUnavailable)
+            Some(super::super::ProjectRecoveryIssue::MissingRoot)
         );
         assert_eq!(outcome.recovery_issue, None);
         let opened = data.project_contexts.opened().await;
@@ -350,18 +379,43 @@ mod tests {
                 .await
                 .is_err()
         );
-        fs::create_dir_all(&secondary_root).expect("original project root is restored");
-        let recovered = secondary
-            .load_project_home(ProjectSelection::new(secondary_project, CommandId::new()))
-            .await;
         assert_eq!(
-            recovered.folder_issue, None,
-            "the current folder observation reflects that the original path exists again"
+            secondary.retry_project_root_recovery().await,
+            ProjectRootRecoveryOutcome::StillMissing
         );
         assert_eq!(
-            recovered.recovery_issue,
-            Some(super::super::ProjectRecoveryIssue::RootUnavailable),
-            "an existing folder is not proof that scheduler recovery completed"
+            data.project_contexts
+                .recovery_issue(secondary_project)
+                .await,
+            Some(super::super::ProjectRecoveryIssue::MissingRoot)
+        );
+        fs::write(&secondary_root, "not a directory")
+            .expect("a file at the registered root is unavailable as a project folder");
+        assert_eq!(
+            secondary.retry_project_root_recovery().await,
+            ProjectRootRecoveryOutcome::StillUnavailable
+        );
+        assert_eq!(
+            data.project_contexts
+                .recovery_issue(secondary_project)
+                .await,
+            Some(super::super::ProjectRecoveryIssue::RootUnavailable)
+        );
+        fs::remove_file(&secondary_root).expect("the invalid root fixture is removed");
+        fs::create_dir_all(&secondary_root).expect("original project root is restored");
+        assert_eq!(
+            secondary.retry_project_root_recovery().await,
+            ProjectRootRecoveryOutcome::Recovered,
+            "retry completes only after context opening and startup reconciliation"
+        );
+        let recovered_roster = data
+            .runtime
+            .project_roster(secondary_project, 1)
+            .await
+            .expect("the original project remains registered");
+        assert_eq!(
+            recovered_roster.project.root.as_deref(),
+            Some(secondary_root.as_path())
         );
         assert!(
             !data
