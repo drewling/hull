@@ -380,14 +380,11 @@ impl Runtime {
             Err(error) => return Err(error.into()),
         }
 
-        let after = match self.refresh_host_provider_routes(data_dir) {
-            Ok(settings) => settings,
-            Err(_) => {
-                return Ok(ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
-                    route_id,
-                    reason: "Sign-in completed, but model options could not be refreshed. Try again.",
-                });
-            }
+        let Ok(after) = self.refresh_host_provider_routes(data_dir) else {
+            return Ok(ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
+                route_id,
+                reason: "Sign-in completed, but model options could not be refreshed. Try again.",
+            });
         };
         let profile_still_matches = after.route_summaries.iter().any(|summary| {
             summary.id == route_id && summary.oauth_provider == Some(profile.provider)
