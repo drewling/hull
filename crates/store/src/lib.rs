@@ -49,6 +49,7 @@ mod project_work;
 mod receipts;
 mod recovery_gate;
 mod routine;
+mod routine_send;
 mod run_attempt_pointer;
 mod run_handoff_fence;
 mod run_state;
@@ -164,6 +165,10 @@ pub use routine::{
     RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome,
     ScheduledOccurrenceHistory, SetRoutinePausedInput,
 };
+pub use routine_send::{
+    BeginRoutineSendInput, MAX_ROUTINE_SEND_PAGE_SIZE, MAX_ROUTINE_SEND_PAYLOAD_BYTES,
+    RoutineSendCursor, RoutineSendIntent, RoutineSendPage, RoutineSendStage,
+};
 pub use seat_model::{SeatModelAdmission, SeatModelSelectionReceipt};
 pub use seat_turn::SeatTurnLimit;
 pub use seat_view::{
@@ -198,7 +203,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 41;
+pub const CURRENT_SCHEMA_VERSION: i64 = 42;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -411,6 +416,12 @@ pub enum StoreError {
     InvalidDecision,
     #[error("routine definition or occurrence is invalid")]
     InvalidRoutine,
+    #[error("routine-send intent is invalid or exceeds its limits")]
+    InvalidRoutineSendIntent,
+    #[error("routine-send page limit or cursor is invalid")]
+    InvalidRoutineSendPage,
+    #[error("routine-send intent does not exist in the authorized project")]
+    RoutineSendIntentNotFound,
     #[error("routine ID already exists")]
     RoutineAlreadyExists,
     #[error("routine does not exist in the requested project")]
