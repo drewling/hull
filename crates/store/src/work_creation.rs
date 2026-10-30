@@ -252,7 +252,7 @@ impl Store {
     /// Returns an error if the replay payload conflicts, scope ancestry or seat membership is
     /// invalid, or any database or serialization operation fails.
     pub fn create_work(&self, input: CreateWorkInput) -> Result<CommitReceipt, StoreError> {
-        self.create_work_inner(&input, None)
+        self.create_work_inner(input, None)
     }
 
     /// Creates routine work and advances its durable operation stage in the same transaction.
@@ -273,7 +273,7 @@ impl Store {
         let _operation_use = operation.enter(self, input.scope.project())?;
         let binding = Self::routine_create_work_stage_binding(&input)?;
         self.create_work_inner(
-            &input,
+            input,
             Some(super::routine_send::RoutineSendStageGuard {
                 operation_id,
                 payload_hash: expected_payload_hash,
@@ -287,7 +287,7 @@ impl Store {
 
     fn create_work_inner(
         &self,
-        input: &CreateWorkInput,
+        input: CreateWorkInput,
         routine: Option<super::routine_send::RoutineSendStageGuard<'_>>,
     ) -> Result<CommitReceipt, StoreError> {
         let payload_hash = payload_hash(
@@ -303,7 +303,7 @@ impl Store {
                 &input.source_revision,
             ),
         )?;
-        self.with_connection(|connection| {
+        self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(guard) = routine {
