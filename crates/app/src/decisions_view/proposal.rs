@@ -1,8 +1,6 @@
 use super::*;
 
-use crate::theme::{
-    CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, LABEL_SIZE, META_SIZE, SURFACE_RADIUS, spacing,
-};
+use crate::theme::{CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, META_SIZE, SURFACE_RADIUS, spacing};
 
 pub(super) fn render_model_proposal(
     this: &DecisionsView,
@@ -57,7 +55,7 @@ pub(super) fn render_model_proposal(
                 .text_size(px(META_SIZE))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_muted)
-                .child("Hull's suggestion"),
+                .child("Hull’s suggestion"),
         )
         .child(card);
     if current {
@@ -342,7 +340,7 @@ fn render_evidence(
         if evidence.is_empty() && !answer.evidence.is_empty() {
             return card.child(
                 div()
-                    .text_size(px(LABEL_SIZE))
+                    .text_size(px(META_SIZE))
                     .text_color(theme.text_faint)
                     .child("Cited choices are no longer available"),
             );
@@ -367,12 +365,12 @@ fn render_evidence(
                         div()
                             .flex_1()
                             .truncate()
-                            .text_size(px(LABEL_SIZE))
+                            .text_size(px(META_SIZE))
                             .child(format!("{label} · {}", evidence_choice_label(episode))),
                     )
                     .child(
                         div()
-                            .text_size(px(LABEL_SIZE))
+                            .text_size(px(META_SIZE))
                             .text_color(theme.text_faint)
                             .child(
                                 when.as_utc()
@@ -386,7 +384,7 @@ fn render_evidence(
         if answer.evidence.len() > 3 {
             card = card.child(
                 div()
-                    .text_size(px(LABEL_SIZE))
+                    .text_size(px(META_SIZE))
                     .text_color(theme.text_faint)
                     .child(format!("{} more", answer.evidence.len() - 3)),
             );
@@ -399,7 +397,7 @@ fn render_evidence(
         };
         card = card.child(
             div()
-                .text_size(px(LABEL_SIZE))
+                .text_size(px(META_SIZE))
                 .text_color(theme.text_faint)
                 .child(label),
         );

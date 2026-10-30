@@ -191,7 +191,7 @@ impl DecisionsView {
                     rows.push(row);
                 }
             }
-            let mut scroll_list = div()
+            let scroll_list = div()
                 .id("inbox-list")
                 .flex_1()
                 .overflow_y_scroll()
@@ -660,7 +660,7 @@ impl DecisionsView {
             .child(
                 div()
                     .tooltip(if can_answer {
-                        "Answer · ⌘↵"
+                        inbox_action_tooltip(crate::keymap::ActionId::AnswerInbox, "Answer", cx)
                     } else {
                         "Choose an answer first"
                     })
@@ -767,28 +767,62 @@ impl DecisionsView {
 }
 
 fn inbox_keyboard_hint(view: &DecisionsView, cx: &Context<DecisionsView>) -> String {
-    use crate::keymap::{ActionId, KeymapState, display_state_chord};
+    inbox_keyboard_hint_for(
+        cx.try_global::<crate::keymap::KeymapState>(),
+        view.current_proposal_is_actionable(),
+        view.can_retry_selected(),
+    )
+}
 
-    let keymap = cx.try_global::<KeymapState>();
-    let chord = |action, fallback| {
-        keymap
-            .and_then(|state| display_state_chord(action, state))
-            .unwrap_or_else(|| fallback.to_owned())
+fn inbox_keyboard_hint_for(
+    keymap: Option<&crate::keymap::KeymapState>,
+    proposal_actionable: bool,
+    retry_available: bool,
+) -> String {
+    use crate::keymap::{ActionId, display_state_chord};
+
+    let chord = |action, fallback| match keymap {
+        Some(state) => display_state_chord(action, state),
+        None => Some(fallback.to_owned()),
     };
-    let mut hints = vec![format!(
-        "{}/{} move",
-        chord(ActionId::NextInbox, "J"),
-        chord(ActionId::PreviousInbox, "K")
-    )];
-    hints.push(format!("{} snooze", chord(ActionId::SnoozeInbox, "H")));
-    if view.current_proposal_is_actionable() {
-        hints.push(format!("{} accept", chord(ActionId::AcceptInbox, "Enter")));
-        hints.push(format!("{} reject", chord(ActionId::RejectInbox, "X")));
+    let next = chord(ActionId::NextInbox, "J");
+    let previous = chord(ActionId::PreviousInbox, "K");
+    let mut hints = Vec::new();
+    match (next, previous) {
+        (Some(next), Some(previous)) => hints.push(format!("{next}/{previous} move")),
+        (Some(chord), None) | (None, Some(chord)) => hints.push(format!("{chord} move")),
+        (None, None) => hints.push("Move between questions".to_owned()),
     }
-    if view.can_retry_selected() {
-        hints.push(format!("{} retry", chord(ActionId::RetryInbox, "R")));
+    if let Some(action) = chord(ActionId::SnoozeInbox, "H") {
+        hints.push(format!("{action} snooze"));
+    }
+    if proposal_actionable {
+        if let Some(action) = chord(ActionId::AcceptInbox, "Enter") {
+            hints.push(format!("{action} accept"));
+        }
+        if let Some(action) = chord(ActionId::RejectInbox, "X") {
+            hints.push(format!("{action} reject"));
+        }
+    }
+    if retry_available {
+        if let Some(action) = chord(ActionId::RetryInbox, "R") {
+            hints.push(format!("{action} retry"));
+        }
     }
     hints.join(" · ")
+}
+
+fn inbox_action_tooltip(
+    action: crate::keymap::ActionId,
+    fallback: &str,
+    cx: &Context<DecisionsView>,
+) -> String {
+    inbox_shortcut_label(
+        cx.try_global::<crate::keymap::KeymapState>(),
+        action,
+        fallback,
+        "Answer",
+    )
 }
 
 fn inbox_action_label(
@@ -797,11 +831,82 @@ fn inbox_action_label(
     label: &str,
     cx: &Context<DecisionsView>,
 ) -> String {
-    let chord = cx
-        .try_global::<crate::keymap::KeymapState>()
-        .and_then(|state| crate::keymap::display_state_chord(action, state))
-        .unwrap_or_else(|| fallback.to_owned());
-    format!("{label} · {chord}")
+    inbox_shortcut_label(
+        cx.try_global::<crate::keymap::KeymapState>(),
+        action,
+        fallback,
+        label,
+    )
+}
+
+fn inbox_shortcut_label(
+    keymap: Option<&crate::keymap::KeymapState>,
+    action: crate::keymap::ActionId,
+    fallback: &str,
+    label: &str,
+) -> String {
+    let chord = match keymap {
+        Some(state) => crate::keymap::display_state_chord(action, state),
+        None => Some(fallback.to_owned()),
+    };
+    chord.map_or_else(|| label.to_owned(), |chord| format!("{label} · {chord}"))
+}
+
+#[cfg(test)]
+mod inbox_shortcut_hint_tests {
+    use super::{inbox_keyboard_hint_for, inbox_shortcut_label};
+    use crate::keymap::{ActionId, KeymapState};
+
+    #[test]
+    fn inbox_hints_follow_custom_bindings_and_omit_unbound_actions() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let mut keymap = KeymapState::with_path(directory.path().join("keymap.json"));
+        keymap
+            .set(ActionId::NextInbox, Some("n".to_owned()))
+            .expect("customize Next");
+        keymap
+            .set(ActionId::PreviousInbox, None)
+            .expect("unbind Previous");
+        keymap
+            .set(ActionId::SnoozeInbox, None)
+            .expect("unbind Snooze");
+        keymap
+            .set(ActionId::AcceptInbox, Some("a".to_owned()))
+            .expect("customize Accept");
+        keymap
+            .set(ActionId::RejectInbox, None)
+            .expect("unbind Reject");
+        keymap
+            .set(ActionId::RetryInbox, None)
+            .expect("unbind Retry");
+
+        let hint = inbox_keyboard_hint_for(Some(&keymap), true, true);
+        assert_eq!(hint, "N move · A accept");
+        assert_eq!(
+            inbox_keyboard_hint_for(None, false, false),
+            "J/K move · H snooze"
+        );
+        keymap
+            .set(ActionId::AnswerInbox, Some("secondary-shift-a".to_owned()))
+            .expect("customize Answer");
+        let answer_chord = crate::keymap::display_state_chord(ActionId::AnswerInbox, &keymap)
+            .expect("custom Answer binding is displayed");
+        assert_eq!(
+            inbox_shortcut_label(Some(&keymap), ActionId::AnswerInbox, "⌘↵", "Answer"),
+            format!("Answer · {answer_chord}")
+        );
+        keymap
+            .set(ActionId::AnswerInbox, None)
+            .expect("unbind Answer");
+        assert_eq!(
+            inbox_shortcut_label(Some(&keymap), ActionId::AnswerInbox, "⌘↵", "Answer"),
+            "Answer"
+        );
+        assert_eq!(
+            inbox_shortcut_label(Some(&keymap), ActionId::SnoozeInbox, "H", "Snooze"),
+            "Snooze"
+        );
+    }
 }
 
 pub(super) fn handle_choice_key(
