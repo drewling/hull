@@ -131,8 +131,7 @@ fn has_saved_plan_data(request: &ProviderRequest) -> bool {
             ContentBlock::ToolResult(result) => match result.outcome() {
                 ToolOutcome::Success { content } => content.iter().any(|block| match block {
                     ContentBlock::Text { text } => serde_json::from_str::<serde_json::Value>(text)
-                        .ok()
-                        .is_some_and(|value| {
+                        .is_ok_and(|value| {
                             value["source"] == "saved_todo_plan" && value["data"].is_object()
                         }),
                     _ => false,
@@ -365,22 +364,16 @@ async fn designated_lead_can_create_rename_and_assign_project_pods() {
         .await
         .unwrap();
 
-    let roster = runtime.project_roster(project, 20).await.unwrap();
-    assert_eq!(roster.pods.len(), 2);
-    assert_eq!(
-        roster
-            .pods
-            .iter()
-            .map(|pod| pod.name.as_str())
-            .collect::<Vec<_>>(),
-        ["Platform", "Reviewers"]
-    );
-    assert_eq!(roster.seats[0].pod, None);
-    assert_eq!(provider_calls.load(Ordering::SeqCst), 9);
-    assert!(saw_tool_result.load(Ordering::SeqCst));
-    assert!(saw_team_schema.load(Ordering::SeqCst));
-    assert!(saw_project_roster.load(Ordering::SeqCst));
-    assert!(saw_plan_data.load(Ordering::SeqCst));
+    let roster = assert_team_composition_outputs(
+        &runtime,
+        project,
+        &provider_calls,
+        &saw_tool_result,
+        &saw_team_schema,
+        &saw_project_roster,
+        &saw_plan_data,
+    )
+    .await;
 
     assert_team_snapshots_preserve_runtime_ownership(&observations, seat);
     verify_team_composition_replay_and_reopen(
@@ -435,27 +428,7 @@ async fn worker_cannot_dispatch_project_seat_lookup() {
         other_project_seat: None,
     });
     let runtime = test_runtime_with_tools(root.path(), provider, team_tools(project));
-    let cancellation = CancellationToken::new();
-    cancellation.cancel();
-    let call = ToolCall::new(
-        ToolCallId::new(),
-        "project.read_seat_plan",
-        serde_json::json!({"seat_id": worker.to_string()}),
-    )
-    .unwrap();
-    assert!(matches!(
-        crate::team_composition::read_project_seat_plan(
-            &runtime,
-            project,
-            worker,
-            RunId::new(),
-            hull_core::Generation::FIRST,
-            &call,
-            cancellation,
-        )
-        .await,
-        ToolOutcome::Cancelled
-    ));
+    assert_cancelled_seat_plan_read(&runtime, project, worker).await;
     assert!(
         runtime
             .submit(RuntimeCommand::CreatePod(CreatePodInput {
@@ -504,6 +477,58 @@ async fn worker_cannot_dispatch_project_seat_lookup() {
         runtime.project_roster(project, 20).await.unwrap().pods,
         Vec::new()
     );
+}
+
+async fn assert_team_composition_outputs(
+    runtime: &Runtime,
+    project: ProjectId,
+    provider_calls: &AtomicUsize,
+    saw_tool_result: &AtomicBool,
+    saw_team_schema: &AtomicBool,
+    saw_project_roster: &AtomicBool,
+    saw_plan_data: &AtomicBool,
+) -> hull_store::ProjectRoster {
+    let roster = runtime.project_roster(project, 20).await.unwrap();
+    assert_eq!(roster.pods.len(), 2);
+    assert_eq!(
+        roster
+            .pods
+            .iter()
+            .map(|pod| pod.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Platform", "Reviewers"]
+    );
+    assert_eq!(roster.seats[0].pod, None);
+    assert_eq!(provider_calls.load(Ordering::SeqCst), 9);
+    assert!(saw_tool_result.load(Ordering::SeqCst));
+    assert!(saw_team_schema.load(Ordering::SeqCst));
+    assert!(saw_project_roster.load(Ordering::SeqCst));
+    assert!(saw_plan_data.load(Ordering::SeqCst));
+    roster
+}
+
+async fn assert_cancelled_seat_plan_read(runtime: &Runtime, project: ProjectId, worker: SeatId) {
+    let cancellation = CancellationToken::new();
+    cancellation.cancel();
+    let call = ToolCall::new(
+        ToolCallId::new(),
+        "project.read_seat_plan",
+        serde_json::json!({"seat_id": worker.to_string()}),
+    )
+    .unwrap();
+    assert!(matches!(
+        crate::team_composition::read_project_seat_plan(
+            runtime,
+            project,
+            worker,
+            RunId::new(),
+            hull_core::Generation::FIRST,
+            &call,
+            cancellation,
+        )
+        .await,
+        ToolOutcome::Cancelled
+    ));
 }
 
 fn assert_team_snapshots_preserve_runtime_ownership(
