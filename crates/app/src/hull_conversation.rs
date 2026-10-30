@@ -34,8 +34,6 @@ use crate::{
     },
 };
 
-const CHAT_ONLY_COPY: &str =
-    "Chat only for now. Hull cannot delegate project work from this conversation yet.";
 const APPROX_CHARS_PER_LINE: usize = 72;
 const MIN_COMPOSER_LINES: usize = 3;
 const MAX_COMPOSER_LINES: usize = 10;
