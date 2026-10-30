@@ -159,8 +159,13 @@ fn project_lead_plan_read_is_fenced_and_hides_foreign_target_existence() {
     assert!(matches!(missing_error, StoreError::SeatNotFound));
 
     drop(lead_operation);
-    let (worker_run, worker_fence, _worker_operation) =
-        active_run(&store, project, worker, "worker-plan-test", "Attempt lead read");
+    let (worker_run, worker_fence, _worker_operation) = active_run(
+        &store,
+        project,
+        worker,
+        "worker-plan-test",
+        "Attempt lead read",
+    );
     assert!(matches!(
         store.get_seat_todo_plan_for_project_lead(worker_run, worker_fence, project, worker),
         Err(StoreError::TodoNotAuthorized)

@@ -435,7 +435,7 @@ async fn worker_cannot_dispatch_project_seat_lookup() {
         other_project_seat: None,
     });
     let runtime = test_runtime_with_tools(root.path(), provider, team_tools(project));
-    let mut cancellation = CancellationToken::new();
+    let cancellation = CancellationToken::new();
     cancellation.cancel();
     let call = ToolCall::new(
         ToolCallId::new(),
