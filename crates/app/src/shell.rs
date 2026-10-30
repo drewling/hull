@@ -12,6 +12,7 @@ use gpui_component::{
     popover::Popover, tooltip::Tooltip,
 };
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::time::Duration;
 use std::{rc::Rc, sync::Arc};
 
@@ -33,20 +34,23 @@ use crate::{
     theme::{
         BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, DIALOG_WIDTH, ICON_SIZE,
         LABEL_SIZE, LIST_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
-        PALETTE_SEARCH_HEIGHT, PROJECT_HOME_DECISION_ROW_HEIGHT, PROJECT_HOME_MAX_WIDTH,
-        PROJECT_HOME_ROW_HEIGHT, PROJECT_HOME_SECTION_GAP, PROJECT_LIST_ROW_HEIGHT,
-        SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, SURFACE_RADIUS, TITLE_SIZE,
-        TITLEBAR_CONTENT_LEADING_INSET, TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT,
-        TITLEBAR_TOP_PAD, TITLEBAR_WINDOWED_LEADING_INSET, Theme, spacing,
+        PALETTE_NOTICE_RESERVE_HEIGHT, PALETTE_SEARCH_HEIGHT, PROJECT_HOME_DECISION_ROW_HEIGHT,
+        PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_ROW_HEIGHT, PROJECT_HOME_SECTION_GAP,
+        PROJECT_LIST_ROW_HEIGHT, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH,
+        SURFACE_RADIUS, TITLE_SIZE, TITLEBAR_CONTENT_LEADING_INSET,
+        TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT, TITLEBAR_TOP_PAD,
+        TITLEBAR_WINDOWED_LEADING_INSET, Theme, spacing,
     },
 };
 
 #[path = "runtime_data/mod.rs"]
 pub(crate) mod runtime_data;
+use crate::hull_conversation::HullConversationView;
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::project_home::{ProjectCostCoverage, ProjectHomeModel, ProjectHomeSection};
 
 mod helpers;
+mod hull_conversation_sidebar;
 mod key_handling;
 mod launch_readiness;
 mod render;
@@ -59,9 +63,9 @@ use helpers::{
     sidebar_is_visible, step_wide_focus_target, toggle_sidebar_state, watch_contrast_preference,
 };
 use widgets::{
-    consume_palette_enter_key_up, fixture_appearance, palette_footer, projects_status,
-    provider_usage_footer, sidebar_seat_roster, status_dot, swallow_held_palette_enter,
-    truncate_palette_query,
+    consume_palette_enter_key_up, fixture_appearance, palette_footer, palette_notice,
+    projects_status, provider_usage_footer, sidebar_seat_roster, status_dot,
+    swallow_held_palette_enter, truncate_palette_query,
 };
 mod destination_navigation;
 mod palette_interactions;
@@ -84,8 +88,9 @@ pub(in crate::shell) use destination_navigation::AppDestination;
 use destination_navigation::initial_destination;
 use runtime_data::new_work::NewWorkComposer;
 use runtime_data::{
-    ProjectListSnapshotLoadOutcome, ProjectLoadError, ProjectLoadOutcome, ProjectSelection,
-    ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData, StartedRun, valid_project_event_page,
+    PortableProjectFolderOutcome, ProjectListSnapshotLoadOutcome, ProjectLoadError,
+    ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost, RuntimeProjectData,
+    StartedRun, valid_project_event_page,
 };
 #[allow(
     clippy::wildcard_imports,
@@ -105,10 +110,48 @@ struct RowState {
 }
 
 #[derive(Clone)]
+struct PortableImportNotice {
+    message: String,
+    choose_folder: bool,
+}
+
+fn portable_import_capture_notice(capture_mode: bool) -> Option<PortableImportNotice> {
+    #[cfg(feature = "offscreen-capture")]
+    {
+        if !capture_mode && std::env::var_os("HULL_CAPTURE_OFFSCREEN").is_none() {
+            return None;
+        }
+        let state = std::env::var("HULL_CAPTURE_PORTABLE_IMPORT_NOTICE").ok()?;
+        let (message, choose_folder) = match state.as_str() {
+            "validation" => (
+                "Could not import Example Project: its project definition or referenced files are invalid.",
+                true,
+            ),
+            "conflict" => (
+                "Your local projects and seats are unchanged. Example Project conflicts with an existing project definition.",
+                true,
+            ),
+            "success" => ("Example Project and its team were imported.", false),
+            _ => return None,
+        };
+        Some(PortableImportNotice {
+            message: message.to_owned(),
+            choose_folder,
+        })
+    }
+    #[cfg(not(feature = "offscreen-capture"))]
+    {
+        let _ = capture_mode;
+        None
+    }
+}
+
+#[derive(Clone)]
 struct SidebarSelection {
     rail_index: usize,
     keyboard_navigation_active: bool,
     selected_index: Option<usize>,
+    hull_conversation_unread: bool,
     overlay_focus: Option<(usize, FocusHandle)>,
     destination: AppDestination,
 }
@@ -128,6 +171,9 @@ pub struct AppShell {
     capture_answered: bool,
     capture_retry_proposal: bool,
     routines_view: Option<gpui::Entity<RoutinesView>>,
+    hull_conversation: Option<gpui::Entity<HullConversationView>>,
+    hull_conversation_subscription: Option<Subscription>,
+    hull_conversation_unread: bool,
     user_model_view: Option<gpui::Entity<UserModelView>>,
     shortcuts_view: Option<gpui::Entity<crate::shortcuts_view::ShortcutsView>>,
     new_work: Option<gpui::Entity<NewWorkComposer>>,
@@ -150,7 +196,8 @@ pub struct AppShell {
     project_list_event_task: Option<Task<()>>,
     project_picker_task: Option<Task<()>>,
     inbox_count: crate::decisions::InboxCountState,
-    inbox_snoozed_count: usize,
+    session_snoozed_decisions: HashSet<hull_core::DecisionId>,
+    session_snooze_undo: Option<hull_core::DecisionId>,
     inbox_count_task: Option<Task<()>>,
     inbox_count_epoch: u64,
     project_command_task: Option<Task<()>>,
@@ -160,6 +207,7 @@ pub struct AppShell {
     rename_input: Entity<InputState>,
     _rename_subscription: Subscription,
     project_notice: Option<String>,
+    portable_import_notice: Option<PortableImportNotice>,
     runtime_seats: Vec<hull_core::SeatView>,
     pending_run_stream: Option<StartedRun>,
     started_seat_to_select: Option<String>,
@@ -286,6 +334,9 @@ impl AppShell {
             capture_answered: launch.capture_answered,
             capture_retry_proposal: launch.capture_retry_proposal,
             routines_view: None,
+            hull_conversation: None,
+            hull_conversation_subscription: None,
+            hull_conversation_unread: false,
             user_model_view: None,
             shortcuts_view: None,
             new_work: None,
@@ -308,7 +359,8 @@ impl AppShell {
             project_list_event_task: None,
             project_picker_task: None,
             inbox_count: crate::decisions::InboxCountState::Loading,
-            inbox_snoozed_count: 0,
+            session_snoozed_decisions: HashSet::new(),
+            session_snooze_undo: None,
             inbox_count_task: None,
             inbox_count_epoch: 0,
             project_command_task: None,
@@ -318,6 +370,7 @@ impl AppShell {
             rename_input,
             _rename_subscription: rename_subscription,
             project_notice: None,
+            portable_import_notice: portable_import_capture_notice(launch.fixture.is_some()),
             runtime_seats: Vec::new(),
             pending_run_stream: None,
             started_seat_to_select: None,
@@ -496,8 +549,88 @@ impl AppShell {
     }
 
     fn create_project_from_root(&mut self, root: std::path::PathBuf, cx: &mut Context<Self>) {
-        let (command, selection) = project_creation_from_root(root);
-        self.submit_project_command(command, Some(selection), cx);
+        if self.project_command_task.is_some() {
+            return;
+        }
+        let Some(data) = self.runtime_data.clone() else {
+            self.project_notice = Some("Runtime is not connected".to_owned());
+            cx.notify();
+            return;
+        };
+        let folder_name = root
+            .file_name()
+            .map(|name| name.to_string_lossy())
+            .map(|name| {
+                name.chars()
+                    .filter(|ch| !ch.is_control())
+                    .collect::<String>()
+            })
+            .map(|name| Self::compact_folder_name(&name))
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "selected folder".to_owned());
+        self.portable_import_notice = None;
+        self.project_notice = None;
+        let task = cx.spawn(async move |this, cx| {
+            let outcome = data.import_project_folder(root.clone()).await;
+            let _ = this.update(cx, |shell, cx| {
+                shell.project_command_task = None;
+                match outcome {
+                    PortableProjectFolderOutcome::NotDefined => {
+                        let (command, selection) = project_creation_from_root(root);
+                        shell.submit_project_command(command, Some(selection), cx);
+                    }
+                    PortableProjectFolderOutcome::Imported(import) => {
+                        shell.switch_project(import.project, import.name.clone(), cx);
+                        shell.request_project_list(cx);
+                        shell.portable_import_notice = Some(PortableImportNotice {
+                            message: if import.created {
+                                format!("{} and its team were imported.", import.name)
+                            } else {
+                                format!("{} is already up to date.", import.name)
+                            },
+                            choose_folder: false,
+                        });
+                    }
+                    PortableProjectFolderOutcome::InvalidDefinition => {
+                        shell.portable_import_notice = Some(PortableImportNotice {
+                            message: format!(
+                                "Could not import {folder_name}: its project definition or referenced files are invalid."
+                            ),
+                            choose_folder: true,
+                        });
+                    }
+                    PortableProjectFolderOutcome::Conflict => {
+                        shell.portable_import_notice = Some(PortableImportNotice {
+                            message: format!(
+                                "Your local projects and seats are unchanged. {folder_name} conflicts with an existing project definition."
+                            ),
+                            choose_folder: true,
+                        });
+                    }
+                    PortableProjectFolderOutcome::Unavailable => {
+                        shell.portable_import_notice = Some(PortableImportNotice {
+                            message: format!(
+                                "Could not open {folder_name} right now. Your local projects and seats are unchanged."
+                            ),
+                            choose_folder: true,
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        });
+        self.project_command_task = Some(task);
+        cx.notify();
+    }
+
+    fn compact_folder_name(name: &str) -> String {
+        let characters = name.chars().collect::<Vec<_>>();
+        if characters.len() <= 36 {
+            return name.to_owned();
+        }
+        let prefix = characters.iter().take(16).collect::<String>();
+        let suffix = characters.iter().rev().take(16).rev().collect::<String>();
+        format!("{prefix}…{suffix}")
     }
 
     fn switch_project(&mut self, project: ProjectId, name: String, cx: &mut Context<Self>) {
@@ -506,7 +639,7 @@ impl AppShell {
             .as_ref()
             .is_some_and(|data| data.project() == project)
         {
-            self.destination = AppDestination::ProjectHome;
+            self.set_destination(AppDestination::ProjectHome, cx);
             self.selected_index = None;
             self.started_seat_to_select = None;
             self.seat_view_target = None;
@@ -517,7 +650,7 @@ impl AppShell {
         if let Some(data) = self.runtime_data.clone() {
             self.reset_project_event_consumer();
             self.runtime_data = Some(data.for_project(project, name));
-            self.destination = AppDestination::ProjectHome;
+            self.set_destination(AppDestination::ProjectHome, cx);
             self.selected_index = None;
             self.started_seat_to_select = None;
             self.seat_view_target = None;
@@ -543,7 +676,7 @@ impl AppShell {
         {
             return;
         }
-        self.destination = AppDestination::ProjectScope(scope);
+        self.set_destination(AppDestination::ProjectScope(scope), cx);
         self.selected_index = None;
         self.started_seat_to_select = None;
         self.seat_view_target = None;
@@ -627,7 +760,7 @@ impl AppShell {
                             if let Some(data) = shell.runtime_data.as_ref() {
                                 shell.runtime_data = Some(data.for_project(project, name));
                             }
-                            shell.destination = AppDestination::ProjectHome;
+                            shell.set_destination(AppDestination::ProjectHome, cx);
                             shell.selected_index = None;
                             shell.seat_view_target = None;
                             shell.request_project_home_load(cx);
@@ -652,7 +785,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.project_list_loading = false;
-        let mut count_is_complete = false;
+        let mut should_refresh_inbox_count = false;
         let mut snapshot_cursor = None;
         if let Ok(snapshot) = outcome.result {
             if outcome.offset == 0 {
@@ -666,13 +799,13 @@ impl AppShell {
             }
             self.project_list_next_offset = page.next_offset;
             self.project_list_error = false;
-            count_is_complete = self.project_list_next_offset.is_none();
+            should_refresh_inbox_count = outcome.offset == 0;
         } else {
             self.project_list_error = true;
             self.inbox_count = crate::decisions::InboxCountState::Failed;
         }
         drop(self.project_list_task.take());
-        if count_is_complete {
+        if should_refresh_inbox_count {
             self.refresh_inbox_count(cx);
         }
         if let (Some(cursor), Some(data)) = (snapshot_cursor, self.runtime_data.clone())
@@ -680,43 +813,6 @@ impl AppShell {
         {
             self.start_project_list_event_consumer(data, cursor, cx);
         }
-        cx.notify();
-    }
-
-    fn refresh_inbox_count(&mut self, cx: &mut Context<Self>) {
-        self.inbox_count_epoch = self.inbox_count_epoch.wrapping_add(1);
-        self.inbox_count = crate::decisions::InboxCountState::Loading;
-        if self.project_list_next_offset.is_some() {
-            cx.notify();
-            return;
-        }
-        let Some(data) = self.runtime_data.clone() else {
-            self.inbox_count = crate::decisions::InboxCountState::Failed;
-            cx.notify();
-            return;
-        };
-        let projects = self
-            .project_items
-            .iter()
-            .filter(|project| project.archived_at.is_none())
-            .map(|project| project.id)
-            .collect::<Vec<_>>();
-        let epoch = self.inbox_count_epoch;
-        let task = cx.spawn(async move |this, cx| {
-            let outcome = data.load_inbox_count(projects).await;
-            let _ = this.update(cx, |shell, cx| {
-                if shell.inbox_count_epoch != epoch {
-                    return;
-                }
-                drop(shell.inbox_count_task.take());
-                shell.inbox_count = match outcome.result {
-                    Ok(count) => crate::decisions::InboxCountState::Ready(count),
-                    Err(_) => crate::decisions::InboxCountState::Failed,
-                };
-                cx.notify();
-            });
-        });
-        self.inbox_count_task = Some(task);
         cx.notify();
     }
 
@@ -822,11 +918,13 @@ impl AppShell {
         }));
     }
 
-    fn remember_palette_focus(&mut self) {
-        self.palette_return_focus = Some(if self.ui.roster.sidebar_overlay {
-            self.overlay_focus_handle.clone()
-        } else {
-            self.focus_handle.clone()
+    fn remember_palette_focus(&mut self, window: &Window, cx: &Context<Self>) {
+        self.palette_return_focus = window.focused(cx).or_else(|| {
+            Some(if self.ui.roster.sidebar_overlay {
+                self.overlay_focus_handle.clone()
+            } else {
+                self.focus_handle.clone()
+            })
         });
     }
 
@@ -883,7 +981,10 @@ impl AppShell {
                     apply_keymap_shortcuts(&mut items, keymap);
                 }
                 match registry {
-                    Ok(registry) => append_prompt_commands(&mut items, registry.entries()),
+                    Ok(registry) => {
+                        shell.palette_notice = registry.incomplete_discovery_warning();
+                        append_prompt_commands(&mut items, registry.entries());
+                    }
                     Err(error) => shell.palette_notice = Some(error),
                 }
                 shell.palette.replace_items(items);
@@ -937,6 +1038,10 @@ impl AppShell {
     }
 }
 
+fn inbox_count_project_ids(projects: &[hull_runtime::ProjectListItem]) -> Vec<ProjectId> {
+    projects.iter().map(|project| project.id).collect()
+}
+
 #[cfg(test)]
 fn is_schedule_shortcut(platform_modifier: bool, shift: bool, key: &str, is_held: bool) -> bool {
     platform_modifier && shift && key.eq_ignore_ascii_case("s") && !is_held
@@ -974,6 +1079,10 @@ fn fixture_increase_contrast(system_setting: bool) -> bool {
         std::env::var("HULL_INCREASE_CONTRAST").ok().as_deref(),
         system_setting,
     )
+}
+
+pub(crate) fn current_increase_contrast() -> bool {
+    fixture_increase_contrast(system_increase_contrast_enabled())
 }
 
 fn increase_contrast_override(value: Option<&str>, fallback: bool) -> bool {
@@ -1030,7 +1139,7 @@ impl AppShell {
                         shell.request_project_home_load(cx);
                     }
                 }
-                shell.destination = AppDestination::Seats;
+                shell.set_destination(AppDestination::Seats, cx);
                 shell.pending_run_stream = Some(started.run);
                 shell.started_seat_to_select = Some(owner.to_string());
                 shell.selected_index = shell
@@ -1066,7 +1175,7 @@ impl AppShell {
                         shell.request_project_home_load(cx);
                     }
                 }
-                shell.destination = AppDestination::Seats;
+                shell.set_destination(AppDestination::Seats, cx);
                 shell.pending_run_stream = None;
                 shell.started_seat_to_select = Some(queued.owner.to_string());
                 shell.selected_index = shell

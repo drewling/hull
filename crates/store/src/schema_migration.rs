@@ -1,7 +1,8 @@
 use super::{
     CURRENT_SCHEMA_VERSION, StoreError, context_compaction, handoff_context, lifecycle,
     manual_context_compaction, migration, project_definition, project_lead, project_mutation,
-    routine, run_attempt_pointer, run_handoff_fence, seat_turn, team_composition, todo, user_model,
+    routine, run_attempt_pointer, run_handoff_fence, seat_model, seat_turn, team_composition, todo,
+    user_model,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
@@ -490,5 +491,66 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     handoff_context::migrate(connection)?;
     run_handoff_fence::migrate(connection)?;
     run_attempt_pointer::migrate(connection)?;
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 36 || version == 37 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        let has_staged_writes: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master
+                            WHERE type='table' AND name='staged_writes')",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_staged_writes {
+            let has_undo_marker: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('staged_writes')
+                                WHERE name='undo_unavailable_round_id')",
+                [],
+                |row| row.get(0),
+            )?;
+            if !has_undo_marker {
+                transaction.execute_batch(
+                    "ALTER TABLE staged_writes ADD COLUMN undo_unavailable_round_id INTEGER
+                         REFERENCES project_mutation_rounds(id);",
+                )?;
+            }
+        }
+        if version == 36 {
+            transaction.execute_batch("PRAGMA user_version=37;")?;
+        }
+        transaction.commit()?;
+    }
+    seat_model::migrate(connection)?;
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 38 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE host_conversation_turns(
+                 command_id TEXT PRIMARY KEY,
+                 payload_hash TEXT NOT NULL,
+                 user_text TEXT NOT NULL,
+                 assistant_text TEXT,
+                 state TEXT NOT NULL CHECK(state IN ('pending','completed','failed','uncertain')),
+                 failure TEXT,
+                 created_at TEXT NOT NULL,
+                 CHECK((state='completed' AND assistant_text IS NOT NULL AND failure IS NULL)
+                    OR (state='failed' AND assistant_text IS NULL AND failure IS NOT NULL)
+                    OR (state IN ('pending','uncertain') AND assistant_text IS NULL AND failure IS NULL))
+             );
+             CREATE TABLE host_conversation_draft(
+                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                 revision INTEGER NOT NULL CHECK(revision>0),
+                 text TEXT NOT NULL
+             );
+             PRAGMA user_version=39;",
+        )?;
+        transaction.commit()?;
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 39 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(include_str!("manual_compact_caller_schema.sql"))?;
+        transaction.execute_batch("PRAGMA user_version=40;")?;
+        transaction.commit()?;
+    }
     Ok(())
 }

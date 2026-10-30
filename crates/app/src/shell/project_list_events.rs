@@ -18,6 +18,47 @@ enum RefreshStart {
 }
 
 impl AppShell {
+    pub(super) fn refresh_inbox_count(&mut self, cx: &mut Context<Self>) {
+        self.inbox_count_epoch = self.inbox_count_epoch.wrapping_add(1);
+        let epoch = self.inbox_count_epoch;
+        drop(self.inbox_count_task.take());
+        self.inbox_count = crate::decisions::InboxCountState::Loading;
+        let excluded_decisions = self.session_snoozed_decisions.clone();
+        let Some(data) = self.runtime_data.clone() else {
+            self.inbox_count = crate::decisions::InboxCountState::Failed;
+            cx.notify();
+            return;
+        };
+
+        let task = cx.spawn(async move |this, cx| {
+            let result = match load_consistent_project_window(&data, None, EventCursor::ZERO).await
+            {
+                Ok(window) => Some(
+                    data.load_inbox_count_excluding(
+                        super::inbox_count_project_ids(&window.projects),
+                        excluded_decisions,
+                    )
+                    .await
+                    .result,
+                ),
+                Err(_) => None,
+            };
+            let _ = this.update(cx, |shell, cx| {
+                if shell.inbox_count_epoch != epoch {
+                    return;
+                }
+                drop(shell.inbox_count_task.take());
+                shell.inbox_count = match result {
+                    Some(Ok(count)) => crate::decisions::InboxCountState::Ready(count),
+                    Some(Err(_)) | None => crate::decisions::InboxCountState::Failed,
+                };
+                cx.notify();
+            });
+        });
+        self.inbox_count_task = Some(task);
+        cx.notify();
+    }
+
     pub(super) fn start_project_list_event_consumer(
         &mut self,
         data: RuntimeProjectData,
@@ -46,7 +87,18 @@ impl AppShell {
                         break;
                     };
                     subscription = next_subscription;
-                    if page.changed_projects.is_empty() {
+                    let inbox_projects = page
+                        .changed_decision_projects
+                        .iter()
+                        .chain(page.changed_seat_name_projects.iter())
+                        .chain(page.changed_projects.iter())
+                        .copied()
+                        .collect::<std::collections::HashSet<_>>()
+                        .into_iter()
+                        .collect::<Vec<_>>();
+                    let mut inbox_projects = inbox_projects;
+                    inbox_projects.sort_unstable();
+                    if page.changed_projects.is_empty() && inbox_projects.is_empty() {
                         if !subscription.acknowledge(page.next_cursor) {
                             break;
                         }
@@ -54,20 +106,40 @@ impl AppShell {
                         continue;
                     }
 
-                    match refresh_project_list_after_page(&data, &this, cx, page.next_cursor).await
-                    {
-                        RefreshResult::Applied => {
+                    let project_list_result = if page.changed_projects.is_empty() {
+                        RefreshResult::Applied
+                    } else {
+                        refresh_project_list_after_page(&data, &this, cx, page.next_cursor).await
+                    };
+                    let inbox_result = if inbox_projects.is_empty() {
+                        RefreshResult::Applied
+                    } else if matches!(project_list_result, RefreshResult::Retry) {
+                        // A membership refresh failed, so the existing sidebar IDs are
+                        // not a trustworthy basis for the global Inbox count.
+                        RefreshResult::Retry
+                    } else {
+                        refresh_inbox_after_page(
+                            &data,
+                            &this,
+                            cx,
+                            &inbox_projects,
+                            page.next_cursor,
+                        )
+                        .await
+                    };
+                    match (project_list_result, inbox_result) {
+                        (RefreshResult::Applied, RefreshResult::Applied) => {
                             if !subscription.acknowledge(page.next_cursor) {
                                 break;
                             }
                             cursor = page.next_cursor;
                         }
-                        RefreshResult::Retry => {
+                        (RefreshResult::Stale, _) | (_, RefreshResult::Stale) => break 'consumer,
+                        _ => {
                             if data.wait_for_project_event_retry().await.is_err() {
                                 break 'consumer;
                             }
                         }
-                        RefreshResult::Stale => break 'consumer,
                     }
                 }
             }
@@ -75,6 +147,7 @@ impl AppShell {
     }
 }
 
+#[derive(Clone, Copy)]
 enum RefreshResult {
     Applied,
     Retry,
@@ -109,7 +182,7 @@ async fn refresh_project_list_after_page(
         }
     };
 
-    let window = load_consistent_project_window(data, target, required_cursor).await;
+    let window = load_consistent_project_window(data, Some(target), required_cursor).await;
     match this.update(cx, |shell, cx| {
         shell.project_list_refreshing = false;
         shell.project_list_loading = false;
@@ -117,13 +190,11 @@ async fn refresh_project_list_after_page(
             shell.project_items = window.projects;
             shell.project_list_next_offset = window.next_offset;
             shell.project_list_error = false;
-            if shell.project_list_next_offset.is_none() {
-                shell.refresh_inbox_count(cx);
-            }
             cx.notify();
             RefreshResult::Applied
         } else {
             shell.project_list_error = true;
+            shell.inbox_count = crate::decisions::InboxCountState::Failed;
             cx.notify();
             RefreshResult::Retry
         }
@@ -133,9 +204,75 @@ async fn refresh_project_list_after_page(
     }
 }
 
+async fn refresh_inbox_after_page(
+    data: &RuntimeProjectData,
+    this: &gpui::WeakEntity<AppShell>,
+    cx: &mut gpui::AsyncApp,
+    changed_projects: &[hull_core::ProjectId],
+    required_cursor: EventCursor,
+) -> RefreshResult {
+    let Ok((epoch, inbox_refresh, excluded_decisions)) = this.update(cx, |shell, cx| {
+        shell.inbox_count_epoch = shell.inbox_count_epoch.wrapping_add(1);
+        let epoch = shell.inbox_count_epoch;
+        shell.inbox_count = crate::decisions::InboxCountState::Loading;
+        let excluded_decisions = shell.session_snoozed_decisions.clone();
+        let inbox_refresh = shell.inbox.as_ref().map(|inbox| {
+            inbox.update(cx, |inbox, cx| {
+                inbox.refresh_external_projects(changed_projects, cx)
+            })
+        });
+        (epoch, inbox_refresh, excluded_decisions)
+    }) else {
+        return RefreshResult::Stale;
+    };
+
+    let projects =
+        if let Ok(window) = load_consistent_project_window(data, None, required_cursor).await {
+            super::inbox_count_project_ids(&window.projects)
+        } else {
+            let _ = this.update(cx, |shell, cx| {
+                if shell.inbox_count_epoch == epoch {
+                    shell.inbox_count = crate::decisions::InboxCountState::Failed;
+                    cx.notify();
+                }
+            });
+            return RefreshResult::Retry;
+        };
+    let count = data
+        .load_inbox_count_excluding(projects, excluded_decisions)
+        .await;
+    let view_succeeded = match inbox_refresh {
+        Some(refresh) => refresh.await.unwrap_or(false),
+        None => true,
+    };
+    let ready_count = count.result.ok().filter(|_| view_succeeded);
+    let applied = this.update(cx, |shell, cx| {
+        if shell.inbox_count_epoch != epoch {
+            return false;
+        }
+        shell.inbox_count = match ready_count {
+            Some(count) => crate::decisions::InboxCountState::Ready(count),
+            None => crate::decisions::InboxCountState::Failed,
+        };
+        cx.notify();
+        true
+    });
+    match applied {
+        Err(_) => return RefreshResult::Stale,
+        Ok(false) => return RefreshResult::Retry,
+        Ok(true) => {}
+    }
+
+    if ready_count.is_some() {
+        RefreshResult::Applied
+    } else {
+        RefreshResult::Retry
+    }
+}
+
 async fn load_consistent_project_window(
     data: &RuntimeProjectData,
-    target_count: usize,
+    target_count: Option<usize>,
     required_cursor: EventCursor,
 ) -> Result<ProjectListWindow, ProjectLoadError> {
     for _ in 0..PROJECT_LIST_RELOAD_ATTEMPTS {
@@ -149,7 +286,7 @@ async fn load_consistent_project_window(
         let mut projects = first.page.projects;
         let mut next_offset = first.page.next_offset;
 
-        while projects.len() < target_count {
+        while next_offset.is_some() && target_count.is_none_or(|target| projects.len() < target) {
             let Some(offset) = next_offset else {
                 break;
             };
@@ -164,7 +301,7 @@ async fn load_consistent_project_window(
             projects.extend(page.page.projects);
             next_offset = page.page.next_offset;
         }
-        if projects.len() < target_count && next_offset.is_some() {
+        if target_count.is_some_and(|target| projects.len() < target && next_offset.is_some()) {
             continue;
         }
 
@@ -172,6 +309,7 @@ async fn load_consistent_project_window(
         let mut changed_during_load = false;
         while scan_cursor < last_cursor {
             let page = data.project_list_changes_after(scan_cursor).await?;
+            let high_water = page.high_water;
             if !page.changed_projects.is_empty() {
                 changed_during_load = true;
                 break;
@@ -181,6 +319,20 @@ async fn load_consistent_project_window(
                 break;
             }
             scan_cursor = page.next_cursor;
+            let mut page = page;
+            while page.has_more && scan_cursor < last_cursor {
+                page = data
+                    .project_list_changes_through(scan_cursor, high_water)
+                    .await?;
+                if !page.changed_projects.is_empty() || page.next_cursor <= scan_cursor {
+                    changed_during_load = true;
+                    break;
+                }
+                scan_cursor = page.next_cursor;
+            }
+            if changed_during_load {
+                break;
+            }
         }
         if !changed_during_load {
             return Ok(ProjectListWindow {

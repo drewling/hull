@@ -1,13 +1,15 @@
 pub use hull_core::DecisionSnapshot;
 pub use hull_core::SeatLifecycleState;
+pub use hull_core::SeatModelTarget;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
     CheckpointInvalidationReason, CommandId, ContentHash, ControlHolderId, DomainEvent, EffectId,
     EventCursor, EventEnvelope, FileWriteConflictReason, FileWriteStatus, Generation, MissionId,
     OwnerFence, ProjectId, ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext,
-    RunId, RunState, Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp, ToolCallId,
-    ToolOutcome, UsageRecord, UsageStatus, WakeId,
+    RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome,
+    SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus,
+    WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -27,8 +29,10 @@ mod execution;
 mod generate_replay;
 mod generation_admission;
 mod handoff_context;
+mod host_conversation;
 mod human_control;
 mod lifecycle;
+mod manual_compact_caller;
 mod manual_context_compaction;
 mod migration;
 mod persistence;
@@ -49,6 +53,7 @@ mod run_attempt_pointer;
 mod run_handoff_fence;
 mod run_state;
 mod schema_migration;
+mod seat_model;
 mod seat_turn;
 mod seat_view;
 mod staged_write;
@@ -58,6 +63,8 @@ mod team_composition;
 mod todo;
 mod transcript;
 mod usage;
+mod usage_read;
+pub use usage_read::{SeatUsageCursor, SeatUsagePage};
 mod user_model;
 mod wake_claim;
 mod wake_commands;
@@ -83,11 +90,17 @@ pub(crate) use events::{
     append_event, append_event_with_scope, current_cursor, validate_fence, validate_fence_at,
 };
 pub use generation_admission::{
-    GenerateAdmission, GeneratePayloadHashV1, SeatMessageAdmission, WakeGenerateAdmission,
+    GenerateAdmission, GeneratePayloadHashV1, GenerateSeatModelControl, SeatMessageAdmission,
+    WakeGenerateAdmission,
+};
+pub use host_conversation::{
+    HostConversationDraft, HostConversationTurn, HostConversationTurnState,
+    MAX_HOST_CONVERSATION_TEXT_BYTES,
 };
 pub(crate) use human_control::ensure_no_project_human_control;
 pub use lifecycle::OwnerLease;
 pub(crate) use lifecycle::parse_seat_lifecycle_state;
+pub use manual_compact_caller::{CompactCallerRequestPage, ManualCompactCallerRequest};
 pub use manual_context_compaction::{
     AdmitManualContextCheckpointInput, ManualContextCheckpointAdmission,
     ManualContextCheckpointIntent, ManualContextCheckpointReceipt, ManualContextCheckpointRequest,
@@ -150,6 +163,7 @@ pub use routine::{
     RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome,
     ScheduledOccurrenceHistory, SetRoutinePausedInput,
 };
+pub use seat_model::{SeatModelAdmission, SeatModelSelectionReceipt};
 pub use seat_turn::SeatTurnLimit;
 pub use seat_view::{
     AcquireSeatControlInput, AcquireSeatControlResult, EnsureNativeSeatInput,
@@ -175,11 +189,12 @@ pub(crate) use wake_commands::{
     WakeClaimCommandReceipt, parse_wake_failure, parse_wake_stop_reason,
 };
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
+pub use work_creation::CreateTaskWithInput;
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 36;
+pub const CURRENT_SCHEMA_VERSION: i64 = 40;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -188,6 +203,10 @@ type HandoffQueueRow = (String, String, String, Option<String>, Option<String>);
 
 #[derive(Debug, Error)]
 pub enum StoreError {
+    #[error("invalid usage page limit or cursor scope")]
+    InvalidUsageCursor,
+    #[error("project changed since the usage page was read; restart without --after")]
+    StaleUsageCursor,
     #[error("database coordinator is already running")]
     CoordinatorAlreadyRunning,
     #[error("linked SQLite {found} is below required version 3.51.3")]
@@ -216,6 +235,8 @@ pub enum StoreError {
     RecoveryTokenExhausted,
     #[error("command ID was previously used with a different payload")]
     CommandPayloadConflict,
+    #[error("host conversation turn is invalid or has an incompatible state")]
+    InvalidHostConversation,
     #[error("project does not exist")]
     ProjectNotFound,
     #[error(
@@ -262,6 +283,8 @@ pub enum StoreError {
     InvalidPodName,
     #[error("seat turn limit must be greater than zero")]
     InvalidSeatTurnLimit,
+    #[error("seat model route identifier is invalid")]
+    InvalidSeatModelRoute,
     #[error("mission does not belong to the requested project")]
     MissionNotFound,
     #[error("slice does not belong to the requested mission and project")]
@@ -270,6 +293,8 @@ pub enum StoreError {
     WorkNotFound,
     #[error("task has no executable work input")]
     WorkExecutionInputNotFound,
+    #[error("task input is not eligible for retry")]
+    TaskInputNotRetryable,
     #[error("work execution input is not authorized for this actor")]
     WorkExecutionInputNotAuthorized,
     #[error("work execution input is invalid for the requested project")]

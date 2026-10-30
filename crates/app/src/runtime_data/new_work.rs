@@ -3,6 +3,10 @@
 mod command;
 #[path = "new_work/input.rs"]
 mod input;
+#[cfg(test)]
+#[path = "new_work/project_selection_tests.rs"]
+mod project_selection_tests;
+use super::model_picker;
 #[path = "new_work/read.rs"]
 mod read;
 #[cfg(target_os = "macos")]
@@ -30,7 +34,7 @@ use gpui_component::input::{InputEvent, TextareaState};
 use hull_core::{AttemptId, ContentBlock, RunId, TaskId};
 #[cfg(target_os = "macos")]
 use hull_core::{DraftRevision, VoiceTargetId};
-use hull_core::{ProjectId, SeatId, ViewAvailability};
+use hull_core::{ProjectId, SeatId};
 use hull_runtime::ProjectListItem;
 
 use crate::{
@@ -128,7 +132,6 @@ enum RosterAuthority {
 struct ComposerPresentation {
     project_name: String,
     seat_label: String,
-    model_label: String,
     error: Option<String>,
     send_disabled_reason: Option<String>,
     progress: Option<String>,
@@ -143,6 +146,7 @@ pub(crate) struct NewWorkComposer {
     focus_handles: ComposerPillFocusHandles,
     _editor_subscription: Subscription,
     status: ComposerStatus,
+    model_picker: Entity<model_picker::ModelPicker>,
     open: bool,
     submit_attempted: bool,
     drafts: BTreeMap<ProjectId, WorkDraft>,
@@ -248,7 +252,7 @@ impl NewWorkComposer {
                     .then_some("Project seats could not be confirmed")
             })
             .or_else(|| {
-                (!draft.routine_intent)
+                (!draft.routine_intent && self.model_picker_seat().is_none())
                     .then(|| self.data.default_route_presentation().disabled_reason)
                     .flatten()
                     .map(|_| "Check provider sign-in and route settings")
@@ -305,7 +309,6 @@ impl NewWorkComposer {
             .map_or_else(Vec::new, |project| {
                 available_seat_ids(project, &self.status.seats)
             });
-        let auto_owner = available_seats.first().copied();
         let selected_owner = draft
             .seat
             .filter(|selected| available_seats.contains(selected));
@@ -314,21 +317,6 @@ impl NewWorkComposer {
             .seat
             .and_then(|seat| self.status.seats.iter().find(|item| item.seat == seat))
             .map_or_else(|| "Auto".to_owned(), |seat| seat.display_name.clone());
-        let model_label = default_route
-            .model
-            .clone()
-            .or_else(|| {
-                selected_owner
-                    .or(auto_owner)
-                    .and_then(|owner| self.status.seats.iter().find(|seat| seat.seat == owner))
-                    .and_then(|seat| match &seat.route_label {
-                        ViewAvailability::Available(Some(label)) if !label.trim().is_empty() => {
-                            Some(label.clone())
-                        }
-                        _ => None,
-                    })
-            })
-            .unwrap_or_else(|| "Model unavailable".to_owned());
         let send_disabled_reason =
             if !draft.routine_intent && self.status.roster_authority == RosterAuthority::Loading {
                 Some("Available seats are still loading.".to_owned())
@@ -336,7 +324,9 @@ impl NewWorkComposer {
                 && self.status.roster_authority != RosterAuthority::Authoritative
             {
                 Some("Project seats could not be confirmed. Retry after reconnecting.".to_owned())
-            } else if !draft.routine_intent {
+            } else if !draft.routine_intent && self.model_picker_seat().is_none() {
+                // Existing seats resolve their saved selection at Runtime admission.
+                // Only a newly created seat necessarily uses the host default.
                 default_route.disabled_reason.clone()
             } else {
                 None
@@ -365,7 +355,6 @@ impl NewWorkComposer {
         ComposerPresentation {
             project_name,
             seat_label,
-            model_label,
             error,
             send_disabled_reason,
             progress: self.status.progress.clone(),
@@ -444,6 +433,8 @@ impl NewWorkComposer {
                 InputEvent::Focus | InputEvent::Blur => {}
             },
         );
+        let model_picker = model_picker::create(data.clone(), cx);
+        cx.observe(&model_picker, |_, _, cx| cx.notify()).detach();
         let mut composer = Self {
             data,
             shell,
@@ -453,6 +444,7 @@ impl NewWorkComposer {
             focus_handles: ComposerPillFocusHandles {
                 project: cx.focus_handle(),
                 seat: cx.focus_handle(),
+                model: cx.focus_handle(),
                 voice: cx.focus_handle(),
                 voice_cancel: cx.focus_handle(),
                 voice_stop: cx.focus_handle(),
@@ -462,6 +454,7 @@ impl NewWorkComposer {
             },
             _editor_subscription: subscription,
             status: ComposerStatus::default(),
+            model_picker,
             open: false,
             submit_attempted: false,
             drafts: BTreeMap::new(),
@@ -566,6 +559,34 @@ impl NewWorkComposer {
         self.status.routine_notice.take()
     }
 
+    fn model_picker_seat(&self) -> Option<SeatId> {
+        let project = self.status.selected_project?;
+        let available = available_seat_ids(project, &self.status.seats);
+        match self.drafts.get(&project).and_then(|draft| draft.seat) {
+            Some(seat) => available.contains(&seat).then_some(seat),
+            None => available.first().copied(),
+        }
+    }
+
+    fn set_model_menu_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.model_picker
+            .update(cx, |picker, cx| picker.set_open(open, cx));
+    }
+
+    pub(crate) fn refresh_model_selection(
+        &mut self,
+        events: &[hull_core::EventEnvelope],
+        cx: &mut Context<Self>,
+    ) {
+        self.model_picker
+            .update(cx, |picker, cx| picker.refresh_for_events(events, cx));
+    }
+
+    fn select_model(&mut self, target: hull_core::SeatModelTarget, cx: &mut Context<Self>) {
+        self.model_picker
+            .update(cx, |picker, cx| picker.select(target, cx));
+    }
+
     fn render_handlers(cx: &mut Context<Self>) -> ComposerPillHandlers {
         ComposerPillHandlers {
             project: Some(Rc::new(
@@ -573,6 +594,14 @@ impl NewWorkComposer {
             )),
             seat: Some(Rc::new(cx.listener(|this, _, _, cx| this.cycle_seat(cx)))),
             model: None,
+            model_choice: Some(Rc::new(cx.listener(
+                |this: &mut NewWorkComposer, target: &hull_core::SeatModelTarget, _, cx| {
+                    this.select_model(target.clone(), cx);
+                },
+            ))),
+            model_menu_open: Some(Rc::new(cx.listener(|this, open: &bool, _, cx| {
+                this.set_model_menu_open(*open, cx);
+            }))),
             schedule: None,
             schedule_key: None,
             routine: Some(Rc::new(
@@ -628,8 +657,16 @@ impl Render for NewWorkComposer {
             crate::theme::effective_appearance(window.appearance()),
             false,
         );
+        let seat = self.model_picker_seat();
+        let data = self.data.for_project(
+            self.status.selected_project.unwrap_or(self.data.project()),
+            self.data.project_name(),
+        );
+        self.model_picker
+            .update(cx, |picker, cx| picker.set_target(data, seat, cx));
         let presentation = self.presentation();
         let handlers = Self::render_handlers(cx);
+        let model_picker = self.model_picker.read(cx);
         let pill = ComposerPill::new(ComposerPillProps {
             id_prefix: "new-work".to_owned(),
             editor: self.editor.clone(),
@@ -646,14 +683,25 @@ impl Render for NewWorkComposer {
                 .and_then(|project| self.drafts.get(&project))
                 .is_some_and(|draft| draft.routine_intent),
             seat: presentation.seat_label,
-            model: presentation.model_label,
+            model: model_picker.label(),
+            model_choices: model_picker.choices(),
+            model_menu_open: model_picker.open,
+            model_menu: model_picker.menu.clone(),
+            model_menu_status: model_picker
+                .error
+                .clone()
+                .or_else(|| model_picker.status.clone())
+                .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice: None,
-            error: presentation.error,
-            notice: None,
-            send_disabled_reason: presentation.send_disabled_reason,
+            error: model_picker.error.clone().or(presentation.error),
+            notice: model_picker.notice(),
+            send_disabled_reason: model_picker
+                .submission_blocker()
+                .map(str::to_owned)
+                .or(presentation.send_disabled_reason),
             progress: presentation.progress,
             sending: self.status.submitting,
-            model_picker_enabled: false,
+            model_picker_enabled: true,
             theme,
             schedule_focus: self.routine_focus.clone(),
             routine_focus: self.routine_focus.clone(),
@@ -701,9 +749,9 @@ impl Render for NewWorkComposer {
 mod tests {
     use super::*;
 
-    struct ComposerCloseHarness {
+    pub(super) struct ComposerCloseHarness {
         shell: Entity<AppShell>,
-        composer: Entity<NewWorkComposer>,
+        pub(super) composer: Entity<NewWorkComposer>,
     }
 
     impl Render for ComposerCloseHarness {
@@ -715,7 +763,7 @@ mod tests {
         }
     }
 
-    fn close_test_data() -> (
+    pub(super) fn close_test_data() -> (
         tempfile::TempDir,
         tokio::runtime::Runtime,
         RuntimeProjectData,
@@ -738,7 +786,7 @@ mod tests {
         (root, executor, data)
     }
 
-    fn close_test_harness<'a>(
+    pub(super) fn close_test_harness<'a>(
         test_cx: &'a mut gpui::TestAppContext,
         data: &RuntimeProjectData,
     ) -> (
@@ -805,7 +853,7 @@ mod tests {
         let (_root, _executor, data) = close_test_data();
         let (harness, window) = close_test_harness(test_cx, &data);
         window.update(|window, cx| window.draw(cx).clear(cx));
-        let (editor_focus, routine_focus, project_focus, seat_focus, voice_focus) =
+        let (editor_focus, routine_focus, project_focus, seat_focus, model_focus, voice_focus) =
             window.update(|_, cx| {
                 let composer = harness.read(cx).composer.clone();
                 let composer = composer.read(cx);
@@ -814,6 +862,7 @@ mod tests {
                     composer.routine_focus.clone(),
                     composer.focus_handles.project.clone(),
                     composer.focus_handles.seat.clone(),
+                    composer.focus_handles.model.clone(),
                     composer.focus_handles.voice.clone(),
                 )
             });
@@ -832,6 +881,11 @@ mod tests {
         window.simulate_keystrokes("tab");
         window.update(|window, cx| {
             assert_eq!(window.focused(cx).as_ref(), Some(&seat_focus));
+        });
+
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            assert_eq!(window.focused(cx).as_ref(), Some(&model_focus));
         });
 
         window.simulate_keystrokes("tab");
@@ -1049,6 +1103,7 @@ mod tests {
                         owner: SeatId::new(),
                         run: RunId::new(),
                         attempt: AttemptId::new(),
+                        tool_activity: None,
                         provisional,
                         completion,
                     }),

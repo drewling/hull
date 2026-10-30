@@ -56,6 +56,11 @@ impl Runtime {
             return Err(RuntimeError::ProviderRouteSettingsChanged);
         }
         let primary = resolve_primary_route(self, &registry, &input)?;
+        primary
+            .provider
+            .adapter
+            .preflight_route(&primary.route)
+            .map_err(RuntimeError::ProviderRoutePreflight)?;
         let candidate_routes = resolve_candidate_routes(&registry, &input, &primary)?;
         let expiry = Timestamp::from_utc(
             chrono::Utc::now() + chrono::Duration::seconds(OWNER_LEASE_SECONDS),

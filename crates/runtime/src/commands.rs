@@ -16,7 +16,9 @@ use thiserror::Error;
 
 const MAX_COMMANDS: usize = 384;
 const MAX_COMMAND_BYTES: u64 = 128 * 1024;
-const MAX_COMMAND_METADATA_BYTES: u64 = 8 * 1024;
+const MAX_COMMAND_METADATA_BYTES: usize = 8 * 1024;
+// Three bytes are enough to validate a four-byte UTF-8 scalar split at the cap.
+const MAX_COMMAND_METADATA_READ_BYTES: u64 = 8 * 1024 + 3;
 const MAX_CONTEXT_FILE_BYTES: u64 = 64 * 1024;
 const MAX_ARGUMENTS: usize = 64;
 const MAX_ARGUMENT_BYTES: usize = 16 * 1024;
@@ -28,6 +30,14 @@ const BUILT_INS: &[(&str, &str)] = &[
         "Clear the current view while keeping durable history",
     ),
     ("compact", "Compact the current conversation"),
+    (
+        "compact-saved",
+        "List saved compaction IDs locally without running them",
+    ),
+    (
+        "compact-retry",
+        "Retry a saved compaction by ID; without a receipt, the provider call may repeat",
+    ),
     ("help", "Show available commands and shortcuts"),
     (
         "init",
@@ -65,6 +75,14 @@ pub struct CommandEntry {
 pub struct CommandDiagnostic {
     pub source: PathBuf,
     pub message: String,
+    pub kind: CommandDiagnosticKind,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Identifies a definition warning versus an incomplete discovery result.
+pub enum CommandDiagnosticKind {
+    Definition,
+    IncompleteDiscovery,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -95,6 +113,12 @@ pub struct ExpandedCommand {
 pub struct CompactCommand {
     /// Optional user guidance for the summary. This is never sent as a transcript message.
     pub what_to_keep: Option<String>,
+}
+
+/// A read-only page request, never permission to execute a saved compaction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SavedCompactQuery {
+    pub after: Option<hull_core::CommandId>,
 }
 
 #[derive(Debug, Error, Eq, PartialEq)]
@@ -132,27 +156,8 @@ impl CommandRegistry {
         user_root: Option<&Path>,
         skills: &SkillRegistry,
     ) -> Self {
-        let mut candidates = Vec::new();
         let mut diagnostics = Vec::new();
-        for (scope, root) in [
-            (CommandScope::Project, project_root),
-            (CommandScope::User, user_root),
-        ] {
-            let Some(root) = root else { continue };
-            for (folder_priority, folder) in [".agents/commands", ".claude/commands"]
-                .into_iter()
-                .enumerate()
-            {
-                let directory = root.join(folder);
-                discover_directory(
-                    &directory,
-                    scope,
-                    (usize::from(scope == CommandScope::User) * 2) + folder_priority,
-                    &mut candidates,
-                    &mut diagnostics,
-                );
-            }
-        }
+        let mut candidates = discover_candidates(project_root, user_root, &mut diagnostics);
 
         candidates.sort_by(|left, right| {
             left.priority
@@ -187,6 +192,7 @@ impl CommandRegistry {
                         diagnostics.push(CommandDiagnostic {
                             source,
                             message: format!("custom command `/{name}` is shadowed by a built-in"),
+                            kind: CommandDiagnosticKind::Definition,
                         });
                     }
                 } else if let Some(source) = candidate.entry.source {
@@ -196,6 +202,7 @@ impl CommandRegistry {
                         message: format!(
                             "duplicate command `/{name}` is shadowed by a higher-priority source"
                         ),
+                        kind: CommandDiagnosticKind::Definition,
                     });
                 }
             } else {
@@ -214,6 +221,7 @@ impl CommandRegistry {
                         message: format!(
                             "skill shortcut `/{name}` is shadowed by a higher-priority command"
                         ),
+                        kind: CommandDiagnosticKind::Definition,
                     });
                 }
             } else {
@@ -244,6 +252,22 @@ impl CommandRegistry {
     #[must_use]
     pub fn diagnostics(&self) -> &[CommandDiagnostic] {
         &self.diagnostics
+    }
+
+    #[must_use]
+    /// Returns a concise warning when the scanner could not inspect every source. This deliberately
+    /// avoids claiming a count of commands that were not observed.
+    pub fn incomplete_discovery_warning(&self) -> Option<String> {
+        let mut messages = self
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.kind == CommandDiagnosticKind::IncompleteDiscovery)
+            .map(|diagnostic| diagnostic.message.as_str())
+            .collect::<Vec<_>>();
+        messages.sort_unstable();
+        messages.dedup();
+        (!messages.is_empty())
+            .then(|| format!("Some commands may be missing: {}.", messages.join("; ")))
     }
 
     /// Resolve a slash invocation using the longest registered name before parsing its arguments.
@@ -359,6 +383,73 @@ pub fn parse_compact_command(text: &str) -> Result<Option<CompactCommand>, Comma
     }))
 }
 
+/// Recognizes an explicit saved compaction identity, never guidance or a latest request.
+///
+/// # Errors
+/// Returns [`CommandError::InvalidArguments`] unless exactly one valid command ID is supplied.
+pub fn parse_compact_retry_command(
+    text: &str,
+) -> Result<Option<hull_core::CommandId>, CommandError> {
+    let Some(rest) = text.trim_start().strip_prefix("/compact-retry") else {
+        return Ok(None);
+    };
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return Ok(None);
+    }
+    let mut arguments = rest.split_whitespace();
+    let command = arguments.next().ok_or(CommandError::InvalidArguments)?;
+    if command.len() > 64 || arguments.next().is_some() {
+        return Err(CommandError::InvalidArguments);
+    }
+    uuid::Uuid::parse_str(command)
+        .map(hull_core::CommandId::from_uuid)
+        .map(Some)
+        .map_err(|_| CommandError::InvalidArguments)
+}
+
+/// Whether text names the reserved local saved-compaction discovery command.
+///
+/// This classifier deliberately accepts malformed arguments too, so the real CLI can route
+/// them to local parsing without first initializing provider configuration.
+#[must_use]
+pub fn is_saved_compact_request(text: &str) -> bool {
+    saved_compact_rest(text).is_some()
+}
+
+fn saved_compact_rest(text: &str) -> Option<&str> {
+    let rest = text.trim_start().strip_prefix("/compact-saved")?;
+    if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+        Some(rest)
+    } else {
+        None
+    }
+}
+
+/// Parses `/compact-saved` or `/compact-saved after COMMAND_ID`.
+///
+/// # Errors
+/// Rejects any other arguments instead of interpreting them as guidance or implicit retry.
+pub fn parse_saved_compact_query(text: &str) -> Result<Option<SavedCompactQuery>, CommandError> {
+    let Some(rest) = saved_compact_rest(text) else {
+        return Ok(None);
+    };
+    let mut arguments = rest.split_whitespace();
+    let after = match arguments.next() {
+        None => None,
+        Some("after") => {
+            let id = arguments.next().ok_or(CommandError::InvalidArguments)?;
+            if id.len() > 64 || arguments.next().is_some() {
+                return Err(CommandError::InvalidArguments);
+            }
+            Some(hull_core::CommandId::from_uuid(
+                uuid::Uuid::parse_str(id).map_err(|_| CommandError::InvalidArguments)?,
+            ))
+        }
+        Some(_) => return Err(CommandError::InvalidArguments),
+    };
+    Ok(Some(SavedCompactQuery { after }))
+}
+
 fn skill_entry(skill: &SkillMetadata) -> CommandEntry {
     CommandEntry {
         name: skill.name.clone(),
@@ -421,24 +512,102 @@ fn expand_arguments(body: &str, arguments: &[String]) -> Result<String, CommandE
     Ok(expanded)
 }
 
+fn discover_candidates(
+    project_root: Option<&Path>,
+    user_root: Option<&Path>,
+    diagnostics: &mut Vec<CommandDiagnostic>,
+) -> Vec<Candidate> {
+    let mut candidates = Vec::new();
+    let mut limit_reported = false;
+    for (scope, root) in [
+        (CommandScope::Project, project_root),
+        (CommandScope::User, user_root),
+    ] {
+        let Some(root) = root else { continue };
+        for (folder_priority, folder) in [".agents/commands", ".claude/commands"]
+            .into_iter()
+            .enumerate()
+        {
+            let directory = root.join(folder);
+            let source_label = format!(
+                "{} {folder}",
+                match scope {
+                    CommandScope::Project => "project",
+                    CommandScope::User => "user",
+                }
+            );
+            discover_directory(
+                &directory,
+                &source_label,
+                scope,
+                (usize::from(scope == CommandScope::User) * 2) + folder_priority,
+                &mut candidates,
+                diagnostics,
+                &mut limit_reported,
+            );
+        }
+    }
+    candidates
+}
+
 fn discover_directory(
     directory: &Path,
+    source_label: &str,
     scope: CommandScope,
     priority: usize,
     candidates: &mut Vec<Candidate>,
     diagnostics: &mut Vec<CommandDiagnostic>,
+    limit_reported: &mut bool,
 ) {
-    let Ok(mut files) = fs::read_dir(directory).map(|entries| {
-        entries
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .collect::<Vec<_>>()
-    }) else {
-        return;
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(_) => {
+            diagnostics.push(CommandDiagnostic {
+                source: directory.to_path_buf(),
+                message: format!("{source_label} command directory could not be read"),
+                kind: CommandDiagnosticKind::IncompleteDiscovery,
+            });
+            return;
+        }
     };
+    let mut files = Vec::new();
+    let mut had_entry_error = false;
+    for entry in entries {
+        match entry {
+            Ok(entry) => files.push(entry.path()),
+            Err(_) => had_entry_error = true,
+        }
+    }
+    if had_entry_error {
+        diagnostics.push(CommandDiagnostic {
+            source: directory.to_path_buf(),
+            message: format!("one or more entries in {source_label} could not be read"),
+            kind: CommandDiagnosticKind::IncompleteDiscovery,
+        });
+    }
     files.sort();
-    for path in files {
+    for (index, path) in files.iter().enumerate() {
         if candidates.len() >= MAX_COMMANDS {
+            let additional_command_exists = files[index..].iter().any(|candidate| {
+                candidate
+                    .extension()
+                    .is_some_and(|extension| extension == "md")
+                    && candidate
+                        .file_stem()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(valid_name)
+            });
+            if additional_command_exists && !*limit_reported {
+                diagnostics.push(CommandDiagnostic {
+                    source: directory.to_path_buf(),
+                    message: format!(
+                        "command discovery reached its {MAX_COMMANDS}-command limit; additional commands may be undiscovered in {source_label}"
+                    ),
+                    kind: CommandDiagnosticKind::IncompleteDiscovery,
+                });
+                *limit_reported = true;
+            }
             break;
         }
         if path.extension().is_none_or(|extension| extension != "md") {
@@ -446,26 +615,28 @@ fn discover_directory(
         }
         let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
             diagnostics.push(CommandDiagnostic {
-                source: path,
+                source: path.clone(),
                 message: "command filename is not valid UTF-8".to_owned(),
+                kind: CommandDiagnosticKind::Definition,
             });
             continue;
         };
         if !valid_name(name) {
             diagnostics.push(CommandDiagnostic {
-                source: path,
+                source: path.clone(),
                 message:
                     "command filename must use lowercase letters, digits, hyphens or underscores"
                         .to_owned(),
+                kind: CommandDiagnosticKind::Definition,
             });
             continue;
         }
-        let description = command_description(&path, diagnostics);
+        let description = command_description(path, source_label, diagnostics);
         candidates.push(Candidate {
             entry: CommandEntry {
                 name: name.to_owned(),
                 description,
-                source: Some(path),
+                source: Some(path.clone()),
                 kind: CommandKind::Custom,
                 scope: Some(scope),
                 shadowed_sources: Vec::new(),
@@ -475,33 +646,80 @@ fn discover_directory(
     }
 }
 
-fn command_description(path: &Path, diagnostics: &mut Vec<CommandDiagnostic>) -> String {
+fn command_description(
+    path: &Path,
+    source_label: &str,
+    diagnostics: &mut Vec<CommandDiagnostic>,
+) -> String {
     let fallback = String::new();
     let Ok(metadata) = fs::symlink_metadata(path) else {
+        diagnostics.push(CommandDiagnostic {
+            source: path.to_path_buf(),
+            message: format!("command metadata in {source_label} could not be read"),
+            kind: CommandDiagnosticKind::IncompleteDiscovery,
+        });
         return fallback;
     };
     if !metadata.file_type().is_file() {
         diagnostics.push(CommandDiagnostic {
             source: path.to_path_buf(),
             message: "command must be a regular file".to_owned(),
+            kind: CommandDiagnosticKind::Definition,
         });
         return fallback;
     }
     let Ok(file) = File::open(path) else {
         diagnostics.push(CommandDiagnostic {
             source: path.to_path_buf(),
-            message: "command metadata could not be read".to_owned(),
+            message: format!("command metadata in {source_label} could not be read"),
+            kind: CommandDiagnosticKind::IncompleteDiscovery,
         });
         return fallback;
     };
-    let mut prefix = String::new();
+    let mut bytes = Vec::new();
     if file
-        .take(MAX_COMMAND_METADATA_BYTES)
-        .read_to_string(&mut prefix)
+        .take(MAX_COMMAND_METADATA_READ_BYTES)
+        .read_to_end(&mut bytes)
         .is_err()
     {
+        diagnostics.push(CommandDiagnostic {
+            source: path.to_path_buf(),
+            message: format!("command metadata in {source_label} could not be read"),
+            kind: CommandDiagnosticKind::IncompleteDiscovery,
+        });
         return fallback;
     }
+    let prefix_bytes = &bytes[..bytes.len().min(MAX_COMMAND_METADATA_BYTES)];
+    let valid_prefix_len = match std::str::from_utf8(prefix_bytes) {
+        Ok(_) => prefix_bytes.len(),
+        Err(error) if error.error_len().is_none() => {
+            let lookahead_proves_truncation = match std::str::from_utf8(&bytes) {
+                Ok(_) => true,
+                Err(lookahead_error) => lookahead_error.valid_up_to() >= MAX_COMMAND_METADATA_BYTES,
+            };
+            if lookahead_proves_truncation {
+                error.valid_up_to()
+            } else {
+                diagnostics.push(CommandDiagnostic {
+                    source: path.to_path_buf(),
+                    message: format!("command metadata in {source_label} could not be read"),
+                    kind: CommandDiagnosticKind::IncompleteDiscovery,
+                });
+                return fallback;
+            }
+        }
+        Err(_) => {
+            diagnostics.push(CommandDiagnostic {
+                source: path.to_path_buf(),
+                message: format!("command metadata in {source_label} could not be read"),
+                kind: CommandDiagnosticKind::IncompleteDiscovery,
+            });
+            return fallback;
+        }
+    };
+    let Ok(prefix) = std::str::from_utf8(&prefix_bytes[..valid_prefix_len]) else {
+        return fallback;
+    };
     let mut lines = prefix.lines();
     if lines.next().is_none_or(|line| line.trim() != "---") {
         return fallback;
@@ -756,6 +974,126 @@ mod tests {
             registry.parse("/review-diffish no-match"),
             Err(CommandError::NotFound)
         );
+    }
+
+    #[test]
+    fn command_directory_read_failure_is_reported_without_hiding_other_commands() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        write(&project, ".agents/commands", "not a directory");
+        write(&project, ".claude/commands/visible.md", "visible command");
+
+        let registry = CommandRegistry::discover(Some(&project), None, &SkillRegistry::default());
+
+        assert!(
+            registry
+                .entries()
+                .iter()
+                .any(|entry| entry.name == "visible")
+        );
+        let incomplete = registry
+            .diagnostics()
+            .iter()
+            .filter(|diagnostic| diagnostic.kind == CommandDiagnosticKind::IncompleteDiscovery)
+            .collect::<Vec<_>>();
+        assert_eq!(incomplete.len(), 1);
+        assert_eq!(
+            incomplete[0].message,
+            "project .agents/commands command directory could not be read"
+        );
+        let warning = registry.incomplete_discovery_warning().unwrap();
+        assert!(warning.contains("Some commands may be missing"));
+        assert!(warning.contains("project .agents/commands"));
+        assert!(!warning.contains(temp.path().to_string_lossy().as_ref()));
+    }
+
+    #[test]
+    fn valid_multibyte_metadata_at_the_byte_limit_is_not_reported_as_unreadable() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let commands = project.join(".agents/commands");
+        fs::create_dir_all(&commands).unwrap();
+
+        let mut content = b"---\ndescription: ".to_vec();
+        content.resize(MAX_COMMAND_METADATA_BYTES - 1, b'a');
+        content.extend_from_slice("é\n---\nbody".as_bytes());
+        assert!(std::str::from_utf8(&content).is_ok());
+        fs::write(commands.join("long-metadata.md"), content).unwrap();
+
+        let registry = CommandRegistry::discover(Some(&project), None, &SkillRegistry::default());
+
+        assert!(
+            registry
+                .entries()
+                .iter()
+                .any(|entry| entry.name == "long-metadata")
+        );
+        assert_eq!(registry.incomplete_discovery_warning(), None);
+    }
+
+    #[test]
+    fn incomplete_utf8_at_eof_is_reported_even_at_metadata_cap() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let commands = project.join(".agents/commands");
+        fs::create_dir_all(&commands).unwrap();
+
+        let short_invalid = b"---\ndescription: \xc3";
+        fs::write(commands.join("short-invalid.md"), short_invalid).unwrap();
+
+        let mut cap_invalid = b"---\ndescription: ".to_vec();
+        cap_invalid.resize(MAX_COMMAND_METADATA_BYTES - 1, b'a');
+        cap_invalid.push(0xc3);
+        assert_eq!(cap_invalid.len(), MAX_COMMAND_METADATA_BYTES);
+        fs::write(commands.join("cap-invalid.md"), cap_invalid).unwrap();
+
+        let registry = CommandRegistry::discover(Some(&project), None, &SkillRegistry::default());
+        let incomplete = registry
+            .diagnostics()
+            .iter()
+            .filter(|diagnostic| diagnostic.kind == CommandDiagnosticKind::IncompleteDiscovery)
+            .collect::<Vec<_>>();
+
+        assert_eq!(incomplete.len(), 2);
+        assert!(incomplete.iter().any(|diagnostic| {
+            diagnostic
+                .source
+                .file_name()
+                .is_some_and(|name| name == "short-invalid.md")
+        }));
+        assert!(incomplete.iter().any(|diagnostic| {
+            diagnostic
+                .source
+                .file_name()
+                .is_some_and(|name| name == "cap-invalid.md")
+        }));
+        let warning = registry.incomplete_discovery_warning().unwrap();
+        assert!(warning.contains("project .agents/commands"));
+        assert!(!warning.contains(temp.path().to_string_lossy().as_ref()));
+    }
+
+    #[test]
+    fn command_discovery_reports_limit_without_claiming_an_omitted_count() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let commands = project.join(".agents/commands");
+        fs::create_dir_all(&commands).unwrap();
+        for index in 0..=MAX_COMMANDS {
+            fs::write(commands.join(format!("command-{index:03}.md")), "command").unwrap();
+        }
+
+        let registry = CommandRegistry::discover(Some(&project), None, &SkillRegistry::default());
+        let custom_count = registry
+            .entries()
+            .iter()
+            .filter(|entry| entry.kind == CommandKind::Custom)
+            .count();
+
+        assert_eq!(custom_count, MAX_COMMANDS);
+        let warning = registry.incomplete_discovery_warning().unwrap();
+        assert!(warning.contains("384-command limit"));
+        assert!(warning.contains("may be undiscovered"));
+        assert!(!warning.contains("1 command omitted"));
     }
 
     #[test]

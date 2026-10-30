@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn stale_route_source_is_rejected_before_wake_store_access() {
+async fn explicit_seat_route_with_stale_source_is_rejected_before_wake_claim() {
     let root = tempfile::tempdir().unwrap();
     let provider_calls = Arc::new(AtomicUsize::new(0));
     let runtime = test_runtime_with(
@@ -18,6 +18,37 @@ async fn stale_route_source_is_rejected_before_wake_store_access() {
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(RouteId::from("scripted-route")),
+            route_source: Some(route_source.clone()),
+            configured_routes: vec![RouteId::from("scripted-route")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "stale-route-test".into(),
+            root: Some(std::env::temp_dir()),
+        })
+        .await
+        .unwrap();
+    let seat = SeatId::new();
+    create_test_seat(&runtime, project, seat).await;
+    runtime
+        .request_seat_model_change(
+            CommandId::new(),
+            project,
+            seat,
+            0,
+            SeatModelTarget::Explicit(
+                SeatModelRoute::new("scripted-route", route_source.clone()).unwrap(),
+            ),
+        )
+        .await
+        .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
             route_source: Some(SourceRevision::new(
                 ProjectRelativePath::new("routes.toml").unwrap(),
                 ContentHash::sha256(b"refreshed route settings"),
@@ -30,7 +61,7 @@ async fn stale_route_source_is_rejected_before_wake_store_access() {
         id: WakeId::new(),
         project,
         task: TaskId::new(),
-        target: SeatId::new(),
+        target: seat,
         state: WakeState::Pending,
         attempts: 0,
         revision: 0,
@@ -48,8 +79,8 @@ async fn stale_route_source_is_rejected_before_wake_store_access() {
             holder: "stale-route-test".to_owned(),
             now: Timestamp::from_utc(chrono::Utc::now()),
             expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            route: RouteId::from("scripted-route"),
-            route_source,
+            route: Some(RouteId::from("scripted-route")),
+            route_source: Some(route_source),
             effort: None,
             max_output_tokens: Some(16),
         })

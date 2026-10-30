@@ -1322,6 +1322,9 @@ fn schema_seventeen_migrates_user_model_tables_without_changing_journal_high_wat
          ALTER TABLE queue_items DROP COLUMN handoff_context_json;",
         )
         .unwrap();
+    connection
+        .execute_batch("DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns;")
+        .unwrap();
     connection.pragma_update(None, "user_version", 17).unwrap();
     drop(connection);
 
@@ -1340,7 +1343,66 @@ fn schema_seventeen_migrates_user_model_tables_without_changing_journal_high_wat
             |row| row.get(0),
         )
         .unwrap();
+    let has_undo_unavailable_marker: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('staged_writes')
+                           WHERE name='undo_unavailable_round_id')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let has_seat_model_revision: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('seats')
+                           WHERE name='model_route_revision')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
     assert_eq!(migrated_version, CURRENT_SCHEMA_VERSION);
     assert_eq!(migrated_event_count, event_count);
     assert_eq!(migrated_event_sequence, event_sequence);
+    assert!(has_undo_unavailable_marker);
+    assert!(has_seat_model_revision);
+}
+
+#[test]
+fn schema_v37_with_seat_model_columns_gains_missing_undo_marker_before_v38() {
+    let mut fixture = fixture();
+    drop(fixture.store);
+    let connection = rusqlite::Connection::open(&fixture.database).unwrap();
+    connection
+        .execute_batch(
+            "ALTER TABLE staged_writes DROP COLUMN undo_unavailable_round_id;
+             DROP TABLE host_conversation_draft;
+             DROP TABLE host_conversation_turns;
+             PRAGMA user_version=37;",
+        )
+        .unwrap();
+    drop(connection);
+
+    fixture.store = Store::open(&fixture.database).unwrap();
+    let connection = rusqlite::Connection::open(&fixture.database).unwrap();
+    let migrated_version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    let has_undo_marker: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('staged_writes')
+                           WHERE name='undo_unavailable_round_id')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let has_seat_model_revision: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('seats')
+                           WHERE name='model_route_revision')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(migrated_version, CURRENT_SCHEMA_VERSION);
+    assert!(has_undo_marker);
+    assert!(has_seat_model_revision);
 }

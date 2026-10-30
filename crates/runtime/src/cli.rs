@@ -1,6 +1,6 @@
 //! Headless command surface over the public Runtime facade.
 
-use crate::SeatTurnLimit;
+use crate::{ProviderRequestDefaults, SeatTurnLimit};
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash,
     DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
@@ -76,6 +76,16 @@ pub enum CliCommand {
     SeatTranscript {
         seat: String,
     },
+    SeatUsage {
+        seat: String,
+        limit: usize,
+        after: Option<hull_store::SeatUsageCursor>,
+    },
+    SeatContext {
+        seat: String,
+        system_prompt: Option<String>,
+        append_system_prompt: Option<String>,
+    },
     SeatSend {
         seat: String,
         text: String,
@@ -115,6 +125,14 @@ pub enum CliCommand {
         task: String,
         project: Option<String>,
     },
+    TaskInput {
+        task: String,
+        project: Option<String>,
+    },
+    SeatRetry {
+        seat: String,
+        task: String,
+    },
     RoutineCreate {
         definition: PathBuf,
     },
@@ -136,6 +154,11 @@ pub enum CliCommand {
 
 mod args;
 pub use args::{parse_args, usage};
+mod compact;
+mod help;
+pub use help::{is_help_request, open_help_runtime};
+mod init;
+pub use init::is_init_request;
 mod headless_keychain;
 mod mission_history;
 mod pipe;
@@ -143,6 +166,7 @@ mod pipe;
 #[path = "cli/pipe_foreground_tests.rs"]
 mod pipe_foreground_tests;
 mod seat_send;
+mod seat_usage;
 pub use headless_keychain::{
     HeadlessKeychainGuard, suppress_keychain_prompts, suppress_keychain_prompts_for_command,
 };
@@ -152,6 +176,29 @@ pub use pipe::{
     PipeRunLock, render_output, render_stream_event, resolve_pipe_input, run_foreground,
     run_pipe_prompt,
 };
+#[cfg(test)]
+pub(crate) async fn process_foreground_tick_for_test(
+    runtime: &Runtime,
+    project: ProjectId,
+    host_routes: &crate::HostProviderRoutes,
+    holder: &str,
+    source_revision: &SourceRevision,
+    wake_retry_after: &mut std::collections::HashMap<WakeId, tokio::time::Instant>,
+) -> Result<(), CliError> {
+    pipe::process_foreground_tick(
+        runtime,
+        project,
+        host_routes,
+        holder,
+        source_revision,
+        crate::lifecycle::IdlePolicy {
+            enabled: false,
+            idle_after: chrono::Duration::zero(),
+        },
+        wake_retry_after,
+    )
+    .await
+}
 #[cfg(test)]
 use seat_send::message_for_send;
 use seat_send::send;
@@ -321,12 +368,11 @@ pub async fn execute_with_cancellation(
             "run requires the foreground command runner".into(),
         )),
         CliCommand::Status => status(runtime, project).await,
-        CliCommand::Seats => {
-            let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
-            serde_json::to_value(snapshot).map_err(json_error)
-        }
-        CliCommand::SeatTranscript { seat } => {
-            transcript::transcript(runtime, project, seat, cancellation).await
+        command @ (CliCommand::Seats
+        | CliCommand::SeatTranscript { .. }
+        | CliCommand::SeatUsage { .. }
+        | CliCommand::SeatContext { .. }) => {
+            execute_seat_read(runtime, project, command, cancellation).await
         }
         CliCommand::SeatSend {
             seat,
@@ -385,6 +431,9 @@ pub async fn execute_with_cancellation(
             task,
             project: selected,
         } => work::work_status(runtime, project, selected.as_deref(), task).await,
+        command @ (CliCommand::TaskInput { .. } | CliCommand::SeatRetry { .. }) => {
+            execute_task_recovery(runtime, project, command).await
+        }
         command @ (CliCommand::RoutineCreate { .. }
         | CliCommand::RoutineList
         | CliCommand::RoutinePause { .. }
@@ -404,6 +453,62 @@ pub async fn execute_with_cancellation(
             ))
             .await
         }
+    }
+}
+
+async fn execute_seat_read(
+    runtime: &Runtime,
+    project: ProjectId,
+    command: &CliCommand,
+    cancellation: CancellationToken,
+) -> Result<Value, CliError> {
+    match command {
+        CliCommand::Seats => {
+            let snapshot = runtime.seat_view_snapshot(project, ROSTER_LIMIT).await?;
+            serde_json::to_value(snapshot).map_err(json_error)
+        }
+        CliCommand::SeatTranscript { seat } => {
+            transcript::transcript(runtime, project, seat, cancellation).await
+        }
+        CliCommand::SeatUsage { seat, limit, after } => {
+            seat_usage::inspect(runtime, project, seat, *limit, after.clone()).await
+        }
+        CliCommand::SeatContext {
+            seat,
+            system_prompt,
+            append_system_prompt,
+        } => {
+            let seat = parse_id::<SeatId>(seat, "seat")?;
+            let snapshot = runtime
+                .prompt_context(
+                    project,
+                    seat,
+                    crate::PromptContextOptions {
+                        system_prompt: system_prompt.clone(),
+                        append_system_prompt: append_system_prompt.clone(),
+                    },
+                )
+                .await?;
+            serde_json::to_value(snapshot).map_err(json_error)
+        }
+        _ => Err(CliError("invalid seat inspection command".into())),
+    }
+}
+
+async fn execute_task_recovery(
+    runtime: &Runtime,
+    project: ProjectId,
+    command: &CliCommand,
+) -> Result<Value, CliError> {
+    match command {
+        CliCommand::TaskInput {
+            task,
+            project: selected,
+        } => work::task_input(runtime, project, selected.as_deref(), task).await,
+        CliCommand::SeatRetry { seat, task } => {
+            Box::pin(seat_send::retry(runtime, project, seat, task)).await
+        }
+        _ => Err(CliError("invalid task recovery command".into())),
     }
 }
 
