@@ -22,6 +22,7 @@ The scoped real-model automatic-answer continuation proof passes using the signe
 
 - The broader one-switch contract is not demonstrated end to end: configured MCP schema pass-through has local protocol-fixture coverage, but ordinary shell/MCP/project work without approval prompts, transcript completeness and the return briefing still need acceptance evidence.
 - Transcript tool activity is not yet integrated or accepted in the running app; the Runtime snapshot only reports the awaited authorized dispatch boundary and does not prove remote server execution.
+- The CLI briefing command can read only the active Away interval. After returning to Present, there is no Runtime/Store API to resolve the latest completed interval for an explicit briefing read.
 - The away switch, complete transcript record and return briefing still need real-app proof. In one recorded, isolated journey:
   - Set the app-wide switch to Away and verify its visible state. Give ordinary project work and a decision that can be answered on the user's behalf. Work, including ordinary shell and configured MCP use, proceeds without approval prompts while project-root checks remain in force.
   - Return to Present. Open the return briefing and verify it summarizes what happened, decisions made for the user and their recorded reasons, what is still waiting, and failures. Open a decision for review and use Undo only where it is actually available.
