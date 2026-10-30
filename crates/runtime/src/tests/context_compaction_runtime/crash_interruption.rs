@@ -127,12 +127,24 @@ async fn checkpoint_written_before_admission_is_ignored_after_process_restart() 
         .context_checkpoint_references(project, seat)
         .await
         .unwrap();
-    assert_eq!(references.len(), 1, "retry admits a fresh checkpoint");
-    assert_checkpoint_reference_path(&references[0], project, seat);
+    assert_eq!(
+        references,
+        Vec::new(),
+        "a clean retry with no new compaction must not adopt the orphaned checkpoint"
+    );
+    let continuity = root
+        .path()
+        .join("artifacts")
+        .join(format!("seats/{project}/{seat}/continuity"));
+    assert_eq!(
+        std::fs::read_dir(continuity).unwrap().count(),
+        1,
+        "the interrupted checkpoint artifact remains unreferenced after retry"
+    );
     assert_eq!(
         calls.load(Ordering::SeqCst),
-        3,
-        "retry summarizes and answers"
+        2,
+        "retry completes with the scripted tool and answer without another summary"
     );
     assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
