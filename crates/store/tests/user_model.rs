@@ -9,9 +9,9 @@ use hull_core::{
     UserModelRevisionId, UserModelRevisionInput,
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CURRENT_SCHEMA_VERSION, CreateDecisionInput,
-    RecordEvidenceInput, RemoveModelSourceInput, ReplaceUserModelInput, SetLearningControlsInput,
-    Store, StoreError,
+    AdvanceDecisionRouteInput, AdvanceUserBehaviorCursorInput, AnswerDecisionInput,
+    CURRENT_SCHEMA_VERSION, CreateDecisionInput, RecordEvidenceInput, RegisterModelSourceInput,
+    RemoveModelSourceInput, ReplaceUserModelInput, SetLearningControlsInput, Store, StoreError,
 };
 use std::cell::RefCell;
 use tempfile::TempDir;
@@ -22,6 +22,7 @@ struct Fixture {
     store: Store,
     scope: ModelScope,
     model: UserModelId,
+    answer_command: CommandId,
     origin_event: hull_core::EventId,
     non_choice_event: hull_core::EventId,
     operations: RefCell<Vec<hull_store::ProjectOperationPermit>>,
@@ -130,12 +131,13 @@ fn fixture() -> Fixture {
             user_override_reason: None,
         })
         .unwrap();
+    let answer_command = CommandId::new();
     store
         .answer_decision(AnswerDecisionInput {
             answer: hull_core::DecisionAnswer {
                 decision,
                 expected_revision: hull_core::DecisionRevision::new(2).unwrap(),
-                command: CommandId::new(),
+                command: answer_command,
                 actor: Actor::User,
                 origin: hull_core::AnswerOrigin::Manual,
                 selected_option: option,
@@ -170,6 +172,7 @@ fn fixture() -> Fixture {
         store,
         scope: ModelScope::Project(project),
         model: UserModelId::new(),
+        answer_command,
         origin_event,
         non_choice_event,
         operations: RefCell::new(Vec::new()),
@@ -245,6 +248,210 @@ fn enable_learning(fixture: &Fixture) -> ModelStateRevision {
         })
         .unwrap();
     ModelStateRevision::new(1)
+}
+
+fn register_source(
+    fixture: &Fixture,
+    source: &hull_core::ModelSource,
+    expected_state: ModelStateRevision,
+    before_answer: Option<CommandId>,
+    reactivate_removed: bool,
+) -> hull_store::CommitReceipt {
+    fixture
+        .store
+        .register_model_source(RegisterModelSourceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state,
+            before_answer,
+            reactivate_removed,
+            source: source.clone(),
+        })
+        .unwrap()
+}
+
+#[test]
+fn source_registration_starts_at_head_and_reenable_moves_learning_floor() {
+    let fixture = fixture();
+    let project = match &fixture.scope {
+        ModelScope::Project(project) => *project,
+        ModelScope::OwnerGlobal => unreachable!("fixture is project-scoped"),
+    };
+    let initial_state = enable_learning(&fixture);
+    let source = source(&fixture, ModelSourceId::new());
+    fixture
+        .store
+        .register_model_source(RegisterModelSourceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state: initial_state,
+            before_answer: None,
+            reactivate_removed: false,
+            source: source.clone(),
+        })
+        .unwrap();
+
+    // The answer in this fixture predates registration, so its event is below the new floor.
+    let registered = fixture
+        .store
+        .user_behavior_cursor(project, fixture.model, source.id())
+        .unwrap();
+    assert_eq!(registered.checkpoint_cursor, registered.enable_cursor);
+    assert!(registered.checkpoint_cursor.get() > 0);
+
+    let next_event = fixture
+        .store
+        .create_seat(
+            CommandId::new(),
+            project,
+            SeatId::new(),
+            "Cursor advance",
+            "worker",
+        )
+        .unwrap()
+        .last_cursor
+        .unwrap();
+    let advanced = fixture
+        .store
+        .advance_user_behavior_cursor(AdvanceUserBehaviorCursorInput {
+            project,
+            model: fixture.model,
+            source: source.id(),
+            expected_checkpoint_revision: registered.checkpoint_revision,
+            expected_control_revision: registered.control_revision,
+            checkpoint_cursor: next_event,
+        })
+        .unwrap();
+    assert_eq!(advanced.checkpoint_cursor, next_event);
+    assert_eq!(
+        advanced.checkpoint_revision,
+        registered.checkpoint_revision + 1
+    );
+
+    fixture
+        .store
+        .set_learning_controls(SetLearningControlsInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state: ModelStateRevision::new(2),
+            controls: LearningControls::new(false, true),
+        })
+        .unwrap();
+    assert!(matches!(
+        fixture
+            .store
+            .advance_user_behavior_cursor(AdvanceUserBehaviorCursorInput {
+                project,
+                model: fixture.model,
+                source: source.id(),
+                expected_checkpoint_revision: advanced.checkpoint_revision,
+                expected_control_revision: advanced.control_revision,
+                checkpoint_cursor: next_event,
+            }),
+        Err(StoreError::RevisionConflict)
+    ));
+
+    fixture
+        .store
+        .set_learning_controls(SetLearningControlsInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state: ModelStateRevision::new(3),
+            controls: LearningControls::new(true, true),
+        })
+        .unwrap();
+    let reenabled = fixture
+        .store
+        .user_behavior_cursor(project, fixture.model, source.id())
+        .unwrap();
+    assert_eq!(reenabled.enable_cursor, next_event);
+    assert_eq!(reenabled.checkpoint_cursor, next_event);
+    assert_eq!(reenabled.control_revision, advanced.control_revision + 2);
+}
+
+#[test]
+fn retry_of_committed_answer_does_not_reactivate_removed_learning_source() {
+    let fixture = fixture();
+    let project = match &fixture.scope {
+        ModelScope::Project(project) => *project,
+        ModelScope::OwnerGlobal => unreachable!("fixture is project-scoped"),
+    };
+    let mut expected_state = enable_learning(&fixture);
+    let source = source(&fixture, ModelSourceId::new());
+    let late_registration = register_source(
+        &fixture,
+        &source,
+        expected_state,
+        Some(fixture.answer_command),
+        false,
+    );
+    assert!(late_registration.first_cursor.is_none());
+    assert!(matches!(
+        fixture
+            .store
+            .user_behavior_cursor(project, fixture.model, source.id()),
+        Err(StoreError::UserBehaviorCursorMissing)
+    ));
+
+    register_source(&fixture, &source, expected_state, None, false);
+    expected_state = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap()
+        .state_revision;
+    fixture
+        .store
+        .remove_model_source(RemoveModelSourceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state,
+            source: source.id(),
+        })
+        .unwrap();
+
+    let retry = register_source(
+        &fixture,
+        &source,
+        expected_state,
+        Some(fixture.answer_command),
+        true,
+    );
+    assert!(retry.first_cursor.is_none());
+    assert!(retry.last_cursor.is_none());
+    assert!(matches!(
+        fixture
+            .store
+            .user_behavior_cursor(project, fixture.model, source.id()),
+        Err(StoreError::UserBehaviorCursorMissing)
+    ));
+
+    let expected_state = fixture
+        .store
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .unwrap()
+        .state_revision;
+    register_source(&fixture, &source, expected_state, None, true);
+    let cursor = fixture
+        .store
+        .user_behavior_cursor(project, fixture.model, source.id())
+        .unwrap();
+    let project_head = fixture
+        .store
+        .events_after(project, EventCursor::new(0), 100)
+        .unwrap()
+        .next_cursor;
+    assert_eq!(cursor.enable_cursor, project_head);
+    assert_eq!(cursor.checkpoint_cursor, project_head);
 }
 
 fn record(

@@ -5,13 +5,14 @@ use super::{
 use hull_core::{
     Actor, AggregateId, AttemptState, CommandId, DomainEvent, EventCursor, EventEnvelope,
     EvidenceCursor, EvidenceEpisode, EvidenceTrust, JournalScope, LearningControls, ModelScope,
-    ModelSource, ModelSourceId, ModelStateRevision, OwnerFence, SourceStatus, UserModelChange,
-    UserModelEvent, UserModelId, UserModelProposal, UserModelRevision,
+    ModelSource, ModelSourceId, ModelStateRevision, OwnerFence, ProjectId, SourceStatus,
+    UserModelChange, UserModelEvent, UserModelId, UserModelProposal, UserModelRevision,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+mod behavior_cursor;
 mod commands;
 mod queries;
 
@@ -258,6 +259,63 @@ pub struct SetLearningControlsInput {
     pub expected_state: ModelStateRevision,
     /// New learn/use values.
     pub controls: LearningControls,
+}
+
+/// Explicit registration of a project-scoped learning source before eligible answers are committed.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RegisterModelSourceInput {
+    /// Idempotency command identity.
+    pub command_id: CommandId,
+    /// Only the user can establish source eligibility.
+    pub actor: Actor,
+    /// Model identity.
+    pub model: UserModelId,
+    /// Project scope for the source and journal cursor.
+    pub scope: ModelScope,
+    /// Model state observed before registration.
+    pub expected_state: ModelStateRevision,
+    /// When present, registration is skipped if this answer command already committed.
+    pub before_answer: Option<CommandId>,
+    /// Whether a tombstoned source may be explicitly reactivated by this command.
+    pub reactivate_removed: bool,
+    /// Active source to create or explicitly reactivate.
+    pub source: ModelSource,
+}
+
+/// Persisted checkpoint and eligibility fence for one project/model/source consumer.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct UserBehaviorCursor {
+    /// Project journal being consumed.
+    pub project: ProjectId,
+    /// Model identity.
+    pub model: UserModelId,
+    /// Registered source identity.
+    pub source: ModelSourceId,
+    /// Exclusive journal position through which processing completed.
+    pub checkpoint_cursor: EventCursor,
+    /// Exclusive boundary before which answers are not eligible for learning.
+    pub enable_cursor: EventCursor,
+    /// Compare-and-swap version for checkpoint writers.
+    pub checkpoint_revision: u64,
+    /// Changes whenever source/model learning eligibility changes.
+    pub control_revision: u64,
+}
+
+/// CAS update for a single source's exclusive project-journal checkpoint.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AdvanceUserBehaviorCursorInput {
+    /// Project/model/source cursor identity.
+    pub project: ProjectId,
+    /// Model identity.
+    pub model: UserModelId,
+    /// Source identity.
+    pub source: ModelSourceId,
+    /// Checkpoint revision read by the worker.
+    pub expected_checkpoint_revision: u64,
+    /// Eligibility revision read by the worker.
+    pub expected_control_revision: u64,
+    /// New exclusive project-journal position.
+    pub checkpoint_cursor: EventCursor,
 }
 
 /// User-authorized source removal with model-state compare-and-swap.
