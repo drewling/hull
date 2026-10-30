@@ -150,7 +150,7 @@ fn command_palette_learned_entry_focuses_scope_after_mount(test_cx: &mut gpui::T
     window.run_until_parked();
     let (scope, update, import) = window.update(|window, cx| {
         let shell = harness.read(cx).shell.read(cx);
-        assert_eq!(shell.destination, AppDestination::UserModel);
+        assert!(shell.destination == AppDestination::UserModel);
         assert!(!shell.palette.is_open());
         let view = shell
             .user_model_view
