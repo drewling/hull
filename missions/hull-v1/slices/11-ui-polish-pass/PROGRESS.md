@@ -16,7 +16,6 @@ Inbox Refresh now sits in the header's right slot as a ghost icon with a tooltip
 
 Loader 2 replaces the composer start spinner and renders truthful transcript Working/tool activity from the Runtime contract. At `34dc3074`, strict App Clippy and full tests passed in default (376 passed, one ignored) and offscreen-capture (377 passed, one ignored) builds. Designer and reviewer accepted simulated production-consumer light/dark, narrow, reduced-motion and finish geometry evidence in PR #864 comment 6496526452. Static contrast is above 3:1 in both themes and synthetic Finished preserves transcript position. These frames do not prove actual terminal projection/history refresh, composer-start visuals, native motion smoothness, or provider/tool execution. The isolated real `hi` attempt failed at the provider HTTP-response boundary. Normal integration of newer main retains Inbox editor Tab bindings in centralized startup setup; integration checks remain pending. PR #864 stays draft, with standalone demo and earlier rejected captures stale.
 
-<<<<<<< HEAD
 1. Designer: side-by-side comparison of every screen against its closest reference (ChatGPT, Claude Code, Zeron, Zed and the rest of the reference folder), with the biggest gaps ranked and owned. The 2026-10-30 defect list (14 items, routed by queue) is the starting point.
 2. Owners fix the top gaps per screen, with light and dark captures. The last raw radius (`hull_conversation.rs:267`) rides along in an existing PR.
 3. Refresh the README screenshots, then run the click-through and review.
@@ -191,7 +190,7 @@ Focus order from source: Settings gear and project header row, New project, proj
 | `composer_pill.rs` chips (model, effort etc.) | `tab_stop(false)` with wrapper focus, ok, hover only the kit ghost, text_muted at rest | check hover frame |
 
 Already good: seat rows (tooltip, keyboard ring), rail rows (focusable, tooltips), project actions button (tooltip, group hover), composer send and routine buttons (tooltips).
-=======
+
 1. Refresh the README screenshots for sidebar, Inbox, learned, and composer from the running app.
 2. Apply remaining radius-list items by owner, then run the Slice 11 click-through and review.
 
@@ -215,4 +214,3 @@ Graded by viewing existing window-only captures in `~/.jcode/scratch`. I did not
 | 12 | Routines | Empty state has its only action ("New routine") far at the top right. Add the same action under the empty message. Frame is old (Oct 27), recheck first. | `sc/n-sw2/t11-routines.png` | core-impl-2 |
 | 13 | Sidebar, dark | The Hull row has no icon in dark while light shows the chat icon. Frame is old, recheck at the current head. | `hull-d706bb52/dark/project-dark.png` | ui-impl |
 | 14 | Coverage gap | No dark capture exists for Inbox, learned, composer, routines or settings. Owners must supply dark frames at the exact head at the Slice 11 click-through. | none | core-qa, ui-impl-2 |
->>>>>>> origin/design-designer/slice11-list
