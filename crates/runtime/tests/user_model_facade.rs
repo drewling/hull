@@ -718,6 +718,82 @@ async fn ingestion_records_only_manual_answers_and_replay_does_not_duplicate_evi
 }
 
 #[tokio::test]
+async fn durable_cursor_ingests_only_answers_committed_after_source_registration() {
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = Box::pin(ingestion_fixture(&directory)).await;
+    let answer = answer_payload(
+        &fixture.manual,
+        Actor::User,
+        hull_core::AnswerOrigin::Manual,
+    );
+    fixture
+        .runtime
+        .register_user_behavior_source(hull_store::RegisterModelSourceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state: fixture.before_answers.state_revision,
+            before_answer: Some(answer.command),
+            reactivate_removed: false,
+            source: fixture.source.clone(),
+        })
+        .await
+        .unwrap();
+    let answer_receipt = fixture
+        .runtime
+        .submit(RuntimeCommand::AnswerDecision(answer))
+        .await
+        .unwrap();
+
+    let expected_state = fixture
+        .runtime
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .await
+        .unwrap()
+        .state_revision;
+    let project = match fixture.scope {
+        ModelScope::Project(project) => project,
+        ModelScope::OwnerGlobal => unreachable!("ingestion fixture is project-scoped"),
+    };
+    let progress = fixture
+        .runtime
+        .ingest_user_behavior_from_cursor(
+            CommandId::new(),
+            fixture.model,
+            ModelScope::Project(project),
+            fixture.source.clone(),
+            expected_state,
+            100,
+        )
+        .await
+        .unwrap();
+    assert_eq!(progress.recorded, 1);
+    assert_eq!(progress.next_cursor, answer_receipt.last_cursor.unwrap());
+
+    let cursor = fixture
+        .runtime
+        .user_behavior_cursor(project, fixture.model, fixture.source.id())
+        .await
+        .unwrap();
+    assert_eq!(cursor.checkpoint_cursor, progress.next_cursor);
+    assert_eq!(cursor.checkpoint_revision, 1);
+    let evidence = fixture
+        .runtime
+        .user_model_evidence_page(
+            fixture.model,
+            ModelScope::Project(project),
+            None,
+            10,
+            16 * 1024,
+        )
+        .await
+        .unwrap();
+    assert_eq!(evidence.episodes.len(), 1);
+    assert_eq!(evidence.episodes[0].selection_or_correction(), "keep");
+}
+
+#[tokio::test]
 async fn owner_correction_appends_explicit_evidence_without_rewriting_the_observed_choice() {
     let directory = tempfile::tempdir().unwrap();
     let fixture = Box::pin(ingestion_fixture(&directory)).await;

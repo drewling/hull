@@ -4,15 +4,16 @@ mod proposals;
 mod rewrite;
 
 use hull_core::{
-    Actor, ContentHash, DecisionResponsePayload, DecisionValue, EventCursor, EvidenceEpisode,
-    EvidenceEpisodeId, EvidenceEpisodeInput, EvidenceTrust, LearningControls, ModelScope,
-    ModelSource, ModelSourceId, ModelStateRevision, ProjectRelativePath, SourceRevision,
-    SourceStatus, UserModelId,
+    Actor, CommandId, ContentHash, DecisionResponsePayload, DecisionValue, EventCursor,
+    EvidenceEpisode, EvidenceEpisodeId, EvidenceEpisodeInput, EvidenceTrust, LearningControls,
+    ModelScope, ModelSource, ModelSourceId, ModelStateRevision, ProjectId, ProjectRelativePath,
+    SourcePermissions, SourceRevision, SourceStatus, Timestamp, UserModelId,
 };
 use hull_store::{
-    AdoptImportedEvidenceInput, CorrectUserModelEvidenceInput, EvidenceEpisodePage,
-    EvidencePageCursor, ImportedEvidenceSource, ModelSourcePage, ModelSourcePageCursor,
-    RecordEvidenceInput, RemoveModelSourceInput, SetLearningControlsInput, UserModelSnapshot,
+    AdoptImportedEvidenceInput, AdvanceUserBehaviorCursorInput, CorrectUserModelEvidenceInput,
+    EvidenceEpisodePage, EvidencePageCursor, ImportedEvidenceSource, ModelSourcePage,
+    ModelSourcePageCursor, RecordEvidenceInput, RegisterModelSourceInput, RemoveModelSourceInput,
+    SetLearningControlsInput, UserBehaviorCursor, UserModelSnapshot,
 };
 use std::{collections::BTreeSet, path::PathBuf};
 
@@ -28,6 +29,45 @@ pub use proposals::{GenerateDecisionProposalInput, TransitionDecisionProposalInp
 pub use rewrite::{RewriteUserModelInput, RewriteUserModelOutcome};
 
 impl crate::Runtime {
+    /// Registers the stable manual-answer source before an eligible project answer is committed.
+    ///
+    /// A disabled model returns `None` without registering anything. The caller must treat an
+    /// error as best-effort failure and continue the answer command; a later answer can retry.
+    ///
+    /// # Errors
+    /// Returns a Store error or `ShuttingDown` if Runtime is unavailable.
+    pub async fn prepare_manual_answer_learning(
+        &self,
+        project: ProjectId,
+        answer_command: CommandId,
+    ) -> Result<Option<ManualAnswerLearningRegistration>, crate::RuntimeError> {
+        let scope = ModelScope::Project(project);
+        let model = default_user_model_id(&scope);
+        let snapshot = self.get_or_create_default_user_model(scope.clone()).await?;
+        if !snapshot.controls.learn_enabled() {
+            return Ok(None);
+        }
+        let source = manual_answer_source(project)?;
+        self.register_user_behavior_source(RegisterModelSourceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model,
+            scope: scope.clone(),
+            expected_state: snapshot.state_revision,
+            before_answer: Some(answer_command),
+            reactivate_removed: false,
+            source: source.clone(),
+        })
+        .await?;
+        let snapshot = self.user_model_snapshot(model, scope.clone()).await?;
+        Ok(Some(ManualAnswerLearningRegistration {
+            model,
+            scope,
+            source,
+            expected_state: snapshot.state_revision,
+        }))
+    }
+
     /// Gets or creates the stable default user model for an owner-global or project scope.
     ///
     /// The model identity is a `UUIDv5` derived from a fixed Hull namespace and the scope, so app
@@ -203,6 +243,96 @@ impl crate::Runtime {
         })
     }
 
+    /// Ingests one bounded page from a registered source's durable project-journal cursor.
+    ///
+    /// Evidence is committed before the cursor checkpoint. If checkpointing fails, replay is
+    /// deduplicated by the originating event identity. A stale control revision prevents a worker
+    /// from advancing after learning eligibility changes.
+    ///
+    /// # Errors
+    /// Returns a missing-registration, stale-state, Store, evidence, or Runtime shutdown error.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn ingest_user_behavior_from_cursor(
+        &self,
+        command_id: hull_core::CommandId,
+        model: UserModelId,
+        scope: ModelScope,
+        source: ModelSource,
+        expected_state: ModelStateRevision,
+        limit: usize,
+    ) -> Result<BehaviorIngestionProgress, crate::RuntimeError> {
+        let ModelScope::Project(project) = scope else {
+            return Err(crate::RuntimeError::InvalidUserModelInput);
+        };
+        let cursor = self
+            .user_behavior_cursor(project, model, source.id())
+            .await?;
+        if cursor.checkpoint_cursor < cursor.enable_cursor {
+            return Err(crate::RuntimeError::Store(
+                hull_store::StoreError::RevisionConflict,
+            ));
+        }
+        let progress = self
+            .ingest_user_behavior(
+                command_id,
+                model,
+                ModelScope::Project(project),
+                source,
+                cursor.checkpoint_cursor,
+                expected_state,
+                limit,
+            )
+            .await?;
+        self.advance_user_behavior_cursor(AdvanceUserBehaviorCursorInput {
+            project,
+            model,
+            source: cursor.source,
+            expected_checkpoint_revision: cursor.checkpoint_revision,
+            expected_control_revision: cursor.control_revision,
+            checkpoint_cursor: progress.next_cursor,
+        })
+        .await?;
+        Ok(progress)
+    }
+
+    /// Registers or reactivates a project learning source before its eligible answer is committed.
+    ///
+    /// # Errors
+    /// Returns the Store registration error or `ShuttingDown` if Runtime is unavailable.
+    pub async fn register_user_behavior_source(
+        &self,
+        input: RegisterModelSourceInput,
+    ) -> Result<hull_store::CommitReceipt, crate::RuntimeError> {
+        self.store_call(move |store| store.register_model_source(input))
+            .await
+    }
+
+    /// Reads the durable cursor for one registered project/model/source consumer.
+    ///
+    /// # Errors
+    /// Returns a recoverable Store error when the cursor is missing or Runtime is unavailable.
+    pub async fn user_behavior_cursor(
+        &self,
+        project: hull_core::ProjectId,
+        model: UserModelId,
+        source: ModelSourceId,
+    ) -> Result<UserBehaviorCursor, crate::RuntimeError> {
+        self.store_call(move |store| store.user_behavior_cursor(project, model, source))
+            .await
+    }
+
+    /// CAS-advances one completed project-journal scan using the worker's checkpoint and control revisions.
+    ///
+    /// # Errors
+    /// Returns a Store revision/missing-cursor error or `ShuttingDown` if Runtime is unavailable.
+    pub async fn advance_user_behavior_cursor(
+        &self,
+        input: AdvanceUserBehaviorCursorInput,
+    ) -> Result<UserBehaviorCursor, crate::RuntimeError> {
+        self.store_call(move |store| store.advance_user_behavior_cursor(input))
+            .await
+    }
+
     /// Reads the current persisted model state for one explicitly selected scope.
     ///
     /// # Errors
@@ -301,6 +431,44 @@ impl crate::Runtime {
         self.store_call(move |store| store.remove_model_source(input))
             .await
     }
+}
+
+/// Stable source and state pin prepared before a manual project answer is committed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ManualAnswerLearningRegistration {
+    /// Default project user model.
+    pub model: UserModelId,
+    /// Project scope for the model and source.
+    pub scope: ModelScope,
+    /// Stable manual-answer journal source.
+    pub source: ModelSource,
+    /// Model state after source registration.
+    pub expected_state: ModelStateRevision,
+}
+
+const MANUAL_ANSWER_SOURCE_NAMESPACE: uuid::Uuid =
+    uuid::Uuid::from_u128(0x5e1f_a714_12bd_4c63_9c02_4014_6ed9_1a02);
+
+fn manual_answer_source(project: ProjectId) -> Result<ModelSource, crate::RuntimeError> {
+    let id = ModelSourceId::from_uuid(uuid::Uuid::new_v5(
+        &MANUAL_ANSWER_SOURCE_NAMESPACE,
+        project.to_string().as_bytes(),
+    ));
+    let revision = SourceRevision::new(
+        ProjectRelativePath::new("hull/manual-decisions")
+            .map_err(|_| crate::RuntimeError::InvalidUserModelInput)?,
+        ContentHash::sha256(b"hull-manual-decision-source-v1"),
+    );
+    ModelSource::new(
+        id,
+        ModelScope::Project(project),
+        revision,
+        "manual-decision-v1".to_owned(),
+        SourcePermissions::new(true, true),
+        SourceStatus::Active,
+        Timestamp::now(),
+    )
+    .map_err(|_| crate::RuntimeError::InvalidUserModelInput)
 }
 
 const USER_MODEL_ID_NAMESPACE: uuid::Uuid =
