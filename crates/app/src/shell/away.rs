@@ -910,6 +910,7 @@ impl AppShell {
                 cx.listener(|shell, _, _, cx| shell.retry_away_briefing(cx)),
                 theme,
             )
+            .into_any_element()
         } else {
             div()
                 .text_color(theme.status_error)

@@ -1059,7 +1059,7 @@ fn mission_sidebar_section(
                             slice.needs_you_count,
                             slice_selected,
                             &slice_focus,
-                            mission_focus.clone(),
+                            &mission_focus,
                             theme,
                             shell,
                             scroll_handle,
