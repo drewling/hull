@@ -721,18 +721,22 @@ fn routine_send_record(row: RoutineSendDbRow) -> Result<RoutineSendIntent, Store
         stage: RoutineSendStage::parse(&row.stage)?,
         work_receipt: row
             .work_receipt_json
+            .as_deref()
             .map(serde_json::from_str)
             .transpose()?,
         held_receipt: row
             .held_receipt_json
+            .as_deref()
             .map(serde_json::from_str)
             .transpose()?,
         generate_receipt: row
             .generate_receipt_json
+            .as_deref()
             .map(serde_json::from_str)
             .transpose()?,
         retirement_receipt: row
             .retirement_receipt_json
+            .as_deref()
             .map(serde_json::from_str)
             .transpose()?,
         created_at: parse_timestamp(&row.created_at)?,
