@@ -4,9 +4,9 @@ use hull_core::{
     BriefingPageInput, CommandId, ContentHash, DecisionAnswer, DecisionHopState, DecisionId,
     DecisionOption, DecisionOptionId, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
     DecisionResponsePayload, DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency,
-    DecisionValue, EffectId, EventCursor, OwnerFence, PresenceMode, ProjectId, ProjectRelativePath,
-    QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SetPresenceInput, SourceRevision,
-    TaskId, Timestamp, ToolCallId,
+    DecisionValue, EffectId, EventCursor, Generation, OwnerFence, PresenceMode, ProjectId,
+    ProjectRelativePath, QueueItemId, RunContext, RunId, RunState, Scope, SeatId, SetPresenceInput,
+    SourceRevision, TaskId, Timestamp, ToolCallId,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput,
@@ -1225,4 +1225,494 @@ fn public_store_briefing_cursor_pins_open_interval_high_water_across_reopen() {
         briefing(&reopened, interval, vec![project], Some(tampered), 1),
         Err(error) if error.is_kind(&StoreError::InvalidBriefingCursor)
     ));
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One durable workflow test protects the atomic outcome, terminalization, replay, and acceptance linkage across reopen."
+)]
+fn declared_work_outcome_closes_final_assignment_and_survives_acceptance_reopen() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("work-outcome.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let project = create_project(&store, "Outcome project");
+    let owner = SeatId::new();
+    let (task, item, run, attempt, fence, operation) = start_run(&store, project, owner);
+    let artifact = ArtifactRef {
+        path: ProjectRelativePath::new("evidence/result.txt").unwrap(),
+        content_hash: ContentHash::sha256(b"recorded result"),
+        media_type: Some("text/plain".to_owned()),
+    };
+    store
+        .attach_work_evidence(CommandId::new(), task, item, 1, fence, artifact.clone())
+        .unwrap();
+
+    let declaration = CommandId::new();
+    let completion_effect = EffectId::new();
+    store
+        .record_effect_intent(
+            CommandId::new(),
+            run,
+            attempt,
+            completion_effect,
+            ToolCallId::new(),
+            "project.complete_work",
+            ContentHash::sha256(b"completion arguments"),
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    store
+        .mark_effect_dispatched(
+            CommandId::new(),
+            completion_effect,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    let receipt = store
+        .declare_work_completed_with_permit(
+            declaration,
+            task,
+            item,
+            run,
+            attempt,
+            2,
+            fence,
+            "Implemented and verified the result".to_owned(),
+            vec![artifact.clone()],
+            &operation.as_ref(),
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .declare_work_completed_with_permit(
+                declaration,
+                task,
+                item,
+                run,
+                attempt,
+                2,
+                fence,
+                "Implemented and verified the result".to_owned(),
+                vec![artifact.clone()],
+                &operation.as_ref(),
+            )
+            .unwrap(),
+        receipt,
+        "exact command replay returns its original receipt after closing the item"
+    );
+    assert!(matches!(
+        store.declare_work_completed_with_permit(
+            declaration,
+            task,
+            item,
+            run,
+            attempt,
+            2,
+            fence,
+            "different result".to_owned(),
+            vec![artifact.clone()],
+            &operation.as_ref(),
+        ),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+
+    let declared = store.work_snapshot(project, task, 10).unwrap();
+    let outcome = declared.completion.as_ref().unwrap();
+    assert_eq!(outcome.revision, 3);
+    assert_eq!(outcome.result, "Implemented and verified the result");
+    assert_eq!(outcome.actor, Actor::Seat(owner));
+    assert_eq!(outcome.source_item, item);
+    assert_eq!(outcome.source_run, run);
+    assert_eq!(outcome.source_attempt, attempt);
+    assert_eq!(outcome.evidence, vec![artifact.clone()]);
+    assert!(outcome.current);
+    assert!(!outcome.accepted);
+    assert_eq!(
+        declared.obligations[0].state,
+        hull_store::QueueItemState::Completed
+    );
+
+    assert!(matches!(
+        store.transition_run(
+            CommandId::new(),
+            run,
+            RunState::Completed,
+            fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        store.start_attempt(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            route_snapshot(),
+            fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::WrongOwner)
+    ));
+    assert!(matches!(
+        store.record_effect_intent(
+            CommandId::new(),
+            run,
+            attempt,
+            EffectId::new(),
+            ToolCallId::new(),
+            "after-work-completion",
+            ContentHash::sha256(b"arguments"),
+            fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::WrongOwner)
+    ));
+    assert!(matches!(
+        store.transition_attempt(
+            CommandId::new(),
+            run,
+            AttemptId::new(),
+            AttemptState::Completed,
+            fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::AttemptNotFound)
+    ));
+    assert!(matches!(
+        store.transition_attempt(
+            CommandId::new(),
+            RunId::new(),
+            attempt,
+            AttemptState::Completed,
+            fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::RunNotFound)
+    ));
+    let stale_fence = OwnerFence::new(owner, Generation::new(fence.generation.get() + 1).unwrap());
+    assert!(matches!(
+        store.transition_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            AttemptState::Completed,
+            stale_fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::StaleFence)
+    ));
+    store
+        .transition_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            AttemptState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    for terminal_state in [RunState::Completed, RunState::Cancelled, RunState::Failed] {
+        let error = store
+            .transition_run(
+                CommandId::new(),
+                run,
+                terminal_state,
+                fence,
+                &operation.as_ref(),
+            )
+            .expect_err("unsettled completion effect must prevent run terminalization");
+        assert!(matches!(error, StoreError::InvalidTransition), "{error:?}");
+    }
+    store
+        .settle_effect(
+            CommandId::new(),
+            completion_effect,
+            hull_core::ToolOutcome::Success { content: vec![] },
+            fence,
+        )
+        .unwrap();
+    store
+        .transition_run(
+            CommandId::new(),
+            run,
+            RunState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+
+    store
+        .accept_work(CommandId::new(), task, Actor::User, 3, vec![artifact])
+        .unwrap();
+    drop(operation);
+    drop(store);
+
+    let reopened = Store::open(&database).unwrap();
+    let accepted = reopened.work_snapshot(project, task, 10).unwrap();
+    let outcome = accepted.completion.as_ref().unwrap();
+    assert_eq!(
+        accepted.acceptance.as_ref().unwrap().outcome_revision,
+        Some(3)
+    );
+    assert!(outcome.current);
+    assert!(outcome.accepted);
+    let recently_done = reopened.project_recently_done(project).unwrap();
+    let projected = recently_done
+        .items
+        .iter()
+        .find(|item| item.task == task)
+        .expect("accepted work remains in Recently done");
+    let completion = projected
+        .completion
+        .as_ref()
+        .expect("the exact accepted completion is projected");
+    assert_eq!(completion.revision, 3);
+    assert_eq!(completion.result, "Implemented and verified the result");
+    assert_eq!(completion.actor, Actor::Seat(owner));
+    assert!(completion.current);
+
+    let replay = |caller, result| {
+        reopened.replay_work_outcome(hull_store::WorkOutcomeReplayInput {
+            command_id: declaration,
+            scope: &accepted.scope,
+            task,
+            run,
+            attempt,
+            fence: caller,
+            result,
+            evidence: &outcome.evidence,
+        })
+    };
+    assert_eq!(
+        replay(fence, "Implemented and verified the result").unwrap(),
+        Some(receipt.clone()),
+        "acceptance, terminalization and Store reopen do not change exact replay"
+    );
+    assert!(matches!(
+        replay(fence, "different result"),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+    assert!(matches!(
+        replay(stale_fence, "Implemented and verified the result"),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+    assert!(matches!(
+        replay(
+            OwnerFence::new(SeatId::new(), fence.generation),
+            "Implemented and verified the result"
+        ),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+    assert!(matches!(
+        reopened.replay_work_outcome(hull_store::WorkOutcomeReplayInput {
+            command_id: declaration,
+            scope: &accepted.scope,
+            task,
+            run,
+            attempt,
+            fence,
+            result: "Implemented and verified the result",
+            evidence: &[],
+        }),
+        Err(StoreError::CommandPayloadConflict)
+    ));
+
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .execute(
+            "UPDATE work_acceptances SET outcome_revision=999 WHERE task_id=?1",
+            [task.to_string()],
+        )
+        .unwrap();
+    assert!(matches!(
+        reopened.project_recently_done(project),
+        Err(StoreError::MalformedRecord)
+    ));
+    assert_eq!(
+        replay(fence, "Implemented and verified the result").unwrap(),
+        Some(receipt.clone()),
+        "replay does not depend on the later mutable acceptance projection"
+    );
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .execute(
+            "UPDATE events SET payload=json_set(payload,'$.correlation',?1) WHERE cursor=?2",
+            rusqlite::params![
+                CommandId::new().to_string(),
+                i64::try_from(receipt.first_cursor.unwrap().get()).unwrap()
+            ],
+        )
+        .unwrap();
+    assert!(matches!(
+        replay(fence, "Implemented and verified the result"),
+        Err(StoreError::MalformedRecord)
+    ));
+}
+
+#[test]
+fn work_outcome_rejects_stale_fence_and_unattached_evidence_without_closing_work() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("rejected-work-outcome.sqlite3")).unwrap();
+    let project = create_project(&store, "Rejected outcome project");
+    let owner = SeatId::new();
+    let (task, item, run, attempt, fence, operation) = start_run(&store, project, owner);
+    let foreign_owner = SeatId::new();
+    create_seat(&store, project, foreign_owner);
+    let foreign_fence = acquire_fence(&store, project, foreign_owner);
+    let unattached = ArtifactRef {
+        path: ProjectRelativePath::new("evidence/not-attached.txt").unwrap(),
+        content_hash: ContentHash::sha256(b"not attached"),
+        media_type: Some("text/plain".to_owned()),
+    };
+    let newer_generation = Generation::new(fence.generation.get() + 1).unwrap();
+    let stale_fence = OwnerFence::new(owner, newer_generation);
+    assert!(matches!(
+        store.declare_work_completed_with_permit(
+            CommandId::new(),
+            task,
+            item,
+            run,
+            attempt,
+            1,
+            foreign_fence,
+            "Foreign owner must not persist".to_owned(),
+            vec![],
+            &operation.as_ref(),
+        ),
+        Err(StoreError::WrongOwner)
+    ));
+    assert!(matches!(
+        store.declare_work_completed_with_permit(
+            CommandId::new(),
+            task,
+            item,
+            run,
+            attempt,
+            1,
+            stale_fence,
+            "Should not persist".to_owned(),
+            vec![],
+            &operation.as_ref(),
+        ),
+        Err(StoreError::StaleFence)
+    ));
+    assert!(matches!(
+        store.declare_work_completed_with_permit(
+            CommandId::new(),
+            task,
+            item,
+            run,
+            attempt,
+            2,
+            fence,
+            "Stale revision must not persist".to_owned(),
+            vec![],
+            &operation.as_ref(),
+        ),
+        Err(StoreError::RevisionConflict)
+    ));
+    assert!(matches!(
+        store.declare_work_completed_with_permit(
+            CommandId::new(),
+            task,
+            item,
+            run,
+            attempt,
+            1,
+            fence,
+            "Should not persist".to_owned(),
+            vec![unattached],
+            &operation.as_ref(),
+        ),
+        Err(StoreError::WorkEvidenceMismatch)
+    ));
+    let snapshot = store.work_snapshot(project, task, 10).unwrap();
+    assert_eq!(snapshot.revision, 1);
+    assert_eq!(snapshot.completion, None);
+    assert_eq!(
+        snapshot.obligations[0].state,
+        hull_store::QueueItemState::Pending
+    );
+}
+
+#[path = "work_outcome_cancellation.rs"]
+mod work_outcome_cancellation;
+
+#[test]
+fn later_pending_work_does_not_revoke_declared_run_terminalization() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("later-work-after-outcome.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let project = create_project(&store, "Later work project");
+    let owner = SeatId::new();
+    let (task, item, run, attempt, fence, operation) = start_run(&store, project, owner);
+
+    store
+        .declare_work_completed_with_permit(
+            CommandId::new(),
+            task,
+            item,
+            run,
+            attempt,
+            1,
+            fence,
+            "The declared work result remains durable".to_owned(),
+            Vec::new(),
+            &operation.as_ref(),
+        )
+        .unwrap();
+
+    // Model a later legitimate work revision. The current public Store API does not yet expose
+    // adding another obligation to an existing task, so seed the resulting rows directly.
+    let later_item = QueueItemId::new();
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    assert_eq!(
+        connection
+            .execute(
+                "UPDATE work_intents SET revision=revision+1 WHERE task_id=?1",
+                [task.to_string()],
+            )
+            .unwrap(),
+        1
+    );
+    connection
+        .execute(
+            "INSERT INTO queue_items(id,task_id,owner,state,predecessor,successor,version,blocked_reason) VALUES(?1,?2,?3,'pending',NULL,NULL,1,NULL)",
+            rusqlite::params![later_item.to_string(), task.to_string(), SeatId::new().to_string()],
+        )
+        .unwrap();
+    drop(connection);
+
+    store
+        .transition_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            AttemptState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    store
+        .transition_run(
+            CommandId::new(),
+            run,
+            RunState::Completed,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+
+    let snapshot = store.work_snapshot(project, task, 10).unwrap();
+    assert!(!snapshot.completion.as_ref().unwrap().current);
+    assert!(
+        snapshot
+            .obligations
+            .iter()
+            .any(|obligation| obligation.id == later_item
+                && obligation.state == hull_store::QueueItemState::Pending)
+    );
 }

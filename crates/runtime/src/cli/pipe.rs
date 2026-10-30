@@ -201,8 +201,9 @@ pub(super) fn usage_delta(before: &Value, after: &Value) -> Value {
     let tokens = if after_tokens.is_object() {
         let mut delta = serde_json::Map::new();
         for field in token_fields {
-            if let Some(value) = after_tokens[field].as_u64() {
-                let previous = before_tokens[field].as_u64().unwrap_or_default();
+            if let (Some(value), Some(previous)) =
+                (after_tokens[field].as_u64(), before_tokens[field].as_u64())
+            {
                 delta.insert(field.into(), json!(value.saturating_sub(previous)));
             }
         }

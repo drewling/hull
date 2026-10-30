@@ -65,10 +65,12 @@ pub enum UsageCoverage {
 
 /// Seat-level usage aggregate. `tokens` and `costs` are known subtotals, not assumed-complete
 /// totals. Their coverage fields describe whether any included attempt lacks that dimension.
-/// The optional cache-write bucket detail is aggregated only when every token record has
-/// compatible provider-specific detail. Costs remain separated by currency. Catalog revisions are
-/// the sorted distinct set of revisions represented by included usage records. `status` is the least
-/// certain status among included records; an empty history uses `Unknown` coverage and status.
+/// Cache read/write totals are present only when every included token report provides that field;
+/// `Some(0)` is a reported zero and `None` means not reported or incomplete. The optional
+/// cache-write bucket detail is aggregated only when every token record has compatible
+/// provider-specific detail. Costs remain separated by currency. Catalog revisions are the sorted
+/// distinct set of revisions represented by included usage records. `status` is the least certain
+/// status among included records; an empty history uses `Unknown` coverage and status.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatUsage {
     pub status: UsageStatus,

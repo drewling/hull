@@ -511,6 +511,7 @@ fn host_tool_registrations_with_user_root(
     tools.push(ToolRegistration::project_set_seat_pod(project));
     tools.push(ToolRegistration::project_delegate_work(project));
     tools.push(ToolRegistration::project_handoff_work(project));
+    tools.push(ToolRegistration::project_complete_work(project));
     tools.push(ToolRegistration::project_list_seats(project));
     tools.push(ToolRegistration::project_read_seat_plan(project));
     tools.push(ToolRegistration::project_create_routine(project));

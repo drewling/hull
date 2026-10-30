@@ -126,15 +126,15 @@ pub(crate) fn merge_usage(
                     cache_write_30m: merge_optional_count(current_short_bucket, next_short_bucket),
                     cache_write_12h: merge_optional_count(current_long_bucket, next_long_bucket),
                 }),
-                (Some(details), None) if next.cache_write == 0 => Some(details),
-                (None, Some(details)) if current.cache_write == 0 => Some(details),
+                (Some(details), None) if next.cache_write == Some(0) => Some(details),
+                (None, Some(details)) if current.cache_write == Some(0) => Some(details),
                 _ => None,
             };
             Some(TokenUsage {
                 input: current.input.saturating_add(next.input),
                 output: current.output.saturating_add(next.output),
-                cache_read: current.cache_read.saturating_add(next.cache_read),
-                cache_write: current.cache_write.saturating_add(next.cache_write),
+                cache_read: merge_optional_count(current.cache_read, next.cache_read),
+                cache_write: merge_optional_count(current.cache_write, next.cache_write),
                 cache_write_details,
             })
         }
@@ -152,8 +152,14 @@ pub(crate) fn usage_counts_overflow(
         (Some(current), Some(next)) => {
             current.input.checked_add(next.input).is_none()
                 || current.output.checked_add(next.output).is_none()
-                || current.cache_read.checked_add(next.cache_read).is_none()
-                || current.cache_write.checked_add(next.cache_write).is_none()
+                || current
+                    .cache_read
+                    .zip(next.cache_read)
+                    .is_some_and(|(left, right)| left.checked_add(right).is_none())
+                || current
+                    .cache_write
+                    .zip(next.cache_write)
+                    .is_some_and(|(left, right)| left.checked_add(right).is_none())
         }
         _ => false,
     }

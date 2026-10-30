@@ -119,6 +119,7 @@ fn recently_done_is_bounded_ordered_and_cursor_coherent() {
             && item.title.starts_with("Accepted task ")
             && item.accepted_outcome.starts_with("Accepted outcome ")
             && item.accepted_revision == 3
+            && item.completion.is_none()
     }));
     for adjacent in page.items.windows(2) {
         assert!(adjacent[0].accepted_at >= adjacent[1].accepted_at);
@@ -134,6 +135,10 @@ fn recently_done_is_bounded_ordered_and_cursor_coherent() {
         )
         .expect("accepted work snapshot reads");
     assert_eq!(page.work_cursor, work.cursor);
+    assert!(
+        work.completion.is_none(),
+        "assignment completion and user acceptance do not invent a declared work result"
+    );
 }
 
 #[test]
