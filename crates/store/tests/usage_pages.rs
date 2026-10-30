@@ -19,13 +19,9 @@ fn assert_initial_page_boundaries(
         store.seat_usage_page(project, foreign, None, 1),
         Err(StoreError::SeatNotFound)
     ));
-    assert_eq!(
-        store
-            .seat_usage_page(project, empty, None, 1)
-            .unwrap()
-            .records,
-        Vec::<UsageRecord>::new()
-    );
+    let empty_page = store.seat_usage_page(project, empty, None, 1).unwrap();
+    assert_eq!(empty_page.records, Vec::<UsageRecord>::new());
+    assert!(empty_page.latest_completed.is_none());
     assert!(matches!(
         store.seat_usage_page(project, seat, None, 101),
         Err(StoreError::InvalidUsageCursor)
@@ -82,6 +78,15 @@ fn recorded_usage_pages_preserve_unknowns_and_reject_changed_or_foreign_snapshot
             )
             .unwrap();
     }
+    assert_eq!(
+        store
+            .seat_usage_page(project, seat, None, 1)
+            .unwrap()
+            .latest_completed
+            .unwrap()
+            .report_key,
+        "c"
+    );
     let first = store.seat_usage_page(project, seat, None, 1).unwrap();
     assert_eq!(first.records[0].report_key, "a");
     assert_eq!(first.records[0].tokens, None);
@@ -108,8 +113,8 @@ fn recorded_usage_pages_preserve_unknowns_and_reject_changed_or_foreign_snapshot
     report.tokens = Some(TokenUsage {
         input: 10,
         output: 2,
-        cache_read: 0,
-        cache_write: 0,
+        cache_read: Some(0),
+        cache_write: Some(0),
         cache_write_details: None,
     });
     store

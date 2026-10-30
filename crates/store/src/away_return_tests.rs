@@ -45,7 +45,6 @@ fn latest_returned_interval_survives_restart_and_new_active_interval() {
         store.away_interval(next).unwrap()
     );
 }
-
 #[test]
 fn latest_returned_interval_rejects_a_malformed_owner_journal() {
     let directory = tempfile::tempdir().unwrap();
