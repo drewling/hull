@@ -157,7 +157,7 @@ fn should_dispatch_record_click(
     }
 
     let released_after_hold = hold_click_pending.replace(false);
-    !released_after_hold && !held_for.is_some_and(|duration| duration >= HOLD_TO_TALK_THRESHOLD)
+    !released_after_hold && held_for.is_none_or(|duration| duration < HOLD_TO_TALK_THRESHOLD)
 }
 
 fn start_pointer_record_hold(
@@ -219,21 +219,22 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         .when_some(active_handler, |button, handler| {
             button.on_click(move |event, window, cx| handler(event, window, cx))
         });
-    if spec.suffix == "voice-record" && props.record_enabled {
-        if let Some(pointer_started) = spec.pointer_started.clone() {
-            let hold_press = spec.hold_press.clone();
-            let hold_click_pending = spec.hold_click_pending.clone();
-            control = control.on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-                if let Some(pending) = &hold_click_pending {
-                    start_pointer_record_hold(pointer_started.as_ref(), pending.as_ref());
-                } else {
-                    pointer_started.set(Some(Instant::now()));
-                }
-                if let Some(handler) = &hold_press {
-                    handler(&ClickEvent::default(), window, cx);
-                }
-            });
-        }
+    if spec.suffix == "voice-record"
+        && props.record_enabled
+        && let Some(pointer_started) = spec.pointer_started.clone()
+    {
+        let hold_press = spec.hold_press.clone();
+        let hold_click_pending = spec.hold_click_pending.clone();
+        control = control.on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+            if let Some(pending) = &hold_click_pending {
+                start_pointer_record_hold(pointer_started.as_ref(), pending.as_ref());
+            } else {
+                pointer_started.set(Some(Instant::now()));
+            }
+            if let Some(handler) = &hold_press {
+                handler(&ClickEvent::default(), window, cx);
+            }
+        });
     }
     control = if spec.primary {
         control.primary()
@@ -593,7 +594,11 @@ mod tests {
         // GPUI can deliver the button click before the parent sees mouse-up.
         pending.set(true);
         start_pointer_record_hold(&pointer_started, &pending);
-        pointer_started.set(Some(Instant::now() - HOLD_TO_TALK_THRESHOLD));
+        pointer_started.set(Some(
+            Instant::now()
+                .checked_sub(HOLD_TO_TALK_THRESHOLD)
+                .expect("test clock has passed the hold threshold"),
+        ));
         assert!(!should_dispatch_record_click(
             &long_mouse_click,
             pointer_started.get().map(|started| started.elapsed()),
@@ -607,12 +612,16 @@ mod tests {
         start_pointer_record_hold(&pointer_started, &pending);
         assert!(should_dispatch_record_click(
             &short_mouse_click,
-            Some(HOLD_TO_TALK_THRESHOLD - Duration::from_millis(1)),
+            Some(HOLD_TO_TALK_THRESHOLD.saturating_sub(Duration::from_millis(1))),
             &pending,
         ));
 
         // GPUI can also deliver parent mouse-up before the button click.
-        pointer_started.set(Some(Instant::now() - HOLD_TO_TALK_THRESHOLD));
+        pointer_started.set(Some(
+            Instant::now()
+                .checked_sub(HOLD_TO_TALK_THRESHOLD)
+                .expect("test clock has passed the hold threshold"),
+        ));
         finish_pointer_record_hold(&pointer_started, &pending, false);
         assert!(!should_dispatch_record_click(
             &long_mouse_click,

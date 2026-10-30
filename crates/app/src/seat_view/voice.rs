@@ -43,6 +43,19 @@ impl SeatVoiceState {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum VoiceModelAvailability {
+    #[default]
+    Available,
+    Missing,
+}
+
+impl VoiceModelAvailability {
+    pub(super) const fn is_missing(self) -> bool {
+        matches!(self, Self::Missing)
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct SeatVoiceContext {
     attempt: u64,
@@ -128,7 +141,8 @@ impl SeatView {
     }
 
     pub(super) fn begin_voice_capture(&mut self, cx: &mut Context<Self>) {
-        if !crate::voice_controls::voice_record_enabled(self.voice_model_missing) {
+        if !crate::voice_controls::voice_record_enabled(self.voice_model_availability.is_missing())
+        {
             self.composer_error = Some(MODEL_MISSING_MESSAGE.to_owned());
             cx.notify();
             return;
@@ -210,8 +224,12 @@ impl SeatView {
                             this.voice_state = SeatVoiceState::Failed;
                             let model_missing = is_model_missing(&error);
                             let start_availability_watch =
-                                model_missing && !this.voice_model_missing;
-                            this.voice_model_missing = model_missing;
+                                model_missing && !this.voice_model_availability.is_missing();
+                            this.voice_model_availability = if model_missing {
+                                VoiceModelAvailability::Missing
+                            } else {
+                                VoiceModelAvailability::Available
+                            };
                             this.voice_context = None;
                             this.composer_error = Some(voice_error_message(&error));
                             if start_availability_watch {
@@ -238,11 +256,11 @@ impl SeatView {
                 let assets_present = data.voice_model_assets_present().await.unwrap_or(false);
                 let still_waiting = this
                     .update(cx, |this, cx| {
-                        if !this.voice_model_missing {
+                        if !this.voice_model_availability.is_missing() {
                             return false;
                         }
                         if assets_present {
-                            this.voice_model_missing = false;
+                            this.voice_model_availability = VoiceModelAvailability::Available;
                             if this.composer_error.as_deref() == Some(MODEL_MISSING_MESSAGE) {
                                 this.composer_error = None;
                             }
@@ -344,9 +362,13 @@ impl SeatView {
                             this.voice_context = None;
                             this.voice_state = SeatVoiceState::Failed;
                             let model_missing = is_model_missing(&error);
-                            let start_availability_watch =
-                                model_missing && !this.voice_model_missing;
-                            this.voice_model_missing = model_missing;
+                            let start_availability_watch = model_missing
+                                && !this.voice_model_availability.is_missing();
+                            this.voice_model_availability = if model_missing {
+                                VoiceModelAvailability::Missing
+                            } else {
+                                VoiceModelAvailability::Available
+                            };
                             this.composer_error = Some(voice_error_message(&error));
                             if start_availability_watch {
                                 this.watch_for_voice_model(app);
