@@ -418,7 +418,7 @@ impl SeatView {
         let recovery_notice = self.recovery_notice(cx);
         self.sync_recovery_focus(recovery_notice.as_ref(), window, cx);
         let (voice_state, voice_status) = self.voice_presentation(cx);
-        let voice_unavailable = self.voice_model_missing;
+        let voice_unavailable = self.voice_model_availability.is_missing();
         self.model_picker.update(cx, |picker, cx| {
             picker.set_target(self.data.clone(), Some(self.target.seat), cx);
         });
