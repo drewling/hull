@@ -135,7 +135,7 @@ struct DefaultState {
     config_sha256: String,
 }
 
-/// Holds the cooperating cross-process lock for provider-routes.json mutations.
+/// Holds the shared cross-process lock for provider route and credential metadata updates.
 pub(crate) fn lock_provider_routes(data_dir: &Path) -> std::io::Result<File> {
     fs::create_dir_all(data_dir)?;
     let lock = OpenOptions::new()
@@ -353,7 +353,24 @@ impl Runtime {
             (profile, settings)
         };
 
-        auth::login(data_dir, profile.provider, &profile.route_id).await?;
+        match auth::login(data_dir, profile.provider, &profile.route_id).await {
+            Ok(()) => {}
+            Err(auth::AuthError::CredentialChanged) => {
+                return match self.refresh_host_provider_routes(data_dir) {
+                    Ok(settings) => Ok(
+                        ProviderReconnectOutcome::SignInCompletedButSettingsChanged {
+                            route_id,
+                            selected_route: settings.default_route,
+                        },
+                    ),
+                    Err(_) => Ok(ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
+                        route_id,
+                        reason: "Sign-in completed, but model settings changed and could not be refreshed. Review the selected route.",
+                    }),
+                };
+            }
+            Err(error) => return Err(error.into()),
+        }
 
         let after = match self.refresh_host_provider_routes(data_dir) {
             Ok(settings) => settings,
