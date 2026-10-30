@@ -14,7 +14,7 @@ Square full-width list rows from `Theme::list_row`, 1 px `border` between, no in
 
 ## Empty state
 
-When there are no routines: one centered block in the list area. Title "No routines yet", one muted line "Run something on a schedule, like a morning summary.", and a primary-styled New routine button (same button as the header, which is hidden while empty so there is one). No illustration, no placeholder card. This replaces any older frame that showed a blank list.
+Shipped and correct, keep: the shared empty state with the Calendar icon, "No routines yet" and "Schedule work to run on its own, like a daily review." New routine stays in the header as the one primary button. An earlier old frame showed a blank list, treat that frame as stale. Re-capture at the exact head to confirm.
 
 ## Other states
 
