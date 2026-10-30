@@ -171,8 +171,8 @@ pub use routine::{
 };
 pub use routine_send::{
     BeginRoutineSendInput, MAX_ROUTINE_SEND_PAGE_SIZE, MAX_ROUTINE_SEND_PAYLOAD_BYTES,
-    RoutineSendBindings, RoutineSendCursor, RoutineSendIntent, RoutineSendPage, RoutineSendStage,
-    RoutineSendStageBinding,
+    RoutineSendBindings, RoutineSendCursor, RoutineSendIntent, RoutineSendPage, RoutineSendPayload,
+    RoutineSendStage, RoutineSendStageBinding,
 };
 pub use seat_model::{SeatModelAdmission, SeatModelSelectionReceipt};
 pub use seat_turn::SeatTurnLimit;
