@@ -480,12 +480,6 @@ impl AppShell {
                         {
                             shell.set_destination(AppDestination::AwayBriefing, cx);
                         }
-                        if shell.destination == AppDestination::AwayBriefing
-                            && shell.away.context.is_some()
-                            && shell.away.briefing_error.is_none()
-                        {
-                            shell.away.seen_snapshot = Some(snapshot);
-                        }
                     }
                     Err(_error) => {
                         if !append {
@@ -803,10 +797,7 @@ mod tests {
         );
 
         assert!(state.is_current_returned_interval_request(request_id));
-        assert_eq!(
-            state.returned_interval,
-            super::ReturnedIntervalState::Loading
-        );
+        assert!(state.returned_interval == super::ReturnedIntervalState::Loading);
     }
 
     #[test]
