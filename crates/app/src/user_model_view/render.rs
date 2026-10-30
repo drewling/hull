@@ -175,15 +175,9 @@ impl UserModelView {
             .child(self.render_scope_toggle(theme, window, cx))
             .children(self.render_switches(theme, window, cx))
             .child(self.render_update(theme, window, cx))
-            .when(
-                self.bundle
-                    .as_ref()
-                    .is_some_and(|bundle| bundle.snapshot.active_revision.is_some())
-                    || self.import_panel.preview.is_some()
-                    || self.import_panel.loading
-                    || self.import_panel.error.is_some(),
-                |this| this.child(self.render_import_panel(theme, window, cx)),
-            )
+            .when(self.shows_import_panel(), |this| {
+                this.child(self.render_import_panel(theme, window, cx))
+            })
     }
 
     fn render_scope_toggle(
@@ -533,6 +527,13 @@ impl UserModelView {
         };
         let Some(revision) = bundle.snapshot.active_revision.as_ref() else {
             let import = cx.entity().downgrade();
+            let open_on_enter = cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") && !event.is_held {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    view.open_import_picker(cx);
+                }
+            });
             return vec![
                 div()
                     .flex()
@@ -547,15 +548,29 @@ impl UserModelView {
                             .child("Import past decisions to give Hull something to learn from."),
                     )
                     .child(
-                        Button::new("user-model-empty-import")
-                            .label("Import decisions…")
-                            .small()
-                            .ghost()
-                            .on_click(move |_, _, cx| {
-                                let _ = import.update(cx, |view, cx| {
-                                    view.open_import_picker(cx);
-                                });
-                            }),
+                        div()
+                            .track_focus(&self.import_focus)
+                            .tab_stop(true)
+                            .rounded(px(CONTROL_RADIUS))
+                            .border_1()
+                            .border_color(if self.import_focus.is_focused(window) {
+                                theme.focus
+                            } else {
+                                gpui::transparent_black().into()
+                            })
+                            .on_key_down(open_on_enter)
+                            .child(
+                                Button::new("user-model-empty-import")
+                                    .label("Import decisions…")
+                                    .small()
+                                    .ghost()
+                                    .tab_stop(false)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = import.update(cx, |view, cx| {
+                                            view.open_import_picker(cx);
+                                        });
+                                    }),
+                            ),
                     )
                     .into_any_element(),
             ];
