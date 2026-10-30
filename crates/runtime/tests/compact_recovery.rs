@@ -145,11 +145,12 @@ async fn explicit_compact_retry_reuses_saved_identity_after_runtime_restart() {
     .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let now = hull_core::Timestamp::now();
-    let _owner_lease = runtime
+    let owner_holder = "compact-recovery-acceptance".to_owned();
+    let owner_lease = runtime
         .acquire_owner(
             project,
             seat,
-            "compact-recovery-acceptance".into(),
+            owner_holder.clone(),
             hull_core::Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
         )
         .await
@@ -193,6 +194,10 @@ async fn explicit_compact_retry_reuses_saved_identity_after_runtime_restart() {
         saved_request["what_to_keep"].as_str(),
         Some("Keep the exact decision and next action.")
     );
+    runtime
+        .release_owner(project, owner_lease.fence, owner_holder)
+        .await
+        .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
 
@@ -256,6 +261,17 @@ async fn explicit_compact_retry_reuses_saved_identity_after_runtime_restart() {
     .await
     .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 3);
+
+    let now = hull_core::Timestamp::now();
+    let _reopened_owner_lease = reopened
+        .acquire_owner(
+            project,
+            seat,
+            "compact-recovery-acceptance-reopened".into(),
+            hull_core::Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
+        )
+        .await
+        .unwrap();
 
     let second = send(
         &reopened,
