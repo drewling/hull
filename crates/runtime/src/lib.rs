@@ -95,7 +95,9 @@ pub use host_config::{
     ProviderRequestDefaults, configured_oauth_profiles, host_provider_routes_path,
     initialize_host_provider_routes, load_host_provider_routes, open_host_runtime,
 };
-pub use host_conversation::HostConversationSubmission;
+pub use host_conversation::{
+    HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationSubmission,
+};
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, CommandId,
     EventCursor, LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode,
@@ -619,6 +621,7 @@ struct RuntimeInner {
     user_model_rewrites: Mutex<HashSet<(UserModelId, ProjectId)>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
     admitted: broadcast::Sender<RunAdmitted>,
+    host_conversation_provisional: broadcast::Sender<HostConversationStreamEvent>,
     tool_activity: Arc<tool_activity::ToolActivityRegistry>,
     shutting_down: AtomicBool,
     changed: tokio::sync::Notify,

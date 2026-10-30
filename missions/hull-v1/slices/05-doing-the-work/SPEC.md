@@ -21,7 +21,9 @@ Phase 3: Doing the work from GOAL.md, working end to end and verified before the
 2. Decision inbox: questions escalate seat to lead to advisor to user; each item shows who asks, what is blocked and a suggested answer; one-tap answer routes back.
 3. Routines (recurring) and one-off schedules that wake dormant seats and deliver results to the inbox or briefing.
 4. Inbox and notifications designed so remote delivery can be added later.
-5. Quality bar: every screen and flow this slice touches matches Zed and Zeron quality, checked by running the signed release build next to them, judged by design.designer. Gaps the designer finds for a screen this slice owns become plan items in this slice. The slice is not accepted without that designer Pass.
+5. Planned mission creation adds one mode control to New Work and extends the existing CLI creation inputs, without a new screen. Both modes use the same structure and require a goal and done condition: **Defined** starts with a known slice plan; **Open-ended** has a lead seat that adds slices as it learns what comes next and may work toward a finite goal.
+6. Extend the existing routine scheduler and seat tool so seats can schedule, list and cancel their own wake-ups. Add interval schedules in minutes or hours alongside one-off date/time, daily and weekly. A proposed one-minute minimum rejects invalid intervals at creation. An excess recurring tick is recorded as rate-limited and not caught up later; a rate-limited one-off is durably deferred until budget is available. Exact enforcement belongs in the scheduler contract. Mission check-ins are routines targeted to the mission lead, not a second scheduler. These extensions are planned, not implemented.
+7. Quality bar: every screen and flow this slice touches matches Zed and Zeron quality, checked by running the signed release build next to them, judged by design.designer. Gaps the designer finds for a screen this slice owns become plan items in this slice. The slice is not accepted without that designer Pass.
 
 ## Team composition ownership
 
@@ -32,4 +34,6 @@ Store persists membership and command receipts, Runtime validates the project an
 ## Proof contract
 
 - [ ] End-to-end: an ad-hoc task and a mission slice both complete; an escalated question is answered in one tap and the seat continues; a routine wakes a dormant seat on time; an agent can create project pods and assign, move and unassign seats with retry and restart persistence, and the sidebar shows the result. CI green.
+- [ ] A defined and an open-ended mission each retain their goal and done condition; the open-ended lead adds a slice, and a lead-targeted check-in uses the existing routine scheduler.
+- [ ] A seat schedules, lists and cancels its own one-off, interval, daily and weekly wake-ups; invalid intervals are rejected at creation, excess recurring ticks are recorded as rate-limited and one-off wakes are durably deferred, and scheduled work survives restart with durable occurrence claims and replay protection. This does not claim exactly-once external effects.
 - [ ] Independent review approved, PRs merged to main, DECISIONS.md updated.

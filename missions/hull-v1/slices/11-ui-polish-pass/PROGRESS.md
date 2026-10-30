@@ -19,3 +19,198 @@ Loader 2 replaces the composer start spinner and renders truthful transcript Wor
 1. Designer: side-by-side comparison of every screen against its closest reference (ChatGPT, Claude Code, Zeron, Zed and the rest of the reference folder), with the biggest gaps ranked and owned. The 2026-10-30 defect list (14 items, routed by queue) is the starting point.
 2. Owners fix the top gaps per screen, with light and dark captures. The last raw radius (`hull_conversation.rs:267`) rides along in an existing PR.
 3. Refresh the README screenshots, then run the click-through and review.
+
+## Polish ranking vs ChatGPT, Claude Code and the references (provisional)
+
+Provisional until core-qa's one-head capture set arrives (requested 03:16Z). Ranked by first-use impact from existing light captures (dark viewed for project home only) and the shipped source, not yet side by side with the reference apps. Each gap gets re-checked against the closest reference once the frames land. Owners are suggestions, main-lead assigns.
+
+| Rank | Screen | Closest reference | Gap a user of that app notices first | Owner | Was item |
+|---|---|---|---|---|---|
+| 1 | Hull chat | ChatGPT, Claude Code | Composer and transcript feel less settled: notices, mic and send states, empty and draft frames not yet graded | ui-impl-2 | composer notice removal, #843 |
+| 2 | Project home | Linear project overview | Ragged seat chips and repeated "Scope unavailable" make the page look unfinished. Target: [project-home.md](../../../../docs/design/screens/project-home.md) | ui-impl | 3, 4, 5 |
+| 3 | Sidebar | Linear, Zed | Settings is a text glyph, clipped provider chips in the footer, Add project row. Target: sidebar.md | ui-impl | Settings glyph, chips |
+| 4 | First run | Zed onboarding, Conductor | No guided first step, add a project first. Target: onboarding.md | ui-impl | onboarding |
+| 5 | Inbox | Linear Inbox | J/K hint reads as a tab, Refresh and states uneven. Target: inbox.md | ui-impl-2 | Inbox hint |
+| 6 | Learned | Apple Settings detail | Typed breadcrumb chevron, disabled Update now with no reason, Keymap link. Target: learned.md | core-impl-3 | breadcrumb, Update now, Keymap |
+| 7 | Routines | Codex automations | Empty state is blank. Target: routines.md | core-impl-2 | Routines empty |
+| 8 | Project menu | Linear, Zed menus | Inline button row instead of a popover. Target: sidebar.md | ui-impl | project menu |
+| 9 | Dark mode | all | No dark coverage on most screens, Hull icon dark | core-qa | dark, Hull icon |
+| 10 | Seat view, New Work, Settings, palette | Zed, Zeron | Not yet compared, waiting for captures | designer | none |
+
+## Screen defects: Settings and seat view vs Zeron (frames viewed, app not run)
+
+Evidence: real Zeron `appshots-settings-light-1100.png`, `appshots-transcript-dark-1100.png`, `sidebar-layout/detailed.png`. Real Hull frames: Settings (Shortcuts page) `ui-impl-combined-fa8c8bd3/settings-light.png`, seat detail `current-ux-light/seat-detail.png` (older head, collapsed rail). No current-head populated seat frame exists yet, so seat items marked (old frame) need a re-check once core-qa's set lands. Owners are suggestions, main-lead assigns.
+
+| # | Screen | Issue | Fix | Owner |
+|---|---|---|---|---|
+| S1 | Settings | Sidebar Settings opens a page titled "Shortcuts" and nothing else. A user looking for Settings finds one list. Zeron's Settings is a titled page of grouped rows. | Title the page "Settings" with "Shortcuts" as its first section heading, or label the sidebar item "Shortcuts". Pick one, say it once. | ui-impl-2 |
+| S2 | Settings | "Open keymap file" is bare text top right, nothing says it is clickable. | Ghost button with a file icon and tooltip. | ui-impl-2 |
+| S3 | Settings | Shortcut keys are plain text (`⌘K`, `⇧⌘S`). Zeron and Zed show keycaps, and the column is hard to scan. | Keycap chips, `META_SIZE`, `surface` fill, right aligned, same width column. | ui-impl-2 |
+| S4 | Settings | Rows with a context line ("New Work is open") are taller than rows without, so the card has uneven rhythm. Card bottom edge reads as a doubled border. | One row height for both, context line inline-muted or fixed two-line height. One 1 px `border` per card, dividers only between rows. | ui-impl-2 |
+| S5 | Settings | Group labels (General, Work, Seat, Inbox) are bold black at body size, louder than the rows. Zeron uses quiet muted section labels. | `META_SIZE`, `text_muted`, semibold, 24 px above. | ui-impl-2 |
+| S6 | Settings | Filter input opens focused with a heavy accent ring before the user has done anything, which is the loudest thing on the page. | Keep focus, use the 1 px focus token at rest strength, or focus only on `/`. | ui-impl-2 |
+| S7 | Settings | Only shortcuts exist. Zeron's Settings also holds voice, providers and appearance as rows with a state chip on the right. Hull keeps these elsewhere or not at all. | Out of scope for polish. Note for Slice 12: a Settings index with Shortcuts, Voice, Providers rows. | main-lead |
+| V1 | Seat view (old frame) | Header says "researcher Running" while the body says "Seat unavailable". Contradictory, and the body message sits flush under the header with no gap. | Either show the transcript or one state. Body message gets `spacing::XL` top padding and is vertically centred. | ui-impl |
+| V2 | Seat view (old frame) | "model unavailable" and "cost unavailable" are said twice in the header. Zeron's header is title plus one muted line and one icon. | Say unavailable once as one muted line ("Model and cost unavailable"), or drop the parts that are not known. | ui-impl |
+| V3 | Seat view (old frame) | Control is an outline text button with no icon and, until the tooltip work lands, no explanation. | Keep one button, label per state (Take control, Hand back), tooltips as specified in the seat tooltip item. | ui-impl |
+| V4 | Seat view (old frame) | Status chip, "cost unavailable" and Control share the right side at equal weight. | Status chip only as a coloured dot plus word, muted text for the rest, Control rightmost and the only bordered item. | ui-impl |
+| V5 | Seat view (old frame) | Collapsed rail shows 12 dots with no names. A user cannot tell which seat is which without hovering. | Tooltip with the seat name on every rail dot (the sidebar item may have landed), initials or first letter inside a 20 px circle if rows stay unlabelled. | ui-impl |
+| V6 | Seat transcript vs Zeron | Not graded. Zeron's transcript shows user bubble right, assistant text plain, composer pill pinned below. No populated Hull seat frame at a known head, so no verdict. | Needs one populated seat frame, light and dark, from core-qa. | core-qa |
+
+Not judged: hover, motion, and anything that needs the running app.
+
+## Sidebar status cues vs Linear and Claude Code (official sources, design-researcher, accessed 2026-10-30)
+
+Sources: Linear Agent chat and agent-interaction docs, Linear Inbox docs, Claude Code Desktop redesign post (Apr 2026), Claude Code Agent View docs (terminal CLI, not Desktop). Claude Code Desktop documents no unread marker or Needs-you badge, so treat that as unverified, and do not credit Desktop with the CLI Agent View's grouping.
+
+What those products do that Hull should match or already does:
+
+- **Needs input is its own state, not unread.** Linear has awaitingInput as a distinct session status, and Agent View pins "Needs input" at the top. Hull's Needs-you list (waiting on a decision) already matches. Keep it separate from unread. Do not let an unread dot ever mean Needs-you.
+- **Unread and running are independent cues.** Linear shows unread updates or the agent working as separate signals. Hull's seat dot is state, the Inbox and Hull rows carry the unread dot. Keep two channels: state colour on the seat dot, unread dot on rows only.
+- **A row pairs status with one terse line and an age.** Agent View rows show name, current activity or the question, and age. Hull's Needs-you rows show the question but no age (see the Inbox defect list), and seat rows show a recorded task only when set. Add the age at the right of Needs-you rows, and keep the one-line recorded task under a working seat.
+- **Counts.** Linear's badge is configurable read-state, Agent View shows a waiting count. Hull's Needs-you count is right. Do not add a second total badge on Inbox, the two numbers (Inbox 11, Needs you 11) already say the same thing twice in the frames seen, so show the count once per place.
+
+Not claimed: no colour or animation spec from those products is adopted. Status icons stay the existing seat state dots.
+
+## Inbox and Learned vs Zeron and Linear (real references beside real Hull frames, app not run)
+
+Crops (kept out of git per the repo rule, paths on the designer's machine): `~/.jcode/scratch/sbs/inbox-vs-linear.png` (Linear's official Inbox docs image, dark, beside Hull Inbox dark at 8fb232ff), `inbox-vs-zeron.png`, `learned-vs-zeron.png`. Hull frames are older QA captures, so re-check each item at the current head before fixing. Routines has no real Hull frame with data and Zeron has no routine screen, so it gets no verdict here, `routines.md` stands and a QA frame is requested.
+
+| # | Screen | Issue | Fix | Owner |
+|---|---|---|---|---|
+| I1 | Inbox | K/J hint sits in the tab row and reads as a fourth tab (Linear: two count pills only). | Move to footer or tooltip. | ui-impl-2 |
+| I2 | Inbox | Rows show the question only. Linear shows a muted reason line and an age at the right, and dims read rows. | Add age at right, one muted requester line, dim answered rows. | ui-impl-2 |
+| I3 | Inbox | Row heights are uneven (selected row grows, Suggested chip adds a line). | One fixed height with the Suggested chip inline right of the requester. | ui-impl-2 |
+| I4 | Inbox | Detail stacks loud caps labels and a card before the question. | Question first, then the answers, quiet labels. | ui-impl-2 |
+| I5 | Inbox | Disabled "Choose an answer" has the same weight as active controls. | Recede when disabled, drop the duplicated shortcut text. | ui-impl-2 |
+| I6 | Sidebar Needs-you | Titles clip on the left ("ve merge now..."). | End-ellipsis, age at right. Verify at the current head, a later head may have fixed it. | ui-impl |
+| L1 | Learned | Three card styles on one page. Zeron uses one row card per setting. | One row card style. | core-impl-3 |
+| L2 | Learned | Controls sit in a loose wrapping line. | One setting per row with its state chip at the right. | core-impl-3 |
+| L3 | Learned | Breadcrumb ends in a chevron with nothing after it. | Drop it on a top-level page. | core-impl-3 |
+| L4 | Learned | Selected belief group has a heavy accent border that reads as error or focus. | Use the quiet row fill, keep the ring for keyboard focus only. | core-impl-3 |
+| L5 | Learned | "1 new choice" floats with a void under it. | Tie it to the Update now row. | core-impl-3 |
+| L6 | Learned | Section labels louder than the beliefs. | Quiet muted labels. | core-impl-3 |
+
+Not judged: hover and motion.
+
+## #843 PTT voice UI, source review at 15719ebd (source only, app not run, no frame graded)
+
+Read `voice_controls.rs`, `seat_view/voice.rs` and the shared strings. States present: Ready, Starting, Recording, Transcribing, Cancelling, Draft, DraftEdited, Failed, plus model missing.
+
+Works: Dictate is an icon button with tooltip and accessible label, Space and Enter activate it through the focus wrapper, Record disables when the model is missing and re-enables when the assets appear (2 s poll, error cleared), Recording has an accent-bordered mic indicator, "Listening. Release to insert." and a 5 s countdown, Stop and Cancel are separate labelled buttons with tooltips, Failed leaves Record enabled.
+
+| # | Where | Defect | Fix | Owner |
+|---|---|---|---|---|
+| P1 | `seat_view/voice.rs:15-18` | Both missing-model strings put `hull voice install` in literal backticks, which render as backtick characters in the UI. | Drop the backticks, or render the command in the mono face. | core-impl-2 |
+| P2 | `voice_controls.rs` render_button | Disabled Record builds its tooltip as "reason · chord" when a shortcut exists, so the tooltip advertises a shortcut that does not work. | When record is disabled show the reason only. | core-impl-2 |
+| P3 | `voice_controls.rs` render_button | The tooltip rides on a disabled kit Button. Not verified that a disabled button shows it. | QA frame of the hover on the disabled mic. If it does not show, wrap in a div that owns the tooltip. | core-qa then core-impl-2 |
+| P4 | `voice_controls.rs` Transcribing | Only a Cancel X and the text "Transcribing locally…", no motion mark, so it can look frozen. | Add the shared Loader mark before the text. | core-impl-2 |
+| P5 | `seat_view/voice.rs` Draft | "Voice draft · editable. Send remains a separate action." is long, `flex_shrink_0` at `META_SIZE`, so it can push the composer chips off a narrow window. | Allow shrink with end-ellipsis and move the full text into the tooltip. | core-impl-2 |
+| P6 | Recording | Four items in the pill at once (indicator, Cancel, status, Stop) with Cancel and Stop equal weight. | Make Stop the accent-filled primary, Cancel ghost. | core-impl-2 |
+| P7 | Hold press | `on_mouse_down` is on the whole control wrapper and the button also has `on_click`. Not verified that a quick press-and-release does not start and stop twice. | QA check: tap Dictate once, expect one recording. | core-qa |
+| P8 | Copy | Stop tooltip "Stop and transcribe" and Cancel have no Esc hint. | Add the shortcut once it is bound, only if it works. | core-impl-2 |
+
+Not judged: the shipped frames, motion, and the real microphone path.
+
+## Slice 11 acceptance checklist (grade the whole capture set in one pass)
+
+Rule: one head sha for every frame, window-only, light and dark, stated in the filename. A frame from another head is not graded. For each screen below mark Pass or Gap, and for a Gap name the item in this file.
+
+| # | Screen | Closest reference | Pass when |
+|---|---|---|---|
+| 1 | Hull chat (empty, with turns, running) | ChatGPT, Claude Code, Zeron composer | Greeting and composer centred with outline chips, Send becomes Stop while running, Copy on code blocks, no stray notices, mic states per #843 list |
+| 2 | Project Home | Linear project overview | One line per work item, status in a fixed leading column, seat chips in an equal grid, "Scope unavailable" said once, counts agree |
+| 3 | Sidebar | Linear, Zed, Zeron | Settings gear a real icon, Add project row, no left-clipped titles, one count per place, popover project menu, tooltips on icon buttons |
+| 4 | Onboarding | Zeron project selector | One step at a time, wide primary, quiet Skip, 560 px column |
+| 5 | Inbox | Linear Inbox | Two tabs only, fixed row height with age, question first in detail, quiet disabled primary |
+| 6 | Learned | Zeron Settings | One card style, one setting per row, no trailing breadcrumb, quiet selection, quiet labels |
+| 7 | Routines (with data) | Codex automations | Real rows, enabled and paused clearly different, empty state with one action |
+| 8 | Seat view (populated) | Zeron transcript | Header says each fact once, one state, Control is the one bordered item, transcript text plain with user bubbles |
+| 9 | Settings | Zeron Settings | Page title matches the sidebar item, keycaps, one row height, quiet group labels |
+| 10 | Palette and New Work | Zed, Linear Cmd-K | Open Hull present, grouped results, one selected row, keyboard path shown |
+
+Each screen also checks: hover, selected and focus ring present on rows (stills cannot show hover, so QA records one hovered frame per screen), long and short text, and that dark has no contrast below the token fixes already queued.
+
+## Settings and seat view defects re-checked at 42fe0dcf (source only, app not run)
+
+Read `shortcuts_view.rs`, `shell/widgets.rs`, `shell/sidebar_rows.rs`, `shell/sidebar_rendering.rs` at `42fe0dcf`. QA grades only the Open rows.
+
+| # | Status | Evidence at 42fe0dcf |
+|---|---|---|
+| S1 page title | Open | Page header still `"Shortcuts"` (`shortcuts_view.rs:640`), sidebar item says Settings. |
+| S2 Open keymap file | Open | Still a ghost `Button` with label only, no icon, no tooltip (`:652`). It is a real button, so a lower priority than listed. |
+| S3 keycaps | Open | Shortcuts view builds a plain `display` string, no `Kbd` (Kbd is used only in Inbox detail and keymap.rs). |
+| S4 row height rhythm | Partly fixed | Rows use `min_h(SHORTCUT_ROW_HEIGHT)`, so only rows with a notice grow. Needs one frame to confirm the card edge. |
+| S5 group labels | Open | `render_group` title is `LABEL_SIZE`, `SEMIBOLD`, `theme.text`, still the loudest text. |
+| S6 filter ring | Unclear from source | Filter is focused on open (`:457`), ring colour is the kit's. Needs a frame. |
+| S7 Settings index | Out of scope | Slice 12 note. |
+| V1 Running vs Seat unavailable | Open | `detail_status_pill` and the body message are separate, no single-state rule in source. Needs the populated frame. |
+| V2 unavailable said twice | Open | Header still renders `"· {pod} · model unavailable"` and `"cost unavailable"` (`widgets.rs:1427,1436`). |
+| V3 Control button | Open | Header still ends with `disabled_detail_action("Control")`. The seat tooltip item (qitem 15529) is not visible at this head. |
+| V4 right side weight | Open | Status pill, faint cost text and Control still sit at equal weight. |
+| V5 rail dots without names | Fixed | `sidebar_rows.rs` rail rows carry a tooltip with the seat name and status (`:150`, `:324`). |
+| V6 seat transcript | Ungraded | Needs a populated frame, requested from core-qa at the #901 head. |
+
+Other: sidebar `+` now has a tooltip ("New project. Press Tab to focus."), project actions button has "Project actions", needs-you titles have a tooltip (`sidebar_rendering.rs:894`), so those audit rows are fixed.
+
+## Sidebar keyboard review at 42fe0dcf (source only, app not run, Slice 12 item 4)
+
+Read `shell/sidebar_rendering.rs` (project, mission and slice row handlers), `shell/sidebar_keyboard.rs` (`handle_key`, flyout dismissal), `shell/key_handling.rs` (roster Up, Down, Tab, Enter) and the New project button.
+
+Works: Up and Down walk the tree through one `SidebarKeyboardTraversal`, Left goes to the parent and Right to the first child, Home and End jump (tree rows), Enter on a project switches to it and returns focus to the flyout trigger, Tab or Esc closes the flyout and restores focus, Down from New project enters the tree, `is_held` is ignored everywhere, focus ring and scroll-to-item follow focus.
+
+| # | Finding | Fix | Owner |
+|---|---|---|---|
+| K1 | Mission and slice rows (`sidebar_rendering.rs:1141`, `:1242`) have their own key handlers with no Home and End, while seat and pod rows (`sidebar_keyboard::handle_key`) have them. Same tree, two behaviours. | Route mission and slice rows through `traversal_wrapper` too. | ui-impl |
+| K2 | Project row Left does nothing when the flyout is closed (wide sidebar), but collapses the tree in the flyout. Right in the wide sidebar only moves focus. | Fine if intended. Otherwise make Left collapse and Right expand in both, matching the flyout. State it in sidebar.md either way. | ui-impl |
+| K3 | Project row Enter works only `if active` (not archived), and nothing handles Space on any custom row handler. Whether the kit Button handles Space on its own is not verified from source. | One QA keyboard frame: focus a project row, press Space. Add "space" beside "enter" if it does nothing. | core-qa, ui-impl |
+| K4 | The "up" and "up if active && flyout" branches at `:274` and `:278` are identical, dead duplicate. | Delete one. | ui-impl |
+| K5 | New project tooltip reads "New project. Press Tab to focus." The button is invisible until hover or focus, and the instruction is shown to mouse users who do not need it. | Tooltip "New project", keep the focus reveal. | ui-impl |
+| K6 | "Collapse and Expand swap": there is no labelled Collapse or Expand control at this head. `project_tree_expanded` changes only through Right and Left in the flyout, and is forced true when the flyout opens. I cannot review a swap that is not in the source. | Say which control this meant, or whether it is a later change. | main-lead |
+
+Focus order from source: Settings gear and project header row, New project, project rows, then the open project's tree (Missions, slices, pods, seats), Routines, What Hull has learned, Settings, footer. No trap found. Not verified: actual tab stop count, and Shift-Tab out of the flyout, both need one QA keyboard frame sequence.
+
+## Interaction states audit, sidebar and seat view (source read at origin/main, not run)
+
+`HullRow` gives hover, selected and pressed (`Theme::list_row`), and focus ring plus tab stop only when `.focusable()` or `.track_focus()` is set. `Button` brings its own states. Gaps:
+
+| Where | Missing | Fix |
+|---|---|---|
+| `widgets.rs` sidebar-settings (wide row) | focus ring and tab stop, tooltip (rail version has both) | `.focusable()`, tooltip |
+| `widgets.rs` sidebar-inbox | focus ring and tab stop, no tooltip | `.focusable()` |
+| `sidebar_rendering.rs` project-routines, project-user-model | focus ring and tab stop | `.focusable()` |
+| `sidebar_rendering.rs` project row (Button) | Button hover is kit ghost, not full-row `list_row` fill, so it differs from seat rows | route through `HullRow` or match fill |
+| `sidebar_rendering.rs` new-project (+) | hidden until header hover, shown on focus, ok. Tooltip "Add project" missing | `.tooltip` |
+| `sidebar_rendering.rs` needs-you title Buttons, mission and slice Buttons | ghost Button hover, not `list_row`, no tooltip for truncated titles | HullRow plus tooltip with full title |
+| `sidebar_rendering.rs` inline Rename, Move up, Move down, Archive | small ghost buttons, no tooltips, replaced by popover per sidebar.md | see sidebar.md |
+| `seat_view/presentation.rs` seat-control-action (Hand back, Take control) | no tooltip saying what control means | tooltip |
+| `seat_view/context_inspector.rs` Copy, Close, Retry | no tooltip, fine as labelled buttons, but Copy gives no "Copied" feedback | transient "Copied" label |
+| `transcript/toolbar.rs` Follow latest, Load next page, Retry | labelled, ok | none |
+| `seat_todo_view.rs` plan expand toggle | `.secondary()` full-width, not a list row, no chevron hover state checked | align to row |
+| `composer_pill.rs` chips (model, effort etc.) | `tab_stop(false)` with wrapper focus, ok, hover only the kit ghost, text_muted at rest | check hover frame |
+
+Already good: seat rows (tooltip, keyboard ring), rail rows (focusable, tooltips), project actions button (tooltip, group hover), composer send and routine buttons (tooltips).
+
+1. Refresh the README screenshots for sidebar, Inbox, learned, and composer from the running app.
+2. Apply remaining radius-list items by owner, then run the Slice 11 click-through and review.
+
+### Running defect list from existing captures (designer, 2026-10-30)
+
+Graded by viewing existing window-only captures in `~/.jcode/scratch`. I did not run or capture the app. Each frame is named with its head or folder, and a defect needs a recheck at the current head before it is fixed if the frame is old. Light was viewed for every screen. Dark was viewed for project home only.
+
+| # | Screen | Defect | Frame | Suggested owner |
+|---|---|---|---|---|
+| 1 | Sidebar, every screen | Settings icon is a text glyph, smaller and fainter than the Hull and Inbox icons. Fixed on ui-impl's branch, not on main. | `hull-compact-proof-qa-20261030b/model-check/composer.png`, `learned-evidence-focus-20261029/exact-head-light/focus-06.png` | ui-impl (ships with the sidebar PR) |
+| 2 | Sidebar footer | Provider chips at the bottom are clipped at the sidebar edge ("anthropic-main -", "openai-ma"). | `hull-compact-proof-qa-20261030b/model-check/composer.png` | ui-impl |
+| 3 | Project home | Seat rows have ragged columns. Seat names start at a different x because the status chips have different widths. Give the chip a fixed width or put the name first. | same frame | ui-impl |
+| 4 | Project home | Active work rows repeat "Scope unavailable, 1 pending obligation, No recorded running seats" on every row. Show it once as a section note, keep rows to title and status. | same frame | ui-impl |
+| 5 | Project home | The Builder seat appears in Seats and again in Seat plans with the same Stale chip. Link one to the other or drop the duplicate chip. | same frame | ui-impl |
+| 6 | Inbox | The "K/J move, H snooze" hint sits on the tab baseline and reads as a fourth tab. Move it to the list footer or the detail footer. | `inbox-refresh-c379f7bb/inbox-refresh-settled.png` | ui-impl-2 |
+| 7 | Inbox detail | The Record button touches the pinned footer bar. Add bottom padding so the last control clears it. | same frame | ui-impl-2 |
+| 8 | Learned | Breadcrumb ends in a dangling chevron after the project name. | `learned-evidence-focus-20261029/exact-head-light/focus-06.png` | core-impl-3 |
+| 9 | Learned | "Update now" is a disabled outlined button with grey text. Disabled state needs the same weight as other disabled buttons and the reason beside it should come first. | same frame | core-impl-3 |
+| 10 | Learned | "Show all 5" is indented differently from the rows above it. Align it to the row text edge. | same frame | core-impl-3 |
+| 11 | Settings, Shortcuts | "Open keymap file" is plain text and does not look clickable. Give it the ghost button treatment. | `ui-impl-compact-settings/settings.png` | ui-impl |
+| 12 | Routines | Empty state has its only action ("New routine") far at the top right. Add the same action under the empty message. Frame is old (Oct 27), recheck first. | `sc/n-sw2/t11-routines.png` | core-impl-2 |
+| 13 | Sidebar, dark | The Hull row has no icon in dark while light shows the chat icon. Frame is old, recheck at the current head. | `hull-d706bb52/dark/project-dark.png` | ui-impl |
+| 14 | Coverage gap | No dark capture exists for Inbox, learned, composer, routines or settings. Owners must supply dark frames at the exact head at the Slice 11 click-through. | none | core-qa, ui-impl-2 |
