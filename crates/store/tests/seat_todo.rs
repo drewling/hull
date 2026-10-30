@@ -139,7 +139,8 @@ fn project_lead_plan_read_is_fenced_and_hides_foreign_target_existence() {
         .ensure_project_lead(CommandId::new(), project, lead)
         .unwrap();
 
-    let (lead_run, lead_fence, lead_operation) =
+    // Keep this permit alive; dropping it requires recovery before the worker run.
+    let (lead_run, lead_fence, _lead_operation) =
         active_run(&store, project, lead, "lead-plan-test", "Read team plan");
 
     let plan = store
@@ -158,7 +159,6 @@ fn project_lead_plan_read_is_fenced_and_hides_foreign_target_existence() {
     assert!(matches!(foreign_error, StoreError::SeatNotFound));
     assert!(matches!(missing_error, StoreError::SeatNotFound));
 
-    drop(lead_operation);
     let (worker_run, worker_fence, _worker_operation) = active_run(
         &store,
         project,
