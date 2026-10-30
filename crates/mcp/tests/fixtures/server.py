@@ -65,8 +65,10 @@ def is_stalled_call(message):
 def mark_stalled_response_attempt_finished(message, outcome):
     marker = os.environ.get("MCP_STALL_RESPONSE_ATTEMPT")
     if marker and is_stalled_call(message):
-        with open(marker, "w", encoding="utf-8") as handle:
+        temporary_marker = f"{marker}.tmp"
+        with open(temporary_marker, "w", encoding="utf-8") as handle:
             handle.write(outcome)
+        os.replace(temporary_marker, marker)
 
 
 def mark_started():
@@ -112,7 +114,7 @@ class Handler(BaseHTTPRequestHandler):
         message = json.loads(self.rfile.read(length))
         response = dispatch(message)
         body = b"" if response is None else json.dumps(response, separators=(",", ":")).encode()
-        write_outcome = "send_not_started"
+        write_outcome = "send_attempted"
         try:
             self.send_response(202 if response is None else 200)
             self.send_header("Mcp-Session-Id", "hull-mcp-fixture-session")
@@ -122,13 +124,13 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             if body:
                 write_outcome = "write_attempted"
-                try:
-                    self.wfile.write(body)
-                except OSError:
-                    write_outcome = "write_raised"
-                    raise
-                else:
-                    write_outcome = "write_returned"
+                self.wfile.write(body)
+                write_outcome = "write_returned"
+        except OSError:
+            write_outcome = (
+                "write_raised" if write_outcome == "write_attempted" else "send_raised"
+            )
+            raise
         finally:
             mark_stalled_response_attempt_finished(message, write_outcome)
 
