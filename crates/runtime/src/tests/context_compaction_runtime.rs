@@ -914,6 +914,8 @@ async fn context_window_rejection_after_tool_dispatch_does_not_replay_or_compact
             context_window_call: Some(1),
             fixed_input_tokens: Some(100),
             context_window_after_tool_start: false,
+            saved_plan: None,
+            plan_read_started: Arc::new(AtomicUsize::new(0)),
         }),
         vec![ToolRegistration::new(Arc::new(LargeOutputTool {
             schema: ToolSchema {
@@ -997,6 +999,8 @@ async fn context_window_rejection_after_partial_tool_start_does_not_retry() {
             context_window_call: Some(0),
             fixed_input_tokens: Some(100),
             context_window_after_tool_start: true,
+            saved_plan: None,
+            plan_read_started: Arc::new(AtomicUsize::new(0)),
         }),
         vec![ToolRegistration::new(Arc::new(LargeOutputTool {
             schema: ToolSchema {
