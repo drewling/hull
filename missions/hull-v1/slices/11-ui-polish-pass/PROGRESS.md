@@ -59,6 +59,19 @@ Evidence: real Zeron `appshots-settings-light-1100.png`, `appshots-transcript-da
 
 Not judged: hover, motion, and anything that needs the running app.
 
+## Sidebar status cues vs Linear and Claude Code (official sources, design-researcher, accessed 2026-10-30)
+
+Sources: Linear Agent chat and agent-interaction docs, Linear Inbox docs, Claude Code Desktop redesign post (Apr 2026), Claude Code Agent View docs (terminal CLI, not Desktop). Claude Code Desktop documents no unread marker or Needs-you badge, so treat that as unverified, and do not credit Desktop with the CLI Agent View's grouping.
+
+What those products do that Hull should match or already does:
+
+- **Needs input is its own state, not unread.** Linear has awaitingInput as a distinct session status, and Agent View pins "Needs input" at the top. Hull's Needs-you list (waiting on a decision) already matches. Keep it separate from unread. Do not let an unread dot ever mean Needs-you.
+- **Unread and running are independent cues.** Linear shows unread updates or the agent working as separate signals. Hull's seat dot is state, the Inbox and Hull rows carry the unread dot. Keep two channels: state colour on the seat dot, unread dot on rows only.
+- **A row pairs status with one terse line and an age.** Agent View rows show name, current activity or the question, and age. Hull's Needs-you rows show the question but no age (see the Inbox defect list), and seat rows show a recorded task only when set. Add the age at the right of Needs-you rows, and keep the one-line recorded task under a working seat.
+- **Counts.** Linear's badge is configurable read-state, Agent View shows a waiting count. Hull's Needs-you count is right. Do not add a second total badge on Inbox, the two numbers (Inbox 11, Needs you 11) already say the same thing twice in the frames seen, so show the count once per place.
+
+Not claimed: no colour or animation spec from those products is adopted. Status icons stay the existing seat state dots.
+
 ## Interaction states audit, sidebar and seat view (source read at origin/main, not run)
 
 `HullRow` gives hover, selected and pressed (`Theme::list_row`), and focus ring plus tab stop only when `.focusable()` or `.track_focus()` is set. `Button` brings its own states. Gaps:
