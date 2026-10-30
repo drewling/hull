@@ -44,14 +44,14 @@ use hull_runtime::{
 use hull_runtime::{RoutineListItem, RoutineListPage};
 
 use crate::components::{empty_state, error_state, loading_state};
-use crate::shell::runtime_data::{
-    ProjectCommandError, ProjectLoadError, ProjectSelection, RuntimeProjectData,
-};
+#[cfg(debug_assertions)]
+use crate::shell::runtime_data::ProjectLoadError;
+#[cfg(debug_assertions)]
+use crate::shell::runtime_data::routines::RoutinePageLoadOutcome;
+use crate::shell::runtime_data::routines::RoutinesViewState;
+use crate::shell::runtime_data::{ProjectCommandError, ProjectSelection, RuntimeProjectData};
 use crate::{
-    shell::{
-        AppShell,
-        runtime_data::routines::{RoutinePageLoadOutcome, RoutinesViewState},
-    },
+    shell::AppShell,
     theme::{
         BODY_SIZE, DIALOG_WIDTH, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
         ROUTINE_NEXT_RUN_WIDTH, ROUTINE_SEAT_MAX_WIDTH, STATUS_DOT_SIZE, SURFACE_RADIUS,
