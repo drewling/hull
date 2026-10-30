@@ -92,13 +92,13 @@ Contract: `decision-runtime.md` "Review links on questions". Kinds are `url`, `p
 **Keyboard.** Rows are in the Tab order after the meta line and before the answer choices. Up and Down move between link rows, Enter or Space opens the confirm (url) or the opener (others). Esc in the confirm returns focus to the row. The existing 1 and 2 answer shortcuts and Cmd-Enter stay global and are not captured by link rows.
 
 **Confirm step (url only).** A small modal over the Inbox, `SURFACE_RADIUS`, 420 px wide, focus starts on "Open in browser" only when the host is plain ASCII, otherwise on Cancel.
-- Title: "Open this link?" (new copy, product-partner to confirm).
+- Title: "Open this link?" (final).
 - Body: label on one line, `text_muted`. Under it a bordered block with "Host" and the full host in `BODY_SIZE` monospace, then "Address" and the full URL wrapped, never truncated, `META_SIZE`.
-- Internationalised host: show both lines, "Host" (Unicode form) and "Punycode" (xn-- form), and a one-line warning in `status_waiting`: "This address uses non-English characters. Check the second line." (new copy, product-partner to confirm).
+- Internationalised host: show both lines, "Host" (Unicode form) and "Punycode" (xn-- form), and a one-line warning in `status_waiting`: "This address uses international characters. Check both forms." (final, product-partner).
 - Buttons right aligned: ghost "Cancel", primary "Open in browser". Confirmation is not remembered, so there is no "don't ask again".
 - Opening closes the modal and returns focus to the row. The question stays open and unanswered.
 
-**project_file.** Opens through the contract's safe opener, which exists only for allowlisted document types. When no safe opener is available the row is disabled: text and icon `text_faint`, no hover, tooltip "Can't open this file from here. Path: {relative path}" (new copy). Keep it in the tab order (focusable, not activatable) so a keyboard user hears the reason. The path is still shown so the user can find it.
+**project_file.** Opens through the contract's safe opener, which exists only for allowlisted document types. When no safe opener is available the row is disabled: text and icon `text_faint`, no hover, tooltip "Opening this file is not available yet." followed by the relative path. Keep it in the tab order (focusable, not activatable) so a keyboard user hears the reason. The path is still shown so the user can find it.
 
 **artifact.** Opens the existing evidence view. If the integrity check fails at open, the row shows the unavailable state below.
 
@@ -108,4 +108,4 @@ Contract: `decision-runtime.md` "Review links on questions". Kinds are `url`, `p
 
 **Evidence.** Spec only, no crop. Linear and Zeron have no link or attachment row I could capture from official public pages, and a mock of a mock is not acceptable, so I am not producing a SIMULATED crop unless asked. The row reuses the Inbox choice row proportions already in this file.
 
-New copy for product-partner to approve: "Review before answering", "Open this link?", "Open in browser", "Host", "Address", "Punycode", the non-English warning, "Can't open this file from here.", "Unavailable", "Show {n} more".
+Final copy (product-partner ruling): section "Review before answering". Type labels "Project file", "Artifact", "Website" (used in the accessibility label and tooltip, e.g. "Website, example.com"). Dialog "Open this link?", "Host", "Address", "Punycode", "Cancel", "Open in browser". International host warning "This address uses international characters. Check both forms." Disabled local file "Opening this file is not available yet." Missing or integrity failure "Unavailable". Failed open "Could not open this link. Try again." shown as a `status_error` META line inside the dialog (url) or under the row (others), the question stays answerable. Expansion "Show {n} more". The full destination stays in the accessible label, and the confirm always shows the full URL, never the label alone. The safe file opener stays conditional on researcher verification, with no unsafe fallback, so the disabled state is the default until it lands.
