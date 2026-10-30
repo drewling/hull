@@ -198,6 +198,7 @@ async fn recorded_usage_cli_is_local_paginated_truthful_and_project_authorized()
     for expected in [
         "Historical cache-field presence is unknown",
         "Older versions saved omitted cache counts as zero",
+        "Cost estimates treat omitted cache counters as zero",
         "not an invoice",
         "historical-catalog",
         "Recorded tokens:",
