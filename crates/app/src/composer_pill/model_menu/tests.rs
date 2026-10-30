@@ -68,7 +68,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                 ModelPickerChoice {
                     label: "Unavailable route".to_owned(),
                     detail: "Configuration changed".to_owned(),
-                    target: Some(SeatModelTarget::HostDefault),
+                    target: None,
                     selected: false,
                     disabled_reason: Some("Choose another model".to_owned()),
                 },
@@ -289,7 +289,11 @@ fn assert_keyboard_target_survives_loading(
                 cx,
             );
         });
-        assert_eq!(menu.read(cx).selected, menu.read(cx).choices.len());
+        assert_eq!(
+            menu.read(cx).selected,
+            1,
+            "saved model stays highlighted while routes are loading"
+        );
         let loaded_choices = view.read(cx).props.model_choices.clone();
         menu.update(cx, |menu, cx| {
             menu.update_contents(loaded_choices, None, cx);
