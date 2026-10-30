@@ -31,6 +31,7 @@ use hull_runtime::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    components::error_state,
     shell::runtime_data::HullConversationController,
     theme::{
         BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE,
@@ -42,6 +43,8 @@ use crate::{
 const APPROX_CHARS_PER_LINE: usize = 72;
 const MIN_COMPOSER_LINES: usize = 3;
 const MAX_COMPOSER_LINES: usize = 10;
+const DRAFT_SAVE_WARNING: &str =
+    "Hull could not save this draft. Keep a copy before closing the app.";
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum HistoryLoad {
@@ -67,7 +70,7 @@ pub(crate) struct HullConversationView {
     list: ListState,
     history_load: HistoryLoad,
     sending: bool,
-    error: Option<String>,
+    draft_save_error: Option<String>,
     load_task: Option<Task<()>>,
     send_task: Option<Task<()>>,
     draft_save_task: Option<Task<()>>,
@@ -80,6 +83,7 @@ pub(crate) struct HullConversationView {
     stream_sequence: u64,
     partial_text: HashMap<CommandId, String>,
     local_errors: HashSet<CommandId>,
+    stream_unavailable: HashSet<CommandId>,
     stream_generation: u64,
     stream_reconciling: HashSet<CommandId>,
     stream_task: Option<Task<()>>,
@@ -102,7 +106,6 @@ impl HullConversationView {
         let focus = cx.focus_handle().tab_stop(true);
         let editor_subscription = cx.subscribe(&editor, move |this, _, event, cx| match event {
             InputEvent::Change => {
-                this.error = None;
                 this.save_draft(cx);
                 cx.notify();
             }
@@ -120,7 +123,7 @@ impl HullConversationView {
             list: ListState::new(0, ListAlignment::Top, px(180.)),
             history_load: HistoryLoad::Loading,
             sending: false,
-            error: None,
+            draft_save_error: None,
             load_task: None,
             send_task: None,
             draft_save_task: None,
@@ -133,6 +136,7 @@ impl HullConversationView {
             stream_sequence: 0,
             partial_text: HashMap::new(),
             local_errors: HashSet::new(),
+            stream_unavailable: HashSet::new(),
             stream_generation: 0,
             stream_reconciling: HashSet::new(),
             stream_task: None,
@@ -195,9 +199,8 @@ impl HullConversationView {
                                 .update(cx, |editor, cx| editor.set_value(draft.text, window, cx));
                         });
                     }
-                    Err(error) => {
+                    Err(_) => {
                         this.history_load = HistoryLoad::Failed;
-                        this.error = Some(format!("Could not load Hull chat: {error}"));
                     }
                 }
                 cx.notify();
@@ -214,8 +217,7 @@ impl HullConversationView {
             return;
         }
         let Some(revision) = self.draft_revision.checked_add(1) else {
-            self.error =
-                Some("Hull could not save this draft. Keep a copy before closing the app.".into());
+            self.draft_save_error = Some(DRAFT_SAVE_WARNING.to_owned());
             return;
         };
         self.draft_revision = revision;
@@ -224,12 +226,14 @@ impl HullConversationView {
         self.draft_save_task = Some(cx.spawn(async move |this, cx| {
             let result = save.await;
             let _ = this.update(cx, |this, cx| {
-                if revision == this.draft_revision && result.is_err() {
-                    this.error = Some(
-                        "Hull could not save this draft. Keep a copy before closing the app."
-                            .into(),
-                    );
-                    cx.notify();
+                if revision == this.draft_revision {
+                    if result.is_err() {
+                        this.draft_save_error = Some(DRAFT_SAVE_WARNING.to_owned());
+                        cx.notify();
+                    } else if this.draft_save_error.as_deref() == Some(DRAFT_SAVE_WARNING) {
+                        this.draft_save_error = None;
+                        cx.notify();
+                    }
                 }
             });
         }));
@@ -262,12 +266,12 @@ impl HullConversationView {
         self.stream_generation = self.stream_generation.wrapping_add(1);
         let generation = self.stream_generation;
         self.stream_reconciling.remove(&command);
+        self.stream_unavailable.remove(&command);
         self.local_errors.remove(&command);
         self.start_stream(command, events, generation, cx);
         self.cancellation = Some(cancellation.clone());
         self.stop_requested_for = None;
         self.sending = true;
-        self.error = None;
         self.turns.push(HostConversationTurn {
             command_id: command,
             user_text: text.clone(),
@@ -443,9 +447,8 @@ impl HullConversationView {
             return;
         }
         self.stream_reconciling.remove(&command);
-        if self.local_errors.remove(&command) {
-            self.error = None;
-        }
+        self.stream_unavailable.remove(&command);
+        self.local_errors.remove(&command);
         if turn.state == HostConversationTurnState::Completed {
             self.partial_text.remove(&command);
         } else if !self.streaming_text.is_empty() {
@@ -523,7 +526,7 @@ impl HullConversationView {
                     self.accept_settled_turn(command, turn);
                 }
             }
-            Err(error) => {
+            Err(_error) => {
                 let durable_turn = self.turns.iter().find(|turn| turn.command_id == command);
                 let completed = durable_turn.is_some_and(|turn| {
                     turn.command_id == command && turn.state == HostConversationTurnState::Completed
@@ -560,9 +563,6 @@ impl HullConversationView {
                 self.local_errors.insert(command);
                 self.stream_reconciling.insert(command);
                 self.refresh_turn_row(command);
-                self.error = Some(format!(
-                    "Hull could not confirm this message's outcome: {error}. Your input is kept; it was not automatically resent."
-                ));
             }
         }
         cx.notify();
@@ -595,6 +595,7 @@ impl HullConversationView {
         let copied_command = self.copied_command;
         let partial_text = self.partial_text.clone();
         let local_errors = self.local_errors.clone();
+        let stream_unavailable = self.stream_unavailable.clone();
         let stream_reconciling = self.stream_reconciling.clone();
         let streaming_command = self.streaming_command;
         let streaming_text = self.streaming_text.clone();
@@ -614,6 +615,8 @@ impl HullConversationView {
                             &weak,
                             copied_command == Some(turn.command_id),
                             local_errors.contains(&turn.command_id),
+                            local_errors.contains(&turn.command_id)
+                                || stream_unavailable.contains(&turn.command_id),
                             (turn.state == HostConversationTurnState::Pending
                                 && streaming_command == Some(turn.command_id)
                                 && !stream_reconciling.contains(&turn.command_id)
@@ -863,7 +866,6 @@ async fn reconcile_stream(
     cx: &mut gpui::AsyncApp,
 ) -> ReconcileResult {
     let history = controller.load().await;
-    let history_error = history.as_ref().err().map(ToString::to_string);
     let history_turn = history
         .ok()
         .and_then(|history| history.into_iter().find(|turn| turn.command_id == command));
@@ -872,8 +874,8 @@ async fn reconcile_stream(
         HistoryAction::Poll(turn) => {
             let _ = view.update(cx, |view, cx| {
                 if view.streaming_command == Some(command) && view.stream_generation == generation {
+                    view.stream_unavailable.remove(&command);
                     view.replace_turn(turn);
-                    view.error = None;
                     cx.notify();
                 }
             });
@@ -882,14 +884,12 @@ async fn reconcile_stream(
         HistoryAction::Replace(turn) => turn,
         HistoryAction::ShowUnavailable => {
             let _ = view.update(cx, |view, cx| {
-            if view.streaming_command == Some(command) && view.stream_generation == generation {
-                view.error = Some(history_error.map_or_else(
-                    || "Hull could not find this reply in conversation history. It has not been resent.".to_owned(),
-                    |error| format!("Hull could not refresh this reply. It has not been resent: {error}"),
-                ));
-                cx.notify();
-            }
-        });
+                if view.streaming_command == Some(command) && view.stream_generation == generation {
+                    view.stream_unavailable.insert(command);
+                    view.refresh_turn_row(command);
+                    cx.notify();
+                }
+            });
             return ReconcileResult::Unavailable;
         }
     };
@@ -910,6 +910,7 @@ fn render_turn(
     weak: &gpui::WeakEntity<HullConversationView>,
     copied: bool,
     local_error: bool,
+    retry_status: bool,
     response_text: Option<(String, bool)>,
 ) -> gpui::Div {
     div()
@@ -934,8 +935,8 @@ fn render_turn(
             this.child(render_response(turn, theme, weak, copied, response))
         })
         .when_some(
-            render_turn_status(turn, theme, weak, local_error),
-            |this, status| this.child(status),
+            render_turn_status(turn, theme, weak, local_error, retry_status),
+            gpui::ParentElement::child,
         )
 }
 
@@ -981,7 +982,7 @@ fn render_response(
                             .label(if copied { "Copied" } else { "Copy" })
                             .small()
                             .ghost()
-                            .when(!copied, |button| button.tooltip("Copy answer"))
+                            .when(!copied, |button| button.tooltip("Copy"))
                             .on_click({
                                 let weak = weak.clone();
                                 move |_, _, cx| {
@@ -1002,9 +1003,10 @@ fn render_turn_status(
     theme: &Theme,
     weak: &gpui::WeakEntity<HullConversationView>,
     local_error: bool,
+    retry_status: bool,
 ) -> Option<gpui::Div> {
-    let has_status = (turn.state == HostConversationTurnState::Pending && !local_error)
-        || local_error
+    let has_status = turn.state == HostConversationTurnState::Pending
+        || retry_status
         || turn.state == HostConversationTurnState::Uncertain
         || turn.state == HostConversationTurnState::Failed;
     if !has_status {
@@ -1031,7 +1033,7 @@ fn render_turn_status(
                     )
                 },
             )
-            .when(local_error, |this| {
+            .when(retry_status, |this| {
                 this.child(
                     div()
                         .flex()
@@ -1045,7 +1047,7 @@ fn render_turn_status(
                         )
                         .child(
                             Button::new(format!("hull-refresh-status-{}", turn.command_id))
-                                .label("Retry status check")
+                                .label("Check again")
                                 .small()
                                 .ghost()
                                 .on_click({
@@ -1072,10 +1074,11 @@ fn render_turn_status(
                     div()
                         .text_size(px(META_SIZE))
                         .text_color(theme.status_error)
-                        .child(turn.failure.clone().unwrap_or_else(|| {
-                            "Hull could not complete this reply. Try sending a new message."
-                                .to_owned()
-                        })),
+                        .child(
+                            turn.failure
+                                .clone()
+                                .unwrap_or_else(|| "Could not complete the reply.".to_owned()),
+                        ),
                 )
             }),
     )
@@ -1109,8 +1112,9 @@ mod tests {
             .expect("test Runtime starts");
         let controller = HullConversationController::new(runtime, executor.handle().clone());
         let command = CommandId::new();
-        let copy_id = format!("hull-copy-{command}");
-        let partial_id = format!("hull-unconfirmed-partial-{command}");
+        let copy_id: &'static str = Box::leak(format!("hull-copy-{command}").into_boxed_str());
+        let partial_id: &'static str =
+            Box::leak(format!("hull-unconfirmed-partial-{command}").into_boxed_str());
         let (host, window) = test_cx.add_window_view(|window, cx| {
             let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
             view.update(cx, |view, _| {
@@ -1131,8 +1135,8 @@ mod tests {
 
         window.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(800.)));
         window.run_until_parked();
-        assert!(window.debug_bounds(&partial_id).is_some());
-        assert!(window.debug_bounds(&copy_id).is_none());
+        assert!(window.debug_bounds(partial_id).is_some());
+        assert!(window.debug_bounds(copy_id).is_none());
         assert!(window.update(|_, cx| {
             host.read(cx)
                 .view
@@ -1208,7 +1212,7 @@ mod tests {
                 view.editor.update(cx, |editor, cx| {
                     editor.set_value("newer draft", window, cx);
                 });
-                view.error = Some("unrelated notice".into());
+                view.draft_save_error = Some(DRAFT_SAVE_WARNING.to_owned());
                 view.turns.push(HostConversationTurn {
                     command_id: second,
                     user_text: "second message".into(),
@@ -1230,7 +1234,7 @@ mod tests {
             (
                 view.editor.read(cx).value().to_string(),
                 view.unread,
-                view.error.clone(),
+                view.draft_save_error.clone(),
                 view.local_errors.contains(&second),
             )
         });
@@ -1239,7 +1243,7 @@ mod tests {
             (
                 "newer draft".to_owned(),
                 true,
-                Some("unrelated notice".to_owned()),
+                Some(DRAFT_SAVE_WARNING.to_owned()),
                 false,
             )
         );

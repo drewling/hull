@@ -16,6 +16,7 @@ pub(crate) struct HullConversationController {
 }
 
 impl HullConversationController {
+    #[cfg(test)]
     pub(crate) fn new(runtime: Runtime, executor: Handle) -> Self {
         Self {
             runtime,
