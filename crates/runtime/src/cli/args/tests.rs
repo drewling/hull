@@ -183,7 +183,15 @@ fn parser_accepts_presence_transitions_and_briefing() {
         parse_args(&["briefing".into(), "--json".into()]).unwrap(),
         CliRequest {
             json: true,
-            command: CliCommand::Briefing,
+            command: CliCommand::Briefing { cursor: None },
+        }
+    );
+    assert_eq!(
+        parse_args(&["briefing".into(), "--cursor".into(), "opaque-cursor".into(),])
+            .unwrap()
+            .command,
+        CliCommand::Briefing {
+            cursor: Some("opaque-cursor".into()),
         }
     );
     assert!(parse_args(&["presence".into(), "set".into(), "maybe".into()]).is_err());

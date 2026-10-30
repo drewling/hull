@@ -2,8 +2,8 @@
 
 use crate::{ProviderRequestDefaults, SeatTurnLimit};
 use hull_core::{
-    Actor, AnswerOrigin, ArtifactRef, AttemptId, AwayIntervalId, CommandId, ContentBlock,
-    ContentHash, DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind,
+    Actor, AnswerOrigin, ArtifactRef, AttemptId, AwayIntervalId, BriefingCursor, CommandId,
+    ContentBlock, ContentHash, DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind,
     DecisionResponsePayload, DecisionValue, DeliveryPolicy, HeldDeliveryId, HeldDeliveryReason,
     HeldDeliverySource, Message, MessageId, MissionId, Occurrence, OccurrenceDisposition,
     OccurrenceId, OccurrenceKey, OccurrenceTiming, PresenceMode, ProjectId, ProjectRelativePath,
@@ -152,7 +152,9 @@ pub enum CliCommand {
     PresenceSet {
         mode: PresenceMode,
     },
-    Briefing,
+    Briefing {
+        cursor: Option<String>,
+    },
     VoiceInstall,
 }
 
@@ -445,7 +447,9 @@ pub async fn execute_with_cancellation(
         | CliCommand::RoutineRunNow { .. }) => execute_routine(runtime, project, command).await,
         CliCommand::Inbox => inbox(runtime, project).await,
         CliCommand::PresenceSet { mode } => presence::set(runtime, *mode).await,
-        CliCommand::Briefing => presence::briefing(runtime, project).await,
+        CliCommand::Briefing { cursor } => {
+            presence::briefing(runtime, project, cursor.as_deref()).await
+        }
         CliCommand::InboxAnswer {
             decision,
             option,
