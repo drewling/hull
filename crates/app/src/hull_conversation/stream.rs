@@ -1,0 +1,224 @@
+use hull_core::CommandId;
+use hull_runtime::{
+    HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationTurn,
+    HostConversationTurnState,
+};
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct StreamSnapshot {
+    pub command: CommandId,
+    pub generation: u64,
+    pub last_sequence: u64,
+    pub reconciling: bool,
+}
+
+pub(super) enum StreamAction {
+    Ignore,
+    Append(String),
+    Reconcile,
+    Settle(HostConversationTurn),
+}
+
+pub(super) fn reduce_event(
+    mut snapshot: StreamSnapshot,
+    active_generation: u64,
+    event: HostConversationStreamEvent,
+) -> (StreamSnapshot, StreamAction) {
+    if snapshot.generation != active_generation || event.command_id != snapshot.command {
+        return (snapshot, StreamAction::Ignore);
+    }
+
+    match event.update {
+        HostConversationStreamUpdate::TurnSettled(turn) if turn.command_id == snapshot.command => {
+            snapshot.last_sequence = snapshot.last_sequence.max(event.sequence);
+            (snapshot, StreamAction::Settle(turn))
+        }
+        HostConversationStreamUpdate::TurnSettled(_) => (snapshot, StreamAction::Ignore),
+        HostConversationStreamUpdate::ReconcileRequired => {
+            snapshot.reconciling = true;
+            (snapshot, StreamAction::Reconcile)
+        }
+        HostConversationStreamUpdate::TextDelta(_) if event.sequence <= snapshot.last_sequence => {
+            (snapshot, StreamAction::Ignore)
+        }
+        HostConversationStreamUpdate::TextDelta(_)
+            if event.sequence != snapshot.last_sequence.saturating_add(1) =>
+        {
+            snapshot.reconciling = true;
+            (snapshot, StreamAction::Reconcile)
+        }
+        HostConversationStreamUpdate::TextDelta(_) if snapshot.reconciling => {
+            (snapshot, StreamAction::Ignore)
+        }
+        HostConversationStreamUpdate::TextDelta(text) => {
+            snapshot.last_sequence = event.sequence;
+            (snapshot, StreamAction::Append(text))
+        }
+    }
+}
+
+pub(super) fn reduce_lag(mut snapshot: StreamSnapshot) -> (StreamSnapshot, StreamAction) {
+    snapshot.reconciling = true;
+    (snapshot, StreamAction::Reconcile)
+}
+
+pub(super) enum HistoryAction {
+    Poll(HostConversationTurn),
+    Replace(HostConversationTurn),
+    ShowUnavailable,
+}
+
+pub(super) fn reduce_history(result: Result<Option<HostConversationTurn>, ()>) -> HistoryAction {
+    match result {
+        Ok(Some(turn)) if turn.state == HostConversationTurnState::Pending => {
+            HistoryAction::Poll(turn)
+        }
+        Ok(Some(turn)) => HistoryAction::Replace(turn),
+        Ok(None) | Err(()) => HistoryAction::ShowUnavailable,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn command(_seed: &str) -> CommandId {
+        CommandId::new()
+    }
+
+    fn turn(command_id: CommandId, state: HostConversationTurnState) -> HostConversationTurn {
+        HostConversationTurn {
+            command_id,
+            user_text: "hi".into(),
+            assistant_text: Some("hello".into()),
+            state,
+            failure: None,
+        }
+    }
+
+    fn event(
+        command_id: CommandId,
+        sequence: u64,
+        update: HostConversationStreamUpdate,
+    ) -> HostConversationStreamEvent {
+        HostConversationStreamEvent {
+            command_id,
+            sequence,
+            update,
+        }
+    }
+
+    #[test]
+    fn interleaved_and_stale_stream_events_do_not_change_the_active_turn() {
+        let active = command("active");
+        let other = command("other");
+        let snapshot = StreamSnapshot {
+            command: active,
+            generation: 4,
+            last_sequence: 0,
+            reconciling: false,
+        };
+
+        let (next, action) = reduce_event(
+            snapshot,
+            4,
+            event(
+                other,
+                1,
+                HostConversationStreamUpdate::TextDelta("wrong".into()),
+            ),
+        );
+        assert!(matches!(action, StreamAction::Ignore));
+        assert_eq!(next.last_sequence, 0);
+
+        let (_, action) = reduce_event(
+            snapshot,
+            5,
+            event(
+                active,
+                1,
+                HostConversationStreamUpdate::TextDelta("stale".into()),
+            ),
+        );
+        assert!(matches!(action, StreamAction::Ignore));
+    }
+
+    #[test]
+    fn duplicate_deltas_are_ignored_and_gaps_reconcile_before_later_text() {
+        let id = command("gap");
+        let snapshot = StreamSnapshot {
+            command: id,
+            generation: 1,
+            last_sequence: 1,
+            reconciling: false,
+        };
+
+        let (_, action) = reduce_event(
+            snapshot,
+            1,
+            event(
+                id,
+                1,
+                HostConversationStreamUpdate::TextDelta("duplicate".into()),
+            ),
+        );
+        assert!(matches!(action, StreamAction::Ignore));
+
+        let (snapshot, action) = reduce_event(
+            snapshot,
+            1,
+            event(id, 3, HostConversationStreamUpdate::TextDelta("gap".into())),
+        );
+        assert!(matches!(action, StreamAction::Reconcile));
+        assert!(snapshot.reconciling);
+
+        let (snapshot, action) = reduce_event(
+            snapshot,
+            1,
+            event(
+                id,
+                4,
+                HostConversationStreamUpdate::TurnSettled(turn(
+                    id,
+                    HostConversationTurnState::Completed,
+                )),
+            ),
+        );
+        assert!(matches!(action, StreamAction::Settle(_)));
+        assert_eq!(snapshot.last_sequence, 4);
+    }
+
+    #[test]
+    fn lagged_replay_polls_pending_then_replaces_with_terminal_history() {
+        let id = command("replay");
+        let snapshot = StreamSnapshot {
+            command: id,
+            generation: 2,
+            last_sequence: 0,
+            reconciling: false,
+        };
+        let (snapshot, action) = reduce_lag(snapshot);
+        assert!(snapshot.reconciling);
+        assert!(matches!(action, StreamAction::Reconcile));
+        assert!(matches!(
+            reduce_history(Ok(Some(turn(id, HostConversationTurnState::Pending)))),
+            HistoryAction::Poll(_)
+        ));
+        assert!(matches!(
+            reduce_history(Ok(Some(turn(id, HostConversationTurnState::Completed)))),
+            HistoryAction::Replace(_)
+        ));
+    }
+
+    #[test]
+    fn unavailable_or_missing_history_is_recoverable_not_success() {
+        assert!(matches!(
+            reduce_history(Err(())),
+            HistoryAction::ShowUnavailable
+        ));
+        assert!(matches!(
+            reduce_history(Ok(None)),
+            HistoryAction::ShowUnavailable
+        ));
+    }
+}

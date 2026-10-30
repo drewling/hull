@@ -45,6 +45,23 @@ impl HullConversationView {
                         })),
                 )
             })
+            .when(
+                self.streaming_command
+                    .is_some_and(|command| self.stream_reconciling.contains(&command))
+                    && self.error.is_some(),
+                |content| {
+                    content.child(
+                        Button::new("hull-chat-retry-status")
+                            .label("Retry status check")
+                            .small()
+                            .outline()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.error = None;
+                                cx.notify();
+                            })),
+                    )
+                },
+            )
             .child(
                 div()
                     .w_full()
