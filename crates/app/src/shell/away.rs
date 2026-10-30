@@ -211,6 +211,50 @@ impl AwayUiState {
 const BRIEFING_LOAD_ERROR: &str = "Could not load what happened while you were away.";
 
 impl AppShell {
+    #[cfg(test)]
+    pub(super) fn prepare_failed_away_capture_for_test(&mut self) {
+        let fixture = AwayCaptureData::new(AwayCaptureScenario::Failed)
+            .expect("failed Away capture fixture has fixed timestamps");
+        self.capture_mode = true;
+        self.destination = AppDestination::AwayBriefing;
+        self.away.return_destination = Some(AppDestination::ProjectHome);
+        self.away.returned_interval = ReturnedIntervalState::Checked;
+        self.away.capture_scenario = Some(AwayCaptureScenario::Failed);
+        self.away.capture_project = Some(fixture.project);
+        self.away.capture_interval = Some(fixture.interval);
+        self.away.briefing_error = Some(BRIEFING_LOAD_ERROR.to_owned());
+        self.away.focus_done_pending = true;
+    }
+
+    #[cfg(test)]
+    pub(super) fn prepare_partial_away_capture_for_test(&mut self) {
+        let fixture = AwayCaptureData::new(AwayCaptureScenario::Partial)
+            .expect("partial Away capture fixture has fixed timestamps");
+        self.capture_mode = true;
+        self.destination = AppDestination::AwayBriefing;
+        self.away.return_destination = Some(AppDestination::ProjectHome);
+        self.away.capture_scenario = Some(AwayCaptureScenario::Partial);
+        self.away.capture_project = Some(fixture.project);
+        self.away.capture_interval = Some(fixture.interval.clone());
+        self.away.context =
+            hull_runtime::DecisionReadContext::for_local_user(vec![fixture.project]).ok();
+        self.away.interval = Some(fixture.interval);
+        self.away.items = fixture.items;
+        self.away.next = Some(BriefingCursor::from_encoded("capture-next".to_owned()));
+        self.away.briefing_error = Some(BRIEFING_LOAD_ERROR.to_owned());
+        self.away.focus_done_pending = true;
+    }
+
+    #[cfg(test)]
+    pub(super) fn away_capture_retry_loaded_rows_for_test(&self) -> bool {
+        self.away.items.len() == 4 && self.away.briefing_error.is_none()
+    }
+
+    #[cfg(test)]
+    pub(super) fn away_capture_page_loading_for_test(&self) -> bool {
+        self.away.page_loading
+    }
+
     pub(super) fn initialize_away_capture(&mut self) {
         if !self.capture_mode {
             return;
@@ -601,10 +645,11 @@ impl AppShell {
         self.load_away_briefing(data, interval, Some(cursor), true, cx);
     }
 
-    fn retry_away_briefing(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn retry_away_briefing(&mut self, cx: &mut Context<Self>) {
         if self.capture_mode {
             match self.away.capture_scenario {
                 Some(AwayCaptureScenario::Failed) => {
+                    self.away.focus_done_pending = true;
                     self.away.capture_scenario = Some(AwayCaptureScenario::Rows);
                     self.away.briefing_error = None;
                     self.away.interval = self.away.capture_interval.clone();
@@ -618,7 +663,9 @@ impl AppShell {
                     return;
                 }
                 Some(AwayCaptureScenario::Partial) => {
+                    self.away.focus_done_pending = true;
                     self.request_more_away_capture(cx);
+                    cx.notify();
                     return;
                 }
                 _ => {}
@@ -629,6 +676,8 @@ impl AppShell {
             cx.notify();
             return;
         };
+        // Retry removes the focused control while loading, so keep keyboard focus on Done.
+        self.away.focus_done_pending = true;
         let Some(interval) = self.away.interval.as_ref().map(|interval| interval.id) else {
             self.away.returned_interval = ReturnedIntervalState::Unchecked;
             self.away.briefing_error = None;
@@ -647,6 +696,7 @@ impl AppShell {
             !self.away.items.is_empty(),
             cx,
         );
+        cx.notify();
     }
 
     fn request_more_away_capture(&mut self, cx: &mut Context<Self>) {
