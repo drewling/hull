@@ -189,6 +189,7 @@ fn record_tooltip(reason: &str, shortcut: Option<&str>, enabled: bool) -> String
 fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyElement> {
     let handler = spec.handler?;
     let id = format!("{}.{}", props.id_prefix, spec.suffix);
+    let tooltip_id = format!("{id}.tooltip");
     let tooltip = if spec.show_shortcut {
         record_tooltip(
             &spec.tooltip,
@@ -205,7 +206,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     };
     let key_handler = active_handler.clone();
     let mut control = Button::new(id.clone())
-        .accessibility_id(id)
+        .accessibility_id(id.clone())
         .accessibility_label(spec.label)
         .icon(spec.icon)
         .size(px(COMPOSER_ACTION_SIZE))
@@ -247,7 +248,11 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         control = control.text_color(color);
     }
     let control = if spec.suffix == "voice-record" {
-        div().tooltip(tooltip).child(control).into_any_element()
+        div()
+            .id(tooltip_id)
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .child(control)
+            .into_any_element()
     } else {
         control.tooltip(tooltip).into_any_element()
     };
