@@ -177,7 +177,7 @@ fn command_palette_learned_entry_focuses_scope_after_mount(test_cx: &mut gpui::T
                 .focused(cx)
                 .as_ref()
                 .is_some_and(|focused| focused == &update)
-        )
+        );
     });
     window.simulate_keystrokes("tab");
     window.update(|window, cx| {
