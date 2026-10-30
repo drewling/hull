@@ -449,6 +449,18 @@ pub async fn execute_with_cancellation(
         command @ (CliCommand::PresenceSet { .. } | CliCommand::Briefing { .. }) => {
             execute_presence(runtime, project, command).await
         }
+        command @ CliCommand::InboxAnswer { .. } => {
+            execute_inbox_answer(runtime, project, command).await
+        }
+    }
+}
+
+async fn execute_inbox_answer(
+    runtime: &Runtime,
+    project: ProjectId,
+    command: &CliCommand,
+) -> Result<Value, CliError> {
+    match command {
         CliCommand::InboxAnswer {
             decision,
             option,
@@ -463,6 +475,7 @@ pub async fn execute_with_cancellation(
             ))
             .await
         }
+        _ => Err(CliError("unsupported inbox answer command dispatch".into())),
     }
 }
 
