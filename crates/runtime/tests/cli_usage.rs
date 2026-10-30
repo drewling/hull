@@ -99,11 +99,7 @@ fn seed_reports(data: &Path, project: ProjectId, seat: SeatId) {
                         micros: 100,
                         currency: hull_core::CurrencyCode::new("USD").unwrap(),
                     }),
-                    status: if key == "b" {
-                        UsageStatus::Estimated
-                    } else {
-                        UsageStatus::Unknown
-                    },
+                    status: UsageStatus::Estimated,
                     terminal_reason: TerminalReason::Completed,
                 },
                 fence,
