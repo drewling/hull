@@ -41,6 +41,29 @@ Annotated crop on real Zeron frames: `~/.jcode/scratch/sbs/chat-running-annotate
 
 "Stopped" is final copy from product-partner. Every other word already exists.
 
+## Context usage and compaction (seat view and Hull chat)
+
+Annotated crop on real Zeron frames (context-usage): `~/.jcode/scratch/sbs/context-indicator-annotated.png`. Spec only. Claude Code Desktop has a similar glance control, with no cache-hit readout, and Hull matches that. The detailed breakdown stays in the existing /context inspector.
+
+| State | Control under the composer, right | Tooltip |
+|---|---|---|
+| Normal (under 80 percent) | 16 px ring and the percent, `text_muted` | "Context window", "{used} / {limit} tokens", "{n} tokens remaining", muted "Latest completed report" |
+| Near limit (80 to 94 percent) | ring and percent in `status_waiting` | same |
+| At limit (95 percent and over) | ring and percent in `status_error` | same |
+| Compacted | unchanged ring, which follows the next report | transcript row, see below |
+| Not reported | empty ring and an en dash, `text_muted` | "Context usage not reported by this harness yet" |
+
+Rules:
+- **Not reported is never zero.** Zero percent is a measurement. If no report exists, or the first report after compaction has not arrived, show the not-reported state.
+- **Latest completed report only.** Never per turn and never live. The tooltip says so in its third line. No cache-token or hit-rate line, per the cache-token plan.
+- **Colour is never the only cue.** The percent stays printed in every state. Thresholds use existing `status_waiting` and `status_error`, no new tokens.
+- **Compaction.** A centred, muted `META_SIZE` divider row in the transcript: "Context compacted" with the time. Nothing is claimed about what was dropped. It is a row in the transcript, not a toast.
+- **Keyboard.** The control is a tab stop after the composer actions, Enter opens the /context inspector, tooltip shows on focus as well as hover. Accessible label "Context window, {percent} percent used" or "Context window, not reported".
+- **Placement.** Seat view composer and Hull chat composer use the same control and the same position. It sits outside the text field so it never overlaps typed text.
+- **Reference.** zeron `docs/screenshots/context-usage/` (normal, near capacity, unavailable). Learn pattern only.
+
+New words to confirm: "Context compacted", "Latest completed report". "Context window" and the not-reported sentence follow Zeron's wording, flag if product-partner wants different copy.
+
 ## Later, when routing exists
 
 Intended, not implemented: authorized project/pod/seat delegation, actionable routing rows with live status and unavailable-target handling, a "Waiting in Inbox" row, a real-step status chip and Loader mark. Reuse existing project authorization, work receipts and Inbox rather than treating a registered project as authority. Cmd-K "Go to Hull" and a View menu item are intended follow-ups, not current behavior.
