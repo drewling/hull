@@ -888,7 +888,7 @@ fn render_row(
         selected,
         undo,
         notice,
-        separator_before: row.separator_before,
+        separator_before,
     };
     render_row_actions(
         result,
