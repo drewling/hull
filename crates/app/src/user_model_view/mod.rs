@@ -198,6 +198,7 @@ impl UserModelView {
         self.bundle
             .as_ref()
             .is_some_and(|bundle| bundle.snapshot.active_revision.is_none())
+            && !self.shows_import_panel()
     }
 
     fn has_import_tab_stop(&self) -> bool {

@@ -294,6 +294,39 @@ fn tab_from_update_reaches_import_when_nothing_is_learned(test_cx: &mut gpui::Te
 }
 
 #[gpui::test]
+fn first_import_error_has_one_keyboard_import_target(test_cx: &mut gpui::TestAppContext) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            let bundle = view.bundle.as_ref().expect("the fresh model loads");
+            assert!(bundle.snapshot.active_revision.is_none());
+            view.import_panel.error = Some("The selected file could not be read.".into());
+            assert!(view.shows_import_panel());
+            assert!(
+                !view.shows_empty_import_action(),
+                "the empty-state CTA must not duplicate the panel Import control"
+            );
+            assert!(view.has_import_tab_stop());
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    tab_past_update(&host, window);
+    assert_import_focused(&host, window);
+    press_enter(window);
+    window.update(|_, cx| {
+        assert!(
+            host.read(cx).view.read(cx).import_panel.picker_open,
+            "Enter activates the sole Import control while the first import has an error"
+        );
+    });
+}
+
+#[gpui::test]
 fn tab_skips_unmounted_import_and_leaves_loading_state(test_cx: &mut gpui::TestAppContext) {
     let fixture = fixture();
     let (host, window) = open_page(test_cx, &fixture.data);
