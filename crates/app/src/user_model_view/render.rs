@@ -327,7 +327,7 @@ impl UserModelView {
                         div()
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
-                            .accessibility_label(format!("{label}: {state}"))
+                            .aria_label(format!("{label}: {state}"))
                             .child(state),
                     )
                 });
