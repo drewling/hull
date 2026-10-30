@@ -25,6 +25,34 @@ impl HullConversationView {
             .flex()
             .flex_col()
             .gap(px(spacing::SM))
+            .child(self.render_composer_status(theme, cx))
+            .child(
+                div()
+                    .w_full()
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded(px(SURFACE_RADIUS))
+                    .bg(theme.raised)
+                    .p(px(spacing::SM))
+                    .child(
+                        Textarea::new(&self.editor)
+                            .w_full()
+                            .disabled(self.history_load != HistoryLoad::Ready)
+                            .h(px(editor_height))
+                            .text_size(px(COMPOSER_INPUT_SIZE))
+                            .appearance(false)
+                            .bordered(false),
+                    ),
+            )
+            .child(self.render_composer_actions(theme, action_disabled, cx))
+    }
+
+    fn render_composer_status(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
             .when_some(self.error.clone(), |this, text| {
                 this.child(
                     div()
@@ -62,74 +90,62 @@ impl HullConversationView {
                     )
                 },
             )
+    }
+
+    fn render_composer_actions(
+        &self,
+        theme: &Theme,
+        action_disabled: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
             .child(
                 div()
-                    .w_full()
-                    .border_1()
-                    .border_color(theme.border)
-                    .rounded(px(SURFACE_RADIUS))
-                    .bg(theme.raised)
-                    .p(px(spacing::SM))
-                    .child(
-                        Textarea::new(&self.editor)
-                            .w_full()
-                            .disabled(self.history_load != HistoryLoad::Ready)
-                            .h(px(editor_height))
-                            .text_size(px(COMPOSER_INPUT_SIZE))
-                            .appearance(false)
-                            .bordered(false),
-                    ),
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Enter to send · Shift+Enter for a new line"),
             )
             .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("Enter to send · Shift+Enter for a new line"),
-                    )
-                    .child(
-                        Button::new("hull-chat-send")
-                            .icon(if self.sending {
-                                IconName::Square
-                            } else {
-                                IconName::ArrowUp
-                            })
-                            .accessibility_label(if self.sending {
-                                "Stop response"
-                            } else {
-                                "Send message to Hull"
-                            })
-                            .tooltip(if self.sending {
-                                "Stop (Esc)"
-                            } else {
-                                "Send message to Hull"
-                            })
-                            .size(px(COMPOSER_ACTION_SIZE))
-                            .rounded_full()
-                            .bg(if action_disabled {
-                                theme.selected
-                            } else {
-                                theme.accent
-                            })
-                            .text_color(if action_disabled {
-                                theme.text_muted
-                            } else {
-                                theme.on_accent
-                            })
-                            .disabled(action_disabled)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if this.sending {
-                                    this.stop(cx);
-                                } else {
-                                    this.submit(cx);
-                                }
-                            })),
-                    ),
+                Button::new("hull-chat-send")
+                    .icon(if self.sending {
+                        IconName::Square
+                    } else {
+                        IconName::ArrowUp
+                    })
+                    .accessibility_label(if self.sending {
+                        "Stop response"
+                    } else {
+                        "Send message to Hull"
+                    })
+                    .tooltip(if self.sending {
+                        "Stop (Esc)"
+                    } else {
+                        "Send message to Hull"
+                    })
+                    .size(px(COMPOSER_ACTION_SIZE))
+                    .rounded_full()
+                    .bg(if action_disabled {
+                        theme.selected
+                    } else {
+                        theme.accent
+                    })
+                    .text_color(if action_disabled {
+                        theme.text_muted
+                    } else {
+                        theme.on_accent
+                    })
+                    .disabled(action_disabled)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.sending {
+                            this.stop(cx);
+                        } else {
+                            this.submit(cx);
+                        }
+                    })),
             )
     }
 }
