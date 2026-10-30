@@ -634,7 +634,8 @@ impl HullConversationView {
                 .flex()
                 .flex_wrap()
                 .justify_center()
-                .gap(px(spacing::SM)),
+                .gap(px(spacing::SM))
+                .pt(px(spacing::XL)),
             |row, (id, prompt)| {
                 let value = prompt.to_owned();
                 row.child(
