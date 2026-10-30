@@ -147,7 +147,7 @@ fn project_lead_plan_read_is_fenced_and_hides_foreign_target_existence() {
         .unwrap();
     assert_eq!(plan.project, project);
     assert_eq!(plan.seat, worker);
-    assert!(plan.items.is_empty());
+    assert_eq!(plan.items, Vec::new());
 
     let foreign_error = store
         .get_seat_todo_plan_for_project_lead(lead_run, lead_fence, project, foreign_seat)
