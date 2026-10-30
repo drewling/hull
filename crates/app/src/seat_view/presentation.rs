@@ -279,6 +279,8 @@ impl Render for SeatView {
             picker.set_target(self.data.clone(), Some(self.target.seat), cx);
         });
         let model_picker = self.model_picker.read(cx);
+        let recovery =
+            super::compact_recovery::is_explicit_recovery(self.editor.read(cx).value().as_ref());
         let composer = ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
             editor: self.editor.clone(),
@@ -307,16 +309,20 @@ impl Render for SeatView {
                 .or(feedback.inline_notice)
                 .or_else(|| self.composer_error.clone())
                 .or_else(|| model_picker.error.clone()),
-            send_disabled_reason: model_picker
-                .submission_blocker()
-                .map(str::to_owned)
-                .or(feedback.disabled_reason)
-                .or_else(|| {
-                    self.provider_recovery
-                        .as_ref()
-                        .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
-                        .map(|recovery| recovery.message.clone())
-                }),
+            send_disabled_reason: if recovery {
+                None
+            } else {
+                model_picker
+                    .submission_blocker()
+                    .map(str::to_owned)
+                    .or(feedback.disabled_reason)
+                    .or_else(|| {
+                        self.provider_recovery
+                            .as_ref()
+                            .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
+                            .map(|recovery| recovery.message.clone())
+                    })
+            },
             notice: self
                 .composer_notice
                 .clone()
@@ -331,6 +337,7 @@ impl Render for SeatView {
             focus_mode: ComposerFocusMode::Inline,
         })
         .handlers(Self::composer_handlers(cx));
+        let context = self.render_prompt_context(cx);
         let held_count = match self.seat.delivery.held_delivery_count {
             ViewAvailability::Available(count) if count > 0 => Some(count),
             _ => None,
@@ -353,7 +360,9 @@ impl Render for SeatView {
                     .justify_center()
                     .px(px(spacing::MD))
                     .py(px(spacing::SM))
-                    .child(composer),
+                    .child(super::context_inspector::with_context_control(
+                        context, composer,
+                    )),
             )
     }
 }

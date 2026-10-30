@@ -1,5 +1,9 @@
 //! Composed seat detail surface, independent of shell navigation.
 
+mod compact_recovery;
+mod context_inspector;
+#[cfg(test)]
+mod local_command_tests;
 mod presentation;
 mod provider_recovery;
 
@@ -116,6 +120,8 @@ pub(crate) struct SeatView {
     provider_recovery_busy: bool,
     provider_recovery_task: Option<Task<()>>,
     composer_notice: Option<String>,
+    context_inspector: Option<Entity<context_inspector::ContextInspector>>,
+    context_open: bool,
     theme: Theme,
 }
 
@@ -230,8 +236,13 @@ impl SeatView {
             InputEvent::Change => {
                 view.composer_error = None;
                 view.composer_notice = None;
-                let has_text = !editor_for_events.read(cx).value().trim().is_empty();
-                if has_text
+                let text = editor_for_events.read(cx).value();
+                let text = text.trim();
+                // A local read-only command must not take control while it is typed.
+                let starts_local_preview =
+                    "/context".starts_with(text) || compact_recovery::is_recovery_input(text);
+                if !text.is_empty()
+                    && !starts_local_preview
                     && view.control == ControlPresentation::Observing
                     && matches!(
                         &view.seat.current_task,
@@ -291,6 +302,8 @@ impl SeatView {
             provider_recovery_busy: false,
             provider_recovery_task: None,
             composer_notice: None,
+            context_inspector: None,
+            context_open: false,
             theme: *theme,
         }
     }
@@ -319,6 +332,8 @@ impl SeatView {
                     .as_ref()
                     .is_some_and(|recovery| recovery.blocks_send));
         if target_changed {
+            self.context_open = false;
+            self.context_inspector = None;
             self.target = target;
             self.control = ControlPresentation::Observing;
             self.control_error = None;
@@ -772,15 +787,32 @@ impl SeatView {
 
     fn send_message(&mut self, cx: &mut Context<Self>) {
         let message = self.editor.read(cx).value().trim().to_owned();
+        if message == "/context" {
+            let view = cx.entity();
+            let handle = self.window_handle;
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    view.update(cx, |this, cx| this.open_prompt_context(window, cx));
+                });
+            });
+            return;
+        }
         if message.is_empty() || self.composer_sending {
             return;
         }
-        if let Some(reason) = self.model_picker.read(cx).submission_blocker() {
+        let recovery = compact_recovery::is_explicit_recovery(&message);
+        if let Some(reason) = self
+            .model_picker
+            .read(cx)
+            .submission_blocker()
+            .filter(|_| !recovery)
+        {
             self.composer_error = Some(reason.to_owned());
             cx.notify();
             return;
         }
-        if matches!(self.seat.current_task, ViewAvailability::Available(Some(_)))
+        if !recovery
+            && matches!(self.seat.current_task, ViewAvailability::Available(Some(_)))
             && self.control != ControlPresentation::YouHaveControl
         {
             return;
@@ -799,6 +831,9 @@ impl SeatView {
                 }
                 this.composer_sending = false;
                 match result {
+                    Ok(crate::shell::runtime_data::SeatMessageResult::LocalNotice(notice)) => {
+                        this.composer_notice = Some(notice);
+                    }
                     Ok(crate::shell::runtime_data::SeatMessageResult::Started(started)) => {
                         let editor = this.editor.clone();
                         let window_handle = this.window_handle;
@@ -1140,13 +1175,28 @@ mod tests {
             .clone()
             .expect("seat view was created with the focus harness");
         test_cx.update(|window, cx| window.draw(cx).clear(cx));
-        test_cx.simulate_input("hello");
+        super::local_command_tests::assert_preview_typing_stays_read_only(test_cx, &view).await;
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+        let after_preview = tokio_runtime
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap();
+        assert_eq!(
+            after_preview.seats[0].delivery.effective_guard, seat.delivery.effective_guard,
+            "preview typing and submission leave durable delivery control unchanged"
+        );
+        // Diverging from the local command must restore ordinary typing takeover.
+        test_cx.simulate_input("/contextual");
         test_cx
             .condition(&view, |view, _| {
                 view.control_request
                     .is_some_and(|request| request.request_id.is_some())
             })
             .await;
+        view.update_in(test_cx, |view, window, cx| {
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("hello", window, cx);
+            });
+        });
         test_cx.update(|_, cx| {
             assert_eq!(
                 view.read(cx).editor.read(cx).value(),

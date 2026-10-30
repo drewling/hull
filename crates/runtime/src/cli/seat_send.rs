@@ -23,6 +23,38 @@ pub(super) async fn send(
     max_output_tokens_override: Option<u32>,
     persist_held_delivery: bool,
 ) -> Result<Value, CliError> {
+    if let Some(query) = crate::commands::parse_saved_compact_query(text)
+        .map_err(|error| CliError(error.to_string()))?
+    {
+        if route_id.is_some()
+            || source_path.is_some()
+            || effort_override.is_some()
+            || max_output_tokens_override.is_some()
+        {
+            return Err(CliError(
+                "Saved compaction discovery is read-only; omit generation overrides.".into(),
+            ));
+        }
+        let seat = parse_id::<SeatId>(seat_id, "seat")?;
+        return super::compact::saved(runtime, project, seat, query.after).await;
+    }
+    if let Some(command) = crate::commands::parse_compact_retry_command(text)
+        .map_err(|error| CliError(error.to_string()))?
+    {
+        if route_id.is_some()
+            || source_path.is_some()
+            || effort_override.is_some()
+            || max_output_tokens_override.is_some()
+        {
+            return Err(CliError("A compact retry uses its saved payload; omit route, source and generation overrides.".into()));
+        }
+        let seat = parse_id::<SeatId>(seat_id, "seat")?;
+        return super::compact::retry(runtime, project, seat, command).await;
+    }
+    if super::is_init_request(text) {
+        let seat = parse_id::<SeatId>(seat_id, "seat")?;
+        return super::init::dispatch(runtime, project, Some(seat), text).await;
+    }
     if super::is_help_request(text) {
         let seat = parse_id::<SeatId>(seat_id, "seat")?;
         return super::help::dispatch(runtime, project, Some(seat), text).await;
@@ -258,8 +290,9 @@ pub(super) async fn send(
         let generation = generation.ok_or_else(|| {
             CliError("seat generation is unknown; refresh the seat projection".into())
         })?;
-        let receipt = runtime
-            .compact_context(crate::CompactContextInput {
+        return super::compact::start(
+            runtime,
+            crate::CompactContextInput {
                 command_id: command,
                 project,
                 seat: seat_id,
@@ -269,15 +302,9 @@ pub(super) async fn send(
                 effort,
                 max_output_tokens,
                 cancellation: tokio_util::sync::CancellationToken::new(),
-            })
-            .await
-            .map_err(|error| CliError(format!("conversation compaction failed: {error}")))?;
-        return Ok(json!({
-            "compacted": true,
-            "seat": seat_id,
-            "revision": receipt.revision,
-            "covered_messages": receipt.covered_message_count,
-        }));
+            },
+        )
+        .await;
     }
     let message = message.ok_or_else(|| CliError("seat message is unavailable".into()))?;
     let task = TaskId::new();
@@ -446,6 +473,11 @@ fn generation_cli_error(error: crate::RuntimeError, task: TaskId, seat: SeatId) 
         | crate::RuntimeError::ProviderRouteSettingsChanged => CliError(format!(
             "task {task} was created with the full request saved. Its route changed or became unavailable before generation admission, so no provider request was sent. Inspect it with `task input {task}` and retry this same task with `seat {seat} retry {task}` after correcting the route."
         )),
+        crate::RuntimeError::ProviderRoutePreflight(
+            hull_providers::ProviderError::MissingOAuthProfile,
+        ) => CliError(format!(
+            "task {task} was created with the full request saved, but there is no saved sign-in profile for this OAuth route. No provider request was sent. Sign in with `hull auth login`, inspect the saved input with `task input {task}` before deciding whether to retry, then retry this same task with `seat {seat} retry {task}`."
+        )),
         error => CliError(format!(
             "task {task} was created with the full request saved, but its execution outcome is unknown: {error}. Inspect it with `task input {task}` before deciding whether to retry."
         )),
@@ -574,5 +606,21 @@ mod tests {
         assert!(message.contains("execution outcome is unknown"));
         assert!(!message.contains("no provider request was sent"));
         assert!(!message.contains("remains pending"));
+    }
+
+    #[test]
+    fn provider_errors_without_preflight_provenance_keep_unknown_outcome_guidance() {
+        let task = TaskId::new();
+        let seat = super::super::SeatId::new();
+        for error in [
+            crate::RuntimeError::Provider(hull_providers::ProviderError::Authentication),
+            crate::RuntimeError::Provider(hull_providers::ProviderError::MissingOAuthProfile),
+        ] {
+            let message = generation_cli_error(error, task, seat).to_string();
+
+            assert!(message.contains("execution outcome is unknown"));
+            assert!(message.contains("before deciding whether to retry"));
+            assert!(!message.contains("no provider request was sent"));
+        }
     }
 }

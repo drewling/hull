@@ -22,7 +22,7 @@ pub(super) async fn run_pipe(
     }
     let prompt = cli::resolve_pipe_input(prompt, &stdin)
         .map_err(|error| (error.to_string(), json_output))?;
-    let local_help = cli::is_help_request(&prompt);
+    let local_help = cli::is_help_request(&prompt) || cli::is_init_request(&prompt);
     let _headless_keychain_guard = if local_help {
         None
     } else {

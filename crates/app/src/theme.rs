@@ -319,6 +319,7 @@ pub const PALETTE_SEARCH_HEIGHT: f32 = 44.0;
 pub const PALETTE_NOTICE_RESERVE_HEIGHT: f32 = 64.0;
 /// Confirm and small form dialogs.
 pub const DIALOG_WIDTH: f32 = 420.0;
+pub const CONTEXT_PREVIEW_MAX_HEIGHT: f32 = 480.0;
 
 /// The spacing scale. Any raw padding, margin or gap snaps to one of these
 /// (see `docs/design/patterns.md`, Token scale).

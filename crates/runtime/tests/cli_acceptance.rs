@@ -1,4 +1,9 @@
 mod cli_help;
+mod cli_init;
+mod cli_missing_profile;
+mod cli_truncation;
+mod cli_usage;
+mod compact_recovery;
 
 use std::{
     fs,
