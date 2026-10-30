@@ -128,7 +128,7 @@ pub use prompt_context::{
 };
 pub use provider_connection::{
     ProviderConnectOutcome, ProviderConnectionError, ProviderConnectionOption,
-    ProviderRecoveryStatus, ProviderRouteSelectionOutcome,
+    ProviderReconnectOutcome, ProviderRecoveryStatus, ProviderRouteSelectionOutcome,
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub(crate) use provider_usage::{merge_usage, usage_counts_overflow};
