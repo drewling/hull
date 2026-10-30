@@ -875,18 +875,19 @@ fn render_row(
     };
     let left = render_row_description(binding, id, conflict, pending_conflict, notice, theme);
     let result = row.child(left);
+    let action_row = ShortcutRow {
+        binding,
+        display,
+        keystroke,
+        conflict,
+        edit,
+        selected,
+        undo,
+        notice,
+    };
     render_row_actions(
         result,
-        ShortcutRow {
-            binding,
-            display,
-            keystroke,
-            conflict,
-            edit,
-            selected,
-            undo,
-            notice,
-        },
+        &action_row,
         customized,
         theme,
         weak,
@@ -958,7 +959,7 @@ struct ConflictFocus<'a> {
 
 fn render_row_actions(
     mut result: gpui::Stateful<gpui::Div>,
-    row: ShortcutRow<'_>,
+    row: &ShortcutRow<'_>,
     customized: bool,
     theme: &Theme,
     weak: &gpui::WeakEntity<ShortcutsView>,
