@@ -46,7 +46,6 @@ impl DecisionsView {
         if let Some(id) = self.snoozed_toast {
             toast_view = toast_view.child(
                 Button::new("undo-snooze")
-                    .track_focus(&self.snooze_undo_focus_handle)
                     .tab_stop(true)
                     .accessibility_label("Undo snooze")
                     .label("Undo")
@@ -286,9 +285,7 @@ impl DecisionsView {
         // that same handle for focus traversal and toast lifetime.
         let snooze_undo_focus_handle = window
             .with_id("inbox-toast", |window| {
-                window.with_id(std::any::type_name::<Button>(), |window| {
-                    window.use_keyed_state("undo-snooze", cx, |_, cx| cx.focus_handle())
-                })
+                window.use_keyed_state("undo-snooze", cx, |_, cx| cx.focus_handle())
             })
             .read(cx)
             .clone();
