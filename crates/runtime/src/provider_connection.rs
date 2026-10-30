@@ -78,6 +78,10 @@ pub enum ProviderReconnectOutcome {
     SignInCompleted {
         route_id: RouteId,
     },
+    SignInCompletedButCredentialMetadataChanged {
+        route_id: RouteId,
+        selected_route: Option<RouteId>,
+    },
     SignInCompletedButSettingsChanged {
         route_id: RouteId,
         selected_route: Option<RouteId>,
@@ -334,6 +338,10 @@ impl Runtime {
     /// independently while login was in progress, the outcome reports that fact and the current
     /// selected route instead of overwriting those settings.
     ///
+    /// Reconnect commits its credential mapping only if the metadata revision and route reference
+    /// still match the pre-login snapshot. Changed metadata is preserved and reported as partial
+    /// success because provider credentials may already have been saved.
+    ///
     /// # Errors
     /// Returns a redacted login or profile error. A post-login refresh problem is returned as a
     /// partial-success outcome because credentials may already be stored.
@@ -358,14 +366,14 @@ impl Runtime {
             Err(auth::AuthError::CredentialChanged) => {
                 return match self.refresh_host_provider_routes(data_dir) {
                     Ok(settings) => Ok(
-                        ProviderReconnectOutcome::SignInCompletedButSettingsChanged {
+                        ProviderReconnectOutcome::SignInCompletedButCredentialMetadataChanged {
                             route_id,
                             selected_route: settings.default_route,
                         },
                     ),
                     Err(_) => Ok(ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
                         route_id,
-                        reason: "Sign-in completed, but model settings changed and could not be refreshed. Review the selected route.",
+                        reason: "Sign-in completed, but provider settings changed and could not be refreshed. Review the selected route.",
                     }),
                 };
             }
