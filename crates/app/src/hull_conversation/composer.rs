@@ -43,12 +43,6 @@ impl HullConversationView {
             })
             .child(
                 div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(CHAT_ONLY_COPY),
-            )
-            .child(
-                div()
                     .w_full()
                     .border_1()
                     .border_color(theme.border)
