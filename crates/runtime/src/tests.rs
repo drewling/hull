@@ -20,6 +20,8 @@ use std::{
 };
 use tokio::sync::Notify;
 
+#[path = "tests/away_returned_interval.rs"]
+mod away_returned_interval;
 #[path = "tests/cli_task_input.rs"]
 mod cli_task_input;
 #[path = "tests/context_compaction_runtime.rs"]
