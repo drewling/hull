@@ -42,6 +42,28 @@ Provisional until core-qa's one-head capture set arrives (requested 03:16Z). Ran
 3. Refresh the README screenshots, then run the click-through and review.
 >>>>>>> origin/main
 
+## Screen defects: Settings and seat view vs Zeron (frames viewed, app not run)
+
+Evidence: real Zeron `appshots-settings-light-1100.png`, `appshots-transcript-dark-1100.png`, `sidebar-layout/detailed.png`. Real Hull frames: Settings (Shortcuts page) `ui-impl-combined-fa8c8bd3/settings-light.png`, seat detail `current-ux-light/seat-detail.png` (older head, collapsed rail). No current-head populated seat frame exists yet, so seat items marked (old frame) need a re-check once core-qa's set lands. Owners are suggestions, main-lead assigns.
+
+| # | Screen | Issue | Fix | Owner |
+|---|---|---|---|---|
+| S1 | Settings | Sidebar Settings opens a page titled "Shortcuts" and nothing else. A user looking for Settings finds one list. Zeron's Settings is a titled page of grouped rows. | Title the page "Settings" with "Shortcuts" as its first section heading, or label the sidebar item "Shortcuts". Pick one, say it once. | ui-impl-2 |
+| S2 | Settings | "Open keymap file" is bare text top right, nothing says it is clickable. | Ghost button with a file icon and tooltip. | ui-impl-2 |
+| S3 | Settings | Shortcut keys are plain text (`⌘K`, `⇧⌘S`). Zeron and Zed show keycaps, and the column is hard to scan. | Keycap chips, `META_SIZE`, `surface` fill, right aligned, same width column. | ui-impl-2 |
+| S4 | Settings | Rows with a context line ("New Work is open") are taller than rows without, so the card has uneven rhythm. Card bottom edge reads as a doubled border. | One row height for both, context line inline-muted or fixed two-line height. One 1 px `border` per card, dividers only between rows. | ui-impl-2 |
+| S5 | Settings | Group labels (General, Work, Seat, Inbox) are bold black at body size, louder than the rows. Zeron uses quiet muted section labels. | `META_SIZE`, `text_muted`, semibold, 24 px above. | ui-impl-2 |
+| S6 | Settings | Filter input opens focused with a heavy accent ring before the user has done anything, which is the loudest thing on the page. | Keep focus, use the 1 px focus token at rest strength, or focus only on `/`. | ui-impl-2 |
+| S7 | Settings | Only shortcuts exist. Zeron's Settings also holds voice, providers and appearance as rows with a state chip on the right. Hull keeps these elsewhere or not at all. | Out of scope for polish. Note for Slice 12: a Settings index with Shortcuts, Voice, Providers rows. | main-lead |
+| V1 | Seat view (old frame) | Header says "researcher Running" while the body says "Seat unavailable". Contradictory, and the body message sits flush under the header with no gap. | Either show the transcript or one state. Body message gets `spacing::XL` top padding and is vertically centred. | ui-impl |
+| V2 | Seat view (old frame) | "model unavailable" and "cost unavailable" are said twice in the header. Zeron's header is title plus one muted line and one icon. | Say unavailable once as one muted line ("Model and cost unavailable"), or drop the parts that are not known. | ui-impl |
+| V3 | Seat view (old frame) | Control is an outline text button with no icon and, until the tooltip work lands, no explanation. | Keep one button, label per state (Take control, Hand back), tooltips as specified in the seat tooltip item. | ui-impl |
+| V4 | Seat view (old frame) | Status chip, "cost unavailable" and Control share the right side at equal weight. | Status chip only as a coloured dot plus word, muted text for the rest, Control rightmost and the only bordered item. | ui-impl |
+| V5 | Seat view (old frame) | Collapsed rail shows 12 dots with no names. A user cannot tell which seat is which without hovering. | Tooltip with the seat name on every rail dot (the sidebar item may have landed), initials or first letter inside a 20 px circle if rows stay unlabelled. | ui-impl |
+| V6 | Seat transcript vs Zeron | Not graded. Zeron's transcript shows user bubble right, assistant text plain, composer pill pinned below. No populated Hull seat frame at a known head, so no verdict. | Needs one populated seat frame, light and dark, from core-qa. | core-qa |
+
+Not judged: hover, motion, and anything that needs the running app.
+
 ## Interaction states audit, sidebar and seat view (source read at origin/main, not run)
 
 `HullRow` gives hover, selected and pressed (`Theme::list_row`), and focus ring plus tab stop only when `.focusable()` or `.track_focus()` is set. `Button` brings its own states. Gaps:
