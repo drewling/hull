@@ -342,11 +342,16 @@ impl Runtime {
         data_dir: &Path,
         route_id: RouteId,
     ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
-        let profile = profiles_for_connection(data_dir)?
-            .into_iter()
-            .find(|profile| profile.route_id == route_id.as_str())
-            .ok_or(ProviderConnectionError::ProfileUnavailable)?;
-        let before = self.host_provider_route_settings(data_dir)?;
+        let (profile, before) = {
+            let _config_lock = lock_provider_routes(data_dir)
+                .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
+            let profile = profiles_for_connection(data_dir)?
+                .into_iter()
+                .find(|profile| profile.route_id == route_id.as_str())
+                .ok_or(ProviderConnectionError::ProfileUnavailable)?;
+            let settings = settings_from_routes(&load_host_provider_routes(data_dir)?);
+            (profile, settings)
+        };
 
         auth::login(data_dir, profile.provider, &profile.route_id).await?;
 
@@ -359,7 +364,10 @@ impl Runtime {
                 });
             }
         };
-        if !same_model_settings(&before, &after) {
+        let profile_still_matches = after.route_summaries.iter().any(|summary| {
+            summary.id == route_id && summary.oauth_provider == Some(profile.provider)
+        });
+        if !profile_still_matches || !same_model_settings(&before, &after) {
             return Ok(
                 ProviderReconnectOutcome::SignInCompletedButSettingsChanged {
                     route_id,
