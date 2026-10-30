@@ -325,9 +325,11 @@ impl UserModelView {
                     let state = status.unwrap_or("Status unavailable");
                     this.child(
                         div()
+                            .id(format!("{id}-status"))
+                            .role(gpui::Role::Status)
+                            .aria_label(format!("{label}: {state}"))
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
-                            .aria_label(format!("{label}: {state}"))
                             .child(state),
                     )
                 });
