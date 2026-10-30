@@ -223,7 +223,10 @@ impl HullConversationView {
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
-        if self.sending || self.history_load != HistoryLoad::Ready {
+        if self.sending
+            || self.streaming_command.is_some()
+            || self.history_load != HistoryLoad::Ready
+        {
             return;
         }
         let submitted_draft = self.editor.read(cx).value().clone();
@@ -246,6 +249,7 @@ impl HullConversationView {
         self.stream_generation = self.stream_generation.wrapping_add(1);
         let generation = self.stream_generation;
         self.stream_reconciling.remove(&command);
+        self.local_errors.remove(&command);
         self.start_stream(command, events, generation, cx);
         self.cancellation = Some(cancellation.clone());
         self.stop_requested_for = None;
@@ -325,7 +329,7 @@ impl HullConversationView {
                             let sequence = event.sequence;
                             let settled = matches!(&event.update, HostConversationStreamUpdate::TurnSettled(_));
                             let reconcile = matches!(&event.update, HostConversationStreamUpdate::ReconcileRequired)
-                                || !stream_sequence_is_next(&weak, cx, command, generation, sequence);
+                                || stream_sequence_has_gap(&weak, cx, command, generation, sequence);
                             if reconcile {
                                 mark_stream_reconciling(&weak, cx, command, generation);
                             } else {
@@ -391,6 +395,9 @@ impl HullConversationView {
         {
             return;
         }
+        if event.sequence <= self.stream_sequence {
+            return;
+        }
         if event.sequence != self.stream_sequence.saturating_add(1) {
             self.stream_reconciling.insert(command);
             self.streaming_text.clear();
@@ -415,10 +422,15 @@ impl HullConversationView {
         if turn.command_id != command {
             return;
         }
-        if self.stop_requested_for == Some(command) {
+        if self.stop_requested_for == Some(command)
+            && turn.state == HostConversationTurnState::Uncertain
+        {
             self.stopped_commands.insert(command);
         }
         self.stream_reconciling.remove(&command);
+        if self.local_errors.remove(&command) {
+            self.error = None;
+        }
         if turn.state == HostConversationTurnState::Completed {
             self.partial_text.remove(&command);
         } else if !self.streaming_text.is_empty() {
@@ -486,7 +498,11 @@ impl HullConversationView {
                 if turn.state == HostConversationTurnState::Completed && !self.active {
                     self.unread = true;
                 }
-                self.accept_settled_turn(command, turn);
+                if turn.state == HostConversationTurnState::Pending {
+                    self.replace_turn(turn);
+                } else {
+                    self.accept_settled_turn(command, turn);
+                }
             }
             Err(error) => {
                 if !self.streaming_text.is_empty() {
@@ -718,7 +734,7 @@ enum ReconcileResult {
     Unavailable,
 }
 
-fn stream_sequence_is_next(
+fn stream_sequence_has_gap(
     view: &gpui::WeakEntity<HullConversationView>,
     cx: &mut gpui::AsyncApp,
     command: CommandId,
@@ -728,7 +744,7 @@ fn stream_sequence_is_next(
     view.update(cx, |view, _| {
         view.streaming_command == Some(command)
             && view.stream_generation == generation
-            && sequence == view.stream_sequence.saturating_add(1)
+            && sequence > view.stream_sequence.saturating_add(1)
     })
     .unwrap_or(false)
 }

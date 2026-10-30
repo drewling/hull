@@ -6,7 +6,9 @@ impl HullConversationView {
         let action_disabled = if self.sending {
             self.stop_requested_for.is_some()
         } else {
-            self.history_load != HistoryLoad::Ready || editor_text.trim().is_empty()
+            self.streaming_command.is_some()
+                || self.history_load != HistoryLoad::Ready
+                || editor_text.trim().is_empty()
         };
         let estimated_lines = editor_text
             .lines()
