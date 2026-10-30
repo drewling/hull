@@ -5,13 +5,14 @@
 
 use hull_providers::{
     CredentialRef,
-    adapters::{AnthropicOAuthSessionManager, OpenAiSiwcSessionManager},
+    adapters::{AnthropicOAuthSessionManager, OpenAiSiwcSessionManager, RevocationOutcome},
 };
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     collections::BTreeMap,
     fs::{self, OpenOptions},
+    future::Future,
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -162,6 +163,10 @@ pub enum AuthError {
     UnsupportedProvider,
     #[error("provider authentication failed; check Keychain access and try again")]
     Provider,
+    #[error("could not confirm provider sign-out; the route remains saved for retry")]
+    LogoutIncomplete,
+    #[error("OpenAI local sign-out completed, but remote revocation could not be confirmed")]
+    RevocationUnconfirmed,
     #[error("could not open the system browser")]
     Browser,
     #[error("could not open the system browser")]
@@ -170,6 +175,8 @@ pub enum AuthError {
     ProfileNotConfigured,
     #[error("provider authentication metadata is invalid")]
     InvalidMetadata,
+    #[error("provider settings changed during sign-in; review the selected route")]
+    CredentialChanged,
     #[error("provider authentication metadata is invalid")]
     InvalidMetadataJson(#[source] serde_json::Error),
     #[error("provider authentication metadata is invalid")]
@@ -186,6 +193,8 @@ pub enum AuthError {
 #[serde(deny_unknown_fields)]
 struct AuthMetadata {
     version: u32,
+    #[serde(default)]
+    revision: u64,
     profiles: BTreeMap<String, AuthProfile>,
 }
 
@@ -212,6 +221,7 @@ fn read_metadata(data_dir: &Path) -> Result<AuthMetadata, AuthError> {
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(AuthMetadata {
             version: AUTH_FILE_VERSION,
+            revision: 0,
             profiles: BTreeMap::new(),
         }),
         Err(error) => Err(AuthError::MetadataIoCause(error)),
@@ -235,15 +245,36 @@ fn credential_for(
     provider: AuthProvider,
     route_profile: &str,
 ) -> Result<Option<CredentialRef>, AuthError> {
+    credential_snapshot(data_dir, provider, route_profile).map(|(credential, _)| credential)
+}
+
+fn credential_snapshot(
+    data_dir: &Path,
+    provider: AuthProvider,
+    route_profile: &str,
+) -> Result<(Option<CredentialRef>, u64), AuthError> {
     let key = profile_key(route_profile)?;
     let metadata = read_metadata(data_dir)?;
     let Some(profile) = metadata.profiles.get(key) else {
-        return Ok(None);
+        return Ok((None, metadata.revision));
     };
     if profile.provider != provider.key() || profile.credential_ref.trim().is_empty() {
         return Err(AuthError::InvalidMetadata);
     }
-    Ok(Some(CredentialRef::from(profile.credential_ref.as_str())))
+    Ok((
+        Some(CredentialRef::from(profile.credential_ref.as_str())),
+        metadata.revision,
+    ))
+}
+
+async fn credential_snapshot_async(
+    data_dir: &Path,
+    provider: AuthProvider,
+    route_profile: &str,
+) -> Result<(Option<CredentialRef>, u64), AuthError> {
+    let data_dir = data_dir.to_owned();
+    let route_profile = route_profile.to_owned();
+    metadata_worker(move || credential_snapshot(&data_dir, provider, &route_profile)).await
 }
 
 async fn metadata_worker<T, F>(operation: F) -> Result<T, AuthError>
@@ -278,12 +309,15 @@ pub(crate) fn route_credential_reference(
     credential_for(data_dir, provider, route_profile)
 }
 
+#[cfg(test)]
 fn set_credential(
     data_dir: &Path,
     provider: AuthProvider,
     route_profile: &str,
     credential_ref: &CredentialRef,
 ) -> Result<(), AuthError> {
+    let _lock = crate::provider_connection::lock_provider_routes(data_dir)
+        .map_err(AuthError::MetadataIoCause)?;
     let key = profile_key(route_profile)?.to_owned();
     let mut metadata = read_metadata(data_dir)?;
     metadata.profiles.insert(
@@ -293,68 +327,50 @@ fn set_credential(
             credential_ref: credential_ref.as_str().to_owned(),
         },
     );
-    let bytes = serde_json::to_vec(&metadata).map_err(AuthError::SerializeMetadata)?;
-    fs::create_dir_all(data_dir).map_err(AuthError::MetadataIoCause)?;
-    let destination = metadata_path(data_dir);
-    let temporary = data_dir.join(format!(
-        ".{AUTH_FILE}.tmp-{}-{}",
-        std::process::id(),
-        TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
-    let mut options = OpenOptions::new();
-    options.create_new(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let write_result = (|| {
-        let mut file = options
-            .open(&temporary)
-            .map_err(AuthError::MetadataIoCause)?;
-        file.write_all(&bytes).map_err(AuthError::MetadataIoCause)?;
-        file.sync_all().map_err(AuthError::MetadataIoCause)?;
-        fs::rename(&temporary, &destination).map_err(AuthError::MetadataIoCause)?;
-        Ok::<(), AuthError>(())
-    })();
-    if write_result.is_err() {
-        let _ = fs::remove_file(temporary);
-    }
-    write_result
+    write_metadata(data_dir, &mut metadata)
 }
 
-async fn set_credential_async(
+fn set_credential_if_unchanged(
     data_dir: &Path,
     provider: AuthProvider,
     route_profile: &str,
+    expected: Option<&CredentialRef>,
+    expected_revision: u64,
     credential_ref: &CredentialRef,
 ) -> Result<(), AuthError> {
-    let data_dir = data_dir.to_owned();
-    let route_profile = route_profile.to_owned();
-    let credential_ref = credential_ref.as_str().to_owned();
-    metadata_worker(move || {
-        let credential_ref = CredentialRef::from(credential_ref.as_str());
-        set_credential(&data_dir, provider, &route_profile, &credential_ref)
-    })
-    .await
-}
-
-fn remove_credential(
-    data_dir: &Path,
-    provider: AuthProvider,
-    route_profile: &str,
-) -> Result<(), AuthError> {
+    let _lock = crate::provider_connection::lock_provider_routes(data_dir)
+        .map_err(AuthError::MetadataIoCause)?;
     let key = profile_key(route_profile)?.to_owned();
     let mut metadata = read_metadata(data_dir)?;
-    if metadata
-        .profiles
-        .get(&key)
-        .is_some_and(|profile| profile.provider != provider.key())
-    {
-        return Err(AuthError::InvalidMetadata);
+    if metadata.revision != expected_revision {
+        return Err(AuthError::CredentialChanged);
     }
-    metadata.profiles.remove(&key);
-    let bytes = serde_json::to_vec(&metadata).map_err(AuthError::SerializeMetadata)?;
+    let matches_expected = match (metadata.profiles.get(&key), expected) {
+        (None, None) => true,
+        (Some(profile), Some(expected)) => {
+            profile.provider == provider.key() && profile.credential_ref == expected.as_str()
+        }
+        _ => false,
+    };
+    if !matches_expected {
+        return Err(AuthError::CredentialChanged);
+    }
+    metadata.profiles.insert(
+        key,
+        AuthProfile {
+            provider: provider.key().to_owned(),
+            credential_ref: credential_ref.as_str().to_owned(),
+        },
+    );
+    write_metadata(data_dir, &mut metadata)
+}
+
+fn write_metadata(data_dir: &Path, metadata: &mut AuthMetadata) -> Result<(), AuthError> {
+    metadata.revision = metadata
+        .revision
+        .checked_add(1)
+        .ok_or(AuthError::InvalidMetadata)?;
+    let bytes = serde_json::to_vec(metadata).map_err(AuthError::SerializeMetadata)?;
     fs::create_dir_all(data_dir).map_err(AuthError::MetadataIoCause)?;
     let destination = metadata_path(data_dir);
     let temporary = data_dir.join(format!(
@@ -383,14 +399,109 @@ fn remove_credential(
     result
 }
 
+#[cfg(test)]
+async fn set_credential_async(
+    data_dir: &Path,
+    provider: AuthProvider,
+    route_profile: &str,
+    credential_ref: &CredentialRef,
+) -> Result<(), AuthError> {
+    let data_dir = data_dir.to_owned();
+    let route_profile = route_profile.to_owned();
+    let credential_ref = credential_ref.as_str().to_owned();
+    metadata_worker(move || {
+        let credential_ref = CredentialRef::from(credential_ref.as_str());
+        set_credential(&data_dir, provider, &route_profile, &credential_ref)
+    })
+    .await
+}
+
+async fn set_credential_if_unchanged_async(
+    data_dir: &Path,
+    provider: AuthProvider,
+    route_profile: &str,
+    expected: Option<CredentialRef>,
+    expected_revision: u64,
+    credential_ref: &CredentialRef,
+) -> Result<(), AuthError> {
+    let data_dir = data_dir.to_owned();
+    let route_profile = route_profile.to_owned();
+    let credential_ref = credential_ref.as_str().to_owned();
+    metadata_worker(move || {
+        let credential_ref = CredentialRef::from(credential_ref.as_str());
+        set_credential_if_unchanged(
+            &data_dir,
+            provider,
+            &route_profile,
+            expected.as_ref(),
+            expected_revision,
+            &credential_ref,
+        )
+    })
+    .await
+}
+
+#[cfg(test)]
+fn remove_credential(
+    data_dir: &Path,
+    provider: AuthProvider,
+    route_profile: &str,
+    expected: &CredentialRef,
+    expected_revision: u64,
+) -> Result<(), AuthError> {
+    let _lock = crate::provider_connection::lock_provider_routes(data_dir)
+        .map_err(AuthError::MetadataIoCause)?;
+    remove_credential_locked(
+        data_dir,
+        provider,
+        route_profile,
+        expected,
+        expected_revision,
+    )
+}
+
+fn remove_credential_locked(
+    data_dir: &Path,
+    provider: AuthProvider,
+    route_profile: &str,
+    expected: &CredentialRef,
+    expected_revision: u64,
+) -> Result<(), AuthError> {
+    let key = profile_key(route_profile)?.to_owned();
+    let mut metadata = read_metadata(data_dir)?;
+    if metadata.revision != expected_revision {
+        return Err(AuthError::CredentialChanged);
+    }
+    if !metadata.profiles.get(&key).is_some_and(|profile| {
+        profile.provider == provider.key() && profile.credential_ref == expected.as_str()
+    }) {
+        return Err(AuthError::CredentialChanged);
+    }
+    metadata.profiles.remove(&key);
+    write_metadata(data_dir, &mut metadata)
+}
+
+#[cfg(test)]
 async fn remove_credential_async(
     data_dir: &Path,
     provider: AuthProvider,
     route_profile: &str,
+    credential_ref: &CredentialRef,
+    expected_revision: u64,
 ) -> Result<(), AuthError> {
     let data_dir = data_dir.to_owned();
     let route_profile = route_profile.to_owned();
-    metadata_worker(move || remove_credential(&data_dir, provider, &route_profile)).await
+    let credential_ref = credential_ref.to_owned();
+    metadata_worker(move || {
+        remove_credential(
+            &data_dir,
+            provider,
+            &route_profile,
+            &credential_ref,
+            expected_revision,
+        )
+    })
+    .await
 }
 
 /// Run the provider-owned OAuth browser flow, then atomically bind the resulting reference to a
@@ -403,7 +514,8 @@ pub async fn login(
     provider: AuthProvider,
     route_profile: &str,
 ) -> Result<(), AuthError> {
-    let existing = credential_for_async(data_dir, provider, route_profile).await?;
+    let (existing, expected_revision) =
+        credential_snapshot_async(data_dir, provider, route_profile).await?;
     let credential = match provider {
         AuthProvider::OpenAi => {
             let sessions = Arc::new(
@@ -411,7 +523,7 @@ pub async fn login(
                     .map_err(|_| AuthError::Provider)?,
             );
             let attempt = sessions
-                .begin_sign_in(existing)
+                .begin_sign_in(existing.clone())
                 .await
                 .map_err(|_| AuthError::Provider)?;
             open_browser(attempt.authorization_url().as_str()).await?;
@@ -427,7 +539,9 @@ pub async fn login(
                 )
                 .map_err(|_| AuthError::Provider)?,
             );
-            let reference = existing.unwrap_or_else(|| CredentialRef::from(route_profile));
+            let reference = existing
+                .clone()
+                .unwrap_or_else(|| CredentialRef::from(route_profile));
             let attempt = sessions
                 .begin_sign_in(reference.clone())
                 .await
@@ -440,7 +554,15 @@ pub async fn login(
             reference
         }
     };
-    set_credential_async(data_dir, provider, route_profile, &credential).await
+    set_credential_if_unchanged_async(
+        data_dir,
+        provider,
+        route_profile,
+        existing,
+        expected_revision,
+        &credential,
+    )
+    .await
 }
 
 /// Read local session expiry without refreshing or printing account/token data.
@@ -587,26 +709,110 @@ pub async fn logout(
     provider: AuthProvider,
     route_profile: &str,
 ) -> Result<(), AuthError> {
-    let Some(reference) = credential_for_async(data_dir, provider, route_profile).await? else {
+    let data_dir = data_dir.to_owned();
+    let route_profile = route_profile.to_owned();
+    let sign_out_data_dir = data_dir.clone();
+    let task = spawn_logout_operation(
+        data_dir,
+        provider,
+        route_profile,
+        move |reference| async move {
+            match provider {
+                AuthProvider::OpenAi => {
+                    let outcome = OpenAiSiwcSessionManager::new_with_lock_root(
+                        sign_out_data_dir.join("oauth-refresh-locks"),
+                    )
+                    .map_err(|_| AuthError::Provider)?
+                    .sign_out(&reference)
+                    .await
+                    .map_err(|_| AuthError::Provider)?;
+                    if outcome == RevocationOutcome::NotConfirmed {
+                        return Err(AuthError::RevocationUnconfirmed);
+                    }
+                }
+                AuthProvider::Anthropic => {
+                    AnthropicOAuthSessionManager::new_with_lock_root(
+                        sign_out_data_dir.join("oauth-refresh-locks"),
+                    )
+                    .map_err(|_| AuthError::Provider)?
+                    .sign_out(&reference)
+                    .await
+                    .map_err(|_| AuthError::Provider)?;
+                }
+            }
+            Ok(())
+        },
+    );
+    task.await.map_err(AuthError::MetadataWorker)?
+}
+
+fn spawn_logout_operation<F, Fut>(
+    data_dir: PathBuf,
+    provider: AuthProvider,
+    route_profile: String,
+    sign_out: F,
+) -> tokio::task::JoinHandle<Result<(), AuthError>>
+where
+    F: FnOnce(CredentialRef) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<(), AuthError>> + Send + 'static,
+{
+    tokio::spawn(async move { logout_operation(data_dir, provider, route_profile, sign_out).await })
+}
+
+async fn logout_operation<F, Fut>(
+    data_dir: PathBuf,
+    provider: AuthProvider,
+    route_profile: String,
+    sign_out: F,
+) -> Result<(), AuthError>
+where
+    F: FnOnce(CredentialRef) -> Fut,
+    Fut: Future<Output = Result<(), AuthError>>,
+{
+    let data_dir_for_lock = data_dir.clone();
+    let route_profile_for_lock = route_profile.clone();
+    let (reference, expected_revision, lock) = metadata_worker(move || {
+        let lock = crate::provider_connection::lock_provider_routes(&data_dir_for_lock)
+            .map_err(AuthError::MetadataIoCause)?;
+        let (reference, revision) =
+            credential_snapshot(&data_dir_for_lock, provider, &route_profile_for_lock)?;
+        Ok((reference, revision, lock))
+    })
+    .await?;
+    let Some(reference) = reference else {
         return Ok(());
     };
-    match provider {
-        AuthProvider::OpenAi => {
-            OpenAiSiwcSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
-                .map_err(|_| AuthError::Provider)?
-                .sign_out(&reference)
-                .await
-                .map_err(|_| AuthError::Provider)?;
+    let sign_out_result = sign_out(reference.clone()).await;
+    match sign_out_result {
+        Err(AuthError::RevocationUnconfirmed) => {
+            metadata_worker(move || {
+                let _lock = lock;
+                remove_credential_locked(
+                    &data_dir,
+                    provider,
+                    &route_profile,
+                    &reference,
+                    expected_revision,
+                )
+            })
+            .await?;
+            Err(AuthError::RevocationUnconfirmed)
         }
-        AuthProvider::Anthropic => {
-            AnthropicOAuthSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
-                .map_err(|_| AuthError::Provider)?
-                .sign_out(&reference)
-                .await
-                .map_err(|_| AuthError::Provider)?;
+        Err(_) => Err(AuthError::LogoutIncomplete),
+        Ok(()) => {
+            metadata_worker(move || {
+                let _lock = lock;
+                remove_credential_locked(
+                    &data_dir,
+                    provider,
+                    &route_profile,
+                    &reference,
+                    expected_revision,
+                )
+            })
+            .await
         }
     }
-    remove_credential_async(data_dir, provider, route_profile).await
 }
 
 async fn open_browser(url: &str) -> Result<(), AuthError> {
@@ -653,6 +859,7 @@ mod tests {
         classify_lookup_error, credential_for, credential_for_async, metadata_worker,
         observe_oauth_profile_credentials, open_browser_with, parse_args, read_metadata,
         remove_credential_async, session_state, set_credential, set_credential_async,
+        set_credential_if_unchanged, spawn_logout_operation,
     };
     use hull_providers::CredentialRef;
 
@@ -682,6 +889,109 @@ mod tests {
         assert_eq!(
             observation.state,
             OAuthCredentialObservationState::NoSavedSession
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelling_logout_waiter_does_not_skip_metadata_cleanup() {
+        let directory = tempfile::tempdir().unwrap();
+        let reference = CredentialRef::from("logout-cancellation-reference");
+        set_credential(
+            directory.path(),
+            AuthProvider::Anthropic,
+            "route-a",
+            &reference,
+        )
+        .unwrap();
+
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (finish_tx, finish_rx) = tokio::sync::oneshot::channel();
+        let task = spawn_logout_operation(
+            directory.path().to_owned(),
+            AuthProvider::Anthropic,
+            "route-a".to_owned(),
+            move |actual_reference| async move {
+                assert_eq!(actual_reference, reference);
+                let _ = started_tx.send(());
+                let _ = finish_rx.await;
+                Ok(())
+            },
+        );
+
+        started_rx.await.unwrap();
+        drop(task);
+        let _ = finish_tx.send(());
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                if credential_for_async(directory.path(), AuthProvider::Anthropic, "route-a")
+                    .await
+                    .unwrap()
+                    .is_none()
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("detached logout should remove the local metadata mapping");
+    }
+
+    #[tokio::test]
+    async fn logout_provider_error_preserves_mapping_for_retry() {
+        let directory = tempfile::tempdir().unwrap();
+        let reference = CredentialRef::from("logout-partial-reference");
+        set_credential(
+            directory.path(),
+            AuthProvider::Anthropic,
+            "route-a",
+            &reference,
+        )
+        .unwrap();
+
+        let result = spawn_logout_operation(
+            directory.path().to_owned(),
+            AuthProvider::Anthropic,
+            "route-a".to_owned(),
+            |_| async { Err(AuthError::Provider) },
+        )
+        .await
+        .unwrap();
+
+        assert!(matches!(result, Err(AuthError::LogoutIncomplete)));
+        assert_eq!(
+            credential_for(directory.path(), AuthProvider::Anthropic, "route-a").unwrap(),
+            Some(reference)
+        );
+    }
+
+    #[tokio::test]
+    async fn unconfirmed_openai_revocation_clears_route_and_reports_uncertainty() {
+        let directory = tempfile::tempdir().unwrap();
+        let reference = CredentialRef::from("revocation-unconfirmed-reference");
+        set_credential(
+            directory.path(),
+            AuthProvider::OpenAi,
+            "route-a",
+            &reference,
+        )
+        .unwrap();
+
+        let result = spawn_logout_operation(
+            directory.path().to_owned(),
+            AuthProvider::OpenAi,
+            "route-a".to_owned(),
+            |_| async { Err(AuthError::RevocationUnconfirmed) },
+        )
+        .await
+        .unwrap();
+
+        assert!(matches!(result, Err(AuthError::RevocationUnconfirmed)));
+        assert!(
+            credential_for(directory.path(), AuthProvider::OpenAi, "route-a")
+                .unwrap()
+                .is_none()
         );
     }
 
@@ -807,6 +1117,48 @@ mod tests {
     }
 
     #[test]
+    fn stale_oauth_completion_cannot_replace_a_newer_route_reference() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = CredentialRef::from("first-reference");
+        let stale_completion = CredentialRef::from("stale-completion-reference");
+        let other_profile = CredentialRef::from("other-profile-reference");
+        set_credential(directory.path(), AuthProvider::OpenAi, "route-a", &first).unwrap();
+        let expected_revision = read_metadata(directory.path()).unwrap().revision;
+        // Rebinding the same opaque reference still advances metadata identity.
+        set_credential(directory.path(), AuthProvider::OpenAi, "route-a", &first).unwrap();
+        set_credential(
+            directory.path(),
+            AuthProvider::Anthropic,
+            "route-b",
+            &other_profile,
+        )
+        .unwrap();
+
+        let result = set_credential_if_unchanged(
+            directory.path(),
+            AuthProvider::OpenAi,
+            "route-a",
+            Some(&first),
+            expected_revision,
+            &stale_completion,
+        );
+
+        assert!(matches!(result, Err(AuthError::CredentialChanged)));
+        assert_eq!(
+            credential_for(directory.path(), AuthProvider::OpenAi, "route-a")
+                .unwrap()
+                .as_ref(),
+            Some(&first)
+        );
+        assert_eq!(
+            credential_for(directory.path(), AuthProvider::Anthropic, "route-b")
+                .unwrap()
+                .as_ref(),
+            Some(&other_profile)
+        );
+    }
+
+    #[test]
     fn missing_metadata_is_empty_and_unknown_versions_are_rejected() {
         let directory = tempfile::tempdir().unwrap();
         assert!(read_metadata(directory.path()).unwrap().profiles.is_empty());
@@ -885,9 +1237,16 @@ mod tests {
                 .as_str(),
             "local-opaque-ref"
         );
-        remove_credential_async(directory.path(), AuthProvider::OpenAi, "route-local")
-            .await
-            .unwrap();
+        let expected_revision = read_metadata(directory.path()).unwrap().revision;
+        remove_credential_async(
+            directory.path(),
+            AuthProvider::OpenAi,
+            "route-local",
+            &reference,
+            expected_revision,
+        )
+        .await
+        .unwrap();
         assert!(
             credential_for_async(directory.path(), AuthProvider::OpenAi, "route-local")
                 .await
