@@ -83,7 +83,7 @@ impl SeatView {
             ),
             SeatVoiceState::CancellingStart => (
                 VoiceControlState::Cancelling,
-                Some("Cancelling…".to_owned()),
+                Some(crate::voice_controls::VOICE_CANCELING_STATUS.to_owned()),
             ),
             SeatVoiceState::Recording { started, .. } => {
                 let seconds = started.elapsed().as_secs().min(MAX_RECORDING.as_secs());
