@@ -51,20 +51,30 @@ fn hull_navigation_retains_view_project_and_composer_focus(test_cx: &mut gpui::T
         PaletteActivationHarness { shell }
     });
 
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
     executor.block_on(async { tokio::task::yield_now().await });
+    window.run_until_parked();
+
+    let hull_row = window
+        .debug_bounds("sidebar-hull-conversation")
+        .expect("mounted Hull conversation sidebar row");
+    window.simulate_click(hull_row.center(), gpui::Modifiers::default());
     window.run_until_parked();
 
     window.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| {
-            shell.open_hull_conversation(window, cx);
-            let view = shell.hull_conversation.clone().expect("retained Hull view");
-            let identity = view.entity_id();
-            assert!(shell.destination == AppDestination::HullConversation);
+            assert!(
+                shell.destination == AppDestination::HullConversation,
+                "clicking Hull's mounted sidebar row opens the conversation"
+            );
             assert_eq!(
                 shell.runtime_data.as_ref().map(RuntimeProjectData::project),
-                Some(project)
+                Some(project),
+                "opening Hull must retain the selected Runtime project"
             );
+            let view = shell.hull_conversation.clone().expect("retained Hull view");
+            let identity = view.entity_id();
 
             shell.open_settings(window, cx);
             shell.open_hull_conversation(window, cx);
