@@ -163,7 +163,7 @@ pub enum AuthError {
     UnsupportedProvider,
     #[error("provider authentication failed; check Keychain access and try again")]
     Provider,
-    #[error("local sign-out was recorded, but provider cleanup could not be confirmed")]
+    #[error("could not confirm provider sign-out; the route remains saved for retry")]
     LogoutIncomplete,
     #[error("could not open the system browser")]
     Browser,
@@ -781,6 +781,9 @@ where
         return Ok(());
     };
     let sign_out_result = sign_out(reference.clone()).await;
+    if sign_out_result.is_err() {
+        return Err(AuthError::LogoutIncomplete);
+    }
     metadata_worker(move || {
         let _lock = lock;
         remove_credential_locked(
@@ -791,8 +794,7 @@ where
             expected_revision,
         )
     })
-    .await?;
-    sign_out_result.map_err(|_| AuthError::LogoutIncomplete)
+    .await
 }
 
 async fn open_browser(url: &str) -> Result<(), AuthError> {
@@ -919,7 +921,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn logout_provider_error_still_removes_mapping_and_reports_partial_result() {
+    async fn logout_provider_error_preserves_mapping_for_retry() {
         let directory = tempfile::tempdir().unwrap();
         let reference = CredentialRef::from("logout-partial-reference");
         set_credential(
@@ -940,10 +942,9 @@ mod tests {
         .unwrap();
 
         assert!(matches!(result, Err(AuthError::LogoutIncomplete)));
-        assert!(
-            credential_for(directory.path(), AuthProvider::Anthropic, "route-a")
-                .unwrap()
-                .is_none()
+        assert_eq!(
+            credential_for(directory.path(), AuthProvider::Anthropic, "route-a").unwrap(),
+            Some(reference)
         );
     }
 
