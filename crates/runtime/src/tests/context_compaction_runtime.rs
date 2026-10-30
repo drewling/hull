@@ -1,7 +1,8 @@
 use super::*;
 use futures_util::stream;
 use hull_core::{
-    AttemptRouteSnapshot, ContentBlock, Message, Role, RunContext, Timestamp, TokenUsage,
+    AttemptRouteSnapshot, ContentBlock, Message, Role, RunContext, Timestamp, TodoItem, TodoItemId,
+    TodoStatus, TokenUsage,
 };
 use hull_providers::{ProviderError, ProviderFuture, ProviderRequest, ProviderStream};
 use std::{
@@ -13,6 +14,8 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+#[path = "context_compaction_runtime/crash_interruption.rs"]
+mod crash_interruption;
 #[path = "context_compaction_runtime/precompact.rs"]
 mod precompact;
 
@@ -23,6 +26,8 @@ struct CountingCompactionProvider {
     context_window_call: Option<usize>,
     fixed_input_tokens: Option<u32>,
     context_window_after_tool_start: bool,
+    saved_plan: Option<Vec<TodoItem>>,
+    plan_read_started: Arc<AtomicUsize>,
 }
 
 struct LargeOutputTool {
@@ -185,6 +190,77 @@ impl Provider for CountingCompactionProvider {
                 }
                 return Err(ProviderError::ContextWindowExceeded);
             }
+            if invocation == 0
+                && let Some(items) = &self.saved_plan
+            {
+                let provider_call_id = ProviderCallId::new("saved-plan-replace").unwrap();
+                let arguments = serde_json::json!({
+                    "action": "replace",
+                    "expected_revision": 0,
+                    "items": items,
+                });
+                let fragment = serde_json::to_string(&arguments).unwrap();
+                return Ok(Box::pin(stream::iter(vec![
+                    Ok(ProviderEvent::ToolCallStarted {
+                        index: 0,
+                        provider_call_id: provider_call_id.clone(),
+                        name: "todo".into(),
+                    }),
+                    Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
+                    Ok(ProviderEvent::ToolCallComplete {
+                        index: 0,
+                        provider_call_id,
+                        name: "todo".into(),
+                        arguments,
+                    }),
+                    Ok(ProviderEvent::Completed),
+                ])) as ProviderStream);
+            }
+            if invocation == 1 && self.saved_plan.is_some() {
+                let provider_call_id = ProviderCallId::new("compaction-large-output").unwrap();
+                let arguments = serde_json::json!({"text": "inspect"});
+                let fragment = serde_json::to_string(&arguments).unwrap();
+                return Ok(Box::pin(stream::iter(vec![
+                    Ok(ProviderEvent::ToolCallStarted {
+                        index: 0,
+                        provider_call_id: provider_call_id.clone(),
+                        name: "echo".into(),
+                    }),
+                    Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
+                    Ok(ProviderEvent::ToolCallComplete {
+                        index: 0,
+                        provider_call_id,
+                        name: "echo".into(),
+                        arguments,
+                    }),
+                    Ok(ProviderEvent::Completed),
+                ])) as ProviderStream);
+            }
+            let verify_saved_plan = messages.iter().any(|message| {
+                message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text } if text.contains("verify saved plan after restart"))
+                })
+            });
+            if verify_saved_plan && self.plan_read_started.swap(1, Ordering::SeqCst) == 0 {
+                let provider_call_id = ProviderCallId::new("saved-plan-read").unwrap();
+                let arguments = serde_json::json!({"action": "read"});
+                let fragment = serde_json::to_string(&arguments).unwrap();
+                return Ok(Box::pin(stream::iter(vec![
+                    Ok(ProviderEvent::ToolCallStarted {
+                        index: 0,
+                        provider_call_id: provider_call_id.clone(),
+                        name: "todo".into(),
+                    }),
+                    Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
+                    Ok(ProviderEvent::ToolCallComplete {
+                        index: 0,
+                        provider_call_id,
+                        name: "todo".into(),
+                        arguments,
+                    }),
+                    Ok(ProviderEvent::Completed),
+                ])) as ProviderStream);
+            }
             if invocation == 0 {
                 let provider_call_id = ProviderCallId::new("compaction-large-output").unwrap();
                 // Keep the native tool-call arguments small. Compaction prunes old tool results,
@@ -213,7 +289,11 @@ impl Provider for CountingCompactionProvider {
                 })
             });
             let answer = if is_summary {
-                "Objective: continue the fixture. Decisions: keep its source history. Done: prior work. In progress: compaction. Blockers: none. Next steps: answer. Relevant files: fixture.txt."
+                if self.saved_plan.is_some() {
+                    "Objective: continue the fixture. Saved plan: every item is completed. Next steps: do not reload the plan."
+                } else {
+                    "Objective: continue the fixture. Decisions: keep its source history. Done: prior work. In progress: compaction. Blockers: none. Next steps: answer. Relevant files: fixture.txt."
+                }
             } else {
                 "compacted answer"
             };
@@ -240,6 +320,28 @@ fn compaction_runtime_with_tool(
     fixed_input_tokens: Option<u32>,
     context_window_after_tool_start: bool,
 ) -> (Runtime, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    compaction_runtime_with_plan(
+        root,
+        calls,
+        observed_requests,
+        context_window_call,
+        fixed_input_tokens,
+        context_window_after_tool_start,
+        None,
+        Arc::new(AtomicUsize::new(0)),
+    )
+}
+
+fn compaction_runtime_with_plan(
+    root: &Path,
+    calls: Arc<AtomicUsize>,
+    observed_requests: Arc<Mutex<Vec<Vec<Message>>>>,
+    context_window_call: Option<usize>,
+    fixed_input_tokens: Option<u32>,
+    context_window_after_tool_start: bool,
+    saved_plan: Option<Vec<TodoItem>>,
+    plan_read_started: Arc<AtomicUsize>,
+) -> (Runtime, Arc<AtomicUsize>, Arc<AtomicUsize>) {
     let schema = serde_json::json!({
         "type": "object",
         "properties": {"text": {"type": "string"}},
@@ -257,6 +359,8 @@ fn compaction_runtime_with_tool(
             context_window_call,
             fixed_input_tokens,
             context_window_after_tool_start,
+            saved_plan,
+            plan_read_started,
         }),
         vec![ToolRegistration::new(Arc::new(LargeOutputTool {
             schema: ToolSchema {
@@ -277,10 +381,20 @@ async fn generate_with_compaction_fixture(
     seat: SeatId,
     task: TaskId,
 ) -> Result<CommandReceipt, RuntimeError> {
+    generate_with_compaction_fixture_for_run(runtime, project, seat, task, RunId::new()).await
+}
+
+async fn generate_with_compaction_fixture_for_run(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+    run: RunId,
+) -> Result<CommandReceipt, RuntimeError> {
     runtime
         .submit(RuntimeCommand::Generate {
             command_id: CommandId::new(),
-            run: RunId::new(),
+            run,
             attempt: AttemptId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
@@ -1018,6 +1132,152 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     let reopened_history = reopened.load_transcript_history(run).await.unwrap();
     assert_eq!(reopened_history, durable_history);
     assert_checkpoint_reference_path(&reopened_references[0], project, seat);
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed_requests = Arc::new(Mutex::new(Vec::new()));
+    let plan_read_started = Arc::new(AtomicUsize::new(0));
+    let items = vec![
+        TodoItem {
+            id: TodoItemId::new(),
+            title: "retain the exact active item".into(),
+            status: TodoStatus::InProgress,
+            blocked_reason: None,
+        },
+        TodoItem {
+            id: TodoItemId::new(),
+            title: "keep the next item pending".into(),
+            status: TodoStatus::Pending,
+            blocked_reason: None,
+        },
+    ];
+    let (runtime, tool_calls, _) = compaction_runtime_with_plan(
+        root.path(),
+        calls.clone(),
+        observed_requests.clone(),
+        None,
+        None,
+        false,
+        Some(items.clone()),
+        plan_read_started.clone(),
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    generate_with_compaction_fixture(&runtime, project, seat, task)
+        .await
+        .unwrap();
+
+    assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
+    let plan_before_restart = runtime
+        .store_call(move |store| {
+            store.get_seat_todo_plan(hull_core::Actor::Seat(seat), &[], project, seat)
+        })
+        .await
+        .unwrap();
+    assert_eq!(plan_before_restart.items, items);
+    let references = runtime
+        .context_checkpoint_references(project, seat)
+        .await
+        .unwrap();
+    assert_eq!(references.len(), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+    let (reopened, _, _) = compaction_runtime_with_plan(
+        root.path(),
+        calls.clone(),
+        observed_requests.clone(),
+        None,
+        None,
+        false,
+        Some(items.clone()),
+        plan_read_started,
+    );
+    let plan_after_restart = reopened
+        .store_call(move |store| {
+            store.get_seat_todo_plan(hull_core::Actor::Seat(seat), &[], project, seat)
+        })
+        .await
+        .unwrap();
+    assert_eq!(plan_after_restart.items, items);
+    assert_eq!(
+        reopened
+            .context_checkpoint_references(project, seat)
+            .await
+            .unwrap(),
+        references
+    );
+
+    let verify_task = TaskId::new();
+    reopened
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task: verify_task,
+            title: "verify the saved plan after restart".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+    reopened
+        .submit(RuntimeCommand::Generate {
+            command_id: CommandId::new(),
+            run: RunId::new(),
+            attempt: AttemptId::new(),
+            task: verify_task,
+            scope: Scope::new(project, None, None).unwrap(),
+            owner: seat,
+            route: RouteId::from("scripted-route"),
+            route_source: SourceRevision::new(
+                ProjectRelativePath::new("route.toml").unwrap(),
+                ContentHash::sha256(b"route"),
+            ),
+            messages: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "verify saved plan after restart".into(),
+                }],
+            )],
+            effort: None,
+            max_output_tokens: Some(1024),
+        })
+        .await
+        .unwrap();
+
+    let readback = observed_requests
+        .lock()
+        .unwrap()
+        .iter()
+        .flat_map(|messages| messages.iter())
+        .flat_map(Message::content)
+        .find_map(|block| {
+            let ContentBlock::ToolResult(result) = block else {
+                return None;
+            };
+            let hull_core::ToolOutcome::Success { content } = result.outcome() else {
+                return None;
+            };
+            content.iter().find_map(|part| match part {
+                ContentBlock::Text { text } if text.contains("retain the exact active item") => {
+                    Some(text.clone())
+                }
+                _ => None,
+            })
+        })
+        .expect("the restarted provider request includes the Store-backed todo read");
+    assert!(readback.contains(&items[0].id.to_string()));
+    assert!(readback.contains(&items[1].id.to_string()));
+    assert!(readback.contains("in_progress"));
+    assert!(readback.contains("pending"));
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
