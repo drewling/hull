@@ -151,7 +151,10 @@ pub use terminal::{
     StartTerminalInput, StopTerminalInput, TerminalCursor, TerminalInputOutcome,
     TerminalOutputChunk, TerminalOutputPage, TerminalSessionInfo, TerminalSize,
 };
-pub use tool_activity::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription};
+pub use tool_activity::{
+    ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription, ToolCallActivityEvent,
+    ToolCallActivityOutcome, ToolCallActivityStage,
+};
 pub use user_model::{
     BehaviorIngestionProgress, BehaviorPair, ConversationMessage, GenerateDecisionProposalInput,
     ImportAdoptionSelection, ImportCandidate, ImportCandidateState, ImportParseError,
@@ -1766,6 +1769,15 @@ impl Runtime {
                         operation_ref.clone(),
                     )
                     .await?;
+                    for call in &turn.tool_calls {
+                        self.inner.tool_activity.publish_call_event(
+                            run,
+                            attempt,
+                            call.id(),
+                            None,
+                            ToolCallActivityStage::Proposed,
+                        );
+                    }
                     committed_turn = true;
                     compaction_history.push(assistant_message.clone());
                     conversation.push(assistant_message);
@@ -1820,6 +1832,11 @@ impl Runtime {
                             {
                                 Ok(result) => result,
                                 Err(error) => {
+                                    self.inner.tool_activity.publish_reconcile_required(
+                                        run,
+                                        attempt,
+                                        call.id(),
+                                    );
                                     provider_error = Some(error);
                                     break;
                                 }
@@ -1836,16 +1853,40 @@ impl Runtime {
                             vec![ContentBlock::ToolResult(tool_result)],
                         );
                         transcript_sequence = transcript_sequence.saturating_add(1);
-                        self.persist_transcript(
-                            project,
-                            run,
-                            attempt,
-                            transcript_sequence,
-                            result_message.clone(),
-                            lease.fence,
-                            operation_ref.clone(),
-                        )
-                        .await?;
+                        if let Err(error) = self
+                            .persist_transcript(
+                                project,
+                                run,
+                                attempt,
+                                transcript_sequence,
+                                result_message.clone(),
+                                lease.fence,
+                                operation_ref.clone(),
+                            )
+                            .await
+                        {
+                            self.inner.tool_activity.publish_reconcile_required(
+                                run,
+                                attempt,
+                                call.id(),
+                            );
+                            return Err(error);
+                        }
+                        let result = result_message.content().iter().find_map(|block| match block {
+                            ContentBlock::ToolResult(result) => Some(result),
+                            _ => None,
+                        });
+                        if let Some(result) = result {
+                            self.inner.tool_activity.publish_call_event(
+                                run,
+                                attempt,
+                                result.call_id(),
+                                Some(result.effect_id()),
+                                ToolCallActivityStage::Settled(tool_call_activity_outcome(
+                                    result.outcome(),
+                                )),
+                            );
+                        }
                         committed_turn = true;
                         compaction_history.push(result_message.clone());
                         conversation.push(result_message);
@@ -2499,6 +2540,16 @@ const fn tool_outcome_class(outcome: &ToolOutcome) -> &'static str {
         ToolOutcome::Denied { .. } => "denied",
         ToolOutcome::Unknown { .. } => "unknown",
         ToolOutcome::Cancelled => "cancelled",
+    }
+}
+
+const fn tool_call_activity_outcome(outcome: &ToolOutcome) -> ToolCallActivityOutcome {
+    match outcome {
+        ToolOutcome::Success { .. } => ToolCallActivityOutcome::Success,
+        ToolOutcome::Error { .. } => ToolCallActivityOutcome::Error,
+        ToolOutcome::Denied { .. } => ToolCallActivityOutcome::Denied,
+        ToolOutcome::Unknown { .. } => ToolCallActivityOutcome::Unknown,
+        ToolOutcome::Cancelled => ToolCallActivityOutcome::Cancelled,
     }
 }
 
