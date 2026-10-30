@@ -159,17 +159,17 @@ fn command_palette_learned_entry_focuses_scope_after_mount(test_cx: &mut gpui::T
             .read(cx);
         let scope = view.scope_focus_handle_for_test();
         let (update, import) = view.update_and_import_focus_handles_for_test();
-        assert_eq!(window.focused(cx), Some(scope));
+        assert!(window.focused(cx) == Some(scope.clone()));
         (scope, update, import)
     });
 
     for _ in 0..3 {
         window.simulate_keystrokes("tab");
     }
-    window.update(|window, cx| assert_eq!(window.focused(cx), Some(update.clone())));
+    window.update(|window, cx| assert!(window.focused(cx) == Some(update.clone())));
     window.simulate_keystrokes("tab");
     window.update(|window, cx| {
-        assert_eq!(window.focused(cx), Some(import));
+        assert!(window.focused(cx) == Some(import));
         assert!(
             !scope.is_focused(window),
             "Scope must not keep a stale focus ring"
