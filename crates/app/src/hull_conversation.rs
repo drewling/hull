@@ -905,6 +905,7 @@ fn render_turn(
                     .when(unconfirmed, |this| {
                         this.child(
                             div()
+                                .id(format!("hull-unconfirmed-partial-{command}"))
                                 .text_size(px(META_SIZE))
                                 .text_color(theme.text_muted)
                                 .child("Unconfirmed partial reply"),
@@ -972,7 +973,7 @@ fn render_turn(
                     .child(
                         div()
                             .text_size(px(META_SIZE))
-                            .text_color(theme.status_error)
+                            .text_color(theme.status_waiting)
                             .child("Could not confirm the reply. This message was not resent."),
                     )
                     .child(
@@ -1009,4 +1010,50 @@ fn render_turn(
                     })),
             )
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hull_runtime::{Runtime, Store};
+
+    #[gpui::test]
+    fn failed_turn_partial_is_labeled_and_has_no_copy_action(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let root = tempfile::tempdir().expect("isolated chat data directory");
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test Runtime executor starts");
+        let store = Store::open(root.path().join("hull.sqlite")).expect("test Store opens");
+        let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![])
+            .expect("test Runtime starts");
+        let controller = HullConversationController::new(runtime, executor.handle().clone());
+        let command = CommandId::new();
+        let copy_id = format!("hull-copy-{command}");
+        let partial_id = format!("hull-unconfirmed-partial-{command}");
+        let (view, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
+            view.update(cx, |view, _| {
+                view.history_load = HistoryLoad::Ready;
+                view.turns.push(HostConversationTurn {
+                    command_id: command,
+                    user_text: "hi".into(),
+                    assistant_text: None,
+                    state: HostConversationTurnState::Failed,
+                    failure: Some("Provider request failed".into()),
+                });
+                view.partial_text
+                    .insert(command, "partial output".to_owned());
+                view.list.splice(0..0, 1);
+            });
+            view
+        });
+
+        window.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(800.)));
+        window.run_until_parked();
+        assert!(window.debug_bounds(&partial_id).is_some());
+        assert!(window.debug_bounds(&copy_id).is_none());
+        drop(view);
+    }
 }
