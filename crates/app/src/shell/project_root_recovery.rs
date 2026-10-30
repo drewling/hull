@@ -39,8 +39,9 @@ impl AppShell {
         selection: ProjectSelection,
         destination_generation: u64,
         retry_focus: gpui::FocusHandle,
+        retry_still_owns_focus: bool,
         cx: &mut Context<Self>,
-    ) -> Option<(gpui::FocusHandle, gpui::FocusHandle)> {
+    ) -> Option<gpui::FocusHandle> {
         self.project_root_recovery_task.take();
         let same_project = self
             .project_home
@@ -58,15 +59,16 @@ impl AppShell {
             home.finish_root_recovery(outcome);
         }
         if outcome == runtime_data::ProjectRootRecoveryOutcome::Recovered {
-            let should_restore_focus = project_home_recovery_focus_context_matches(
-                self,
-                project,
-                selection,
-                destination_generation,
-            );
+            let should_restore_focus = retry_still_owns_focus
+                && project_home_recovery_focus_context_matches(
+                    self,
+                    project,
+                    selection,
+                    destination_generation,
+                );
             let title_focus = self.project_home_title_focus.clone();
             self.request_project_home_load(cx);
-            should_restore_focus.then_some((title_focus, retry_focus))
+            should_restore_focus.then_some(title_focus)
         } else {
             cx.notify();
             None
@@ -95,36 +97,27 @@ impl AppShell {
         cx.notify();
         let task = cx.spawn(async move |this, cx| {
             let outcome = data.retry_project_root_recovery().await;
-            let update = this.update(cx, |shell, cx| {
-                shell.finish_project_root_recovery(
-                    outcome,
-                    project,
-                    selection,
-                    destination_generation,
-                    retry_focus.clone(),
-                    cx,
-                )
+            let shell_entity = this.clone();
+            let _ = cx.update_window(window_handle, move |_, window, app| {
+                let retry_still_owns_focus = retry_focus.is_focused(window);
+                let title_focus = shell_entity
+                    .update(app, |shell, cx| {
+                        shell.finish_project_root_recovery(
+                            outcome,
+                            project,
+                            selection,
+                            destination_generation,
+                            retry_focus,
+                            retry_still_owns_focus,
+                            cx,
+                        )
+                    })
+                    .ok()
+                    .flatten();
+                if let Some(title_focus) = title_focus {
+                    title_focus.focus(window, app);
+                }
             });
-            if let Ok(Some((title_focus, retry_focus))) = update {
-                let shell_entity = this.clone();
-                let _ = cx.update_window(window_handle, move |_, window, app| {
-                    let retry_still_owns_focus = retry_focus.is_focused(window);
-                    let should_restore_focus = shell_entity
-                        .update(app, |shell, _| {
-                            project_home_recovery_should_restore_focus(
-                                shell,
-                                project,
-                                selection,
-                                destination_generation,
-                                retry_still_owns_focus,
-                            )
-                        })
-                        .unwrap_or(false);
-                    if should_restore_focus {
-                        title_focus.focus(window, app);
-                    }
-                });
-            }
         });
         self.project_root_recovery_task = Some(task);
     }

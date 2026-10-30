@@ -164,6 +164,7 @@ fn delayed_root_recovery_does_not_restore_focus_after_navigation_away_and_back(
                         selection,
                         generation,
                         retry_focus.clone(),
+                        true,
                         cx,
                     )
                     .is_none(),
