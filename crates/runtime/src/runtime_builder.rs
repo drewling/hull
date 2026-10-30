@@ -216,6 +216,7 @@ impl Runtime {
         }
         let (provisional, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         let (admitted, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
+        let (host_conversation_provisional, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         Ok(Self {
             inner: Arc::new(RuntimeInner {
                 store,
@@ -242,6 +243,7 @@ impl Runtime {
                 user_model_rewrites: Mutex::new(HashSet::new()),
                 provisional,
                 admitted,
+                host_conversation_provisional,
                 tool_activity: Arc::new(super::tool_activity::ToolActivityRegistry::default()),
                 shutting_down: AtomicBool::new(false),
                 changed: tokio::sync::Notify::new(),
