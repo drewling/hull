@@ -1,6 +1,6 @@
 use hull_runtime::{
-    CommandId, HostConversationDraft, HostConversationSubmission, HostConversationTurn, Runtime,
-    RuntimeError,
+    CommandId, HostConversationDraft, HostConversationStreamEvent, HostConversationSubmission,
+    HostConversationTurn, Runtime, RuntimeError,
 };
 use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
@@ -69,5 +69,11 @@ impl HullConversationController {
             })
             .await
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
+    }
+
+    pub(crate) fn subscribe(
+        &self,
+    ) -> tokio::sync::broadcast::Receiver<HostConversationStreamEvent> {
+        self.runtime.subscribe_host_conversation()
     }
 }
