@@ -55,6 +55,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 ### Pull requests
 
 - One PR per working slice of code, tests and docs together. No docs-only PRs unless a design blocks someone.
+- Build the simplest thing that fully solves the problem, and keep each PR small enough for a person to review and understand. If a change feels bigger or more elaborate than the problem needs, stop and simplify or split it before asking for review. The reviewer pushes back on anything that adds complexity without a clear reason. Never trade away reliability on data-loss or send paths.
 - Make it a PR a person can see working: a whole screen, command or capability, not one tweak. Fold small fixes into the PR they belong to or the next real one. Ship small only for an urgent break on main.
 - Title: keep the type prefix, then plain English for what the user can now do (`feat(app): Projects now show their seats in the sidebar`, `fix(runtime): Answered questions now resume blocked work`). No ticket jargon or internal names after the colon.
 - Description: written for Tayo, not another engineer. Every PR shows what it built: a screenshot if visible, otherwise a clear list of what was added and the command or test that demonstrates it (see the PR template).
@@ -80,7 +81,7 @@ UI quality, kept light (no extra gates, tests or lints):
 - Use the tokens in `crates/app/src/theme.rs` (colors, type sizes, spacing, radii) instead of raw numbers or colors. If one is missing, add it there.
 - Before building a row, list, sidebar, form or any widget, look through the ten references in `~/.openrig/workspace/reference` (its README says what each is good for) and start from the closest. MIT and Apache ones (zeron, gpui-component, runner, arbor, tty7, zedis, hummingbird) may be adapted. GPL ones (zed, waku, sonora) are learn only. Say in the PR what you started from. Hand-roll only with a reason.
 - Every interactive row and button has hover (spanning the full row), selected, pressed and focus states, short transitions, a tooltip on icon-only buttons, and a keyboard path. Put new state styling in `theme.rs` so every screen gets it.
-- For a new screen, the designer first posts one annotated reference crop to build to. The designer clicks through the key flow once per slice acceptance, by mouse and keyboard, not per PR.
+- For a new screen, the designer first posts one annotated reference crop to build to. Agree before building, review the same build. For UI work, the builder, designer and reviewer agree up front on what good looks like, including the awkward states, so review at the end confirms and does not discover. Share an early screenshot while building so problems surface before the PR is ready. Review and QA the builder’s published build and screenshots, and rebuild only if the code changed since. Docs-only changes need no visual re-review. The designer clicks through the key flow once per slice acceptance, by mouse and keyboard, not per PR.
 
 Polish bar for every UI PR. Before opening it, look at your own screenshots as the harshest critic would and fix what you find. The designer grades the same bar.
 
