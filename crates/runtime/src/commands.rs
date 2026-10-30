@@ -32,11 +32,11 @@ const BUILT_INS: &[(&str, &str)] = &[
     ("compact", "Compact the current conversation"),
     (
         "compact-saved",
-        "List saved compaction IDs without running them",
+        "List saved compaction IDs locally without running them",
     ),
     (
         "compact-retry",
-        "Retry a saved compaction by its original command ID",
+        "Retry a saved compaction by ID; without a receipt, the provider call may repeat",
     ),
     ("help", "Show available commands and shortcuts"),
     (
@@ -407,17 +407,32 @@ pub fn parse_compact_retry_command(
         .map_err(|_| CommandError::InvalidArguments)
 }
 
+/// Whether text names the reserved local saved-compaction discovery command.
+///
+/// This classifier deliberately accepts malformed arguments too, so the real CLI can route
+/// them to local parsing without first initializing provider configuration.
+#[must_use]
+pub fn is_saved_compact_request(text: &str) -> bool {
+    saved_compact_rest(text).is_some()
+}
+
+fn saved_compact_rest(text: &str) -> Option<&str> {
+    let rest = text.trim_start().strip_prefix("/compact-saved")?;
+    if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+        Some(rest)
+    } else {
+        None
+    }
+}
+
 /// Parses `/compact-saved` or `/compact-saved after COMMAND_ID`.
 ///
 /// # Errors
 /// Rejects any other arguments instead of interpreting them as guidance or implicit retry.
 pub fn parse_saved_compact_query(text: &str) -> Result<Option<SavedCompactQuery>, CommandError> {
-    let Some(rest) = text.trim_start().strip_prefix("/compact-saved") else {
+    let Some(rest) = saved_compact_rest(text) else {
         return Ok(None);
     };
-    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
-        return Ok(None);
-    }
     let mut arguments = rest.split_whitespace();
     let after = match arguments.next() {
         None => None,
