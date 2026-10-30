@@ -281,50 +281,57 @@ impl RoutinesView {
             page_load_gate: None,
         };
         #[cfg(debug_assertions)]
-        let view = {
-            let mut view = view;
-            match capture_fixture {
-                Some(RoutinesCaptureFixture::LoadError) => view.state.error = true,
-                Some(RoutinesCaptureFixture::LastRuns) => {
-                    if !view.load_last_runs_capture() {
-                        view.state.error = true;
-                    }
-                }
-                Some(RoutinesCaptureFixture::LaterPageFailure) => {
-                    if !view.load_later_page_failure_capture() {
-                        view.state.error = true;
-                    }
-                }
-                Some(RoutinesCaptureFixture::PrefilledEditor) => {
-                    let target = view
-                        .seat_names
-                        .keys()
-                        .copied()
-                        .min()
-                        .unwrap_or_else(SeatId::new);
-                    view.seat_names
-                        .entry(target)
-                        .or_insert_with(|| "Builder".to_owned());
-                    view.open_new_routine(
-                        target,
-                        "Review the latest customer feedback".to_owned(),
-                        window,
-                        cx,
-                    );
-                }
-                Some(RoutinesCaptureFixture::RefreshedConflict) => {
-                    view.load_refreshed_conflict_capture();
-                }
-                None => view.reload(cx),
-            }
-            view
-        };
+        let view = Self::apply_capture_fixture(view, capture_fixture, window, cx);
         #[cfg(not(debug_assertions))]
         let view = {
             let mut view = view;
             view.reload(cx);
             view
         };
+        view
+    }
+
+    #[cfg(debug_assertions)]
+    fn apply_capture_fixture(
+        mut view: Self,
+        fixture: Option<RoutinesCaptureFixture>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        match fixture {
+            Some(RoutinesCaptureFixture::LoadError) => view.state.error = true,
+            Some(RoutinesCaptureFixture::LastRuns) => {
+                if !view.load_last_runs_capture() {
+                    view.state.error = true;
+                }
+            }
+            Some(RoutinesCaptureFixture::LaterPageFailure) => {
+                if !view.load_later_page_failure_capture() {
+                    view.state.error = true;
+                }
+            }
+            Some(RoutinesCaptureFixture::PrefilledEditor) => {
+                let target = view
+                    .seat_names
+                    .keys()
+                    .copied()
+                    .min()
+                    .unwrap_or_else(SeatId::new);
+                view.seat_names
+                    .entry(target)
+                    .or_insert_with(|| "Builder".to_owned());
+                view.open_new_routine(
+                    target,
+                    "Review the latest customer feedback".to_owned(),
+                    window,
+                    cx,
+                );
+            }
+            Some(RoutinesCaptureFixture::RefreshedConflict) => {
+                view.load_refreshed_conflict_capture();
+            }
+            None => view.reload(cx),
+        }
         view
     }
 
@@ -348,7 +355,7 @@ impl RoutinesView {
                     .iter()
                     .cloned()
                     .map(|definition| RoutineListItem {
-                        last_run: last_runs.get(&definition.id).cloned().flatten(),
+                        last_run: last_runs.get(&definition.id).copied().flatten(),
                         definition,
                         deleted_at: None,
                     })
@@ -384,7 +391,7 @@ impl RoutinesView {
         };
         let mut second = first.clone();
         second.id = RoutineId::new();
-        second.work.outcome = "Confirm the follow-up review".to_owned();
+        "Confirm the follow-up review".clone_into(&mut second.work.outcome);
         let second_id = second.id;
         let selection = self.selection;
         let request = CommandId::new();
