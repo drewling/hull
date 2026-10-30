@@ -466,8 +466,8 @@ fn away_sidebar_row(
         },
         {
             let shell = shell.clone();
-            move |_, cx| {
-                let _ = shell.update(cx, |shell, cx| shell.open_away_briefing(cx));
+            move |window, cx| {
+                let _ = shell.update(cx, |shell, cx| shell.open_away_briefing(window, cx));
             }
         },
     )

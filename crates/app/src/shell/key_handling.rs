@@ -40,6 +40,20 @@ impl AppShell {
         if self.handle_project_flyout_dismissal(&normalized_key, event, window, cx) {
             return;
         }
+        if normalized_key == "escape"
+            && !event.is_held
+            && event.keystroke.modifiers == gpui::Modifiers::default()
+            && self.destination == AppDestination::AwayBriefing
+            && !self.ui.roster.sidebar_overlay
+            && self
+                .new_work
+                .as_ref()
+                .is_none_or(|composer| !composer.read(cx).is_open())
+        {
+            self.dismiss_away_briefing(window, cx);
+            window.prevent_default();
+            return;
+        }
         if self.snapshot.screen == crate::fixtures::AppScreen::Loading {
             let offset = self.ui.loading_scroll_handle.offset();
             let max_offset = self.ui.loading_scroll_handle.max_offset();

@@ -34,6 +34,8 @@ pub(super) struct AwayUiState {
     briefing_error: Option<String>,
     open_after_return: bool,
     return_destination: Option<AppDestination>,
+    return_focus: Option<gpui::FocusHandle>,
+    focus_done_pending: bool,
     snapshot_high_water: Option<(AwayIntervalId, EventCursor)>,
     seen_snapshot: Option<(AwayIntervalId, EventCursor)>,
     navigation_generation: u64,
@@ -84,6 +86,10 @@ fn should_mark_snapshot_seen(
 }
 
 impl AwayUiState {
+    pub(super) fn set_focus_done_pending(&mut self, pending: bool) {
+        self.focus_done_pending = pending;
+    }
+
     fn begin_policy_request(&mut self) -> u64 {
         self.policy_request_id = self.policy_request_id.wrapping_add(1);
         self.policy_request_id
@@ -209,11 +215,17 @@ impl AppShell {
             .return_destination
             .take()
             .unwrap_or(AppDestination::ProjectHome);
+        let return_focus = self
+            .away
+            .return_focus
+            .take()
+            .unwrap_or_else(|| self.main_content_focus.clone());
         if destination == AppDestination::HullConversation {
             self.open_hull_conversation(window, cx);
         } else {
             self.set_destination(destination, cx);
         }
+        cx.on_next_frame(window, move |_, window, cx| return_focus.focus(window, cx));
     }
 
     pub(crate) fn away_footer_status(&self) -> AwayFooterStatus {
@@ -230,7 +242,10 @@ impl AppShell {
                 && self.away.briefing_error.is_some()
     }
 
-    pub(crate) fn open_away_briefing(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_away_briefing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.destination != AppDestination::AwayBriefing {
+            self.away.return_focus = window.focused(cx);
+        }
         self.set_destination(AppDestination::AwayBriefing, cx);
         let needs_load = self.away.returned_interval != ReturnedIntervalState::Loading
             && (self.away.interval.is_none() || self.away.context.is_none());
@@ -261,7 +276,7 @@ impl AppShell {
     pub(crate) fn request_away_mode(
         &mut self,
         requested: bool,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.away.presence_work != PresenceWorkState::Idle {
@@ -307,6 +322,9 @@ impl AppShell {
             interval,
         };
         let navigation_generation = self.away.navigation_generation;
+        if requested_mode == PresenceMode::Present {
+            self.away.return_focus = window.focused(cx);
+        }
         self.away.presence_work = PresenceWorkState::UpdatingPresence;
         self.away.status_error = None;
         cx.notify();
@@ -511,15 +529,15 @@ impl AppShell {
     }
 
     fn retry_away_briefing(&mut self, cx: &mut Context<Self>) {
-        let (Some(data), Some(interval)) = (
-            self.runtime_data.clone(),
-            self.away.interval.as_ref().map(|interval| interval.id),
-        ) else {
+        let Some(data) = self.runtime_data.clone() else {
+            self.away.briefing_error = Some(BRIEFING_LOAD_ERROR.to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(interval) = self.away.interval.as_ref().map(|interval| interval.id) else {
             self.away.returned_interval = ReturnedIntervalState::Unchecked;
             self.away.briefing_error = None;
-            if let Some(data) = self.runtime_data.clone() {
-                self.load_latest_returned_interval(data, cx);
-            }
+            self.load_latest_returned_interval(data, cx);
             cx.notify();
             return;
         };
@@ -537,11 +555,29 @@ impl AppShell {
     }
 
     pub(super) fn render_away_content(
-        &self,
+        &mut self,
         theme: &Theme,
+        window: &mut Window,
         shell: &gpui::WeakEntity<AppShell>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        if self.away.focus_done_pending {
+            self.away.focus_done_pending = false;
+            let done_focus = window
+                .with_id("away-briefing-scroll", |window| {
+                    window.with_id(std::any::type_name::<Button>(), |window| {
+                        window
+                            .use_keyed_state("away-briefing-dismiss", cx, |_, cx| cx.focus_handle())
+                    })
+                })
+                .read(cx)
+                .clone();
+            cx.on_next_frame(window, move |shell, window, cx| {
+                if shell.destination == AppDestination::AwayBriefing {
+                    done_focus.focus(window, cx);
+                }
+            });
+        }
         if let Some(snapshot) = self.away.snapshot_high_water
             && should_mark_snapshot_seen(
                 self.destination,
@@ -634,13 +670,17 @@ impl AppShell {
                 } else {
                     "Some items could not be loaded."
                 };
-                content = content.child(error_state(
-                    "away-briefing-retry",
-                    message,
-                    self.away.page_loading,
-                    cx.listener(|shell, _, _, cx| shell.retry_away_briefing(cx)),
-                    theme,
-                ));
+                if self.runtime_data.is_some() {
+                    content = content.child(error_state(
+                        "away-briefing-retry",
+                        message,
+                        self.away.page_loading,
+                        cx.listener(|shell, _, _, cx| shell.retry_away_briefing(cx)),
+                        theme,
+                    ));
+                } else {
+                    content = content.child(div().text_color(theme.status_error).child(message));
+                }
             } else if self.away.page_loading {
                 content = content.child(loading_state(
                     "Loading what happened while you were away…",
@@ -682,13 +722,21 @@ impl AppShell {
                 );
             }
         } else if self.away.briefing_error.is_some() {
-            content = content.child(error_state(
-                "away-briefing-retry",
-                BRIEFING_LOAD_ERROR,
-                self.away.page_loading,
-                cx.listener(|shell, _, _, cx| shell.retry_away_briefing(cx)),
-                theme,
-            ));
+            if self.runtime_data.is_some() {
+                content = content.child(error_state(
+                    "away-briefing-retry",
+                    BRIEFING_LOAD_ERROR,
+                    self.away.page_loading,
+                    cx.listener(|shell, _, _, cx| shell.retry_away_briefing(cx)),
+                    theme,
+                ));
+            } else {
+                content = content.child(
+                    div()
+                        .text_color(theme.status_error)
+                        .child(BRIEFING_LOAD_ERROR),
+                );
+            }
         } else if self.away.returned_interval == ReturnedIntervalState::Checked {
             content = content.child(empty_state_title_only(
                 IconName::Calendar,
@@ -940,7 +988,7 @@ fn briefing_item(
                 }),
         );
     }
-    let mut card = div()
+    let card = div()
         .flex()
         .flex_col()
         .gap(px(spacing::XS))

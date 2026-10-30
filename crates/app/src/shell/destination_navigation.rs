@@ -53,6 +53,10 @@ impl AppShell {
     }
 
     pub(super) fn set_destination(&mut self, destination: AppDestination, cx: &mut Context<Self>) {
+        if destination != self.destination {
+            self.away
+                .set_focus_done_pending(destination == AppDestination::AwayBriefing);
+        }
         self.prepare_away_navigation_change(self.destination, destination);
         if self.destination == AppDestination::HullConversation
             && destination != AppDestination::HullConversation
