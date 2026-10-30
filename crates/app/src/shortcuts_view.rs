@@ -3,7 +3,6 @@ use gpui::{
     div, prelude::*, px,
 };
 use gpui_component::{
-    IconName,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
     kbd::Kbd,
@@ -13,8 +12,8 @@ use gpui_component::{
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
     theme::{
-        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
-        SHORTCUT_ROW_HEIGHT, TITLE_SIZE, Theme, spacing,
+        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT_SM, META_SIZE, PAGE_TITLE_LINE,
+        PAGE_TITLE_SIZE, SHORTCUT_ROW_HEIGHT, TITLE_SIZE, Theme, spacing,
     },
 };
 use std::process::Command;
@@ -652,6 +651,8 @@ fn render_shortcut_header(
                 .child(
                     div()
                         .flex()
+                        .flex_1()
+                        .min_w(px(0.0))
                         .flex_col()
                         .gap(px(spacing::XXS))
                         .child(
@@ -676,10 +677,9 @@ fn render_shortcut_header(
 
 fn open_keymap_file_button(cx: &mut Context<ShortcutsView>, id: &'static str) -> impl IntoElement {
     Button::new(id)
-        .icon(IconName::FileText)
         .label("Open keymap file")
-        .tooltip("Reveal the keymap file")
         .ghost()
+        .flex_shrink_0()
         .on_click(cx.listener(|this, _, _, cx| this.reveal_keymap_file(cx)))
 }
 
@@ -1077,6 +1077,7 @@ fn render_shortcut_chip(
         }
     };
     let button = Button::new(format!("shortcut-chip-{}", binding.id.key()))
+        .min_w(px(CONTROL_HEIGHT_SM))
         .when_some(label, |button, label| button.label(label))
         .when_some(
             keystroke.clone().filter(|_| !recording),
@@ -1087,6 +1088,12 @@ fn render_shortcut_chip(
         })
         .accessibility_label(if recording {
             format!("Recording shortcut for {}", binding.label)
+        } else if let Some(stroke) = keystroke.as_ref() {
+            format!(
+                "Change shortcut for {}: {}",
+                binding.label,
+                spoken_keystroke_label(stroke)
+            )
         } else {
             format!("Change shortcut for {}: {display}", binding.label)
         })
@@ -1111,4 +1118,77 @@ fn render_shortcut_chip(
                     .child("Press Escape to cancel. Backspace or Delete clears."),
             )
         })
+}
+
+fn spoken_keystroke_label(stroke: &Keystroke) -> String {
+    let modifiers = stroke.modifiers;
+    let mut parts = Vec::with_capacity(6);
+    if modifiers.control {
+        parts.push("Control".to_owned());
+    }
+    if modifiers.alt {
+        parts.push(if cfg!(target_os = "macos") {
+            "Option".to_owned()
+        } else {
+            "Alt".to_owned()
+        });
+    }
+    if modifiers.shift {
+        parts.push("Shift".to_owned());
+    }
+    if modifiers.platform {
+        parts.push(if cfg!(target_os = "macos") {
+            "Command".to_owned()
+        } else if cfg!(target_os = "windows") {
+            "Windows".to_owned()
+        } else {
+            "Super".to_owned()
+        });
+    }
+    if modifiers.function {
+        parts.push("Fn".to_owned());
+    }
+
+    let key = match stroke.key.as_str() {
+        "backspace" | "delete" => "Delete".to_owned(),
+        "enter" => "Return".to_owned(),
+        "escape" => "Escape".to_owned(),
+        "space" => "Space".to_owned(),
+        "tab" => "Tab".to_owned(),
+        "left" => "Left Arrow".to_owned(),
+        "right" => "Right Arrow".to_owned(),
+        "up" => "Up Arrow".to_owned(),
+        "down" => "Down Arrow".to_owned(),
+        "pageup" => "Page Up".to_owned(),
+        "pagedown" => "Page Down".to_owned(),
+        key if key.len() == 1 => key.to_uppercase(),
+        key => {
+            let mut chars = key.chars();
+            chars
+                .next()
+                .map(|first| format!("{}{}", first.to_uppercase(), chars.as_str()))
+                .unwrap_or_else(|| key.to_owned())
+        }
+    };
+    parts.push(key);
+    parts.join(" ")
+}
+
+#[cfg(test)]
+mod accessibility_tests {
+    use super::*;
+
+    #[test]
+    fn shortcut_accessibility_label_spells_modifier_glyphs_as_words() {
+        let stroke = Keystroke::parse("cmd-alt-shift-enter").expect("valid shortcut");
+        let spoken = spoken_keystroke_label(&stroke);
+
+        if cfg!(target_os = "macos") {
+            assert_eq!(spoken, "Option Shift Command Return");
+        } else if cfg!(target_os = "windows") {
+            assert_eq!(spoken, "Alt Shift Windows Return");
+        } else {
+            assert_eq!(spoken, "Alt Shift Super Return");
+        }
+    }
 }

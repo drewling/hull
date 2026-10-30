@@ -1157,7 +1157,7 @@ pub(super) fn detail_header(
             "Unavailable",
             theme,
         ))
-        .child(disabled_detail_action("Control", theme))
+        .child(disabled_detail_action())
 }
 
 pub(super) fn detail_status_pill(
@@ -1176,7 +1176,9 @@ pub(super) fn detail_status_pill(
         .text_size(px(META_SIZE))
         .text_color(theme.status_mark_color(status, true))
         .flex_shrink_0()
-        .child(status_mark(status, theme.status_mark_color(status, true)))
+        .when(status != AppSeatStatus::Unknown, |pill| {
+            pill.child(status_mark(status, theme.status_mark_color(status, true)))
+        })
         .child(label)
 }
 
@@ -1206,19 +1208,13 @@ pub(super) fn status_mark_path(status: AppSeatStatus) -> &'static str {
     }
 }
 
-pub(super) fn disabled_detail_action(label: &'static str, theme: &Theme) -> impl IntoElement {
-    div()
-        .h(px(CONTROL_HEIGHT))
-        .px(px(spacing::XS))
-        .flex()
-        .items_center()
-        .rounded(px(CONTROL_RADIUS))
-        .border_1()
-        .border_color(theme.border)
-        .text_size(px(META_SIZE))
-        .text_color(theme.text_faint)
-        .flex_shrink_0()
-        .child(label)
+pub(super) fn disabled_detail_action() -> impl IntoElement {
+    Button::new("seat-control-unavailable")
+        .label("Control")
+        .small()
+        .outline()
+        .disabled(true)
+        .accessibility_label("Control unavailable without a live seat")
 }
 
 pub(super) fn empty_state(title: &'static str, body: &'static str, theme: &Theme) -> gpui::Div {
