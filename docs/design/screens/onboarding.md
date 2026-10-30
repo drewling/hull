@@ -30,7 +30,7 @@ No illustrations, no hero art, no carousel, no progress bar.
 | Step | Row text | Control | Done when |
 |---|---|---|---|
 | 1 Add a project | "Pick the folder your team will work in." | Primary "Add project" (folder picker, same action as the sidebar). One primary on the screen, so it moves to step 2 once step 1 is done. | A project exists. Row shows the folder name and path (middle-truncated). |
-| 2 Connect a provider | "Agents need a model provider to run." | "Connect" opens the same provider connect rows as Settings > Providers, inline under the row, not a new dialog. | At least one provider is connected. Row shows its name. |
+| 2 Connect a provider | "Agents need a model provider to run." (proposal awaiting Tayo) | "Connect" opens an existing supported provider connection flow inline; do not link to unbuilt Settings pages. | A connection outcome confirms a provider is connected. Row shows its name. |
 | 3 Ask for work | "Tell Hull what you want done." | Composer-style field inline: placeholder "What should the team do?". Enter sends the message to the Hull conversation. | First message sent to Hull. Onboarding closes and the Hull conversation opens with that turn. |
 
 Seat choice is not a step. Agents create and size the seats the work needs ([sidebar.md](sidebar.md) Display only). Show it as one muted line under step 3 once a project exists: "Seats are set up for you based on the work." No picker, no generate button. If a later slice adds seat templates, it adds a row here.
@@ -54,7 +54,7 @@ Steps may be done in any order, but only the first undone step has the primary b
 | Picker cancelled | Nothing changes, no notice. |
 | Picker failed | Inline notice under step 1, `META_SIZE` in the limit style: "Could not open the folder picker." plus Retry. |
 | Folder not usable (unreadable, already added) | Inline under step 1 with the reason in plain words. Already-added opens that project and ticks the step. |
-| Provider connecting | Row shows the shared loader and "Connecting..." Control becomes Cancel. |
+| Provider connecting | Row shows the shared loader and "Connecting…". Show Cancel only when the connection flow supports it. |
 | Provider failed | Inline reason from the provider error, Retry and "Skip". Never a raw error string alone. |
 | Provider needed (send with none connected) | Inline under the field: "Connect a provider to run agents." with a Connect button. The draft stays. |
 | Runtime unavailable | Whole-page notice replacing the rows: "Hull's runtime is not running." with Retry. Offline reading is not possible here, so nothing else is offered. |
@@ -63,6 +63,21 @@ Steps may be done in any order, but only the first undone step has the primary b
 ## Words
 
 Project, provider, seat, team. Not "workspace", "repo", "onboarding" or "wizard" in UI copy. No em dashes. Buttons: "Add project", "Connect", "Skip", "Skip setup", "Do now", "Retry".
+
+## Interaction wording decision
+
+These are labels and state messages, not evidence that the screen or Settings provider surface exists. Keep the existing proposed product-description copy separately subject to Tayo's approval below.
+
+- Steps: "Add a project", "Connect a provider", "Ask for work". Actions: "Add project", "Connect", "Skip", "Skip setup", "Do now", "Retry". Folder picker failure: "Could not open the folder picker." Offer Retry. Picker cancellation leaves the step unchanged.
+- Provider not connected: "Not connected" with "Connect" when a supported connect action is actually available. Connecting: "Connecting…". Offer Cancel only if cancellation is supported.
+- Connected: "{provider} connected" only after the connection outcome confirms it. If the existing default remains selected, say "{provider} connected. Your current route is unchanged." Offer "Use {provider}" only through the real explicit route-selection action. Do not say the provider will accept requests based only on local metadata.
+- Connection failure: "Could not connect {provider}. Try again." Show a safe specific reason when known and Retry when available. Do not label an undifferentiated failure as cancellation.
+- Missing or expired sign-in, only when established: "Sign in to {provider} again." Action: "Sign in" when supported. If connection succeeds but settings refresh fails, say "{provider} connected, but provider settings could not refresh." Offer "Refresh settings" when that action exists; do not claim ready or change the selected route silently.
+- Keep the unsent draft through failures and route changes. Do not direct a user to Settings > Providers until that destination is actually implemented.
+
+### Product-description copy awaiting Tayo
+
+The proposed title "Start your first team", introduction "Add a project, connect a model provider, then ask for work. Agents set up the seats.", provider explanation "Agents need a model provider to run.", and seat promise "Seats are set up for you based on the work." describe Hull or its behavior. They are design proposals, not product-partner-approved replacement copy. Preserve current visible product wording until Tayo decides; do not assert automatic seat creation before it is implemented.
 
 ## Keyboard and a11y
 
