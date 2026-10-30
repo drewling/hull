@@ -477,12 +477,12 @@ impl HullConversationView {
                     if editor.value().as_str() == submitted_draft {
                         editor.set_value(String::new(), window, editor_cx);
                     }
-                })
+                });
             });
             match result {
                 Ok(()) => {}
                 Err(error) => {
-                    tracing::warn!(%error, "Hull chat window was unavailable after reply completion")
+                    tracing::warn!(%error, "Hull chat window was unavailable after reply completion");
                 }
             }
         });
@@ -1102,6 +1102,23 @@ mod tests {
     use super::*;
     use hull_runtime::{Runtime, Store};
 
+    fn test_controller() -> (
+        tempfile::TempDir,
+        tokio::runtime::Runtime,
+        HullConversationController,
+    ) {
+        let root = tempfile::tempdir().expect("isolated chat data directory");
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test Runtime executor starts");
+        let store = Store::open(root.path().join("hull.sqlite")).expect("test Store opens");
+        let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![])
+            .expect("test Runtime starts");
+        let controller = HullConversationController::new(runtime, executor.handle().clone());
+        (root, executor, controller)
+    }
+
     struct ConversationHost {
         view: Entity<HullConversationView>,
     }
@@ -1160,19 +1177,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn late_send_error_keeps_completed_turn_effects_and_newer_draft(
-        test_cx: &mut gpui::TestAppContext,
-    ) {
+    fn late_send_error_keeps_completed_turn_effects(test_cx: &mut gpui::TestAppContext) {
         test_cx.update(gpui_kit::init);
-        let root = tempfile::tempdir().expect("isolated chat data directory");
-        let executor = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("test Runtime executor starts");
-        let store = Store::open(root.path().join("hull.sqlite")).expect("test Store opens");
-        let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![])
-            .expect("test Runtime starts");
-        let controller = HullConversationController::new(runtime, executor.handle().clone());
+        let (_root, _executor, controller) = test_controller();
         let (host, window) = test_cx.add_window_view(|window, cx| {
             let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
             ConversationHost { view }
@@ -1215,13 +1222,26 @@ mod tests {
             )
         });
         assert_eq!(first_state, (String::new(), true, false));
+    }
 
+    #[gpui::test]
+    fn late_send_error_preserves_draft_changed_before_deferred_clear(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, controller) = test_controller();
+        let (host, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
+            ConversationHost { view }
+        });
         let second = CommandId::new();
         window.update(|window, cx| {
             let entity = host.read(cx).view.clone();
             entity.update(cx, |view, cx| {
+                view.history_load = HistoryLoad::Ready;
                 view.stream_generation = 2;
                 view.sending = true;
+                view.active = false;
                 view.unread = false;
                 view.editor.update(cx, |editor, cx| {
                     editor.set_value("second message", window, cx);
@@ -1232,7 +1252,7 @@ mod tests {
                     let _ = window_handle.update(cx, |_, window, cx| {
                         editor.update(cx, |editor, cx| {
                             editor.set_value("newer draft", window, cx);
-                        })
+                        });
                     });
                 });
                 view.draft_save_error = Some(DRAFT_SAVE_WARNING.to_owned());
