@@ -844,7 +844,7 @@ fn rail_settings_button(
                 .justify_center()
                 .accessibility_label("Settings and shortcuts")
                 .tooltip("Settings and shortcuts")
-                .child(settings_sidebar_icon(&theme, crate::theme::ICON_SIZE))
+                .child(settings_sidebar_icon(theme, crate::theme::ICON_SIZE))
                 .on_click(move |_, window, cx| {
                     let _ = settings_shell.update(cx, |shell, cx| {
                         shell.project_overlay_open = false;
