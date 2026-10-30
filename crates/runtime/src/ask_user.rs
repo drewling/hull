@@ -417,9 +417,11 @@ fn tool_error(code: &str, message: &str) -> ToolOutcome {
 mod tests {
     use super::*;
     use hull_core::{
-        AttemptId, EffectId, Generation, ProjectId, RunContext, RunId, Scope, SeatId, TaskId,
+        AttemptId, AttemptRouteSnapshot, EffectId, Generation, ProjectId, QueueItemId, RunContext,
+        RunId, Scope, SeatId, SourceRevision, TaskId,
     };
     use serde_json::json;
+    use tempfile::TempDir;
 
     fn context(_call_id: ToolCallId) -> ToolExecutionContext {
         let seat = SeatId::new();
@@ -434,6 +436,79 @@ mod tests {
             attempt: AttemptId::new(),
             effect: EffectId::new(),
         }
+    }
+
+    fn authorized_run_fixture(
+        directory: &TempDir,
+    ) -> (
+        Store,
+        ProjectId,
+        RunContext,
+        AttemptId,
+        hull_store::ProjectOperationPermit,
+    ) {
+        let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), project, "Ask-user replay")
+            .unwrap();
+        let seat = SeatId::new();
+        store
+            .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+            .unwrap();
+        let task = TaskId::new();
+        store
+            .create_task(
+                CommandId::new(),
+                project,
+                task,
+                "Ask-user replay task",
+                QueueItemId::new(),
+                seat,
+            )
+            .unwrap();
+        let operation = store.begin_project_operation(project).unwrap();
+        let fence = store
+            .acquire_owner(
+                seat,
+                "ask-user-replay-test",
+                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(60)),
+                &operation.as_ref(),
+            )
+            .unwrap()
+            .fence;
+        let run = RunContext::new(
+            RunId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            fence,
+            vec![SourceRevision::new(
+                ProjectRelativePath::new("instructions.md").unwrap(),
+                ContentHash::sha256(b"pinned instructions"),
+            )],
+        );
+        let revision = run.sources[0].clone();
+        store
+            .begin_run(CommandId::new(), run.clone(), &operation.as_ref())
+            .unwrap();
+        let attempt = AttemptId::new();
+        store
+            .start_attempt(
+                CommandId::new(),
+                run.run,
+                attempt,
+                AttemptRouteSnapshot {
+                    provider: "fixture".into(),
+                    route: "fixture-route".into(),
+                    model: "fixture-model".into(),
+                    source_revision: revision,
+                    credential_ref: None,
+                },
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+        (store, project, run, attempt, operation)
     }
 
     #[test]
@@ -571,5 +646,72 @@ mod tests {
             store_error(&StoreError::RecoveryRequired),
             ToolOutcome::Error { code, .. } if code == "outcome_unknown"
         ));
+    }
+
+    #[tokio::test]
+    async fn trusted_ask_user_replay_records_one_inbox_decision() {
+        let directory = TempDir::new().unwrap();
+        let (store, project, run, attempt, operation) = authorized_run_fixture(&directory);
+
+        let shared_store = Arc::new(Mutex::new(Some(store.clone())));
+        let workers = Arc::new(crate::store_workers::StoreWorkerPool::new(1));
+        let registration = tool_registration(shared_store, workers).unwrap();
+        let crate::tools::ToolBackend::Host(tool) = registration.backend else {
+            panic!("ask-user registration must be a Runtime-owned host tool");
+        };
+        let call_id = ToolCallId::new();
+        let call = ToolCall::new(
+            call_id,
+            TOOL_NAME,
+            json!({"question":"Which change?", "options":["Apply", "Decline"]}),
+        )
+        .unwrap();
+        let context = ToolExecutionContext {
+            run,
+            attempt,
+            effect: EffectId::new(),
+        };
+        let first = tool
+            .invoke_with_project_operation(
+                context.clone(),
+                call.clone(),
+                CancellationToken::new(),
+                operation.as_ref(),
+            )
+            .await
+            .unwrap();
+        let replay = tool
+            .invoke_with_project_operation(
+                context,
+                call,
+                CancellationToken::new(),
+                operation.as_ref(),
+            )
+            .await
+            .unwrap();
+        let decision_id = |outcome| match outcome {
+            ToolOutcome::Success { content } => {
+                let ContentBlock::Text { text } = &content[0] else {
+                    panic!("ask-user result must be JSON text");
+                };
+                serde_json::from_str::<serde_json::Value>(text).unwrap()["decision_id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            }
+            other => panic!("expected recorded ask, got {other:?}"),
+        };
+        assert_eq!(decision_id(first), decision_id(replay));
+        let inbox = store
+            .decision_inbox_page(
+                Actor::User,
+                &[project],
+                hull_store::DecisionInboxFilter::WaitingOnYou,
+                None,
+                10,
+            )
+            .unwrap();
+        assert_eq!(inbox.decisions.len(), 1);
+        operation.complete_without_generation(&store).unwrap();
     }
 }
