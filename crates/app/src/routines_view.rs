@@ -1179,10 +1179,16 @@ impl RoutinesView {
                     cx.notify();
                     return;
                 };
+                let Ok(scope) = Scope::new(project, None, None) else {
+                    view.mutation_busy = false;
+                    view.mutation_error = Some("Couldn't prepare the routine. Try again.");
+                    cx.notify();
+                    return;
+                };
                 let definition = RoutineDefinition {
                     id: RoutineId::new(),
                     revision: RoutineRevision::FIRST,
-                    scope: Scope::new(project, None, None).expect("project scope is valid"),
+                    scope,
                     target: author.target,
                     work: PinnedRoutineWork {
                         outcome: author.title,

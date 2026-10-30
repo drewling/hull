@@ -684,8 +684,8 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
             tokens: Some(TokenUsage {
                 input: 10 + index as u64,
                 output: 3,
-                cache_read: 2,
-                cache_write: bucket,
+                cache_read: Some(2),
+                cache_write: Some(bucket),
                 cache_write_details: Some(CacheWriteDetails::Anthropic {
                     cache_write_5m: Some(bucket),
                     cache_write_1h: Some(0),
@@ -703,6 +703,21 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
             .unwrap();
         operations.push(operation);
     }
+    let complete_usage = store
+        .seat_view_snapshot(project, 10)
+        .unwrap()
+        .seats
+        .remove(0)
+        .usage;
+    let ViewAvailability::Available(complete_usage) = complete_usage else {
+        panic!("usage projection should be available");
+    };
+    let complete_tokens = complete_usage
+        .tokens
+        .expect("complete provider reports should include aggregate tokens");
+    assert_eq!(complete_tokens.cache_read, Some(4));
+    assert_eq!(complete_tokens.cache_write, Some(12));
+
     let (_, _, missing_usage_operation) = start_usage_attempt(&store, project, seat, fence);
     operations.push(missing_usage_operation);
 
@@ -723,14 +738,9 @@ fn usage_projection_keeps_partial_coverage_currencies_revisions_and_cache_detail
         .expect("known token subtotal should be retained");
     assert_eq!(tokens.input, 21);
     assert_eq!(tokens.output, 6);
-    assert_eq!(tokens.cache_write, 12);
-    assert_eq!(
-        tokens.cache_write_details,
-        Some(CacheWriteDetails::Anthropic {
-            cache_write_5m: Some(12),
-            cache_write_1h: Some(0),
-        })
-    );
+    assert_eq!(tokens.cache_read, None);
+    assert_eq!(tokens.cache_write, None);
+    assert_eq!(tokens.cache_write_details, None);
     assert_eq!(usage.costs.len(), 2);
     assert_eq!(usage.catalog_revisions, vec!["catalog-a", "catalog-b"]);
 }
@@ -1165,6 +1175,7 @@ fn schema_ten_migrates_additively_without_changing_roster_or_event_cursor() {
              DROP TABLE held_deliveries;
              DROP TABLE seat_delivery_controls;
              DROP TABLE seat_control_sessions;
+             DROP TABLE work_outcomes;
              DROP TABLE work_acceptances;
              DROP TABLE work_evidence;
              DROP TABLE work_intents;
@@ -1193,6 +1204,8 @@ fn schema_ten_migrates_additively_without_changing_roster_or_event_cursor() {
              ALTER TABLE queue_items DROP COLUMN handoff_context_json;
              DROP TABLE host_conversation_draft;
              DROP TABLE host_conversation_turns;
+             DROP INDEX manual_compact_caller_requests_by_seat;
+             DROP TABLE manual_compact_caller_requests;
              PRAGMA user_version=10;",
             )
             .unwrap();

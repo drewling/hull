@@ -18,6 +18,7 @@ pub(crate) struct ModelMenu {
     focus: FocusHandle,
     return_focus: FocusHandle,
     selected: usize,
+    settings_highlighted: bool,
     theme: Theme,
 }
 
@@ -42,8 +43,46 @@ impl ModelMenu {
             focus: cx.focus_handle(),
             return_focus,
             selected,
+            settings_highlighted: false,
             theme: *theme,
         }
+    }
+
+    pub(crate) fn update_contents(
+        &mut self,
+        choices: Vec<ModelPickerChoice>,
+        status: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let highlighted_settings = self.settings_highlighted;
+        let was_loading = self.status.as_deref() == Some("Loading saved model selection…");
+        let highlighted_target = self
+            .choices
+            .get(self.selected)
+            .filter(|choice| enabled(choice) || was_loading)
+            .and_then(|choice| choice.target.clone());
+        let is_loading = status.as_deref() == Some("Loading saved model selection…");
+        self.choices = choices;
+        self.status = status;
+        self.selected = if highlighted_settings {
+            self.choices.len()
+        } else {
+            highlighted_target
+                .as_ref()
+                .and_then(|target| {
+                    self.choices.iter().position(|choice| {
+                        (enabled(choice) || is_loading) && choice.target.as_ref() == Some(target)
+                    })
+                })
+                .or_else(|| {
+                    self.choices
+                        .iter()
+                        .position(|choice| choice.selected && enabled(choice))
+                })
+                .or_else(|| self.choices.iter().position(enabled))
+                .unwrap_or(self.choices.len())
+        };
+        cx.notify();
     }
 
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -57,6 +96,7 @@ impl ModelMenu {
         let current = indices.iter().position(|index| *index == self.selected);
         if let Some(next) = crate::list_nav::step_wrapping(current, indices.len(), forward) {
             self.selected = indices[next];
+            self.settings_highlighted = self.selected == self.choices.len();
             cx.notify();
         }
     }
@@ -75,17 +115,17 @@ impl ModelMenu {
     }
 
     fn row(&self, index: usize, choice: &ModelPickerChoice, cx: &Context<Self>) -> ListItem {
-        let detail = choice.disabled_reason.as_ref().map_or_else(
-            || choice.detail.clone(),
-            |reason| format!("{} · {reason}", choice.detail),
-        );
+        let reason = choice.disabled_reason.clone();
         let label = if choice.selected && !enabled(choice) {
             format!("{} · Saved", choice.label)
         } else {
             choice.label.clone()
         };
         ListItem::new(("model-choice", index))
-            .accessibility_label(format!("{label}, {detail}"))
+            .accessibility_label(reason.as_ref().map_or_else(
+                || format!("{label}, {}", choice.detail),
+                |reason| format!("{label}, {}, unavailable: {reason}", choice.detail),
+            ))
             .disabled(!enabled(choice))
             .selected(self.selected == index)
             .secondary_selected(self.selected == index)
@@ -98,8 +138,17 @@ impl ModelMenu {
                     .min_w_0()
                     .whitespace_normal()
                     .text_color(self.theme.text_muted)
-                    .child(detail),
+                    .child(choice.detail.clone()),
             )
+            .when_some(reason, |row, reason| {
+                row.child(
+                    div()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .text_color(self.theme.text_faint)
+                        .child(reason),
+                )
+            })
             .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
     }
 }
@@ -145,10 +194,7 @@ impl Render for ModelMenu {
                 cx.stop_propagation();
             }))
             .when_some(self.status.clone(), |menu, status| {
-                let label = status.find(": Unknown").map_or_else(
-                    || status.clone(),
-                    |index| status[..index + ": Unknown".len()].to_owned(),
-                );
+                let unknown = status.contains("Unknown");
                 menu.child(
                     div()
                         .id("model-session-status")
@@ -158,8 +204,12 @@ impl Render for ModelMenu {
                         .px(px(spacing::SM))
                         .py(px(spacing::XS))
                         .text_size(px(META_SIZE))
-                        .text_color(self.theme.text_muted)
-                        .child(label)
+                        .text_color(if unknown {
+                            self.theme.status_waiting
+                        } else {
+                            self.theme.text_muted
+                        })
+                        .child(status.clone())
                         .tooltip(move |window, cx| Tooltip::new(status.clone()).build(window, cx)),
                 )
             })

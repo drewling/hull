@@ -25,8 +25,6 @@ use crate::{
     },
 };
 
-const CHAT_ONLY_COPY: &str =
-    "Chat only for now. Hull cannot delegate project work from this conversation yet.";
 const APPROX_CHARS_PER_LINE: usize = 72;
 const MIN_COMPOSER_LINES: usize = 3;
 const MAX_COMPOSER_LINES: usize = 10;
@@ -264,7 +262,7 @@ impl HullConversationView {
         for turn in &self.turns {
             messages = messages.child(
                 div().w_full().flex().flex_col().gap(px(spacing::SM))
-                    .child(div().w_full().flex().justify_end().child(div().max_w(px(520.)).rounded(px(12.)).bg(theme.surface).px(px(spacing::MD)).py(px(spacing::SM)).text_size(px(BODY_SIZE)).text_color(theme.text).child(turn.user_text.clone())))
+                    .child(div().w_full().flex().justify_end().child(div().max_w(px(520.)).rounded(px(SURFACE_RADIUS)).bg(theme.surface).px(px(spacing::MD)).py(px(spacing::SM)).text_size(px(BODY_SIZE)).text_color(theme.text).child(turn.user_text.clone())))
                     .when_some(turn.assistant_text.clone(), |this, text| this.child(div().w_full().text_size(px(BODY_SIZE)).text_color(theme.text).child(text)))
                     .when(turn.state == HostConversationTurnState::Pending, |this| this.child(div().flex().items_center().gap(px(spacing::XS)).text_size(px(META_SIZE)).text_color(theme.text_muted).child(Spinner::new().small().color(theme.text_muted.into())).child("Waiting for a reply…")))
                     .when(turn.state == HostConversationTurnState::Uncertain, |this| this.child(div().text_size(px(META_SIZE)).text_color(theme.status_waiting).child("Hull may not have received a reply. This message was not resent. Send it again if you want to retry.")))
