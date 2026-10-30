@@ -48,21 +48,23 @@ Annotated crop on real Zeron frames (context-usage): `~/.jcode/scratch/sbs/conte
 | State | Control under the composer, right | Tooltip |
 |---|---|---|
 | Normal (under 80 percent) | 16 px ring and the percent, `text_muted` | "Context window", "{used} / {limit} tokens", "{n} tokens remaining", muted "Latest completed report" |
-| Near limit (80 to 94 percent) | ring and percent in `status_waiting` | same |
-| At limit (95 percent and over) | ring and percent in `status_error` | same |
+| Nearing limit (80 to 94 percent) | ring and percent in `status_waiting` | first line "Context nearing limit", then as above |
+| Nearly full (95 percent and over) | ring and percent in `status_error` | first line "Context nearly full", then as above. "At limit" is used only when measured at or above 100 percent |
 | Compacted | unchanged ring, which follows the next report | transcript row, see below |
-| Not reported | empty ring and an en dash, `text_muted` | "Context usage not reported by this harness yet" |
+| Not reported, or stale after compaction | empty ring and an en dash, `text_muted` | "Context usage not reported yet" |
 
-Rules:
 - **Not reported is never zero.** Zero percent is a measurement. If no report exists, or the first report after compaction has not arrived, show the not-reported state.
 - **Latest completed report only.** Never per turn and never live. The tooltip says so in its third line. No cache-token or hit-rate line, per the cache-token plan.
 - **Colour is never the only cue.** The percent stays printed in every state. Thresholds use existing `status_waiting` and `status_error`, no new tokens.
-- **Compaction.** A centred, muted `META_SIZE` divider row in the transcript: "Context compacted" with the time. Nothing is claimed about what was dropped. It is a row in the transcript, not a toast.
+- **Compaction.** A centred, muted `META_SIZE` divider row in the transcript: "Context compacted" with the time, shown only for a confirmed completed compaction. Nothing is claimed about what was dropped. It is a row in the transcript, not a toast.
+- **Thresholds are display cues.** 80 and 95 percent are not a claim of exact capacity and not an automatic compaction trigger.
+- **Only reported or validly derived values.** Show used, limit, remaining and percent only when genuinely reported or derived from reported values. Label an estimate "Estimated". No inferred totals, no zero.
+- **"Latest completed report"** is shown only when that report really is the source.
 - **Keyboard.** The control is a tab stop after the composer actions, Enter opens the /context inspector, tooltip shows on focus as well as hover. Accessible label "Context window, {percent} percent used" or "Context window, not reported".
 - **Placement.** Seat view composer and Hull chat composer use the same control and the same position. It sits outside the text field so it never overlaps typed text.
 - **Reference.** zeron `docs/screenshots/context-usage/` (normal, near capacity, unavailable). Learn pattern only.
 
-New words to confirm: "Context compacted", "Latest completed report". "Context window" and the not-reported sentence follow Zeron's wording, flag if product-partner wants different copy.
+Copy is final from product-partner (04:29Z): "Context compacted", "Latest completed report", "Context nearing limit", "Context nearly full", "Context usage not reported yet". "Context window" follows Zeron.
 
 ## Later, when routing exists
 
