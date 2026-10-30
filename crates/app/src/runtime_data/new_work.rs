@@ -869,7 +869,7 @@ mod tests {
         });
         window.update(|window, cx| window.draw(cx).clear(cx));
         let retry = window
-            .debug_bounds("new-work.retry")
+            .debug_bounds("composer-retry")
             .expect("picker error exposes a Retry button");
         window.simulate_click(retry.center(), gpui::Modifiers::default());
 

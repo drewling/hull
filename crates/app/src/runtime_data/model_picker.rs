@@ -344,7 +344,7 @@ impl ModelPicker {
             .or_else(|| self.status.clone())
             .or_else(|| self.credential_notice.clone());
         if let Some(menu) = menu {
-            let _ = menu.update(cx, |menu, cx| {
+            menu.update(cx, |menu, cx| {
                 menu.update_contents(choices, status, cx);
             });
         }

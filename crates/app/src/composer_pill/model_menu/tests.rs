@@ -1,5 +1,7 @@
 use super::super::*;
-use gpui::{Context, Render, TestAppContext, WindowAppearance};
+use gpui::{
+    Context, Entity, EntityId, Render, TestAppContext, VisualTestContext, WindowAppearance,
+};
 
 struct ModelMenuHarness {
     props: ComposerPillProps,
@@ -95,24 +97,122 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
     }
 }
 
+fn assert_navigation_skips_disabled_routes(
+    view: &Entity<ModelMenuHarness>,
+    window: &mut VisualTestContext,
+) {
+    for (key, expected) in [("up", 2), ("down", 1), ("down", 2), ("down", 1)] {
+        window.simulate_keystrokes(key);
+        window.update(|_, cx| {
+            let menu = view
+                .read(cx)
+                .props
+                .model_menu
+                .borrow()
+                .clone()
+                .expect("open menu");
+            assert_eq!(
+                menu.read(cx).selected,
+                expected,
+                "skip disabled rows on {key}"
+            );
+            assert_eq!(view.read(cx).selected, None);
+        });
+    }
+}
+
+fn refresh_menu_after_credential_timeout(
+    view: &Entity<ModelMenuHarness>,
+    menu_id: EntityId,
+    window: &mut VisualTestContext,
+) {
+    window.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx)
+                .props
+                .model_menu
+                .borrow()
+                .as_ref()
+                .expect("same open menu")
+                .entity_id(),
+            menu_id,
+        );
+    });
+    window.update(|_, cx| {
+        let choices = view.read(cx).props.model_choices.clone();
+        let menu = view
+            .read(cx)
+            .props
+            .model_menu
+            .borrow()
+            .clone()
+            .expect("open menu survives refresh");
+        menu.update(cx, |menu, cx| {
+            menu.update_contents(
+                choices,
+                Some("Local session: Unknown (lookup timed out)".to_owned()),
+                cx,
+            );
+        });
+        assert!(view.read(cx).props.model_menu_open);
+        assert_eq!(menu.entity_id(), menu_id);
+        assert_eq!(
+            menu.read(cx).status.as_deref(),
+            Some("Local session: Unknown (lookup timed out)")
+        );
+        assert_eq!(menu.read(cx).choices[1].label, "Auto");
+        assert!(menu.read(cx).choices[1].disabled_reason.is_none());
+    });
+}
+
+fn activate_enabled_route_and_restore_focus(
+    view: &Entity<ModelMenuHarness>,
+    window: &mut VisualTestContext,
+) {
+    window.run_until_parked();
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| {
+        assert_eq!(view.read(cx).selected, Some(SeatModelTarget::HostDefault));
+        assert!(!view.read(cx).props.model_menu_open);
+        assert!(view.read(cx).props.focus_handles.model.is_focused(window));
+    });
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        assert_eq!(view.read(cx).selected, Some(SeatModelTarget::HostDefault));
+        assert!(!view.read(cx).props.model_menu_open);
+        assert!(view.read(cx).props.focus_handles.model.is_focused(window));
+    });
+}
+
 #[gpui::test]
 fn model_menu_preserves_selection_on_redraw_and_never_activates_disabled_routes(
     cx: &mut TestAppContext,
 ) {
     cx.update(gpui_kit::init);
-    let mounted = Rc::new(RefCell::new(None));
-    let captured = mounted.clone();
-    let (_root, window) = cx.add_window_view(move |window, cx| {
-        let view = cx.new(|cx| fixture(window, cx));
-        *captured.borrow_mut() = Some(view.clone());
-        gpui_kit::base::Root::new(view, window, cx)
-    });
-    let view = mounted.borrow().clone().expect("mounted model menu");
+    let (view, window) = cx.add_window_view(fixture);
     window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
     let chip = window
-        .debug_bounds("model-menu-test.model")
+        .debug_bounds("model-menu-trigger-button")
         .expect("model chip is rendered");
     window.simulate_click(chip.center(), gpui::Modifiers::default());
     window.run_until_parked();
@@ -141,88 +241,7 @@ fn model_menu_preserves_selection_on_redraw_and_never_activates_disabled_routes(
         );
         menu.entity_id()
     });
-    for (key, expected) in [("up", 2), ("down", 1), ("down", 2), ("down", 1)] {
-        window.simulate_keystrokes(key);
-        window.update(|_, cx| {
-            let menu = view
-                .read(cx)
-                .props
-                .model_menu
-                .borrow()
-                .clone()
-                .expect("open menu");
-            assert_eq!(
-                menu.read(cx).selected,
-                expected,
-                "skip info and disabled rows on {key}"
-            );
-            assert_eq!(view.read(cx).selected, None);
-        });
-    }
-    window.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
-    window.run_until_parked();
-    window.update(|_, cx| {
-        assert_eq!(
-            view.read(cx)
-                .props
-                .model_menu
-                .borrow()
-                .as_ref()
-                .expect("same open menu")
-                .entity_id(),
-            menu_id,
-        );
-    });
-    window.update(|_, cx| {
-        let menu = view
-            .read(cx)
-            .props
-            .model_menu
-            .borrow()
-            .clone()
-            .expect("open menu survives refresh");
-        let choices = view.read(cx).props.model_choices.clone();
-        menu.update(cx, |menu, cx| {
-            menu.update_contents(
-                choices,
-                Some("Local session: Unknown (lookup timed out)".to_owned()),
-                cx,
-            );
-        });
-        assert!(view.read(cx).props.model_menu_open);
-        assert_eq!(menu.entity_id(), menu_id);
-        assert_eq!(
-            menu.read(cx).status.as_deref(),
-            Some("Local session: Unknown (lookup timed out)")
-        );
-        assert_eq!(menu.read(cx).choices[1].label, "Auto");
-        assert!(menu.read(cx).choices[1].disabled_reason.is_none());
-    });
-    window.run_until_parked();
-    window.simulate_keystrokes("enter");
-    window.run_until_parked();
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    window.update(|window, cx| {
-        assert_eq!(view.read(cx).selected, Some(SeatModelTarget::HostDefault));
-        assert!(!view.read(cx).props.model_menu_open);
-        assert!(view.read(cx).props.focus_handles.model.is_focused(window));
-    });
-    window.simulate_keystrokes("enter");
-    window.run_until_parked();
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    window.simulate_keystrokes("escape");
-    window.run_until_parked();
-    window.update(|window, cx| {
-        assert_eq!(view.read(cx).selected, Some(SeatModelTarget::HostDefault));
-        assert!(!view.read(cx).props.model_menu_open);
-        assert!(view.read(cx).props.focus_handles.model.is_focused(window));
-    });
+    assert_navigation_skips_disabled_routes(&view, window);
+    refresh_menu_after_credential_timeout(&view, menu_id, window);
+    activate_enabled_route_and_restore_focus(&view, window);
 }
