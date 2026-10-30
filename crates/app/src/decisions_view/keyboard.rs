@@ -16,6 +16,9 @@ impl DecisionsView {
         if self.handle_confirmation_key(event, window, cx) {
             return true;
         }
+        if self.handle_loop_stop_retry_key(event, window, cx) {
+            return true;
+        }
         let keymap = cx.try_global::<crate::keymap::KeymapState>();
         let named_action = named_inbox_key_action(event, keymap);
         let key = event.keystroke.key.to_ascii_lowercase();
