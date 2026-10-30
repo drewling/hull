@@ -32,7 +32,7 @@ Snapshot 2026-10-30, main `961f7117`. Reservations are hints for coordination, n
 | Version | Change | Owner | PR / status |
 |---|---|---|---|
 | 40 | Current Store schema | Store | On main (`CURRENT_SCHEMA_VERSION = 40`) |
-| 41 | Durable work outcomes | core-store-split | #884, open draft |
+| 41 | Durable work outcomes | core-store-split | #884 draft head `4f61ddb5`: `CURRENT_SCHEMA_VERSION = 41` in `crates/store/src/lib.rs`; `schema_migration.rs` runs `work_outcome::migrate_schema` from v40 to v41. Cache-token changes add no migration. |
 | 42 | Learning enable cursor and revision | core-lint-and-panics | Reserved after #884; PR not yet identified |
 | 43 | Routine catch-up continuation, if migration needed | core-runtime-split | Planned; PR not yet identified |
 | 44 | Durable tool activity, if migration needed | core-store-split | Planned after #884; PR not yet identified |
