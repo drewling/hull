@@ -612,6 +612,12 @@ impl NewWorkComposer {
             )),
             send: Some(Rc::new(cx.listener(|this, _, _, cx| this.begin_submit(cx)))),
             retry: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                let picker_has_error = this.model_picker.read(cx).error.is_some();
+                if picker_has_error {
+                    this.model_picker
+                        .update(cx, |picker, cx| picker.set_open(true, cx));
+                    return;
+                }
                 if let Some(input) = this.status.pending.clone() {
                     this.submit(input, cx);
                 }

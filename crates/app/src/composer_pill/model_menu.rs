@@ -46,6 +46,23 @@ impl ModelMenu {
         }
     }
 
+    pub(super) fn update_contents(
+        &mut self,
+        choices: Vec<ModelPickerChoice>,
+        status: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.choices = choices;
+        self.status = status;
+        self.selected = self
+            .choices
+            .iter()
+            .position(|choice| choice.selected && enabled(choice))
+            .or_else(|| self.choices.iter().position(enabled))
+            .unwrap_or(self.choices.len());
+        cx.notify();
+    }
+
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
         let indices: Vec<_> = self
             .choices

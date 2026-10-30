@@ -110,10 +110,11 @@ fn model_menu_preserves_selection_on_redraw_and_never_activates_disabled_routes(
     let view = mounted.borrow().clone().expect("mounted model menu");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        let focus = view.read(cx).props.focus_handles.model.clone();
-        focus.focus(window, cx);
     });
-    window.simulate_keystrokes("enter");
+    let chip = window
+        .debug_bounds("model-menu-test.model")
+        .expect("model chip is rendered");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
     window.run_until_parked();
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -172,6 +173,32 @@ fn model_menu_preserves_selection_on_redraw_and_never_activates_disabled_routes(
             menu_id,
         );
     });
+    window.update(|_, cx| {
+        let menu = view
+            .read(cx)
+            .props
+            .model_menu
+            .borrow()
+            .clone()
+            .expect("open menu survives refresh");
+        let choices = view.read(cx).props.model_choices.clone();
+        menu.update(cx, |menu, cx| {
+            menu.update_contents(
+                choices,
+                Some("Local session: Unknown (lookup timed out)".to_owned()),
+                cx,
+            );
+        });
+        assert!(view.read(cx).props.model_menu_open);
+        assert_eq!(menu.entity_id(), menu_id);
+        assert_eq!(
+            menu.read(cx).status.as_deref(),
+            Some("Local session: Unknown (lookup timed out)")
+        );
+        assert_eq!(menu.read(cx).choices[1].label, "Auto");
+        assert!(menu.read(cx).choices[1].disabled_reason.is_none());
+    });
+    window.run_until_parked();
     window.simulate_keystrokes("enter");
     window.run_until_parked();
     window.update(|window, cx| {
