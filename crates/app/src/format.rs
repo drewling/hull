@@ -28,6 +28,15 @@ pub(crate) fn relative_age(elapsed_seconds: i64) -> String {
     format!("{}y", months / 12)
 }
 
+/// Relative age recalculated when the owning view renders.
+pub(crate) fn relative_age_since(at: hull_core::Timestamp) -> String {
+    relative_age(
+        chrono::Utc::now()
+            .timestamp()
+            .saturating_sub(at.as_utc().timestamp()),
+    )
+}
+
 /// Local month and day for a dated list entry: `Oct 26`.
 pub(crate) fn local_month_day(at: hull_core::Timestamp) -> String {
     at.as_utc()
