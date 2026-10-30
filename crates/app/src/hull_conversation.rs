@@ -463,6 +463,34 @@ impl HullConversationView {
         }
     }
 
+    fn clear_submitted_draft(&self, submitted_draft: &str, cx: &mut Context<Self>) {
+        if self.editor.read(cx).value().as_str() != submitted_draft {
+            return;
+        }
+
+        let editor = self.editor.clone();
+        let window_handle = self.window_handle;
+        let submitted_draft = submitted_draft.to_owned();
+        cx.defer(move |cx| {
+            let result = window_handle.update(cx, |_, window, cx| {
+                editor.update(cx, |editor, editor_cx| {
+                    if editor.value().as_str() == submitted_draft {
+                        editor.set_value(String::new(), window, editor_cx);
+                    }
+                })
+            });
+            match result {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    tracing::warn!(%error, "could not clear the completed Hull chat draft")
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "Hull chat window was unavailable after reply completion")
+                }
+            }
+        });
+    }
+
     fn replace_turn(&mut self, turn: HostConversationTurn) {
         let command = turn.command_id;
         let index = self
@@ -506,16 +534,8 @@ impl HullConversationView {
             Ok(submission) => {
                 let turn = submission.turn;
                 self.local_errors.remove(&command);
-                if turn.state == HostConversationTurnState::Completed
-                    && self.editor.read(cx).value().as_str() == submitted_draft
-                {
-                    let editor = self.editor.clone();
-                    let window_handle = self.window_handle;
-                    let _ = window_handle.update(cx, |_, window, cx| {
-                        editor.update(cx, |editor, editor_cx| {
-                            editor.set_value(String::new(), window, editor_cx);
-                        });
-                    });
+                if turn.state == HostConversationTurnState::Completed {
+                    self.clear_submitted_draft(submitted_draft, cx);
                 }
                 if turn.state == HostConversationTurnState::Completed && !self.active {
                     self.unread = true;
@@ -541,14 +561,8 @@ impl HullConversationView {
                     // A stream/history terminal is durable authority, even if the send future
                     // reports an error after that terminal has already reached the view. Stale
                     // command results are ignored for the same reason.
-                    if completed && self.editor.read(cx).value().as_str() == submitted_draft {
-                        let editor = self.editor.clone();
-                        let window_handle = self.window_handle;
-                        let _ = window_handle.update(cx, |_, window, cx| {
-                            editor.update(cx, |editor, editor_cx| {
-                                editor.set_value(String::new(), window, editor_cx);
-                            });
-                        });
+                    if completed {
+                        self.clear_submitted_draft(submitted_draft, cx);
                     }
                     if completed && !self.active {
                         self.unread = true;
@@ -957,6 +971,7 @@ fn render_response(
             this.child(
                 div()
                     .id(format!("hull-unconfirmed-partial-{command}"))
+                    .debug_selector(|| format!("hull-unconfirmed-partial-{command}"))
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child("Unconfirmed partial reply"),
@@ -979,6 +994,7 @@ fn render_response(
                 this.child(
                     div().w_full().flex().justify_end().child(
                         Button::new(format!("hull-copy-{command}"))
+                            .debug_selector(|| format!("hull-copy-{command}"))
                             .label(if copied { "Copied" } else { "Copy" })
                             .small()
                             .ghost()
@@ -1192,6 +1208,7 @@ mod tests {
                 );
             });
         });
+        window.run_until_parked();
         let first_state = window.update(|_, cx| {
             let view = host.read(cx).view.read(cx);
             (
