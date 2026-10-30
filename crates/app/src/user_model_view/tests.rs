@@ -291,15 +291,19 @@ fn learned_controls_do_not_report_unknown_settings_as_off() {
 
     assert_eq!(
         model_update_state_reason(false, false, true),
-        Some("Retry loading before rebuilding the model.")
+        Some("Retry loading first.")
     );
     assert_eq!(
         model_update_state_reason(true, false, true),
-        Some("Reload to confirm the last loaded settings before rebuilding.")
+        Some("Retry loading first.")
     );
     assert_eq!(
         model_update_state_reason(false, true, false),
-        Some("Wait for the model to finish loading before rebuilding.")
+        Some("Loading…")
+    );
+    assert_eq!(
+        model_update_state_reason(false, false, false),
+        Some("Status unavailable.")
     );
     assert_eq!(model_update_state_reason(true, false, false), None);
 }

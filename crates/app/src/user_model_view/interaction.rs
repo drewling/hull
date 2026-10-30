@@ -92,15 +92,11 @@ pub(super) fn model_update_state_reason(
     failed: bool,
 ) -> Option<&'static str> {
     if failed {
-        Some(if has_snapshot {
-            "Reload to confirm the last loaded settings before rebuilding."
-        } else {
-            "Retry loading before rebuilding the model."
-        })
+        Some("Retry loading first.")
     } else if loading {
-        Some("Wait for the model to finish loading before rebuilding.")
+        Some("Loading…")
     } else if !has_snapshot {
-        Some("Model status is unavailable.")
+        Some("Status unavailable.")
     } else {
         None
     }
