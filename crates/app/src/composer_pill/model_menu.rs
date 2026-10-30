@@ -46,7 +46,7 @@ impl ModelMenu {
         }
     }
 
-    pub(super) fn update_contents(
+    pub(crate) fn update_contents(
         &mut self,
         choices: Vec<ModelPickerChoice>,
         status: Option<String>,
