@@ -23,7 +23,7 @@ Compaction remains file-first and does not claim an atomic transaction across fi
 
 ### Migration coordination
 
-Snapshot 2026-10-30, main `d5ccd748`. Reservations are hints for coordination, not proof a migration has shipped. The PR that lands claims its actual number; if two PRs use the same number, the later merge forward-merges and renumbers. Optional migrations can be skipped and numbering stays contiguous in landing order, not reservation order. Before registering any migration, check current main and all in-flight migrations; update this table as work lands.
+Snapshot 2026-10-30, main `5c2e10ce`. Reservations are hints for coordination, not proof a migration has shipped. The PR that lands claims its actual number; if two PRs use the same number, the later merge forward-merges and renumbers. Optional migrations can be skipped and numbering stays contiguous in landing order, not reservation order. Before registering any migration, check current main and all in-flight migrations; update this table as work lands.
 
 | Version | Change | Owner | PR / status |
 |---|---|---|---|
