@@ -150,9 +150,7 @@ impl ModelPicker {
             .await
             {
                 Ok(selection) => selection,
-                Err(()) => Err(
-                    "Couldn't load the saved model selection. Use Retry to try again.".to_owned(),
-                ),
+                Err(()) => Err("Could not load the saved model selection. Try again.".to_owned()),
             };
             let observation_target = this
                 .update(cx, |this, cx| {
@@ -325,7 +323,7 @@ impl ModelPicker {
                 choice.disabled_reason = Some(if self.loading || self.saving {
                     "Wait for the saved selection to load".to_owned()
                 } else {
-                    "The saved selection could not be loaded. Use Retry to try again.".to_owned()
+                    "The saved selection could not be loaded.".to_owned()
                 });
             }
         }

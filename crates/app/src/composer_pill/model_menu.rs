@@ -110,17 +110,17 @@ impl ModelMenu {
     }
 
     fn row(&self, index: usize, choice: &ModelPickerChoice, cx: &Context<Self>) -> ListItem {
-        let detail = choice.disabled_reason.as_ref().map_or_else(
-            || choice.detail.clone(),
-            |reason| format!("{} · {reason}", choice.detail),
-        );
+        let reason = choice.disabled_reason.clone();
         let label = if choice.selected && !enabled(choice) {
             format!("{} · Saved", choice.label)
         } else {
             choice.label.clone()
         };
         ListItem::new(("model-choice", index))
-            .accessibility_label(format!("{label}, {detail}"))
+            .accessibility_label(reason.as_ref().map_or_else(
+                || format!("{label}, {}", choice.detail),
+                |reason| format!("{label}, {}, unavailable: {reason}", choice.detail),
+            ))
             .disabled(!enabled(choice))
             .selected(self.selected == index)
             .secondary_selected(self.selected == index)
@@ -133,8 +133,17 @@ impl ModelMenu {
                     .min_w_0()
                     .whitespace_normal()
                     .text_color(self.theme.text_muted)
-                    .child(detail),
+                    .child(choice.detail.clone()),
             )
+            .when_some(reason, |row, reason| {
+                row.child(
+                    div()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .text_color(self.theme.text_faint)
+                        .child(reason),
+                )
+            })
             .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
     }
 }
@@ -180,10 +189,7 @@ impl Render for ModelMenu {
                 cx.stop_propagation();
             }))
             .when_some(self.status.clone(), |menu, status| {
-                let label = status.find(": Unknown").map_or_else(
-                    || status.clone(),
-                    |index| status[..index + ": Unknown".len()].to_owned(),
-                );
+                let unknown = status.contains("Unknown");
                 menu.child(
                     div()
                         .id("model-session-status")
@@ -193,8 +199,12 @@ impl Render for ModelMenu {
                         .px(px(spacing::SM))
                         .py(px(spacing::XS))
                         .text_size(px(META_SIZE))
-                        .text_color(self.theme.text_muted)
-                        .child(label)
+                        .text_color(if unknown {
+                            self.theme.status_waiting
+                        } else {
+                            self.theme.text_muted
+                        })
+                        .child(status.clone())
                         .tooltip(move |window, cx| Tooltip::new(status.clone()).build(window, cx)),
                 )
             })
