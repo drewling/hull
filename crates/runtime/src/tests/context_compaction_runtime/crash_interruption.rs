@@ -108,7 +108,9 @@ async fn checkpoint_written_before_admission_is_ignored_after_process_restart() 
         calls.clone(),
         observed_requests.clone(),
         None,
-        None,
+        // Keep this retry below the automatic-compaction threshold so the test isolates whether
+        // startup adopts the orphan, rather than starting another summary attempt from history.
+        Some(7),
         false,
     );
     reopened.reconcile_startup(project, 100).await.unwrap();
