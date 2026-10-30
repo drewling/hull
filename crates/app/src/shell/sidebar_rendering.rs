@@ -1161,7 +1161,7 @@ fn slice_sidebar_row(
     needs_you_count: u64,
     selected: bool,
     focus: &gpui::FocusHandle,
-    parent_focus: gpui::FocusHandle,
+    parent_focus: &gpui::FocusHandle,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     scroll_handle: &gpui::ScrollHandle,
@@ -1224,7 +1224,7 @@ fn slice_sidebar_row(
         position,
         scroll_handle,
         traversal,
-        (&parent_focus, parent_scroll_index),
+        (parent_focus, parent_scroll_index),
     )
 }
 

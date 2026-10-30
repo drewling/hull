@@ -433,7 +433,7 @@ pub(super) fn sidebar(
             away_busy,
             away_briefing_available,
             false,
-            shell.clone(),
+            shell,
         ));
     }
     sidebar = sidebar.child(settings_sidebar_row(
@@ -450,7 +450,7 @@ fn away_sidebar_row(
     busy: bool,
     has_briefing: bool,
     compact: bool,
-    shell: gpui::WeakEntity<AppShell>,
+    shell: &gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
     let change_shell = shell.clone();
     crate::away_footer::render(
@@ -821,42 +821,42 @@ pub(super) fn narrow_sidebar(
         ))
         .child(rail_seats)
         .child(away_sidebar_row(
-            &theme,
-            away.0,
-            away.1,
-            away.2,
-            true,
-            shell.clone(),
+            &theme, away.0, away.1, away.2, true, shell,
         ))
+        .child(rail_settings_button(&theme, settings_shell))
+}
+
+fn rail_settings_button(
+    theme: &Theme,
+    settings_shell: gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
+    div()
+        .w(px(SIDEBAR_RAIL_WIDTH))
+        .h(px(crate::sidebar::RAIL_BUTTON))
+        .flex()
+        .items_center()
+        .justify_center()
         .child(
-            div()
-                .w(px(SIDEBAR_RAIL_WIDTH))
-                .h(px(crate::sidebar::RAIL_BUTTON))
+            HullRow::new("rail-settings", theme)
+                .focusable()
+                .size(px(crate::sidebar::RAIL_BUTTON))
                 .flex()
                 .items_center()
                 .justify_center()
+                .accessibility_label("Settings and shortcuts")
+                .tooltip("Settings and shortcuts")
                 .child(
-                    HullRow::new("rail-settings", &theme)
-                        .focusable()
-                        .size(px(crate::sidebar::RAIL_BUTTON))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .accessibility_label("Settings and shortcuts")
-                        .tooltip("Settings and shortcuts")
-                        .child(
-                            Icon::new(IconName::Settings)
-                                .size(px(RAIL_ICON_SIZE))
-                                .text_color(theme.text_faint),
-                        )
-                        .on_click(move |_, window, cx| {
-                            let _ = settings_shell.update(cx, |shell, cx| {
-                                shell.project_overlay_open = false;
-                                shell.project_overlay_return_focus = None;
-                                shell.open_settings(window, cx);
-                            });
-                        }),
-                ),
+                    Icon::new(IconName::Settings)
+                        .size(px(RAIL_ICON_SIZE))
+                        .text_color(theme.text_faint),
+                )
+                .on_click(move |_, window, cx| {
+                    let _ = settings_shell.update(cx, |shell, cx| {
+                        shell.project_overlay_open = false;
+                        shell.project_overlay_return_focus = None;
+                        shell.open_settings(window, cx);
+                    });
+                }),
         )
 }
 
