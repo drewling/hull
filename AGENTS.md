@@ -36,7 +36,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 ### Building
 
 - While iterating, use `cargo check -p <crate>` or one targeted test.
-- Once per PR, just before opening it, run `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate>` through `scripts/cargo-gate`. Run `cargo fmt` without the gate.
+- Once per PR, just before opening it, run `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate>` through `scripts/cargo-gate` for every crate the PR touches, not only the primary crate. Run `cargo fmt` without the gate.
 - Never build or test a branch with no change since its last green run.
 - All worktrees share one target directory, `/Users/light/.hull-target` (set in `.cargo/config.toml`). Do not override it or run `cargo clean`. Binaries are in `/Users/light/.hull-target/{debug,release}/`.
 - On macOS, the workspace compiler wrapper signs `hull` and `hull-app` after every link with a valid Apple Development identity (`com.hull.desktop.dev`, `com.hull.desktop.app`), so Keychain approval survives rebuilds. `HULL_DEV_SIGN_IDENTITY` selects a certificate fingerprint. Without an identity, builds still succeed. Changing the wrapper forces a one-time workspace rebuild, so coordinate that merge with main-lead.
