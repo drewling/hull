@@ -177,6 +177,22 @@ pub(crate) fn verify_private_artifact_beneath(
     }
 }
 
+pub(crate) fn read_bounded_private_artifact_beneath(
+    artifact_root: &Path,
+    relative_path: &hull_core::ProjectRelativePath,
+    max_bytes: u64,
+) -> Result<Option<Vec<u8>>, CheckpointArtifactReadError> {
+    #[cfg(unix)]
+    {
+        checkpoint_artifact::read_bounded_beneath(artifact_root, relative_path, max_bytes)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (artifact_root, relative_path, max_bytes);
+        Err(CheckpointArtifactReadError::Unsafe)
+    }
+}
+
 pub(crate) fn read_checkpoint_artifact_beneath(
     artifact_root: &Path,
     relative_path: &hull_core::ProjectRelativePath,
@@ -699,104 +715,21 @@ mod checkpoint_artifact {
         )
     }
 
+    mod read;
+
     pub(super) fn read_beneath_classified(
         artifact_root: &Path,
         relative_path: &hull_core::ProjectRelativePath,
     ) -> Result<Option<Vec<u8>>, CheckpointArtifactReadError> {
-        let (directory_names, file_name) = checkpoint_components(relative_path)
-            .map_err(|_| CheckpointArtifactReadError::Unsafe)?;
-        let (canonical_root, root) = open_artifact_root(artifact_root).map_err(|error| {
-            CheckpointArtifactReadError::Unavailable(checkpoint_read_cause(error))
-        })?;
-        let directory = match open_directory_chain(
-            root.try_clone().map_err(|error| {
-                CheckpointArtifactReadError::Unavailable(checkpoint_read_cause(error))
-            })?,
-            &directory_names,
-            false,
-        ) {
-            Ok(directory) => directory,
-            Err(error) if is_not_found(&error) => return Ok(None),
-            Err(error) if is_definitively_unsafe(&error) => {
-                return Err(CheckpointArtifactReadError::Unsafe);
-            }
-            Err(error) => {
-                return Err(CheckpointArtifactReadError::Unavailable(
-                    checkpoint_read_cause(error),
-                ));
-            }
-        };
-        let file_name = c_name(&file_name).map_err(|_| CheckpointArtifactReadError::Unsafe)?;
-        let mut file = match open_private_file(&directory, &file_name) {
-            Ok(file) => file,
-            Err(error) if is_not_found(&error) => return Ok(None),
-            Err(error) if is_definitively_unsafe(&error) => {
-                return Err(CheckpointArtifactReadError::Unsafe);
-            }
-            Err(error) => {
-                return Err(CheckpointArtifactReadError::Unavailable(
-                    checkpoint_read_cause(error),
-                ));
-            }
-        };
-        let identity = private_identity(&root, &directory, &file).map_err(|error| {
-            CheckpointArtifactReadError::Unavailable(checkpoint_read_cause(error))
-        })?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).map_err(|error| {
-            CheckpointArtifactReadError::Unavailable(checkpoint_read_cause(error))
-        })?;
-        let (current_root_path, current_root) =
-            open_artifact_root(artifact_root).map_err(|error| {
-                CheckpointArtifactReadError::Unavailable(checkpoint_read_cause(error))
-            })?;
-        if current_root_path != canonical_root
-            || inode(&current_root.metadata().map_err(|error| {
-                CheckpointArtifactReadError::Unavailable(artifact_write_cause(error))
-            })?) != (identity.root_device, identity.root_inode)
-        {
-            return Err(CheckpointArtifactReadError::Unavailable(
-                RuntimeError::ContextCheckpointUnavailable,
-            ));
-        }
-        let current_directory = open_directory_chain(current_root, &directory_names, false)
-            .map_err(|error| {
-                if is_definitively_unsafe(&error) {
-                    CheckpointArtifactReadError::Unsafe
-                } else {
-                    CheckpointArtifactReadError::Unavailable(checkpoint_read_cause(error))
-                }
-            })?;
-        if inode(&current_directory.metadata().map_err(|error| {
-            CheckpointArtifactReadError::Unavailable(artifact_write_cause(error))
-        })?) != (identity.parent_device, identity.parent_inode)
-        {
-            return Err(CheckpointArtifactReadError::Unsafe);
-        }
-        let mut current_file =
-            open_private_file(&current_directory, &file_name).map_err(|error| {
-                if is_definitively_unsafe(&error) {
-                    CheckpointArtifactReadError::Unsafe
-                } else {
-                    CheckpointArtifactReadError::Unavailable(checkpoint_read_cause(error))
-                }
-            })?;
-        if inode(&current_file.metadata().map_err(|error| {
-            CheckpointArtifactReadError::Unavailable(artifact_write_cause(error))
-        })?) != (identity.file_device, identity.file_inode)
-        {
-            return Err(CheckpointArtifactReadError::Unsafe);
-        }
-        let mut reachable_bytes = Vec::new();
-        current_file
-            .read_to_end(&mut reachable_bytes)
-            .map_err(|error| {
-                CheckpointArtifactReadError::Unavailable(checkpoint_read_cause(error))
-            })?;
-        if reachable_bytes != bytes {
-            return Err(CheckpointArtifactReadError::Unsafe);
-        }
-        Ok(Some(bytes))
+        read::read_beneath_classified(artifact_root, relative_path, None)
+    }
+
+    pub(super) fn read_bounded_beneath(
+        artifact_root: &Path,
+        relative_path: &hull_core::ProjectRelativePath,
+        max_bytes: u64,
+    ) -> Result<Option<Vec<u8>>, CheckpointArtifactReadError> {
+        read::read_beneath_classified(artifact_root, relative_path, Some(max_bytes))
     }
 
     fn is_not_found(error: &RuntimeError) -> bool {

@@ -48,6 +48,9 @@ pub async fn run_pipe_prompt(
     artifact_root: &Path,
     prompt: &str,
 ) -> Result<Value, CliError> {
+    if super::is_init_request(prompt) {
+        return super::init::dispatch(runtime, project, None, prompt).await;
+    }
     if super::is_help_request(prompt) {
         return super::help::dispatch(runtime, project, None, prompt).await;
     }
@@ -475,7 +478,10 @@ pub async fn run_foreground(
 pub fn render_output(value: &Value, json_output: bool) -> Result<String, CliError> {
     if json_output {
         serde_json::to_string(value).map_err(json_error)
-    } else if value["operation"] == "help" {
+    } else if matches!(
+        value["operation"].as_str(),
+        Some("help" | "init_preview" | "seat_usage")
+    ) {
         Ok(value["answer"].as_str().unwrap_or_default().to_owned())
     } else {
         serde_json::to_string_pretty(value).map_err(json_error)

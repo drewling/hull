@@ -299,6 +299,7 @@ impl NewWorkComposer {
                             Ok((_, SeatMessageResult::Compacted)) => format!(
                                 "Project lead context compacted in {project_name}. Your routine request was not sent."
                             ),
+                            Ok((_, SeatMessageResult::LocalNotice(notice))) => notice.clone(),
                             Ok((_, SeatMessageResult::Held)) => format!(
                                 "Routine request queued for the project lead in {project_name}."
                             ),
@@ -328,6 +329,9 @@ impl NewWorkComposer {
                                 "Project lead context was compacted in {project_name}; your routine request was not sent. Review the draft and try again."
                             ));
                             this.submit_attempted = true;
+                        }
+                        Ok((_, SeatMessageResult::LocalNotice(notice))) => {
+                            this.status.routine_notice = Some(notice);
                         }
                         Ok((owner, SeatMessageResult::Held)) => {
                             draft.ask.clear();

@@ -30,6 +30,14 @@ const BUILT_INS: &[(&str, &str)] = &[
         "Clear the current view while keeping durable history",
     ),
     ("compact", "Compact the current conversation"),
+    (
+        "compact-saved",
+        "List saved compaction IDs locally without running them",
+    ),
+    (
+        "compact-retry",
+        "Retry a saved compaction by ID; without a receipt, the provider call may repeat",
+    ),
     ("help", "Show available commands and shortcuts"),
     (
         "init",
@@ -105,6 +113,12 @@ pub struct ExpandedCommand {
 pub struct CompactCommand {
     /// Optional user guidance for the summary. This is never sent as a transcript message.
     pub what_to_keep: Option<String>,
+}
+
+/// A read-only page request, never permission to execute a saved compaction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SavedCompactQuery {
+    pub after: Option<hull_core::CommandId>,
 }
 
 #[derive(Debug, Error, Eq, PartialEq)]
@@ -367,6 +381,73 @@ pub fn parse_compact_command(text: &str) -> Result<Option<CompactCommand>, Comma
     Ok(Some(CompactCommand {
         what_to_keep: (!guidance.is_empty()).then(|| guidance.to_owned()),
     }))
+}
+
+/// Recognizes an explicit saved compaction identity, never guidance or a latest request.
+///
+/// # Errors
+/// Returns [`CommandError::InvalidArguments`] unless exactly one valid command ID is supplied.
+pub fn parse_compact_retry_command(
+    text: &str,
+) -> Result<Option<hull_core::CommandId>, CommandError> {
+    let Some(rest) = text.trim_start().strip_prefix("/compact-retry") else {
+        return Ok(None);
+    };
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return Ok(None);
+    }
+    let mut arguments = rest.split_whitespace();
+    let command = arguments.next().ok_or(CommandError::InvalidArguments)?;
+    if command.len() > 64 || arguments.next().is_some() {
+        return Err(CommandError::InvalidArguments);
+    }
+    uuid::Uuid::parse_str(command)
+        .map(hull_core::CommandId::from_uuid)
+        .map(Some)
+        .map_err(|_| CommandError::InvalidArguments)
+}
+
+/// Whether text names the reserved local saved-compaction discovery command.
+///
+/// This classifier deliberately accepts malformed arguments too, so the real CLI can route
+/// them to local parsing without first initializing provider configuration.
+#[must_use]
+pub fn is_saved_compact_request(text: &str) -> bool {
+    saved_compact_rest(text).is_some()
+}
+
+fn saved_compact_rest(text: &str) -> Option<&str> {
+    let rest = text.trim_start().strip_prefix("/compact-saved")?;
+    if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+        Some(rest)
+    } else {
+        None
+    }
+}
+
+/// Parses `/compact-saved` or `/compact-saved after COMMAND_ID`.
+///
+/// # Errors
+/// Rejects any other arguments instead of interpreting them as guidance or implicit retry.
+pub fn parse_saved_compact_query(text: &str) -> Result<Option<SavedCompactQuery>, CommandError> {
+    let Some(rest) = saved_compact_rest(text) else {
+        return Ok(None);
+    };
+    let mut arguments = rest.split_whitespace();
+    let after = match arguments.next() {
+        None => None,
+        Some("after") => {
+            let id = arguments.next().ok_or(CommandError::InvalidArguments)?;
+            if id.len() > 64 || arguments.next().is_some() {
+                return Err(CommandError::InvalidArguments);
+            }
+            Some(hull_core::CommandId::from_uuid(
+                uuid::Uuid::parse_str(id).map_err(|_| CommandError::InvalidArguments)?,
+            ))
+        }
+        Some(_) => return Err(CommandError::InvalidArguments),
+    };
+    Ok(Some(SavedCompactQuery { after }))
 }
 
 fn skill_entry(skill: &SkillMetadata) -> CommandEntry {

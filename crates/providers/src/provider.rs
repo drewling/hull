@@ -188,6 +188,10 @@ pub enum ProviderEvent {
 pub enum ProviderError {
     #[error("provider authentication failed")]
     Authentication,
+    #[error(
+        "no saved sign-in profile for this OAuth route; use hull auth login with its provider and route, or connect it in Settings, then retry"
+    )]
+    MissingOAuthProfile,
     #[error("provider credential state is unavailable")]
     CredentialStateUnavailable,
     #[error(
@@ -450,6 +454,7 @@ impl fmt::Debug for ProviderError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Authentication => formatter.write_str("Authentication"),
+            Self::MissingOAuthProfile => formatter.write_str("MissingOAuthProfile"),
             Self::CredentialStateUnavailable => formatter.write_str("CredentialStateUnavailable"),
             Self::KeychainAccessDenied => formatter.write_str("KeychainAccessDenied"),
             Self::RateLimited { retry_after } => formatter
@@ -508,6 +513,19 @@ impl fmt::Debug for ProviderError {
 pub trait Provider: Send + Sync {
     fn capabilities(&self, route: &Route) -> CapabilityAvailability;
 
+    /// Validates route-local readiness without sending a provider request or reading credentials.
+    /// Runtime calls this before admitting a run so deterministic local configuration failures do
+    /// not leave a run whose provider outcome appears ambiguous. Implementations should only
+    /// return errors when they can prove that no request has been sent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error only when route-local readiness fails before provider dispatch and no
+    /// request has been sent.
+    fn preflight_route(&self, _route: &Route) -> Result<(), ProviderError> {
+        Ok(())
+    }
+
     /// Window kinds this OAuth route can report. `None` means the route is not OAuth-backed.
     fn oauth_rate_limit_window_kinds(&self, _route: &Route) -> Option<Vec<RateLimitWindowKind>> {
         None
@@ -546,7 +564,7 @@ impl ProviderError {
     #[must_use]
     pub fn failure_kind(&self) -> FailureKind {
         match self {
-            Self::Authentication => FailureKind::Authentication,
+            Self::Authentication | Self::MissingOAuthProfile => FailureKind::Authentication,
             Self::CredentialStateUnavailable | Self::KeychainAccessDenied => FailureKind::Other,
             Self::RateLimited { .. } => FailureKind::RateLimited,
             Self::Transient => FailureKind::Transient,
@@ -702,6 +720,18 @@ mod tests {
 
     #[test]
     fn provider_errors_map_to_retry_classes_without_exposing_raw_details() {
+        assert_eq!(
+            ProviderError::MissingOAuthProfile.failure_kind(),
+            FailureKind::Authentication
+        );
+        assert_ne!(
+            ProviderError::MissingOAuthProfile,
+            ProviderError::Authentication
+        );
+        assert_eq!(
+            ProviderError::Authentication.to_string(),
+            "provider authentication failed"
+        );
         assert_eq!(
             ProviderError::Authentication.failure_kind(),
             FailureKind::Authentication
