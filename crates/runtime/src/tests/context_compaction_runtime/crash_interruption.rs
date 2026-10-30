@@ -49,10 +49,10 @@ fn assert_child_crashed_after_checkpoint_write(
         .arg("checkpoint_written_before_admission_is_ignored_after_process_restart")
         .arg("--nocapture")
         .env(CHILD_ROOT, root)
-        .env(CHILD_PROJECT, serde_json::to_string(&project).unwrap())
-        .env(CHILD_SEAT, serde_json::to_string(&seat).unwrap())
-        .env(CHILD_TASK, serde_json::to_string(&task).unwrap())
-        .env(CHILD_RUN, serde_json::to_string(&run).unwrap())
+        .env(CHILD_PROJECT, serde_json::to_string(project).unwrap())
+        .env(CHILD_SEAT, serde_json::to_string(seat).unwrap())
+        .env(CHILD_TASK, serde_json::to_string(task).unwrap())
+        .env(CHILD_RUN, serde_json::to_string(run).unwrap())
         .output()
         .unwrap();
     assert_eq!(
