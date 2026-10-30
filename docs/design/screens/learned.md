@@ -40,3 +40,13 @@ Up and Down move the list, Enter opens, Esc goes up one breadcrumb level, Tab re
 Window-only light and dark frames at the exact head: populated, nested with breadcrumb, Update now in ready, running, disabled and failed states, empty, loading, error. Stills cannot prove motion.
 
 Code: `crates/app/src/user_model_view/`.
+
+## Empty and evidence wording (Slice 06 honesty rule)
+
+No scored labels exist, and no verified path shows Inbox answers feeding the model. The screen must not claim either.
+
+- **Subtitle.** "How you decide, from decisions you import and corrections you make. Hull uses it to suggest Inbox answers." Say "answers" only once Runtime confirms they feed the model.
+- **Empty.** "Nothing learned yet", "Import past decisions to give Hull something to learn from." and one ghost small "Import decisions…". No "Go to Inbox" button and no "Answer a few questions in the Inbox" line. This replaces the shipped empty copy.
+- **Confidence chip.** Show what is true: "Not yet checked" while no scored labels exist. Do not show Supported or Tentative as if validated.
+- **Evidence rows.** Each carries its origin chip (Imported, Corrected by you, Hull inferred) and a date. Preview three, "Show all N" and "Show fewer" keep their focus ring. Empty evidence reads "No evidence recorded" with no Show all.
+- **Evidence frames.** SIMULATED annotated mock at `~/.jcode/scratch/learned2/learned-empty-evidence-annotated.png`, drawn over QA's learned frame header, not a running screen. Real frames needed at the exact head.
