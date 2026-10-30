@@ -40,6 +40,7 @@ pub(super) struct AwayUiState {
     return_destination: Option<AppDestination>,
     return_focus: Option<gpui::FocusHandle>,
     focus_done_pending: bool,
+    done_focus: Option<gpui::FocusHandle>,
     snapshot_high_water: Option<(AwayIntervalId, EventCursor)>,
     seen_snapshot: Option<(AwayIntervalId, EventCursor)>,
     navigation_generation: u64,
@@ -91,6 +92,10 @@ fn should_mark_snapshot_seen(
 impl AwayUiState {
     pub(super) fn set_focus_done_pending(&mut self, pending: bool) {
         self.focus_done_pending = pending;
+    }
+
+    pub(super) fn done_focus(&self) -> Option<gpui::FocusHandle> {
+        self.done_focus.clone()
     }
 
     fn begin_policy_request(&mut self) -> u64 {
@@ -715,7 +720,6 @@ impl AppShell {
     fn focus_away_done_when_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.away.focus_done_pending {
             self.away.focus_done_pending = false;
-            // The mounted test tracks this Button-owned key; if it changes, give Away an owned handle.
             let done_focus = window
                 .with_id("away-briefing-scroll", |window| {
                     window.with_id(std::any::type_name::<Button>(), |window| {
@@ -725,6 +729,7 @@ impl AppShell {
                 })
                 .read(cx)
                 .clone();
+            self.away.done_focus = Some(done_focus.clone());
             cx.on_next_frame(window, move |shell, window, cx| {
                 if shell.destination == AppDestination::AwayBriefing {
                     done_focus.focus(window, cx);
