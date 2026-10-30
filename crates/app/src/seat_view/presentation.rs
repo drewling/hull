@@ -8,6 +8,8 @@ use gpui_component::{
 };
 use hull_core::ViewAvailability;
 
+#[cfg(target_os = "macos")]
+use crate::composer_pill::Listener;
 use crate::{
     composer_pill::{
         ComposerFocusMode, ComposerPill, ComposerPillHandlers, ComposerPillProps,
@@ -34,6 +36,38 @@ impl SeatView {
         let hold_to_talk_enabled = cx
             .try_global::<crate::voice_preferences::VoicePreferences>()
             .is_none_or(|preferences| preferences.hold_to_talk);
+        #[cfg(target_os = "macos")]
+        let voice_hold_press: Option<Listener> = if hold_to_talk_enabled {
+            Some(std::rc::Rc::new(cx.listener(|this, _, _, cx| {
+                if cx
+                    .try_global::<crate::voice_preferences::VoicePreferences>()
+                    .is_none_or(|preferences| preferences.hold_to_talk)
+                    && this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Idle
+                {
+                    this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Pending;
+                    this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
+                    let generation = this.dictate_key_generation;
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            if this.dictate_key_phase
+                                == crate::voice_controls::DictateKeyPhase::Pending
+                                && this.dictate_key_generation == generation
+                            {
+                                this.dictate_key_phase =
+                                    crate::voice_controls::DictateKeyPhase::Holding;
+                                this.begin_voice_capture(cx);
+                            }
+                        });
+                    })
+                    .detach();
+                }
+            })))
+        } else {
+            None
+        };
         ComposerPillHandlers {
             model_choice: Some(std::rc::Rc::new(cx.listener(
                 |this, target: &hull_core::SeatModelTarget, _, cx| {
@@ -46,35 +80,7 @@ impl SeatView {
                     .update(cx, |picker, cx| picker.set_open(*open, cx));
             }))),
             #[cfg(target_os = "macos")]
-            voice_hold_press: hold_to_talk_enabled.then(|| {
-                std::rc::Rc::new(cx.listener(|this, _, _, cx| {
-                    if cx
-                        .try_global::<crate::voice_preferences::VoicePreferences>()
-                        .is_none_or(|preferences| preferences.hold_to_talk)
-                        && this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Idle
-                    {
-                        this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Pending;
-                        this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
-                        let generation = this.dictate_key_generation;
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor()
-                                .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
-                                .await;
-                            let _ = this.update(cx, |this, cx| {
-                                if this.dictate_key_phase
-                                    == crate::voice_controls::DictateKeyPhase::Pending
-                                    && this.dictate_key_generation == generation
-                                {
-                                    this.dictate_key_phase =
-                                        crate::voice_controls::DictateKeyPhase::Holding;
-                                    this.begin_voice_capture(cx);
-                                }
-                            });
-                        })
-                        .detach();
-                    }
-                }))
-            }),
+            voice_hold_press,
             #[cfg(target_os = "macos")]
             voice_hold_release: Some(std::rc::Rc::new(cx.listener(|this, _, _, cx| {
                 if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending {

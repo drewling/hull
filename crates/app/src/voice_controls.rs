@@ -526,7 +526,7 @@ fn render_recording_controls(
         .rounded(px(CONTROL_RADIUS))
         .text_color(props.theme.accent)
         .role(gpui::Role::Status)
-        .accessibility_label("Recording")
+        .aria_label("Recording")
         .child(Icon::new(IconName::Mic).size(px(ICON_SIZE_SM)))
         .into_any_element();
     std::iter::once(indicator)
