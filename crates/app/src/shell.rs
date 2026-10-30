@@ -576,7 +576,11 @@ impl AppShell {
             return;
         };
         let selected_project = self.runtime_data.as_ref().map(RuntimeProjectData::project);
-        tracing::info!(offset, ?selected_project, "project list request scheduled");
+        tracing::info!(
+            offset,
+            selected_project_present = selected_project.is_some(),
+            "project list request scheduled"
+        );
         self.inbox_count_epoch = self.inbox_count_epoch.wrapping_add(1);
         self.inbox_count = crate::decisions::InboxCountState::Loading;
         self.project_list_loading = true;
