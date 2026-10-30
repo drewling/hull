@@ -37,6 +37,8 @@ pub enum RuntimeError {
     Store(#[from] StoreError),
     #[error("provider operation failed: {0}")]
     Provider(#[from] ProviderError),
+    #[error("provider route preflight failed: {0}")]
+    ProviderRoutePreflight(#[source] ProviderError),
     #[error("runtime is shutting down")]
     ShuttingDown,
     #[error("run is not active in this Runtime")]
