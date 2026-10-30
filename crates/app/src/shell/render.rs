@@ -62,6 +62,11 @@ impl Render for AppShell {
         reason = "Keeps shell layer composition and input/focus dispatch in one ordered render pass."
     )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let settings_title = self.destination == AppDestination::Settings;
+        if self.window_title_is_settings != settings_title {
+            window.set_window_title(if settings_title { "Settings" } else { "Hull" });
+            self.window_title_is_settings = settings_title;
+        }
         let appearance = self
             .ui
             .appearance_override
