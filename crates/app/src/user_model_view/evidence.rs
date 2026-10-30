@@ -3,16 +3,66 @@
 //! correction form.
 
 use std::collections::HashSet;
+use std::fmt::Write as _;
 
 use gpui::{AnyElement, Context, FontWeight, IntoElement, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{Disableable, Sizable, h_flex};
-use hull_core::{EvidenceEpisode, ModelSourceId};
+use hull_core::{
+    ConditionalBelief, EvidenceEpisode, EvidenceEpisodeId, EvidenceTrust, ModelSourceId,
+};
 
 use super::UserModelView;
 use super::beliefs::trust_label;
+use super::interaction::{BeliefRowId, belief_element_id, toggle_belief_evidence_visibility};
 use crate::shell::runtime_data::user_model::UserModelBundle;
-use crate::theme::{LABEL_SIZE, META_SIZE, Theme, spacing};
+use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, Theme, spacing};
+
+/// Evidence lines shown before "Show all".
+const EVIDENCE_PREVIEW: usize = 3;
+
+/// One evidence line under an expanded belief.
+struct EvidenceLine {
+    inferred: bool,
+    origin: String,
+    primary: String,
+    secondary: String,
+    date: String,
+}
+
+/// Loaded episodes for `ids`, the user's own words before Hull's inferences.
+fn evidence_lines(
+    episodes: &[EvidenceEpisode],
+    ids: &[EvidenceEpisodeId],
+    against: bool,
+) -> Vec<EvidenceLine> {
+    let mut matching = episodes
+        .iter()
+        .filter(|episode| ids.contains(&episode.id()))
+        .collect::<Vec<_>>();
+    matching.sort_by_key(|episode| matches!(episode.trust(), EvidenceTrust::AgentInference));
+    matching
+        .into_iter()
+        .map(|episode| {
+            let direction = if against { "Against · " } else { "" };
+            let mut secondary = episode.situation().to_owned();
+            if let Some(rationale) = episode.rationale() {
+                let _ = write!(secondary, " · Why: {rationale}");
+            }
+            EvidenceLine {
+                inferred: matches!(episode.trust(), EvidenceTrust::AgentInference),
+                origin: if episode.supersedes().is_some() {
+                    "Corrected by you".to_owned()
+                } else {
+                    trust_label(episode.trust()).to_owned()
+                },
+                primary: format!("{direction}{}", episode.selection_or_correction()),
+                secondary,
+                date: crate::format::local_month_day(episode.recorded_at()),
+            }
+        })
+        .collect()
+}
 
 impl UserModelView {
     pub(super) fn render_evidence_list(
@@ -179,6 +229,156 @@ impl UserModelView {
             })
             .into_any_element()
     }
+
+    pub(super) fn render_belief_evidence(
+        &self,
+        bundle: &UserModelBundle,
+        belief: &ConditionalBelief,
+        row_id: &BeliefRowId,
+        index: usize,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let dimension = belief.dimension();
+        let container = div().id(belief_element_id("belief-expansion", dimension, index));
+        if self.expanded_belief.as_ref() != Some(row_id) {
+            return container;
+        }
+
+        let episodes = &bundle.evidence.episodes;
+        let mut lines = evidence_lines(episodes, belief.supporting(), false);
+        lines.extend(evidence_lines(episodes, belief.counterexamples(), true));
+        if lines.is_empty() {
+            return container.child(
+                div()
+                    .pl(px(spacing::LG))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(if episodes.is_empty() && bundle.evidence.next.is_none() {
+                        "No evidence recorded."
+                    } else {
+                        "The referenced choices are outside the loaded evidence page."
+                    }),
+            );
+        }
+
+        let total = lines.len();
+        let show_all = self.show_all_evidence.as_ref() == Some(row_id);
+        let visible = if show_all {
+            total
+        } else {
+            total.min(EVIDENCE_PREVIEW)
+        };
+        let mut expansion = container
+            .pl(px(spacing::SM))
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS));
+        for line in lines.into_iter().take(visible) {
+            expansion = expansion.child(render_belief_evidence_line(line, theme));
+        }
+        if total > EVIDENCE_PREVIEW {
+            expansion = expansion.child(self.render_evidence_expand_button(
+                row_id, dimension, index, total, show_all, theme, cx,
+            ));
+        }
+        expansion
+    }
+
+    fn render_evidence_expand_button(
+        &self,
+        row_id: &BeliefRowId,
+        dimension: hull_core::ModelDimension,
+        index: usize,
+        total: usize,
+        show_all: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let weak = cx.entity().downgrade();
+        let row_id = row_id.clone();
+        let label = if show_all {
+            "Show fewer".to_owned()
+        } else {
+            format!("Show all {total}")
+        };
+        h_flex().w_full().justify_start().child(
+            Button::new(belief_element_id("belief-show-all", dimension, index))
+                .label(label.clone())
+                .accessibility_label(label)
+                .toggled(show_all)
+                .tab_stop(true)
+                .small()
+                .ghost()
+                .focus_visible(|style| style.border_2().border_color(theme.focus))
+                .h(px(CONTROL_HEIGHT_SM))
+                .px(px(spacing::SM))
+                .on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, |view, cx| {
+                        view.show_all_evidence = toggle_belief_evidence_visibility(
+                            view.show_all_evidence.as_ref(),
+                            &row_id,
+                        );
+                        cx.notify();
+                    });
+                }),
+        )
+    }
+}
+
+fn render_belief_evidence_line(line: EvidenceLine, theme: &Theme) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XXXS))
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .items_start()
+                .gap(px(spacing::XS))
+                .child(
+                    div()
+                        .min_w_0()
+                        .px(px(spacing::XS))
+                        .py(px(spacing::XXXS))
+                        .rounded(px(CONTROL_RADIUS))
+                        .bg(theme.surface)
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .truncate()
+                        .child(line.origin),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text)
+                        .truncate()
+                        .child(line.primary),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_faint)
+                        .whitespace_nowrap()
+                        .child(line.date),
+                ),
+        )
+        .child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(if line.inferred {
+                    theme.text_faint
+                } else {
+                    theme.text_muted
+                })
+                .truncate()
+                .child(line.secondary),
+        )
+        .into_any_element()
 }
 
 /// Situation, options, rationale and source path under an expanded episode.
