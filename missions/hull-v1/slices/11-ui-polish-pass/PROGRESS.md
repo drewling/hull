@@ -72,6 +72,27 @@ What those products do that Hull should match or already does:
 
 Not claimed: no colour or animation spec from those products is adopted. Status icons stay the existing seat state dots.
 
+## Inbox and Learned vs Zeron and Linear (real references beside real Hull frames, app not run)
+
+Crops (kept out of git per the repo rule, paths on the designer's machine): `~/.jcode/scratch/sbs/inbox-vs-linear.png` (Linear's official Inbox docs image, dark, beside Hull Inbox dark at 8fb232ff), `inbox-vs-zeron.png`, `learned-vs-zeron.png`. Hull frames are older QA captures, so re-check each item at the current head before fixing. Routines has no real Hull frame with data and Zeron has no routine screen, so it gets no verdict here, `routines.md` stands and a QA frame is requested.
+
+| # | Screen | Issue | Fix | Owner |
+|---|---|---|---|---|
+| I1 | Inbox | K/J hint sits in the tab row and reads as a fourth tab (Linear: two count pills only). | Move to footer or tooltip. | ui-impl-2 |
+| I2 | Inbox | Rows show the question only. Linear shows a muted reason line and an age at the right, and dims read rows. | Add age at right, one muted requester line, dim answered rows. | ui-impl-2 |
+| I3 | Inbox | Row heights are uneven (selected row grows, Suggested chip adds a line). | One fixed height with the Suggested chip inline right of the requester. | ui-impl-2 |
+| I4 | Inbox | Detail stacks loud caps labels and a card before the question. | Question first, then the answers, quiet labels. | ui-impl-2 |
+| I5 | Inbox | Disabled "Choose an answer" has the same weight as active controls. | Recede when disabled, drop the duplicated shortcut text. | ui-impl-2 |
+| I6 | Sidebar Needs-you | Titles clip on the left ("ve merge now..."). | End-ellipsis, age at right. Verify at the current head, a later head may have fixed it. | ui-impl |
+| L1 | Learned | Three card styles on one page. Zeron uses one row card per setting. | One row card style. | core-impl-3 |
+| L2 | Learned | Controls sit in a loose wrapping line. | One setting per row with its state chip at the right. | core-impl-3 |
+| L3 | Learned | Breadcrumb ends in a chevron with nothing after it. | Drop it on a top-level page. | core-impl-3 |
+| L4 | Learned | Selected belief group has a heavy accent border that reads as error or focus. | Use the quiet row fill, keep the ring for keyboard focus only. | core-impl-3 |
+| L5 | Learned | "1 new choice" floats with a void under it. | Tie it to the Update now row. | core-impl-3 |
+| L6 | Learned | Section labels louder than the beliefs. | Quiet muted labels. | core-impl-3 |
+
+Not judged: hover and motion.
+
 ## Interaction states audit, sidebar and seat view (source read at origin/main, not run)
 
 `HullRow` gives hover, selected and pressed (`Theme::list_row`), and focus ring plus tab stop only when `.focusable()` or `.track_focus()` is set. `Button` brings its own states. Gaps:
