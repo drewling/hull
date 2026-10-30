@@ -571,20 +571,27 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
                  payload_json TEXT NOT NULL,
                  payload_hash TEXT NOT NULL,
                  bindings_json TEXT NOT NULL,
+                 held_delivery_id TEXT UNIQUE,
                  stage TEXT NOT NULL CHECK(stage IN
-                    ('intent_recorded','work_created','held','generate_admitted')),
+                    ('intent_recorded','work_created','held','generate_admitted','retired')),
                  work_receipt_json TEXT,
                  held_receipt_json TEXT,
                  generate_receipt_json TEXT,
+                 retirement_receipt_json TEXT,
                  created_at TEXT NOT NULL,
                  updated_at TEXT NOT NULL,
                  CHECK((stage='intent_recorded' AND work_receipt_json IS NULL
-                            AND held_receipt_json IS NULL AND generate_receipt_json IS NULL)
+                            AND held_receipt_json IS NULL AND generate_receipt_json IS NULL
+                            AND retirement_receipt_json IS NULL)
                     OR (stage='work_created' AND work_receipt_json IS NOT NULL
-                            AND held_receipt_json IS NULL AND generate_receipt_json IS NULL)
+                            AND held_receipt_json IS NULL AND generate_receipt_json IS NULL
+                            AND retirement_receipt_json IS NULL)
                     OR (stage='held' AND held_receipt_json IS NOT NULL
-                            AND generate_receipt_json IS NULL)
-                    OR (stage='generate_admitted' AND generate_receipt_json IS NOT NULL))
+                            AND generate_receipt_json IS NULL AND retirement_receipt_json IS NULL)
+                    OR (stage='generate_admitted' AND generate_receipt_json IS NOT NULL
+                            AND retirement_receipt_json IS NULL)
+                    OR (stage='retired' AND held_receipt_json IS NOT NULL
+                            AND generate_receipt_json IS NULL AND retirement_receipt_json IS NOT NULL))
              );
              CREATE INDEX routine_send_operations_unresolved
                  ON routine_send_operations(project_id,stage,sequence);
