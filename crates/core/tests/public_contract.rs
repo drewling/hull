@@ -415,8 +415,8 @@ fn usage_record_keeps_unknowns_explicit_and_costs_exact() {
         tokens: Some(TokenUsage {
             input: 10,
             output: 3,
-            cache_read: 2,
-            cache_write: 0,
+            cache_read: Some(2),
+            cache_write: Some(0),
             cache_write_details: None,
         }),
         cost: Some(CostAmount {
@@ -439,6 +439,8 @@ fn usage_record_keeps_unknowns_explicit_and_costs_exact() {
         "cache_write": 0
     }))
     .unwrap();
+    assert_eq!(legacy_tokens.cache_read, Some(2));
+    assert_eq!(legacy_tokens.cache_write, Some(0));
     assert_eq!(legacy_tokens.cache_write_details, None);
     assert!(
         serde_json::to_value(legacy_tokens)
@@ -446,4 +448,13 @@ fn usage_record_keeps_unknowns_explicit_and_costs_exact() {
             .get("cache_write_details")
             .is_none()
     );
+
+    let mut old_record = serde_json::to_value(&usage).unwrap();
+    let old_tokens = old_record["tokens"].as_object_mut().unwrap();
+    old_tokens.remove("cache_read");
+    old_tokens.remove("cache_write");
+    let decoded_old_record: UsageRecord = serde_json::from_value(old_record).unwrap();
+    let old_tokens = decoded_old_record.tokens.unwrap();
+    assert_eq!(old_tokens.cache_read, None);
+    assert_eq!(old_tokens.cache_write, None);
 }

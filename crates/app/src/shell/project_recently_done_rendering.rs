@@ -632,6 +632,7 @@ mod tests {
                             accepted_outcome: "Outcome confirmed".to_owned(),
                             accepted_revision: 1,
                             accepted_at: Timestamp::now(),
+                            completion: None,
                         },
                         ProjectRecentlyDoneItem {
                             task: other_task,
@@ -640,6 +641,7 @@ mod tests {
                             accepted_outcome: "Another outcome".to_owned(),
                             accepted_revision: 1,
                             accepted_at: Timestamp::now(),
+                            completion: None,
                         },
                     ],
                     has_more: false,
@@ -803,6 +805,7 @@ mod tests {
                     accepted_outcome: "Outcome confirmed".to_owned(),
                     accepted_revision: 1,
                     accepted_at: Timestamp::now(),
+                    completion: None,
                 }];
                 shell.project_home.as_mut().unwrap().opened_recently_done = Some(task);
                 cx.notify();
