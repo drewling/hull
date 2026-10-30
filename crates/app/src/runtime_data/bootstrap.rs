@@ -2,6 +2,8 @@
 mod compact;
 #[path = "decisions.rs"]
 mod decisions;
+#[path = "loop_stop_retry.rs"]
+mod loop_stop_retry;
 #[path = "model_picker.rs"]
 pub(crate) mod model_picker;
 #[path = "new_work.rs"]
