@@ -22,7 +22,11 @@ The scoped real-model automatic-answer continuation proof passes using the signe
 
 - The broader one-switch contract is not demonstrated end to end: configured MCP schema pass-through has local protocol-fixture coverage, but ordinary shell/MCP/project work without approval prompts, transcript completeness and the return briefing still need acceptance evidence.
 - Transcript tool activity is not yet integrated or accepted in the running app; the Runtime snapshot only reports the awaited authorized dispatch boundary and does not prove remote server execution.
-- The away switch, complete transcript record and return briefing have not received the recorded real-app proof. The CLI currently has no presence-set or briefing-read command, so the existing persisted continuation transcript cannot be followed through the return-to-Present/briefing path without an app or a purpose-built harness. Existing UI quality acceptance remains outstanding.
+- The away switch, complete transcript record and return briefing still need real-app proof. In one recorded, isolated journey:
+  - Set the app-wide switch to Away and verify its visible state. Give ordinary project work and a decision that can be answered on the user's behalf. Work, including ordinary shell and configured MCP use, proceeds without approval prompts while project-root checks remain in force.
+  - Return to Present. Open the return briefing and verify it summarizes what happened, decisions made for the user and their recorded reasons, what is still waiting, and failures. Open a decision for review and use Undo only where it is actually available.
+  - Open the relevant seat transcript and compare it and the briefing with the recorded history: messages, decision and basis, tool activity and results, actual usage, failures and held actions must be represented honestly. Do not infer successful execution or invent missing details.
+  - Record what was actually observed in the running app, including any failure or unavailable action. Existing continuation-only CLI evidence does not establish this journey or its UI quality acceptance.
 
 ## Next, in order
 
