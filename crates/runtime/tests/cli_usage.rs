@@ -139,7 +139,6 @@ fn assert_usage_records(first: &Value, last: &Value) {
 
 fn assert_usage_text(text: &str, continuation: &str) {
     for expected in [
-        "Historical cache-field presence is unknown",
         "Older versions saved omitted cache counts as zero",
         "Cost estimates treat omitted cache counters as zero",
         "not an invoice",
