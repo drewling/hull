@@ -20,7 +20,7 @@ pub(super) async fn saved(
         "seat": seat,
         "commands": page.commands,
         "next_after": page.next_after,
-        "note": "Saved IDs only. Nothing was run. Explicitly select /compact-retry COMMAND_ID; ordering does not imply retry safety.",
+        "note": "Saved IDs only. Nothing was run. A missing checkpoint receipt does not prove the provider was not called; /compact-retry COMMAND_ID may make another provider call and incur another charge.",
     }))
 }
 
@@ -51,7 +51,7 @@ async fn dispatch(runtime: &Runtime, input: CompactContextInput) -> Result<Value
     let seat = input.seat;
     let receipt = runtime.compact_context(input).await.map_err(|error| {
         CliError(format!(
-            "Conversation compaction did not return a receipt: {error}. Saved command: {command}. Use /compact-retry {command} to retry this identity, or /compact for a new request."
+            "Conversation compaction did not return a checkpoint receipt: {error}. Saved command: {command}. No receipt does not prove the provider was not called. Retrying /compact-retry {command} may make another provider call and incur another charge; retry only if repeating that call is acceptable. Use /compact for a new request."
         ))
     })?;
     Ok(json!({

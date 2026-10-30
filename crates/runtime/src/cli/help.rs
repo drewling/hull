@@ -91,12 +91,11 @@ fn availability(kind: CommandKind, name: &str) -> (&'static str, &'static str) {
         ),
         (CommandKind::BuiltIn, "compact-retry") => (
             "operation",
-            "Requires the original saved command ID; preserves its payload and does not blindly replay uncertain effects",
+            "Uses the saved ID and payload; if no receipt exists, retry may call the provider again and incur another charge",
         ),
-        (CommandKind::BuiltIn, "compact-saved") => (
-            "local",
-            "Lists saved IDs only; continue with /compact-saved after COMMAND_ID, nothing is executed",
-        ),
+        (CommandKind::BuiltIn, "compact-saved") => {
+            ("local", "Lists saved IDs locally; nothing is executed")
+        }
         (CommandKind::BuiltIn, "undo") => (
             "unavailable",
             "Slash dispatch is not implemented; use hull seat SEAT_ID undo",

@@ -37,7 +37,7 @@ impl RuntimeProjectData {
             return Ok("No saved compaction IDs on this page. Nothing was run.".to_owned());
         }
         let mut notice = String::from(
-            "Saved compaction IDs. Nothing was run. Ordering does not imply retry safety. Select an ID explicitly:\n",
+            "Saved compaction IDs. Nothing was run. A missing checkpoint receipt does not prove the provider was not called. Retrying an ID may make another provider call and incur another charge. Select an ID explicitly only if repeating that call is acceptable:\n",
         );
         for command in page.commands {
             notice.push_str(&format!("/compact-retry {command}\n"));
@@ -109,8 +109,8 @@ impl RuntimeProjectData {
             };
             runtime.compact_context(input).await
         }).await
-            .map_err(|_| format!("The Runtime stopped before returning a result. Try /compact-retry {command}; a missing saved request will not run."))?
-            .map_err(|error| format!("Compaction did not return a receipt: {error}. Try /compact-retry {command} for the same request, or /compact for a new request."))?;
+            .map_err(|_| format!("The Runtime stopped before returning a checkpoint receipt. This does not establish whether the provider received the request. Retrying /compact-retry {command} may make another provider call and incur another charge; a missing saved request will not run."))?
+            .map_err(|error| format!("Compaction did not return a checkpoint receipt: {error}. No receipt does not prove the provider was not called. Retrying /compact-retry {command} may make another provider call and incur another charge; retry only if repeating that call is acceptable. Use /compact for a new request."))?;
         Ok(())
     }
 }
