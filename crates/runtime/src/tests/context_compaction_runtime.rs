@@ -23,6 +23,10 @@ struct CountingCompactionProvider {
     calls: Arc<AtomicUsize>,
     count_mode: Arc<AtomicUsize>,
     observed_requests: Arc<Mutex<Vec<Vec<Message>>>>,
+    options: CompactionProviderOptions,
+}
+
+struct CompactionProviderOptions {
     context_window_call: Option<usize>,
     fixed_input_tokens: Option<u32>,
     context_window_after_tool_start: bool,
@@ -37,6 +41,128 @@ struct LargeOutputTool {
 
 struct ManualSummaryProvider {
     calls: Arc<AtomicUsize>,
+}
+
+impl CountingCompactionProvider {
+    fn tool_call_stream(call_id: &str, name: &str, arguments: serde_json::Value) -> ProviderStream {
+        let provider_call_id = ProviderCallId::new(call_id).unwrap();
+        let fragment = serde_json::to_string(&arguments).unwrap();
+        Box::pin(stream::iter(vec![
+            Ok(ProviderEvent::ToolCallStarted {
+                index: 0,
+                provider_call_id: provider_call_id.clone(),
+                name: name.into(),
+            }),
+            Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
+            Ok(ProviderEvent::ToolCallComplete {
+                index: 0,
+                provider_call_id,
+                name: name.into(),
+                arguments,
+            }),
+            Ok(ProviderEvent::Completed),
+        ]))
+    }
+
+    fn context_window_failure_stream(
+        after_tool_start: bool,
+    ) -> Result<ProviderStream, ProviderError> {
+        if !after_tool_start {
+            return Err(ProviderError::ContextWindowExceeded);
+        }
+        Ok(Box::pin(stream::iter(vec![
+            Ok(ProviderEvent::ToolCallStarted {
+                index: 0,
+                provider_call_id: ProviderCallId::new("partial-context-call").unwrap(),
+                name: "echo".into(),
+            }),
+            Ok(ProviderEvent::ToolCallArgumentsDelta {
+                index: 0,
+                fragment: "{\"text\":".into(),
+            }),
+            Err(ProviderError::ContextWindowExceeded),
+        ])))
+    }
+
+    fn stream_for_invocation(
+        &self,
+        messages: Vec<Message>,
+        invocation: usize,
+    ) -> Result<ProviderStream, ProviderError> {
+        if self.options.context_window_call == Some(invocation) {
+            return Self::context_window_failure_stream(
+                self.options.context_window_after_tool_start,
+            );
+        }
+        if invocation == 0
+            && let Some(items) = &self.options.saved_plan
+        {
+            return Ok(Self::tool_call_stream(
+                "saved-plan-replace",
+                "todo",
+                serde_json::json!({
+                    "action": "replace",
+                    "expected_revision": 0,
+                    "items": items,
+                }),
+            ));
+        }
+        if invocation == 1 && self.options.saved_plan.is_some() {
+            return Ok(Self::tool_call_stream(
+                "compaction-large-output",
+                "echo",
+                serde_json::json!({"text": "inspect"}),
+            ));
+        }
+
+        let verify_saved_plan = messages.iter().any(|message| {
+            message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text } if text.contains("verify saved plan after restart"))
+            })
+        });
+        if verify_saved_plan && self.options.plan_read_started.swap(1, Ordering::SeqCst) == 0 {
+            return Ok(Self::tool_call_stream(
+                "saved-plan-read",
+                "todo",
+                serde_json::json!({"action": "read"}),
+            ));
+        }
+        if invocation == 0 {
+            // Keep native tool-call arguments small. Compaction prunes old tool results, not
+            // historical call arguments, so this fixture stresses the intended path.
+            return Ok(Self::tool_call_stream(
+                "compaction-large-output",
+                "echo",
+                serde_json::json!({"text": "inspect"}),
+            ));
+        }
+
+        let is_summary = messages.iter().any(|message| {
+            message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text } if text.contains("Summarize the supplied conversation"))
+            })
+        });
+        let answer = if is_summary {
+            if self.options.saved_plan.is_some() {
+                "Objective: continue the fixture. Saved plan: every item is completed. Next steps: do not reload the plan."
+            } else {
+                "Objective: continue the fixture. Decisions: keep its source history. Done: prior work. In progress: compaction. Blockers: none. Next steps: answer. Relevant files: fixture.txt."
+            }
+        } else {
+            "compacted answer"
+        };
+        Ok(Box::pin(stream::iter(vec![
+            Ok(ProviderEvent::TextDelta(answer.to_owned())),
+            Ok(ProviderEvent::Usage(TokenUsage {
+                input: 7,
+                output: 3,
+                cache_read: Some(0),
+                cache_write: Some(0),
+                cache_write_details: None,
+            })),
+            Ok(ProviderEvent::Completed),
+        ])))
+    }
 }
 
 impl Provider for ManualSummaryProvider {
@@ -133,7 +259,7 @@ impl Provider for CountingCompactionProvider {
                 2 => return Err(ProviderError::UnsupportedCapability),
                 _ => {}
             }
-            if let Some(tokens) = self.fixed_input_tokens {
+            if let Some(tokens) = self.options.fixed_input_tokens {
                 return Ok(tokens);
             }
             let characters = request
@@ -164,150 +290,17 @@ impl Provider for CountingCompactionProvider {
         request: ProviderRequest,
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let calls = self.calls.clone();
-        let observed_requests = self.observed_requests.clone();
         Box::pin(async move {
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
             }
             let messages = request.messages().to_vec();
-            let invocation = calls.fetch_add(1, Ordering::SeqCst);
-            observed_requests.lock().unwrap().push(messages.clone());
-            if self.context_window_call == Some(invocation) {
-                if self.context_window_after_tool_start {
-                    return Ok(Box::pin(stream::iter(vec![
-                        Ok(ProviderEvent::ToolCallStarted {
-                            index: 0,
-                            provider_call_id: ProviderCallId::new("partial-context-call").unwrap(),
-                            name: "echo".into(),
-                        }),
-                        Ok(ProviderEvent::ToolCallArgumentsDelta {
-                            index: 0,
-                            fragment: "{\"text\":".into(),
-                        }),
-                        Err(ProviderError::ContextWindowExceeded),
-                    ])) as ProviderStream);
-                }
-                return Err(ProviderError::ContextWindowExceeded);
-            }
-            if invocation == 0
-                && let Some(items) = &self.saved_plan
-            {
-                let provider_call_id = ProviderCallId::new("saved-plan-replace").unwrap();
-                let arguments = serde_json::json!({
-                    "action": "replace",
-                    "expected_revision": 0,
-                    "items": items,
-                });
-                let fragment = serde_json::to_string(&arguments).unwrap();
-                return Ok(Box::pin(stream::iter(vec![
-                    Ok(ProviderEvent::ToolCallStarted {
-                        index: 0,
-                        provider_call_id: provider_call_id.clone(),
-                        name: "todo".into(),
-                    }),
-                    Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
-                    Ok(ProviderEvent::ToolCallComplete {
-                        index: 0,
-                        provider_call_id,
-                        name: "todo".into(),
-                        arguments,
-                    }),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream);
-            }
-            if invocation == 1 && self.saved_plan.is_some() {
-                let provider_call_id = ProviderCallId::new("compaction-large-output").unwrap();
-                let arguments = serde_json::json!({"text": "inspect"});
-                let fragment = serde_json::to_string(&arguments).unwrap();
-                return Ok(Box::pin(stream::iter(vec![
-                    Ok(ProviderEvent::ToolCallStarted {
-                        index: 0,
-                        provider_call_id: provider_call_id.clone(),
-                        name: "echo".into(),
-                    }),
-                    Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
-                    Ok(ProviderEvent::ToolCallComplete {
-                        index: 0,
-                        provider_call_id,
-                        name: "echo".into(),
-                        arguments,
-                    }),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream);
-            }
-            let verify_saved_plan = messages.iter().any(|message| {
-                message.content().iter().any(|block| {
-                    matches!(block, ContentBlock::Text { text } if text.contains("verify saved plan after restart"))
-                })
-            });
-            if verify_saved_plan && self.plan_read_started.swap(1, Ordering::SeqCst) == 0 {
-                let provider_call_id = ProviderCallId::new("saved-plan-read").unwrap();
-                let arguments = serde_json::json!({"action": "read"});
-                let fragment = serde_json::to_string(&arguments).unwrap();
-                return Ok(Box::pin(stream::iter(vec![
-                    Ok(ProviderEvent::ToolCallStarted {
-                        index: 0,
-                        provider_call_id: provider_call_id.clone(),
-                        name: "todo".into(),
-                    }),
-                    Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
-                    Ok(ProviderEvent::ToolCallComplete {
-                        index: 0,
-                        provider_call_id,
-                        name: "todo".into(),
-                        arguments,
-                    }),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream);
-            }
-            if invocation == 0 {
-                let provider_call_id = ProviderCallId::new("compaction-large-output").unwrap();
-                // Keep the native tool-call arguments small. Compaction prunes old tool results,
-                // not historical call arguments, so the fixture must stress the intended path.
-                let arguments = serde_json::json!({"text": "inspect"});
-                let fragment = serde_json::to_string(&arguments).unwrap();
-                return Ok(Box::pin(stream::iter(vec![
-                    Ok(ProviderEvent::ToolCallStarted {
-                        index: 0,
-                        provider_call_id: provider_call_id.clone(),
-                        name: "echo".into(),
-                    }),
-                    Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
-                    Ok(ProviderEvent::ToolCallComplete {
-                        index: 0,
-                        provider_call_id,
-                        name: "echo".into(),
-                        arguments,
-                    }),
-                    Ok(ProviderEvent::Completed),
-                ])) as ProviderStream);
-            }
-            let is_summary = messages.iter().any(|message| {
-                message.content().iter().any(|block| {
-                    matches!(block, ContentBlock::Text { text } if text.contains("Summarize the supplied conversation"))
-                })
-            });
-            let answer = if is_summary {
-                if self.saved_plan.is_some() {
-                    "Objective: continue the fixture. Saved plan: every item is completed. Next steps: do not reload the plan."
-                } else {
-                    "Objective: continue the fixture. Decisions: keep its source history. Done: prior work. In progress: compaction. Blockers: none. Next steps: answer. Relevant files: fixture.txt."
-                }
-            } else {
-                "compacted answer"
-            };
-            Ok(Box::pin(stream::iter(vec![
-                Ok(ProviderEvent::TextDelta(answer.to_owned())),
-                Ok(ProviderEvent::Usage(TokenUsage {
-                    input: 7,
-                    output: 3,
-                    cache_read: Some(0),
-                    cache_write: Some(0),
-                    cache_write_details: None,
-                })),
-                Ok(ProviderEvent::Completed),
-            ])) as ProviderStream)
+            let invocation = self.calls.fetch_add(1, Ordering::SeqCst);
+            self.observed_requests
+                .lock()
+                .unwrap()
+                .push(messages.clone());
+            self.stream_for_invocation(messages, invocation)
         })
     }
 }
@@ -324,11 +317,13 @@ fn compaction_runtime_with_tool(
         root,
         calls,
         observed_requests,
-        context_window_call,
-        fixed_input_tokens,
-        context_window_after_tool_start,
-        None,
-        Arc::new(AtomicUsize::new(0)),
+        CompactionProviderOptions {
+            context_window_call,
+            fixed_input_tokens,
+            context_window_after_tool_start,
+            saved_plan: None,
+            plan_read_started: Arc::new(AtomicUsize::new(0)),
+        },
     )
 }
 
@@ -336,11 +331,7 @@ fn compaction_runtime_with_plan(
     root: &Path,
     calls: Arc<AtomicUsize>,
     observed_requests: Arc<Mutex<Vec<Vec<Message>>>>,
-    context_window_call: Option<usize>,
-    fixed_input_tokens: Option<u32>,
-    context_window_after_tool_start: bool,
-    saved_plan: Option<Vec<TodoItem>>,
-    plan_read_started: Arc<AtomicUsize>,
+    options: CompactionProviderOptions,
 ) -> (Runtime, Arc<AtomicUsize>, Arc<AtomicUsize>) {
     let schema = serde_json::json!({
         "type": "object",
@@ -356,11 +347,7 @@ fn compaction_runtime_with_plan(
             calls,
             count_mode: count_mode.clone(),
             observed_requests,
-            context_window_call,
-            fixed_input_tokens,
-            context_window_after_tool_start,
-            saved_plan,
-            plan_read_started,
+            options,
         }),
         vec![ToolRegistration::new(Arc::new(LargeOutputTool {
             schema: ToolSchema {
@@ -911,11 +898,13 @@ async fn context_window_rejection_after_tool_dispatch_does_not_replay_or_compact
             calls: calls.clone(),
             count_mode: Arc::new(AtomicUsize::new(0)),
             observed_requests: observed_requests.clone(),
-            context_window_call: Some(1),
-            fixed_input_tokens: Some(100),
-            context_window_after_tool_start: false,
-            saved_plan: None,
-            plan_read_started: Arc::new(AtomicUsize::new(0)),
+            options: CompactionProviderOptions {
+                context_window_call: Some(1),
+                fixed_input_tokens: Some(100),
+                context_window_after_tool_start: false,
+                saved_plan: None,
+                plan_read_started: Arc::new(AtomicUsize::new(0)),
+            },
         }),
         vec![ToolRegistration::new(Arc::new(LargeOutputTool {
             schema: ToolSchema {
@@ -996,11 +985,13 @@ async fn context_window_rejection_after_partial_tool_start_does_not_retry() {
             calls: calls.clone(),
             count_mode: Arc::new(AtomicUsize::new(0)),
             observed_requests: observed_requests.clone(),
-            context_window_call: Some(0),
-            fixed_input_tokens: Some(100),
-            context_window_after_tool_start: true,
-            saved_plan: None,
-            plan_read_started: Arc::new(AtomicUsize::new(0)),
+            options: CompactionProviderOptions {
+                context_window_call: Some(0),
+                fixed_input_tokens: Some(100),
+                context_window_after_tool_start: true,
+                saved_plan: None,
+                plan_read_started: Arc::new(AtomicUsize::new(0)),
+            },
         }),
         vec![ToolRegistration::new(Arc::new(LargeOutputTool {
             schema: ToolSchema {
@@ -1164,11 +1155,13 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
         root.path(),
         calls.clone(),
         observed_requests.clone(),
-        None,
-        None,
-        false,
-        Some(items.clone()),
-        plan_read_started.clone(),
+        CompactionProviderOptions {
+            context_window_call: None,
+            fixed_input_tokens: None,
+            context_window_after_tool_start: false,
+            saved_plan: Some(items.clone()),
+            plan_read_started: plan_read_started.clone(),
+        },
     );
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -1198,11 +1191,13 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
         root.path(),
         calls.clone(),
         observed_requests.clone(),
-        None,
-        None,
-        false,
-        Some(items.clone()),
-        plan_read_started,
+        CompactionProviderOptions {
+            context_window_call: None,
+            fixed_input_tokens: None,
+            context_window_after_tool_start: false,
+            saved_plan: Some(items.clone()),
+            plan_read_started,
+        },
     );
     let plan_after_restart = reopened
         .store_call(move |store| {
