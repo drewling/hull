@@ -40,6 +40,7 @@ pub(super) struct AwayUiState {
     return_destination: Option<AppDestination>,
     return_focus: Option<gpui::FocusHandle>,
     focus_done_pending: bool,
+    #[cfg(test)]
     done_focus: Option<gpui::FocusHandle>,
     snapshot_high_water: Option<(AwayIntervalId, EventCursor)>,
     seen_snapshot: Option<(AwayIntervalId, EventCursor)>,
@@ -94,6 +95,7 @@ impl AwayUiState {
         self.focus_done_pending = pending;
     }
 
+    #[cfg(test)]
     pub(super) fn done_focus(&self) -> Option<gpui::FocusHandle> {
         self.done_focus.clone()
     }
@@ -729,6 +731,7 @@ impl AppShell {
                 })
                 .read(cx)
                 .clone();
+            #[cfg(test)]
             self.away.done_focus = Some(done_focus.clone());
             cx.on_next_frame(window, move |shell, window, cx| {
                 if shell.destination == AppDestination::AwayBriefing {
