@@ -10,7 +10,7 @@ List on the left, detail on the right at wide widths. Below the compact breakpoi
 
 ## Tabs and hints
 
-- Tabs (Waiting on you, Elsewhere) are real tabs: underline or filled selected state from `theme.rs`, count after the label, Left and Right switch.
+- Tabs (Waiting on you, Elsewhere, Answered) are real tabs: underline or filled selected state from `theme.rs`, count after the label, Left and Right switch.
 - Keyboard hints are never styled like a tab or a button. "J / K" lives as a muted `META_SIZE` footer line under the list, or in the tooltip of the list, not in the tab row. Order is always J (down) then K (up) only if the footer says "J next, K previous". Plain words beat a glyph pair.
 
 ## List row
@@ -24,7 +24,7 @@ Question, context and source, Hull's suggestion block (label HULL'S SUGGESTION, 
 ## States
 
 - **Loading.** Skeleton rows, header and tabs real. "Loading questions…" only as the accessible label.
-- **Empty.** Per tab: "Questions routed to you will appear here." and "Questions your teammates are handling will appear here." Centered in the list, no illustration, no button.
+- **Empty.** Shipped and correct, keep. Per tab a title and one line: "Nothing waiting on you" with "Questions routed to you will appear here.", "Nothing in progress elsewhere" with "Questions your teammates are handling will appear here.", "No answered decisions yet" with "Completed decisions will appear here." Shared empty state with the Inbox icon.
 - **Error.** "Could not load Inbox" with ghost small Retry in place of the list. A failed refresh keeps the loaded rows and shows "Could not refresh Inbox. Showing your last loaded items." as one muted line under the header.
 - **Disconnected, busy, out of date.** Existing copy stays. Draft is kept and says so.
 
