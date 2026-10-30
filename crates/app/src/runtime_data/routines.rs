@@ -512,10 +512,11 @@ mod tests {
     }
 
     #[test]
-    fn failed_later_page_retains_rows_and_retry_offset() {
+    fn failed_later_page_preserves_selection_and_retry_recovers_without_duplicates() {
         let mut state = RoutinesViewState::default();
         let selection = ProjectSelection::new(ProjectId::new(), CommandId::new());
         let first = routine_item(RoutineId::new(), "First");
+        let first_definition = first.definition.clone();
         state.begin(selection, CommandId::new());
         let first_request = state.request.expect("initial load request exists");
         assert!(state.apply(RoutinePageLoadOutcome {
@@ -528,22 +529,50 @@ mod tests {
             }),
         }));
 
+        let failed_request = CommandId::new();
+        state.begin_page(selection, failed_request, 1);
+        assert!(state.apply(RoutinePageLoadOutcome {
+            selection,
+            request: failed_request,
+            offset: 1,
+            result: Err(ProjectLoadError::from(
+                hull_runtime::RuntimeError::ShuttingDown,
+            )),
+        }));
+        assert!(!state.loading);
+        assert!(state.error);
+        assert_eq!(state.rows.len(), 1);
+        assert_eq!(state.rows[0].work.outcome, "First");
+        assert_eq!(state.next_offset, Some(1));
+        assert_eq!(state.selection, Some(selection));
+
+        let second = routine_item(RoutineId::new(), "Second");
         let retry_request = CommandId::new();
         state.begin_page(selection, retry_request, 1);
         assert!(state.apply(RoutinePageLoadOutcome {
             selection,
             request: retry_request,
             offset: 1,
-            result: Err(ProjectLoadError::from(
-                hull_runtime::RuntimeError::ShuttingDown,
-            )),
+            result: Ok(RoutineListPage {
+                routines: vec![
+                    RoutineListItem {
+                        definition: first_definition,
+                        deleted_at: None,
+                        last_run: None,
+                    },
+                    second,
+                ],
+                next_offset: None,
+            }),
         }));
 
         assert!(!state.loading);
-        assert!(state.error);
-        assert_eq!(state.rows.len(), 1);
+        assert!(!state.error);
+        assert_eq!(state.rows.len(), 2);
         assert_eq!(state.rows[0].work.outcome, "First");
-        assert_eq!(state.next_offset, Some(1));
+        assert_eq!(state.rows[1].work.outcome, "Second");
+        assert_eq!(state.next_offset, None);
+        assert_eq!(state.selection, Some(selection));
     }
 
     fn routine_item(id: RoutineId, outcome: &str) -> RoutineListItem {
