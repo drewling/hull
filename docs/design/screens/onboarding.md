@@ -66,7 +66,7 @@ Project, provider, seat, team. Not "workspace", "repo", "onboarding" or "wizard"
 
 ## Interaction wording decision
 
-These are labels and state messages, not evidence that the screen or Settings provider surface exists. Keep the existing proposed product-description copy separately subject to Tayo's approval below.
+These are labels and state messages, not evidence that the screen or Settings provider surface exists. The product-description copy is recorded below.
 
 - Steps: "Add a project", "Connect a provider", "Ask for work". Actions: "Add project", "Connect", "Skip", "Skip setup", "Do now", "Retry". Folder picker failure: "Could not open the folder picker." Offer Retry. Picker cancellation leaves the step unchanged.
 - Provider not connected: "Not connected" with "Connect" when a supported connect action is actually available. Connecting: "Connecting…". Offer Cancel only if cancellation is supported.
