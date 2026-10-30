@@ -2,26 +2,35 @@
 
 mod composer;
 
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
+
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, Render, Subscription, Task, Window, div, prelude::*,
-    px,
+    ClipboardItem, Context, Entity, FocusHandle, Focusable, FollowMode, ListAlignment, ListState,
+    Render, Subscription, Task, Window, div, list, prelude::*, px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable,
+    Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
     input::{InputEvent, Textarea, TextareaState},
     scroll::ScrollableElement,
     spinner::Spinner,
 };
 use hull_core::CommandId;
-use hull_runtime::{HostConversationSubmission, HostConversationTurn, HostConversationTurnState};
+use hull_runtime::{
+    HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationSubmission,
+    HostConversationTurn, HostConversationTurnState,
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     shell::runtime_data::HullConversationController,
     theme::{
         BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, COMPOSER_ACTION_SIZE, COMPOSER_INPUT_SIZE,
-        HULL_CHAT_COMPOSER_LINE_HEIGHT, META_SIZE, PAGE_TITLE_SIZE, SURFACE_RADIUS, Theme, spacing,
+        HULL_CHAT_COMPOSER_LINE_HEIGHT, META_SIZE, PAGE_TITLE_SIZE, SURFACE_RADIUS, TITLE_SIZE,
+        Theme, spacing,
     },
 };
 
@@ -44,6 +53,7 @@ pub(crate) struct HullConversationView {
     _editor_subscription: Subscription,
     focus: FocusHandle,
     turns: Vec<HostConversationTurn>,
+    list: ListState,
     history_load: HistoryLoad,
     sending: bool,
     error: Option<String>,
@@ -53,6 +63,19 @@ pub(crate) struct HullConversationView {
     draft_revision: u64,
     draft_text: String,
     cancellation: Option<CancellationToken>,
+    stop_requested_for: Option<CommandId>,
+    stopped_commands: HashSet<CommandId>,
+    streaming_command: Option<CommandId>,
+    streaming_text: String,
+    stream_sequence: u64,
+    partial_text: HashMap<CommandId, String>,
+    local_errors: HashSet<CommandId>,
+    stream_generation: u64,
+    stream_reconciling: HashSet<CommandId>,
+    _stream_task: Option<Task<()>>,
+    copied_command: Option<CommandId>,
+    copy_generation: u64,
+    _copy_task: Option<Task<()>>,
     window_handle: gpui::AnyWindowHandle,
     active: bool,
     unread: bool,
@@ -83,6 +106,7 @@ impl HullConversationView {
             _editor_subscription: editor_subscription,
             focus,
             turns: Vec::new(),
+            list: ListState::new(0, ListAlignment::Top, px(180.)),
             history_load: HistoryLoad::Loading,
             sending: false,
             error: None,
@@ -92,10 +116,24 @@ impl HullConversationView {
             draft_revision: 0,
             draft_text: String::new(),
             cancellation: None,
+            stop_requested_for: None,
+            stopped_commands: HashSet::new(),
+            streaming_command: None,
+            streaming_text: String::new(),
+            stream_sequence: 0,
+            partial_text: HashMap::new(),
+            local_errors: HashSet::new(),
+            stream_generation: 0,
+            stream_reconciling: HashSet::new(),
+            _stream_task: None,
+            copied_command: None,
+            copy_generation: 0,
+            _copy_task: None,
             window_handle: window.window_handle(),
             active: false,
             unread: false,
         };
+        view.list.set_follow_mode(FollowMode::Tail);
         view.load_task = Some(view.startup_load(cx));
         view
     }
@@ -131,6 +169,12 @@ impl HullConversationView {
                     Ok((turns, draft)) => {
                         this.history_load = HistoryLoad::Ready;
                         this.turns = turns;
+                        this.list.reset(0);
+                        if !this.turns.is_empty() {
+                            this.list.splice(0..0, this.turns.len());
+                            this.list.scroll_to_end();
+                            this.list.set_follow_mode(FollowMode::Tail);
+                        }
                         this.unread = false;
                         this.draft_revision = draft.revision;
                         this.draft_text.clone_from(&draft.text);
@@ -190,8 +234,23 @@ impl HullConversationView {
             return;
         }
         let command = CommandId::new();
+        let events = self.controller.subscribe();
         let cancellation = CancellationToken::new();
+        if let Some(previous) = self.streaming_command.take()
+            && !self.streaming_text.is_empty()
+        {
+            self.partial_text
+                .insert(previous, std::mem::take(&mut self.streaming_text));
+        }
+        self.streaming_command = Some(command);
+        self.streaming_text.clear();
+        self.stream_sequence = 0;
+        self.stream_generation = self.stream_generation.wrapping_add(1);
+        let generation = self.stream_generation;
+        self.stream_reconciling.remove(&command);
+        self.start_stream(command, events, generation, cx);
         self.cancellation = Some(cancellation.clone());
+        self.stop_requested_for = None;
         self.sending = true;
         self.error = None;
         self.turns.push(HostConversationTurn {
@@ -201,6 +260,10 @@ impl HullConversationView {
             state: HostConversationTurnState::Pending,
             failure: None,
         });
+        self.list
+            .splice(self.turns.len() - 1..self.turns.len() - 1, 1);
+        self.list.scroll_to_end();
+        self.list.set_follow_mode(FollowMode::Tail);
         let controller = self.controller.clone();
         self.send_task = Some(cx.spawn(async move |this, cx| {
             let result = controller.send(command, text, cancellation).await;
@@ -209,6 +272,193 @@ impl HullConversationView {
             });
         }));
         cx.notify();
+    }
+
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        if !self.sending {
+            return;
+        }
+        self.stop_requested_for = self
+            .turns
+            .iter()
+            .rev()
+            .find(|turn| turn.state == HostConversationTurnState::Pending)
+            .map(|turn| turn.command_id);
+        if let Some(cancellation) = &self.cancellation {
+            cancellation.cancel();
+        }
+        cx.notify();
+    }
+
+    fn show_copied(&mut self, command: CommandId, cx: &mut Context<Self>) {
+        self.copy_generation = self.copy_generation.wrapping_add(1);
+        let generation = self.copy_generation;
+        self.copied_command = Some(command);
+        self._copy_task = Some(cx.spawn(async move |this, cx| {
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.copy_generation == generation {
+                    this.copied_command = None;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn start_stream(
+        &mut self,
+        command: CommandId,
+        mut events: tokio::sync::broadcast::Receiver<HostConversationStreamEvent>,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let controller = self.controller.clone();
+        let weak = cx.entity().downgrade();
+        self._stream_task = Some(cx.spawn(async move |this, cx| {
+            let mut backoff = Duration::from_secs(1);
+            let mut receiver_closed = false;
+            loop {
+                if !stream_is_relevant(&weak, cx, command, generation) {
+                    break;
+                }
+                tokio::select! {
+                    event = events.recv(), if !receiver_closed => match event {
+                        Ok(event) if event.command_id == command => {
+                            let sequence = event.sequence;
+                            let settled = matches!(&event.update, HostConversationStreamUpdate::TurnSettled(_));
+                            let reconcile = matches!(&event.update, HostConversationStreamUpdate::ReconcileRequired)
+                                || !stream_sequence_is_next(&weak, cx, command, generation, sequence);
+                            if reconcile {
+                                mark_stream_reconciling(&weak, cx, command, generation);
+                            } else {
+                                let _ = this.update(cx, |this, cx| this.apply_stream_event(command, generation, event, cx));
+                            }
+                            if settled {
+                                break;
+                            }
+                            if reconcile {
+                                match reconcile_stream(&weak, &controller, command, generation, cx).await {
+                                    ReconcileResult::Settled => break,
+                                    ReconcileResult::Pending => backoff = Duration::from_secs(1),
+                                    ReconcileResult::Unavailable => backoff = (backoff * 2).min(Duration::from_secs(8)),
+                                }
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            mark_stream_reconciling(&weak, cx, command, generation);
+                            match reconcile_stream(&weak, &controller, command, generation, cx).await {
+                                ReconcileResult::Settled => break,
+                                ReconcileResult::Pending => backoff = Duration::from_secs(1),
+                                ReconcileResult::Unavailable => backoff = (backoff * 2).min(Duration::from_secs(8)),
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                            receiver_closed = true;
+                            mark_stream_reconciling(&weak, cx, command, generation);
+                            match reconcile_stream(&weak, &controller, command, generation, cx).await {
+                                ReconcileResult::Settled => break,
+                                ReconcileResult::Pending => backoff = Duration::from_secs(1),
+                                ReconcileResult::Unavailable => backoff = (backoff * 2).min(Duration::from_secs(8)),
+                            }
+                        }
+                    },
+                    _ = tokio::time::sleep(backoff) => {
+                        match reconcile_stream(&weak, &controller, command, generation, cx).await {
+                            ReconcileResult::Settled => break,
+                            ReconcileResult::Pending => backoff = Duration::from_secs(1),
+                            ReconcileResult::Unavailable => backoff = (backoff * 2).min(Duration::from_secs(8)),
+                        }
+                    }
+                }
+            }
+        }));
+    }
+
+    fn apply_stream_event(
+        &mut self,
+        command: CommandId,
+        generation: u64,
+        event: HostConversationStreamEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if event.command_id != command
+            || self.streaming_command != Some(command)
+            || self.stream_generation != generation
+        {
+            return;
+        }
+        if self.stream_reconciling.contains(&command)
+            && !matches!(&event.update, HostConversationStreamUpdate::TurnSettled(_))
+        {
+            return;
+        }
+        if event.sequence != self.stream_sequence.saturating_add(1) {
+            self.stream_reconciling.insert(command);
+            self.streaming_text.clear();
+            self.refresh_turn_row(command);
+            return;
+        }
+        self.stream_sequence = event.sequence;
+        match event.update {
+            HostConversationStreamUpdate::TextDelta(text) => {
+                self.streaming_text.push_str(&text);
+                self.refresh_turn_row(command);
+            }
+            HostConversationStreamUpdate::TurnSettled(turn) => {
+                self.accept_settled_turn(command, turn);
+            }
+            HostConversationStreamUpdate::ReconcileRequired => {}
+        }
+        cx.notify();
+    }
+
+    fn accept_settled_turn(&mut self, command: CommandId, turn: HostConversationTurn) {
+        if turn.command_id != command {
+            return;
+        }
+        if self.stop_requested_for == Some(command) {
+            self.stopped_commands.insert(command);
+        }
+        self.stream_reconciling.remove(&command);
+        if turn.state == HostConversationTurnState::Completed {
+            self.partial_text.remove(&command);
+        } else if !self.streaming_text.is_empty() {
+            self.partial_text
+                .insert(command, std::mem::take(&mut self.streaming_text));
+        }
+        self.replace_turn(turn);
+        if self.streaming_command == Some(command) {
+            self.streaming_command = None;
+            self.stream_sequence = 0;
+            self.stop_requested_for = None;
+        }
+    }
+
+    fn replace_turn(&mut self, turn: HostConversationTurn) {
+        let command = turn.command_id;
+        let index = self
+            .turns
+            .iter()
+            .position(|existing| existing.command_id == command);
+        if let Some(index) = index {
+            self.turns[index] = turn;
+            self.list.splice(index..index + 1, 1);
+        } else {
+            self.turns.push(turn);
+            self.list
+                .splice(self.turns.len() - 1..self.turns.len() - 1, 1);
+        }
+    }
+
+    fn refresh_turn_row(&mut self, command: CommandId) {
+        if let Some(index) = self
+            .turns
+            .iter()
+            .position(|turn| turn.command_id == command)
+        {
+            self.list.splice(index..index + 1, 1);
+        }
     }
 
     fn apply_submission(
@@ -223,6 +473,7 @@ impl HullConversationView {
         match result {
             Ok(submission) => {
                 let turn = submission.turn;
+                self.local_errors.remove(&command);
                 if turn.state == HostConversationTurnState::Completed
                     && self.editor.read(cx).value().as_str() == submitted_draft
                 {
@@ -237,18 +488,16 @@ impl HullConversationView {
                 if turn.state == HostConversationTurnState::Completed && !self.active {
                     self.unread = true;
                 }
-                if let Some(existing) = self
-                    .turns
-                    .iter_mut()
-                    .find(|item| item.command_id == command)
-                {
-                    *existing = turn;
-                } else {
-                    self.turns.push(turn);
-                }
+                self.accept_settled_turn(command, turn);
             }
             Err(error) => {
-                self.turns.retain(|turn| turn.command_id != command);
+                if !self.streaming_text.is_empty() {
+                    self.partial_text
+                        .insert(command, std::mem::take(&mut self.streaming_text));
+                }
+                self.local_errors.insert(command);
+                self.stream_reconciling.insert(command);
+                self.refresh_turn_row(command);
                 self.error = Some(format!(
                     "Hull could not confirm this message's outcome: {error}. Your input is kept; it was not automatically resent."
                 ));
@@ -259,61 +508,51 @@ impl HullConversationView {
 }
 
 impl HullConversationView {
+    fn follow_latest(&mut self, cx: &mut Context<Self>) {
+        self.list.scroll_to_end();
+        self.list.set_follow_mode(FollowMode::Tail);
+        cx.notify();
+    }
+
     fn render_messages(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
-        let mut messages = div().w_full().flex().flex_col().gap(px(spacing::LG));
-        for turn in &self.turns {
-            messages = messages.child(
-                div().w_full().flex().flex_col().gap(px(spacing::SM))
-                    .child(div().w_full().flex().justify_end().child(div().max_w(px(520.)).rounded(px(12.)).bg(theme.surface).px(px(spacing::MD)).py(px(spacing::SM)).text_size(px(BODY_SIZE)).text_color(theme.text).child(turn.user_text.clone())))
-                    .when_some(turn.assistant_text.clone(), |this, text| this.child(div().w_full().text_size(px(BODY_SIZE)).text_color(theme.text).child(text)))
-                    .when(turn.state == HostConversationTurnState::Pending, |this| this.child(div().flex().items_center().gap(px(spacing::XS)).text_size(px(META_SIZE)).text_color(theme.text_muted).child(Spinner::new().small().color(theme.text_muted.into())).child("Waiting for a reply…")))
-                    .when(turn.state == HostConversationTurnState::Uncertain, |this| this.child(div().text_size(px(META_SIZE)).text_color(theme.status_waiting).child("Hull may not have received a reply. This message was not resent. Send it again if you want to retry.")))
-                    .when(turn.state == HostConversationTurnState::Failed, |this| this.child(div().text_size(px(META_SIZE)).text_color(theme.status_error).child(turn.failure.clone().unwrap_or_else(|| "Hull could not complete this reply. Try sending a new message.".to_owned())))),
-            );
-        }
-        if self.turns.is_empty() && self.history_load == HistoryLoad::Ready {
-            messages = messages.gap(px(spacing::XS)).child(
-                div()
-                    .w_full()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Start a conversation with Hull."),
-            );
-            for (id, prompt) in [
-                ("hull-example-capabilities", "What can you help me with?"),
-                ("hull-example-general", "Help me think through an idea."),
-                ("hull-example-explain", "Explain a topic I am learning."),
-            ] {
-                let value = prompt.to_owned();
-                messages = messages.child(
-                    Button::new(id)
-                        .accessibility_label(prompt)
-                        .ghost()
-                        .small()
-                        .w_full()
-                        .flex_shrink_0()
-                        .child(
-                            div()
-                                .w_full()
-                                .flex()
-                                .items_center()
-                                .gap(px(spacing::SM))
-                                .child(prompt)
-                                .child(
-                                    Icon::new(IconName::ChevronRight)
-                                        .small()
-                                        .text_color(theme.text_muted),
-                                ),
+        let turns = self.turns.clone();
+        let theme = *theme;
+        let weak = cx.entity().downgrade();
+        let copied_command = self.copied_command;
+        let stopped_commands = self.stopped_commands.clone();
+        let partial_text = self.partial_text.clone();
+        let local_errors = self.local_errors.clone();
+        let stream_reconciling = self.stream_reconciling.clone();
+        let streaming_command = self.streaming_command;
+        let streaming_text = self.streaming_text.clone();
+        let mut messages = div()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(list(self.list.clone(), move |index, _, _| {
+                turns.get(index).map_or_else(
+                    || div().into_any(),
+                    |turn| {
+                        render_turn(
+                            turn,
+                            &theme,
+                            weak.clone(),
+                            copied_command == Some(turn.command_id),
+                            stopped_commands.contains(&turn.command_id),
+                            local_errors.contains(&turn.command_id),
+                            (streaming_command == Some(turn.command_id)
+                                && !stream_reconciling.contains(&turn.command_id)
+                                && !streaming_text.is_empty())
+                            .then(|| streaming_text.clone())
+                            .or_else(|| partial_text.get(&turn.command_id).cloned()),
                         )
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.editor.update(cx, |editor, editor_cx| {
-                                editor.set_value(value.clone(), window, editor_cx);
-                            });
-                            this.focus_composer(window, cx);
-                        })),
-                );
-            }
-        } else if self.history_load == HistoryLoad::Loading {
+                        .into_any()
+                    },
+                )
+            }));
+        if self.history_load == HistoryLoad::Loading {
             messages = messages.child(
                 div()
                     .w_full()
@@ -322,7 +561,70 @@ impl HullConversationView {
                     .child("Loading conversation…"),
             );
         }
+        if !self.list.is_following_tail() && !self.turns.is_empty() {
+            messages = messages.child(
+                Button::new("hull-follow-latest")
+                    .label("Follow latest")
+                    .small()
+                    .outline()
+                    .on_click(cx.listener(|this, _, _, cx| this.follow_latest(cx))),
+            );
+        }
         messages
+    }
+
+    fn render_empty_state(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let prompts = [
+            ("hull-example-capabilities", "What can you help me with?"),
+            ("hull-example-general", "Help me think through an idea."),
+            ("hull-example-explain", "Explain a topic I am learning."),
+        ];
+        let chips = prompts.into_iter().fold(
+            div()
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .justify_center()
+                .gap(px(spacing::SM)),
+            |row, (id, prompt)| {
+                let value = prompt.to_owned();
+                row.child(
+                    Button::new(id)
+                        .accessibility_label(prompt)
+                        .outline()
+                        .small()
+                        .h(px(28.))
+                        .flex_shrink_0()
+                        .child(prompt)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.editor.update(cx, |editor, editor_cx| {
+                                editor.set_value(value.clone(), window, editor_cx);
+                            });
+                            this.focus_composer(window, cx);
+                        })),
+                )
+            },
+        );
+
+        div()
+            .w_full()
+            .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(spacing::SM))
+            .child(
+                div()
+                    .w_full()
+                    .text_center()
+                    .text_size(px(TITLE_SIZE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child("Start a conversation with Hull."),
+            )
+            .child(self.render_composer(theme, cx))
+            .child(chips)
     }
 }
 
@@ -332,6 +634,7 @@ impl Render for HullConversationView {
             crate::theme::effective_appearance(window.appearance()),
             false,
         );
+        let empty_ready = self.turns.is_empty() && self.history_load == HistoryLoad::Ready;
         let messages = self.render_messages(&theme, cx);
         div()
             .id("hull-conversation")
@@ -353,28 +656,55 @@ impl Render for HullConversationView {
                             .child("Hull"),
                     ),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .overflow_y_scrollbar()
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(px(CHAT_COLUMN_MAX_WIDTH))
-                            .px(px(spacing::LG))
-                            .py(px(spacing::XL))
-                            .flex()
-                            .flex_col()
-                            .gap(px(spacing::LG))
-                            .items_start()
-                            .child(messages),
-                    ),
-            )
-            .child(self.render_composer(&theme, cx))
+            .when(empty_ready, |view| {
+                view.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .flex()
+                        .justify_center()
+                        .items_center()
+                        .px(px(spacing::LG))
+                        .child(self.render_empty_state(&theme, cx)),
+                )
+            })
+            .when(!empty_ready, |view| {
+                view.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .w_full()
+                                .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+                                .px(px(spacing::LG))
+                                .py(px(spacing::XL))
+                                .flex_1()
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(spacing::LG))
+                                .items_start()
+                                .child(messages),
+                        ),
+                )
+            })
+            .when(!empty_ready, |view| {
+                view.child(
+                    div()
+                        .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                            if event.keystroke.key == "escape" && this.sending {
+                                this.stop(cx);
+                                cx.stop_propagation();
+                            }
+                        }))
+                        .child(self.render_composer(&theme, cx)),
+                )
+            })
     }
 }
 
@@ -382,4 +712,201 @@ impl Focusable for HullConversationView {
     fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
         self.focus.clone()
     }
+}
+
+enum ReconcileResult {
+    Pending,
+    Settled,
+    Unavailable,
+}
+
+fn stream_sequence_is_next(
+    view: &gpui::WeakEntity<HullConversationView>,
+    cx: &mut gpui::AsyncApp,
+    command: CommandId,
+    generation: u64,
+    sequence: u64,
+) -> bool {
+    view.update(cx, |view, _| {
+        view.streaming_command == Some(command)
+            && view.stream_generation == generation
+            && sequence == view.stream_sequence.saturating_add(1)
+    })
+    .unwrap_or(false)
+}
+
+fn stream_is_relevant(
+    view: &gpui::WeakEntity<HullConversationView>,
+    cx: &mut gpui::AsyncApp,
+    command: CommandId,
+    generation: u64,
+) -> bool {
+    view.update(cx, |view, _| {
+        view.streaming_command == Some(command) && view.stream_generation == generation
+    })
+    .unwrap_or(false)
+}
+
+fn mark_stream_reconciling(
+    view: &gpui::WeakEntity<HullConversationView>,
+    cx: &mut gpui::AsyncApp,
+    command: CommandId,
+    generation: u64,
+) {
+    let _ = view.update(cx, |view, cx| {
+        if view.streaming_command == Some(command) && view.stream_generation == generation {
+            view.stream_reconciling.insert(command);
+            view.streaming_text.clear();
+            view.refresh_turn_row(command);
+            cx.notify();
+        }
+    });
+}
+
+async fn reconcile_stream(
+    view: &gpui::WeakEntity<HullConversationView>,
+    controller: &HullConversationController,
+    command: CommandId,
+    generation: u64,
+    cx: &mut gpui::AsyncApp,
+) -> ReconcileResult {
+    let history = match controller.load().await {
+        Ok(history) => history,
+        Err(error) => {
+            let _ = view.update(cx, |view, cx| {
+                if view.streaming_command == Some(command) && view.stream_generation == generation {
+                    view.error = Some(format!(
+                        "Hull could not refresh this reply. It has not been resent: {error}"
+                    ));
+                    cx.notify();
+                }
+            });
+            return ReconcileResult::Unavailable;
+        }
+    };
+    let Some(turn) = history.into_iter().find(|turn| turn.command_id == command) else {
+        let _ = view.update(cx, |view, cx| {
+            if view.streaming_command == Some(command) && view.stream_generation == generation {
+                view.error = Some(
+                    "Hull could not find this reply in conversation history. It has not been resent."
+                        .to_owned(),
+                );
+                cx.notify();
+            }
+        });
+        return ReconcileResult::Unavailable;
+    };
+    if turn.state == HostConversationTurnState::Pending {
+        let _ = view.update(cx, |view, cx| {
+            if view.streaming_command == Some(command) && view.stream_generation == generation {
+                view.replace_turn(turn);
+                cx.notify();
+            }
+        });
+        ReconcileResult::Pending
+    } else {
+        let _ = view.update(cx, |view, cx| {
+            if view.streaming_command == Some(command) && view.stream_generation == generation {
+                view.accept_settled_turn(command, turn);
+                cx.notify();
+            }
+        });
+        ReconcileResult::Settled
+    }
+}
+
+fn render_turn(
+    turn: &HostConversationTurn,
+    theme: &Theme,
+    weak: gpui::WeakEntity<HullConversationView>,
+    copied: bool,
+    stopped: bool,
+    local_error: bool,
+    response_text: Option<String>,
+) -> gpui::Div {
+    let command = turn.command_id;
+    let copyable = turn.state != HostConversationTurnState::Pending || stopped;
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::SM))
+        .child(
+            div().w_full().flex().justify_end().child(
+                div()
+                    .max_w(px(520.))
+                    .rounded(px(12.))
+                    .bg(theme.surface)
+                    .px(px(spacing::MD))
+                    .py(px(spacing::SM))
+                    .text_size(px(BODY_SIZE))
+                    .text_color(theme.text)
+                    .child(turn.user_text.clone()),
+            ),
+        )
+        .when_some(response_text.or_else(|| turn.assistant_text.clone()), |this, text| {
+            this.child(
+                div().w_full().flex().flex_col().gap(px(spacing::XS))
+                    .child(div().w_full().text_size(px(BODY_SIZE)).text_color(theme.text).child(text.clone()))
+                    .when(copyable, |this| this.child(div().w_full().flex().justify_end().child(
+                        Button::new(format!("hull-copy-{}", turn.command_id))
+                            .label(if copied { "Copied" } else { "Copy" })
+                            .small()
+                            .ghost()
+                            .tooltip(if copied { "Copied" } else { "Copy answer" })
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.show_copied(command, cx);
+                                });
+                            }),
+                    ))),
+            )
+        })
+        .when(turn.state == HostConversationTurnState::Pending && !local_error, |this| {
+            this.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::XS))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(Spinner::new().small().color(theme.text_muted.into()))
+                    .child("Waiting for a reply…"),
+            )
+        })
+        .when(stopped, |this| {
+            this.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Stopped"),
+            )
+        })
+        .when(local_error, |this| {
+            this.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.status_error)
+                    .child("Hull could not confirm this message's outcome. Your input is kept; it was not automatically resent."),
+            )
+        })
+        .when(turn.state == HostConversationTurnState::Uncertain, |this| {
+            this.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.status_waiting)
+                    .child("Hull may not have received a reply. This message was not resent. Send it again if you want to retry."),
+            )
+        })
+        .when(!stopped && turn.state == HostConversationTurnState::Failed, |this| {
+            this.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.status_error)
+                    .child(turn.failure.clone().unwrap_or_else(|| {
+                        "Hull could not complete this reply. Try sending a new message.".to_owned()
+                    })),
+            )
+        })
 }
