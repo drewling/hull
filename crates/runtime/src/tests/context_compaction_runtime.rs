@@ -86,7 +86,7 @@ impl CountingCompactionProvider {
 
     fn stream_for_invocation(
         &self,
-        messages: Vec<Message>,
+        messages: &[Message],
         invocation: usize,
     ) -> Result<ProviderStream, ProviderError> {
         if self.options.context_window_call == Some(invocation) {
@@ -300,7 +300,7 @@ impl Provider for CountingCompactionProvider {
                 .lock()
                 .unwrap()
                 .push(messages.clone());
-            self.stream_for_invocation(messages, invocation)
+            self.stream_for_invocation(&messages, invocation)
         })
     }
 }
