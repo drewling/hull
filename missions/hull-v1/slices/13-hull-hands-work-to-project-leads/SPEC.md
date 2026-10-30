@@ -1,13 +1,13 @@
 ---
 id: OPR.99.0.17.13
-slice: 13-hull-delegates
+slice: 13-hull-hands-work-to-project-leads
 mission: hull-v1
 status: active
 stage: wip
-intent: "Let Tayo ask Hull to delegate project work and follow it to completion."
+intent: "Let Tayo ask Hull to hand work to a project lead and follow it to completion."
 ---
 
-# Slice 13: Hull delegates project work
+# Slice 13: Hull hands work to project leads
 
 Hull is the primary conversation. Tayo asks for work in plain language without first opening a seat. Hull routes project work to that project's default lead, and the lead delegates to its team. This slice covers Hull-to-project-lead routing, not team management already owned by hull-v2 slice 04. No new approval gate or second work queue.
 

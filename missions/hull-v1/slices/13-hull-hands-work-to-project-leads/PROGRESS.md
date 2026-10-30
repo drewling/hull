@@ -1,4 +1,4 @@
-# Slice 13 progress
+# Slice 13: Hull hands work to project leads
 
 ## Current state
 
@@ -7,7 +7,7 @@ The host conversation shipped in #875 as plain-text chat without project tools. 
 ## Next, in order
 
 1. **Hull to project lead. Owner: core-impl-3.** Extend the host conversation through a trusted project-resolution boundary and the existing `project.delegate_work` path. Handle ambiguous selection and safe replay, and persist the relationship needed to follow the work. Coordinate with ui-impl on the app-facing contract. Start after in-flight PRs land.
-2. **Show the handoff. Owner: ui-impl.** Show the destination and seat-feed link in Hull, then real progress, result and failure. Remove the temporary composer notice only when routing works. Include accessible keyboard and empty/error states.
+2. **Show the handoff. Owner: ui-impl.** Show the destination and lead's feed link in Hull, then real progress, result and failure. Remove the temporary composer notice only when routing works. Include accessible keyboard and empty/error states.
 3. **Prove the flow.** Exercise the real app with a tiny Haiku 5.5 low-effort prompt, ambiguity, failures, restart and replay. Designer checks mouse and keyboard. Record exact results in the implementation PR.
 
 ## Acceptance gaps
