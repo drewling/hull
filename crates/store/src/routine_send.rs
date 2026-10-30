@@ -1726,7 +1726,7 @@ mod tests {
         project: ProjectId,
         seat: SeatId,
         task: super::super::TaskId,
-        permit: super::super::ProjectOperationPermit,
+        permit: Option<super::super::ProjectOperationPermit>,
         scope: super::super::Scope,
     }
 
@@ -1760,7 +1760,7 @@ mod tests {
             project,
             seat,
             task,
-            permit,
+            permit: Some(permit),
             scope,
         }
     }
@@ -1777,7 +1777,7 @@ mod tests {
 
     fn held_release_routine_fixture() -> HeldReleaseRoutineFixture {
         let project = routine_task_project_fixture("routine-held-release.sqlite3");
-        let operation = project.permit.as_ref();
+        let operation = project.permit.as_ref().expect("fixture permit").as_ref();
         let run = super::super::RunId::new();
         let attempt = super::super::AttemptId::new();
         let held_command = CommandId::new();
@@ -1866,8 +1866,8 @@ mod tests {
         }
     }
 
-    fn release_routine_held_delivery(fixture: &HeldReleaseRoutineFixture) {
-        let operation = fixture.project.permit.as_ref();
+    fn release_routine_held_delivery(fixture: &mut HeldReleaseRoutineFixture) {
+        drop(fixture.project.permit.take().expect("fixture permit"));
         fixture
             .project
             .store
@@ -1880,6 +1880,19 @@ mod tests {
                 super::super::DeliveryPolicy::Automatic,
             )
             .unwrap();
+        fixture.project.permit = Some(
+            fixture
+                .project
+                .store
+                .begin_project_operation(fixture.project.project)
+                .unwrap(),
+        );
+        let operation = fixture
+            .project
+            .permit
+            .as_ref()
+            .expect("fixture permit")
+            .as_ref();
         let generate_command = CommandId::new();
         let generate_run = super::super::RunId::new();
         let generate_attempt = super::super::AttemptId::new();
@@ -1967,8 +1980,8 @@ mod tests {
 
     #[test]
     fn routine_held_release_records_generate_receipt_atomically_and_replays() {
-        let fixture = held_release_routine_fixture();
-        release_routine_held_delivery(&fixture);
+        let mut fixture = held_release_routine_fixture();
+        release_routine_held_delivery(&mut fixture);
     }
 
     struct NewWorkRoutineFixture {
@@ -2282,11 +2295,16 @@ mod tests {
             duplicate_delivery,
             Err(StoreError::HeldDeliveryConflict)
         ));
+        let existing = fixture
+            .store
+            .get_routine_send(fixture.first, &operation)
+            .unwrap()
+            .unwrap();
         let changed_payload = BeginRoutineSendInput {
             operation_id: fixture.first,
             payload_version: 1,
             payload_json: r#"{"request":"changed"}"#.to_owned(),
-            bindings: RoutineSendBindings::default(),
+            bindings: recoverable_bindings(&existing).clone(),
         };
         assert!(matches!(
             fixture
