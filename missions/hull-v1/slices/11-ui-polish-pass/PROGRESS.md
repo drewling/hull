@@ -16,6 +16,7 @@ Inbox Refresh now sits in the header's right slot as a ghost icon with a tooltip
 
 Loader 2 replaces the composer start spinner and renders truthful transcript Working/tool activity from the Runtime contract. At `34dc3074`, strict App Clippy and full tests passed in default (376 passed, one ignored) and offscreen-capture (377 passed, one ignored) builds. Designer and reviewer accepted simulated production-consumer light/dark, narrow, reduced-motion and finish geometry evidence in PR #864 comment 6496526452. Static contrast is above 3:1 in both themes and synthetic Finished preserves transcript position. These frames do not prove actual terminal projection/history refresh, composer-start visuals, native motion smoothness, or provider/tool execution. The isolated real `hi` attempt failed at the provider HTTP-response boundary. Normal integration of newer main retains Inbox editor Tab bindings in centralized startup setup; integration checks remain pending. PR #864 stays draft, with standalone demo and earlier rejected captures stale.
 
+<<<<<<< HEAD
 1. Refresh the README screenshots for sidebar, Inbox, learned, and composer from the running app.
 2. Apply remaining radius-list items by owner, then run the Slice 11 click-through and review.
 
@@ -35,3 +36,29 @@ Provisional until core-qa's one-head capture set arrives (requested 03:16Z). Ran
 | 8 | Project menu | Linear, Zed menus | Inline button row instead of a popover. Target: sidebar.md | ui-impl | project menu |
 | 9 | Dark mode | all | No dark coverage on most screens, Hull icon dark | core-qa | dark, Hull icon |
 | 10 | Seat view, New Work, Settings, palette | Zed, Zeron | Not yet compared, waiting for captures | designer | none |
+=======
+1. Designer: side-by-side comparison of every screen against its closest reference (ChatGPT, Claude Code, Zeron, Zed and the rest of the reference folder), with the biggest gaps ranked and owned. The 2026-10-30 defect list (14 items, routed by queue) is the starting point.
+2. Owners fix the top gaps per screen, with light and dark captures. The last raw radius (`hull_conversation.rs:267`) rides along in an existing PR.
+3. Refresh the README screenshots, then run the click-through and review.
+>>>>>>> origin/main
+
+## Interaction states audit, sidebar and seat view (source read at origin/main, not run)
+
+`HullRow` gives hover, selected and pressed (`Theme::list_row`), and focus ring plus tab stop only when `.focusable()` or `.track_focus()` is set. `Button` brings its own states. Gaps:
+
+| Where | Missing | Fix |
+|---|---|---|
+| `widgets.rs` sidebar-settings (wide row) | focus ring and tab stop, tooltip (rail version has both) | `.focusable()`, tooltip |
+| `widgets.rs` sidebar-inbox | focus ring and tab stop, no tooltip | `.focusable()` |
+| `sidebar_rendering.rs` project-routines, project-user-model | focus ring and tab stop | `.focusable()` |
+| `sidebar_rendering.rs` project row (Button) | Button hover is kit ghost, not full-row `list_row` fill, so it differs from seat rows | route through `HullRow` or match fill |
+| `sidebar_rendering.rs` new-project (+) | hidden until header hover, shown on focus, ok. Tooltip "Add project" missing | `.tooltip` |
+| `sidebar_rendering.rs` needs-you title Buttons, mission and slice Buttons | ghost Button hover, not `list_row`, no tooltip for truncated titles | HullRow plus tooltip with full title |
+| `sidebar_rendering.rs` inline Rename, Move up, Move down, Archive | small ghost buttons, no tooltips, replaced by popover per sidebar.md | see sidebar.md |
+| `seat_view/presentation.rs` seat-control-action (Hand back, Take control) | no tooltip saying what control means | tooltip |
+| `seat_view/context_inspector.rs` Copy, Close, Retry | no tooltip, fine as labelled buttons, but Copy gives no "Copied" feedback | transient "Copied" label |
+| `transcript/toolbar.rs` Follow latest, Load next page, Retry | labelled, ok | none |
+| `seat_todo_view.rs` plan expand toggle | `.secondary()` full-width, not a list row, no chevron hover state checked | align to row |
+| `composer_pill.rs` chips (model, effort etc.) | `tab_stop(false)` with wrapper focus, ok, hover only the kit ghost, text_muted at rest | check hover frame |
+
+Already good: seat rows (tooltip, keyboard ring), rail rows (focusable, tooltips), project actions button (tooltip, group hover), composer send and routine buttons (tooltips).
