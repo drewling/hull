@@ -157,6 +157,45 @@ fn slash_help_rejects_corrupt_project_identity_without_fallback() {
 }
 
 #[tokio::test]
+async fn compact_saved_reads_local_ids_when_provider_configuration_is_invalid() {
+    let root = fixture();
+    succeeded(&command(root.path()).args(["-p", "/help"]).output().unwrap());
+    let (runtime, project) = cli::open_help_runtime(&root.path().join("data"))
+        .await
+        .unwrap();
+    let seat = SeatId::new();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat,
+            name: "Builder".into(),
+            role: "implementer".into(),
+        })
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+    let before = durable_counts(root.path());
+    let seat = seat.to_string();
+    let output = command(root.path())
+        .args(["--json", "seat", &seat, "send", "/compact-saved"])
+        .output()
+        .unwrap();
+    let value: Value = serde_json::from_str(succeeded(&output)).unwrap();
+    assert_eq!(value["commands"], serde_json::json!([]));
+    assert_eq!(durable_counts(root.path()), before);
+    assert_eq!(
+        fs::read_to_string(root.path().join("data/provider-routes.json")).unwrap(),
+        "not provider config"
+    );
+    assert_eq!(
+        fs::read_to_string(root.path().join("data/provider-auth.json")).unwrap(),
+        "not auth metadata"
+    );
+}
+
+#[tokio::test]
 async fn slash_help_seat_requires_project_ownership_but_not_model_or_delivery() {
     let root = fixture();
     // Bootstrap through the real binary so the durable project root is the fixture, not test cwd.

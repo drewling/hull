@@ -12,6 +12,18 @@ pub(super) async fn assert_preview_typing_stays_read_only(
         assert_observing(window, view);
     }
     clear_editor(window, view);
+    // Recovering a saved command must not acquire control of unrelated active work,
+    // including while the command ID is only partly typed.
+    for command in [
+        "/compact-saved".to_owned(),
+        format!("/compact-retry {}", hull_core::CommandId::new()),
+    ] {
+        for character in command.chars() {
+            window.simulate_input(&character.to_string());
+            assert_observing(window, view);
+        }
+        clear_editor(window, view);
+    }
     // A single text insertion covers paste, including accepted surrounding whitespace.
     window.simulate_input("  /context  ");
     assert_observing(window, view);

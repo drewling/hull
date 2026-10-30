@@ -154,6 +154,7 @@ pub enum CliCommand {
 
 mod args;
 pub use args::{parse_args, usage};
+mod compact;
 mod help;
 pub use help::{is_help_request, open_help_runtime};
 mod init;

@@ -23,6 +23,34 @@ pub(super) async fn send(
     max_output_tokens_override: Option<u32>,
     persist_held_delivery: bool,
 ) -> Result<Value, CliError> {
+    if let Some(query) = crate::commands::parse_saved_compact_query(text)
+        .map_err(|error| CliError(error.to_string()))?
+    {
+        if route_id.is_some()
+            || source_path.is_some()
+            || effort_override.is_some()
+            || max_output_tokens_override.is_some()
+        {
+            return Err(CliError(
+                "Saved compaction discovery is read-only; omit generation overrides.".into(),
+            ));
+        }
+        let seat = parse_id::<SeatId>(seat_id, "seat")?;
+        return super::compact::saved(runtime, project, seat, query.after).await;
+    }
+    if let Some(command) = crate::commands::parse_compact_retry_command(text)
+        .map_err(|error| CliError(error.to_string()))?
+    {
+        if route_id.is_some()
+            || source_path.is_some()
+            || effort_override.is_some()
+            || max_output_tokens_override.is_some()
+        {
+            return Err(CliError("A compact retry uses its saved payload; omit route, source and generation overrides.".into()));
+        }
+        let seat = parse_id::<SeatId>(seat_id, "seat")?;
+        return super::compact::retry(runtime, project, seat, command).await;
+    }
     if super::is_init_request(text) {
         let seat = parse_id::<SeatId>(seat_id, "seat")?;
         return super::init::dispatch(runtime, project, Some(seat), text).await;
@@ -262,8 +290,9 @@ pub(super) async fn send(
         let generation = generation.ok_or_else(|| {
             CliError("seat generation is unknown; refresh the seat projection".into())
         })?;
-        let receipt = runtime
-            .compact_context(crate::CompactContextInput {
+        return super::compact::start(
+            runtime,
+            crate::CompactContextInput {
                 command_id: command,
                 project,
                 seat: seat_id,
@@ -273,15 +302,9 @@ pub(super) async fn send(
                 effort,
                 max_output_tokens,
                 cancellation: tokio_util::sync::CancellationToken::new(),
-            })
-            .await
-            .map_err(|error| CliError(format!("conversation compaction failed: {error}")))?;
-        return Ok(json!({
-            "compacted": true,
-            "seat": seat_id,
-            "revision": receipt.revision,
-            "covered_messages": receipt.covered_message_count,
-        }));
+            },
+        )
+        .await;
     }
     let message = message.ok_or_else(|| CliError("seat message is unavailable".into()))?;
     let task = TaskId::new();
