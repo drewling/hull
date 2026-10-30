@@ -1,5 +1,5 @@
 //! Keyboard recovery on the empty and failed states: Tab from Update must
-//! reach the control the body actually draws (Retry or Go to Inbox), never a
+//! reach the control the body actually draws (Retry or Import), never a
 //! belief list that is not on screen.
 
 use gpui::{
@@ -7,23 +7,25 @@ use gpui::{
     VisualTestContext, Window, div, prelude::*,
 };
 
-use super::{ImportPanelState, ModelScope, UserModelView};
-use crate::decisions_view::ShowInbox;
+use super::{BeliefRowId, ImportPanelState, ModelScope, UserModelView};
 use crate::shell::runtime_data::RuntimeProjectData;
+use hull_core::{
+    AttemptId, BeliefUncertainty, ConditionalBelief, ConditionalBeliefInput, EvidenceEpisodeId,
+    ModelDimension, ModelRevision, RunId, Timestamp, UserModelRevision, UserModelRevisionId,
+    UserModelRevisionInput,
+};
 
-/// Stands in for the shell around the page: it falls back to the window tab
-/// order when the page does not route Tab itself, as `AppShell` does, and
-/// counts Go to Inbox.
+/// Stands in for the shell around the page: it falls back to native window
+/// tab order when the page does not route Tab itself, as `AppShell` does.
 struct PageHost {
     view: Entity<UserModelView>,
-    inbox_opened: usize,
+    after_view: FocusHandle,
 }
 
 impl Render for PageHost {
     fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         div()
             .size_full()
-            .on_action(cx.listener(|host, _: &ShowInbox, _, _| host.inbox_opened += 1))
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "tab" {
                     if event.keystroke.modifiers.shift {
@@ -34,6 +36,12 @@ impl Render for PageHost {
                 }
             }))
             .child(self.view.clone())
+            .child(
+                div()
+                    .track_focus(&self.after_view)
+                    .tab_stop(true)
+                    .child("After Learned"),
+            )
     }
 }
 
@@ -87,21 +95,50 @@ fn open_page<'a>(
     let data = data.clone();
     test_cx.add_window_view(move |window, cx| PageHost {
         view: cx.new(|cx| UserModelView::new(data, window, cx)),
-        inbox_opened: 0,
+        after_view: cx.focus_handle().tab_stop(true),
     })
 }
 
-fn view_stops(host: &Entity<PageHost>, window: &mut VisualTestContext) -> Vec<FocusHandle> {
-    window.update(|_, cx| {
-        let view = host.read(cx).view.read(cx);
-        vec![
-            view.scope_focus.clone(),
-            view.learn_focus.clone(),
-            view.suggest_focus.clone(),
-            view.update_focus.clone(),
-            view.list_focus.clone(),
-        ]
+fn install_one_belief(view: &mut UserModelView) {
+    let snapshot = &view.bundle.as_ref().expect("loaded model").snapshot;
+    let belief = ConditionalBelief::new(ConditionalBeliefInput {
+        dimension: ModelDimension::Priorities,
+        condition: "When answering a project question".to_owned(),
+        belief: "Prefer a concrete next step".to_owned(),
+        supporting: vec![EvidenceEpisodeId::new()],
+        counterexamples: Vec::new(),
+        uncertainty: BeliefUncertainty::Supported,
     })
+    .expect("valid test belief");
+    let revision = UserModelRevision::new(UserModelRevisionInput {
+        model: snapshot.model,
+        id: UserModelRevisionId::new(),
+        revision: ModelRevision::new(1).expect("positive revision"),
+        previous: None,
+        scope: snapshot.scope.clone(),
+        expected_state: snapshot.state_revision,
+        evidence_cursor: snapshot.evidence_cursor,
+        policy_revision: 1,
+        beliefs: vec![belief],
+        insufficient_dimensions: vec![
+            ModelDimension::Tradeoffs,
+            ModelDimension::Risk,
+            ModelDimension::Taste,
+            ModelDimension::Communication,
+        ],
+        generation_run: RunId::new(),
+        generation_attempt: AttemptId::new(),
+        schema_version: 1,
+        counting_revision: 1,
+        committed_at: Timestamp::now(),
+    })
+    .expect("valid test revision");
+    view.bundle
+        .as_mut()
+        .expect("loaded model")
+        .snapshot
+        .active_revision = Some(revision);
+    view.selected_belief = None;
 }
 
 /// Focuses Update, presses Tab and returns what took focus.
@@ -112,27 +149,55 @@ fn tab_past_update(host: &Entity<PageHost>, window: &mut VisualTestContext) -> F
         window.draw(cx).clear(cx);
     });
     window.simulate_keystrokes("tab");
-    let stops = view_stops(host, window);
     window.update(|window, cx| {
-        let focused = window
+        window
             .focused(cx)
-            .expect("Tab from Update keeps focus in the window");
-        for (name, stop) in ["Scope", "Learn", "Suggest", "Update", "Beliefs"]
-            .iter()
-            .zip(&stops)
-        {
-            assert_ne!(&focused, stop, "Tab from Update landed on {name}");
-        }
-        focused
+            .expect("Tab from Update keeps focus in the window")
     })
 }
 
-fn tab_past_import(host: &Entity<PageHost>, window: &mut VisualTestContext) {
+#[gpui::test]
+fn tab_into_beliefs_selects_the_first_row_for_a_visible_focus_ring(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+
+    window.update(|window, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            install_one_belief(view);
+            view.update_focus.focus(window, cx);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    window.simulate_keystrokes("tab");
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| {
+        let view = host.read(cx).view.read(cx);
+        let first = view
+            .bundle
+            .as_ref()
+            .and_then(|bundle| bundle.snapshot.active_revision.as_ref())
+            .and_then(|revision| revision.beliefs().first())
+            .expect("first belief row");
+        assert!(view.list_focus.is_focused(window));
+        assert_eq!(
+            view.selected_belief,
+            Some(BeliefRowId::from_belief(first)),
+            "entering the list selects the row whose focus ring is rendered"
+        );
+    });
+}
+
+fn assert_import_focused(host: &Entity<PageHost>, window: &mut VisualTestContext) {
     window.update(|window, cx| {
         let import = host.read(cx).view.read(cx).import_focus.clone();
         assert!(import.is_focused(window), "Tab from Update reaches Import");
     });
-    window.simulate_keystrokes("tab");
 }
 
 /// Shift-Tab from the recovery control goes back to Update.
@@ -152,11 +217,10 @@ fn press_enter(window: &mut VisualTestContext) {
         prefer_character_input: false,
     });
     window.simulate_event(KeyUpEvent { keystroke });
-    window.run_until_parked();
 }
 
 #[gpui::test]
-fn tab_from_update_reaches_retry_when_loading_failed(test_cx: &mut gpui::TestAppContext) {
+fn tab_from_update_reaches_retry_after_initial_load_failure(test_cx: &mut gpui::TestAppContext) {
     let fixture = fixture();
     let (host, window) = open_page(test_cx, &fixture.data);
     wait_until(&host, window, |view| !view.loading);
@@ -171,10 +235,17 @@ fn tab_from_update_reaches_retry_when_loading_failed(test_cx: &mut gpui::TestApp
     });
 
     tab_past_update(&host, window);
+    window.update(|window, cx| {
+        let view = host.read(cx).view.read(cx);
+        assert!(view.failed);
+        assert!(
+            !view.import_focus.is_focused(window),
+            "the hidden Import panel is not a focus target on initial failure"
+        );
+    });
     assert_shift_tab_returns_to_update(&host, window);
 
     tab_past_update(&host, window);
-    tab_past_import(&host, window);
     press_enter(window);
     wait_until(&host, window, |view| view.bundle.is_some());
     window.update(|_, cx| {
@@ -282,7 +353,7 @@ fn wait_until(
 }
 
 #[gpui::test]
-fn tab_from_update_reaches_go_to_inbox_when_nothing_is_learned(test_cx: &mut gpui::TestAppContext) {
+fn tab_from_update_reaches_import_when_nothing_is_learned(test_cx: &mut gpui::TestAppContext) {
     let fixture = fixture();
     let (host, window) = open_page(test_cx, &fixture.data);
     wait_until(&host, window, |view| !view.loading);
@@ -296,10 +367,223 @@ fn tab_from_update_reaches_go_to_inbox_when_nothing_is_learned(test_cx: &mut gpu
     });
 
     tab_past_update(&host, window);
-    tab_past_import(&host, window);
+    assert_import_focused(&host, window);
     press_enter(window);
-    assert_eq!(window.update(|_, cx| host.read(cx).inbox_opened), 1);
+    window.update(|_, cx| {
+        assert!(
+            host.read(cx).view.read(cx).import_panel.picker_open,
+            "Enter on the focused empty-state Import opens the picker"
+        );
+    });
+}
+
+#[gpui::test]
+fn first_import_error_has_one_keyboard_import_target(test_cx: &mut gpui::TestAppContext) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            let bundle = view.bundle.as_ref().expect("the fresh model loads");
+            assert!(bundle.snapshot.active_revision.is_none());
+            view.import_panel.error = Some("The selected file could not be read.".into());
+            assert!(view.shows_import_panel());
+            assert!(
+                !view.shows_empty_import_action(),
+                "the empty-state CTA must not duplicate the panel Import control"
+            );
+            assert!(view.has_import_tab_stop());
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
 
     tab_past_update(&host, window);
-    assert_shift_tab_returns_to_update(&host, window);
+    assert_import_focused(&host, window);
+    press_enter(window);
+    window.update(|_, cx| {
+        assert!(
+            host.read(cx).view.read(cx).import_panel.picker_open,
+            "Enter activates the sole Import control while the first import has an error"
+        );
+    });
+}
+
+#[gpui::test]
+fn tab_skips_disabled_import_while_files_are_loading(test_cx: &mut gpui::TestAppContext) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            view.import_panel.loading = true;
+            assert!(view.shows_import_panel());
+            assert!(view.import_action_disabled());
+            assert!(
+                !view.has_import_tab_stop(),
+                "a disabled Import control is not a page tab stop"
+            );
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    tab_past_update(&host, window);
+    window.update(|window, cx| {
+        let view = host.read(cx).view.read(cx);
+        assert!(!view.import_focus.is_focused(window));
+        assert!(
+            host.read(cx).after_view.is_focused(window),
+            "Tab skips the disabled Import wrapper while files are loading"
+        );
+    });
+}
+
+#[gpui::test]
+fn failed_empty_reload_keeps_retry_before_import_in_both_tab_directions(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            assert!(view.bundle.is_some(), "the empty model has loaded");
+            assert!(view.shows_empty_import_action());
+            view.failed = true;
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    let previous_selection = window.update(|_, cx| host.read(cx).view.read(cx).selection);
+    tab_past_update(&host, window);
+    window.update(|window, cx| {
+        let view = host.read(cx).view.read(cx);
+        assert!(view.failed);
+        assert!(!view.import_focus.is_focused(window));
+        assert!(!host.read(cx).after_view.is_focused(window));
+    });
+    press_enter(window);
+    wait_until(&host, window, |view| !view.loading && !view.failed);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.read(cx);
+        assert_ne!(view.selection, previous_selection, "Tab reached Retry");
+        assert!(!view.import_panel.picker_open);
+    });
+
+    let previous_selection = window.update(|window, cx| {
+        let previous_selection = host.read(cx).view.read(cx).selection;
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            view.failed = true;
+            view.import_focus.focus(window, cx);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        previous_selection
+    });
+    window.simulate_keystrokes("shift-tab");
+    press_enter(window);
+    wait_until(&host, window, |view| !view.loading && !view.failed);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.read(cx);
+        assert_ne!(
+            view.selection, previous_selection,
+            "Shift-Tab reached Retry"
+        );
+        assert!(!view.import_panel.picker_open);
+    });
+}
+
+#[gpui::test]
+fn failed_populated_reload_keeps_retry_between_import_and_beliefs(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            install_one_belief(view);
+            view.failed = true;
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    let previous_selection = window.update(|window, cx| {
+        let view = host.read(cx).view.clone();
+        let previous = view.read(cx).selection;
+        view.update(cx, |view, cx| {
+            view.list_focus.focus(window, cx);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        previous
+    });
+    window.simulate_keystrokes("shift-tab");
+    press_enter(window);
+    wait_until(&host, window, |view| !view.loading && !view.failed);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.read(cx);
+        assert_ne!(
+            view.selection, previous_selection,
+            "Shift-Tab reaches Retry"
+        );
+        assert!(!view.import_panel.picker_open);
+    });
+
+    let previous_selection = window.update(|window, cx| {
+        let view = host.read(cx).view.clone();
+        let previous = view.read(cx).selection;
+        view.update(cx, |view, cx| {
+            install_one_belief(view);
+            assert!(view.shows_import_panel());
+            view.failed = true;
+            view.import_focus.focus(window, cx);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        previous
+    });
+    window.simulate_keystrokes("tab");
+    press_enter(window);
+    wait_until(&host, window, |view| !view.loading && !view.failed);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.read(cx);
+        assert_ne!(view.selection, previous_selection, "Tab reaches Retry");
+        assert!(!view.import_panel.picker_open);
+    });
+}
+
+#[gpui::test]
+fn tab_skips_unmounted_import_and_leaves_loading_state(test_cx: &mut gpui::TestAppContext) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            view.bundle = None;
+            view.loading = true;
+            view.failed = false;
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    tab_past_update(&host, window);
+    window.update(|window, cx| {
+        let view = host.read(cx).view.read(cx);
+        assert!(!view.import_focus.is_focused(window));
+        assert!(
+            host.read(cx).after_view.is_focused(window),
+            "Tab from Update skips the unmounted Import control during loading"
+        );
+    });
 }

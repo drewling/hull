@@ -262,8 +262,6 @@ pub const COMPOSER_ACTION_SIZE: f32 = 28.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
 pub const SURFACE_RADIUS: f32 = 8.0;
 pub const PROJECT_HOME_MAX_WIDTH: f32 = 880.0;
-/// Below this window width the user model control bar stacks its two halves.
-pub const USER_MODEL_STACK_BREAKPOINT: f32 = 1024.0;
 pub const PROJECT_HOME_SECTION_GAP: f32 = 32.0;
 pub const PROJECT_HOME_ROW_HEIGHT: f32 = 36.0;
 pub const PROJECT_HOME_DECISION_ROW_HEIGHT: f32 = 52.0;
