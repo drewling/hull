@@ -205,6 +205,9 @@ pub(crate) enum ToolBackend {
     ProjectListSeats {
         project: ProjectId,
     },
+    ProjectReadSeatPlan {
+        project: ProjectId,
+    },
     ProjectCreateRoutine {
         project: ProjectId,
     },
@@ -236,6 +239,7 @@ impl ToolBackend {
             | Self::ProjectSetSeatPod { project }
             | Self::ProjectDelegateWork { project }
             | Self::ProjectListSeats { project }
+            | Self::ProjectReadSeatPlan { project }
             | Self::ProjectCreateRoutine { project } => Some(*project),
             _ => None,
         }
@@ -275,6 +279,7 @@ impl ToolRegistration {
             | ToolBackend::ProjectHandoffWork { project }
             | ToolBackend::ProjectCompleteWork { project }
             | ToolBackend::ProjectListSeats { project }
+            | ToolBackend::ProjectReadSeatPlan { project }
             | ToolBackend::ProjectCreateRoutine { project }
             | ToolBackend::BoundedProcess { project, .. }
             | ToolBackend::Mcp { project, .. } => Some(*project),
@@ -665,6 +670,26 @@ impl ToolRegistration {
         }
     }
 
+    /// Registers a read-only saved-plan lookup for the designated project lead.
+    #[must_use]
+    pub fn project_read_seat_plan(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.read_seat_plan",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "seat_id": {"type": "string", "description": "ID of a seat in the current project."}
+                },
+                "required": ["seat_id"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectReadSeatPlan { project },
+            schema,
+        }
+    }
+
     /// Registers a shell that runs commands from the active project's root.
     ///
     /// Calls may set a positive `timeout_seconds` deadline. If omitted, the command runs until
@@ -970,6 +995,28 @@ mod tests {
         assert_eq!(
             registration.schema().schema["properties"],
             serde_json::json!({})
+        );
+    }
+
+    #[test]
+    fn project_read_seat_plan_is_project_scoped_and_lead_only() {
+        let project = ProjectId::new();
+        let registration = ToolRegistration::project_read_seat_plan(project);
+
+        assert_eq!(registration.schema().name, "project.read_seat_plan");
+        assert_eq!(registration.project_scope(), Some(project));
+        assert_eq!(registration.backend.requires_project_lead(), Some(project));
+        assert_eq!(
+            registration.schema().schema["required"],
+            serde_json::json!(["seat_id"])
+        );
+        assert_eq!(registration.schema().schema["additionalProperties"], false);
+        assert_eq!(
+            registration.schema().schema["properties"]
+                .as_object()
+                .unwrap()
+                .len(),
+            1
         );
     }
 }
