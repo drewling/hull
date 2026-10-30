@@ -11,6 +11,10 @@ use hull_core::{
     SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus,
     WakeId,
 };
+pub use hull_core::{
+    DeliveryPolicy, HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason,
+    HeldDeliveryRecord, HeldDeliveryRetirementReason, HeldDeliverySource,
+};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::fs::File;

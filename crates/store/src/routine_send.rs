@@ -296,8 +296,11 @@ pub(crate) fn advance_routine_send(
     validate_stage_binding(&serde_json::from_str(&bindings_json)?, guard)?;
     let allowed = match (stage.as_str(), guard.stage, next_stage) {
         ("intent_recorded", RoutineSendStage::WorkCreated, RoutineSendStage::WorkCreated)
-        | ("intent_recorded", RoutineSendStage::Held, RoutineSendStage::Held)
-        | ("intent_recorded", RoutineSendStage::Held, RoutineSendStage::GenerateAdmitted)
+        | (
+            "intent_recorded",
+            RoutineSendStage::Held,
+            RoutineSendStage::Held | RoutineSendStage::GenerateAdmitted,
+        )
         | (
             "work_created",
             RoutineSendStage::GenerateAdmitted,
@@ -957,7 +960,7 @@ mod tests {
                         ..RoutineSendBindings::default()
                     },
                 },
-                operation,
+                &operation,
             )
             .unwrap();
         let message = binding.held_message.as_ref().unwrap();
@@ -1030,7 +1033,7 @@ mod tests {
         };
         let receipt = store.retire_held_delivery(retire).unwrap();
         let terminal = store
-            .get_routine_send(operation_id, operation)
+            .get_routine_send(operation_id, &operation)
             .unwrap()
             .unwrap();
         assert_eq!(terminal.stage, RoutineSendStage::Retired);
@@ -1039,7 +1042,7 @@ mod tests {
         assert!(terminal.generate_receipt.is_none());
         assert!(
             store
-                .list_unresolved_routine_sends(None, 10, operation)
+                .list_unresolved_routine_sends(None, 10, &operation)
                 .unwrap()
                 .items
                 .is_empty()
@@ -1058,7 +1061,7 @@ mod tests {
         );
         assert_eq!(
             store
-                .get_routine_send(operation_id, operation)
+                .get_routine_send(operation_id, &operation)
                 .unwrap()
                 .unwrap()
                 .stage,
@@ -1140,7 +1143,7 @@ mod tests {
                         ..RoutineSendBindings::default()
                     },
                 },
-                operation,
+                &operation,
             )
             .unwrap();
         let collision_command = CommandId::new();
@@ -1171,17 +1174,17 @@ mod tests {
                 "unrelated-message",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
                 &collision_message,
-                operation,
+                &operation,
             ),
             Err(StoreError::HeldDeliveryConflict)
         ));
         let collision_was_recorded = store
             .with_connection(|connection| {
-                connection.query_row(
+                Ok(connection.query_row(
                     "SELECT EXISTS(SELECT 1 FROM held_deliveries WHERE id=?1)",
                     [delivery.to_string()],
                     |row| row.get::<_, bool>(0),
-                )
+                )?)
             })
             .unwrap();
         assert!(
@@ -1190,7 +1193,7 @@ mod tests {
         );
         assert_eq!(
             store
-                .get_routine_send(operation_id, operation)
+                .get_routine_send(operation_id, &operation)
                 .unwrap()
                 .unwrap()
                 .stage,
@@ -1201,7 +1204,7 @@ mod tests {
             .admit_seat_message_for_routine(
                 operation_id,
                 &store
-                    .get_routine_send(operation_id, operation)
+                    .get_routine_send(operation_id, &operation)
                     .unwrap()
                     .unwrap()
                     .payload_hash,
@@ -1216,7 +1219,7 @@ mod tests {
                 "routine-held-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
                 &message,
-                operation,
+                &operation,
             )
             .unwrap();
         let super::super::SeatMessageAdmission::Held { record, receipt } = held else {
@@ -1225,7 +1228,7 @@ mod tests {
         assert_eq!(receipt.command_id, command_id);
         assert_eq!(
             store
-                .get_routine_send(operation_id, operation)
+                .get_routine_send(operation_id, &operation)
                 .unwrap()
                 .unwrap()
                 .stage,
@@ -1243,7 +1246,7 @@ mod tests {
         };
         let retired_receipt = store.retire_held_delivery(retirement).unwrap();
         let state = store
-            .get_routine_send(operation_id, operation)
+            .get_routine_send(operation_id, &operation)
             .unwrap()
             .unwrap();
         assert_eq!(state.stage, RoutineSendStage::Retired);
@@ -1252,7 +1255,7 @@ mod tests {
         assert!(state.generate_receipt.is_none());
         assert!(
             store
-                .list_unresolved_routine_sends(None, 10, operation)
+                .list_unresolved_routine_sends(None, 10, &operation)
                 .unwrap()
                 .items
                 .is_empty()
@@ -1263,7 +1266,7 @@ mod tests {
         );
         assert_eq!(
             store
-                .get_routine_send(operation_id, operation)
+                .get_routine_send(operation_id, &operation)
                 .unwrap()
                 .unwrap()
                 .stage,
@@ -1346,7 +1349,7 @@ mod tests {
                         ..RoutineSendBindings::default()
                     },
                 },
-                operation,
+                &operation,
             )
             .unwrap();
         let held_result = store
@@ -1364,7 +1367,7 @@ mod tests {
                 "routine-held-release",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
                 &message,
-                operation,
+                &operation,
             )
             .unwrap();
         let super::super::SeatMessageAdmission::Held {
@@ -1376,7 +1379,7 @@ mod tests {
         };
         assert_eq!(
             store
-                .get_routine_send(operation_id, operation)
+                .get_routine_send(operation_id, &operation)
                 .unwrap()
                 .unwrap()
                 .stage,
@@ -1420,11 +1423,11 @@ mod tests {
                 "routine-held-release",
                 expires_at,
                 &held_admission,
-                operation,
+                &operation,
             )
             .unwrap();
         let intent = store
-            .get_routine_send(operation_id, operation)
+            .get_routine_send(operation_id, &operation)
             .unwrap()
             .unwrap();
         assert_eq!(intent.stage, RoutineSendStage::GenerateAdmitted);
@@ -1432,7 +1435,7 @@ mod tests {
         assert_eq!(intent.generate_receipt, Some(admitted.receipt.clone()));
         assert!(
             store
-                .list_unresolved_routine_sends(None, 10, operation)
+                .list_unresolved_routine_sends(None, 10, &operation)
                 .unwrap()
                 .items
                 .is_empty()
@@ -1451,14 +1454,14 @@ mod tests {
                 "renewed-routine-held-release-lease",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
                 &held_admission,
-                operation,
+                &operation,
             )
             .unwrap();
         assert!(!replay.newly_admitted);
         assert_eq!(replay.receipt, admitted.receipt);
         assert_eq!(
             store
-                .get_routine_send(operation_id, operation)
+                .get_routine_send(operation_id, &operation)
                 .unwrap()
                 .unwrap()
                 .stage,
@@ -1528,7 +1531,7 @@ mod tests {
                         generate: Some(generate_binding),
                     },
                 },
-                operation,
+                &operation,
             )
             .unwrap();
 
@@ -1537,13 +1540,13 @@ mod tests {
                 operation_id,
                 &begun.payload_hash,
                 create_work.clone(),
-                operation,
+                &operation,
             )
             .unwrap();
         assert_eq!(created.task, Some(task));
         assert_eq!(
             store
-                .get_routine_send(operation_id, operation)
+                .get_routine_send(operation_id, &operation)
                 .unwrap()
                 .unwrap()
                 .stage,
@@ -1571,11 +1574,11 @@ mod tests {
                 seat,
                 "routine-new-work",
                 expires_at,
-                operation,
+                &operation,
             )
             .unwrap();
         let terminal = store
-            .get_routine_send(operation_id, operation)
+            .get_routine_send(operation_id, &operation)
             .unwrap()
             .unwrap();
         assert_eq!(terminal.stage, RoutineSendStage::GenerateAdmitted);
@@ -1583,7 +1586,7 @@ mod tests {
         assert_eq!(terminal.generate_receipt, Some(admitted.receipt.clone()));
         assert!(
             store
-                .list_unresolved_routine_sends(None, 10, operation)
+                .list_unresolved_routine_sends(None, 10, &operation)
                 .unwrap()
                 .items
                 .is_empty()
@@ -1603,14 +1606,14 @@ mod tests {
                 seat,
                 "renewed-routine-new-work",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
-                operation,
+                &operation,
             )
             .unwrap();
         assert!(!replay.newly_admitted);
         assert_eq!(replay.receipt, admitted.receipt);
         assert_eq!(
             store
-                .get_routine_send(operation_id, operation)
+                .get_routine_send(operation_id, &operation)
                 .unwrap()
                 .unwrap()
                 .stage,
