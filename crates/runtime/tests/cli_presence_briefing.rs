@@ -34,6 +34,17 @@ async fn presence_commands_brief_work_created_during_away_without_provider_work(
     let interval = away["policy"]["active_interval"].clone();
     assert!(interval.is_string());
 
+    let repeated_away = command(root.path())
+        .args(["presence", "set", "away", "--json"])
+        .output()
+        .unwrap();
+    let repeated_away: Value = serde_json::from_str(succeeded(&repeated_away)).unwrap();
+    assert_eq!(
+        repeated_away["policy"]["revision"],
+        away["policy"]["revision"]
+    );
+    assert_eq!(repeated_away["policy"]["active_interval"], interval);
+
     let (runtime, project) = cli::open_help_runtime(&root.path().join("data"))
         .await
         .unwrap();
@@ -100,6 +111,7 @@ async fn presence_commands_brief_work_created_during_away_without_provider_work(
         .unwrap();
     let briefing: Value = serde_json::from_str(succeeded(&briefing)).unwrap();
     assert_eq!(briefing["interval"], interval);
+    assert_eq!(briefing["page_limit"], 100);
     let waiting = briefing["items"]
         .as_array()
         .unwrap()
