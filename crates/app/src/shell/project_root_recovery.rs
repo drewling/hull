@@ -32,6 +32,47 @@ pub(super) fn project_home_recovery_should_restore_focus(
 }
 
 impl AppShell {
+    pub(super) fn finish_project_root_recovery(
+        &mut self,
+        outcome: runtime_data::ProjectRootRecoveryOutcome,
+        project: ProjectId,
+        selection: ProjectSelection,
+        destination_generation: u64,
+        retry_focus: gpui::FocusHandle,
+        cx: &mut Context<Self>,
+    ) -> Option<(gpui::FocusHandle, gpui::FocusHandle)> {
+        self.project_root_recovery_task.take();
+        let same_project = self
+            .project_home
+            .as_ref()
+            .is_some_and(|home| home.project == project)
+            && self
+                .runtime_data
+                .as_ref()
+                .is_some_and(|data| data.project() == project);
+        if !same_project {
+            return None;
+        }
+
+        if let Some(home) = self.project_home.as_mut() {
+            home.finish_root_recovery(outcome);
+        }
+        if outcome == runtime_data::ProjectRootRecoveryOutcome::Recovered {
+            let should_restore_focus = project_home_recovery_focus_context_matches(
+                self,
+                project,
+                selection,
+                destination_generation,
+            );
+            let title_focus = self.project_home_title_focus.clone();
+            self.request_project_home_load(cx);
+            should_restore_focus.then_some((title_focus, retry_focus))
+        } else {
+            cx.notify();
+            None
+        }
+    }
+
     pub(super) fn retry_project_root_recovery(
         &mut self,
         retry_focus: gpui::FocusHandle,
@@ -55,35 +96,14 @@ impl AppShell {
         let task = cx.spawn(async move |this, cx| {
             let outcome = data.retry_project_root_recovery().await;
             let update = this.update(cx, |shell, cx| {
-                shell.project_root_recovery_task.take();
-                let same_project = shell
-                    .project_home
-                    .as_ref()
-                    .is_some_and(|home| home.project == project)
-                    && shell
-                        .runtime_data
-                        .as_ref()
-                        .is_some_and(|data| data.project() == project);
-                let return_focus = project_home_recovery_focus_context_matches(
-                    shell,
+                shell.finish_project_root_recovery(
+                    outcome,
                     project,
                     selection,
                     destination_generation,
-                );
-                if !same_project {
-                    return None;
-                }
-                if let Some(home) = shell.project_home.as_mut() {
-                    home.finish_root_recovery(outcome);
-                }
-                if outcome == runtime_data::ProjectRootRecoveryOutcome::Recovered {
-                    let title_focus = shell.project_home_title_focus.clone();
-                    shell.request_project_home_load(cx);
-                    return_focus.then_some((title_focus, retry_focus))
-                } else {
-                    cx.notify();
-                    None
-                }
+                    retry_focus.clone(),
+                    cx,
+                )
             });
             if let Ok(Some((title_focus, retry_focus))) = update {
                 let shell_entity = this.clone();
@@ -114,16 +134,10 @@ pub(super) fn project_root_recovery_notice(
     model: &ProjectHomeModel,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
-    window: &mut Window,
-    cx: &mut Context<AppShell>,
 ) -> Option<AnyElement> {
     let issue = model.root_recovery_issue?;
     let path = model.root_recovery_path.as_deref()?.display().to_string();
     let checking = model.root_recovery_feedback == ProjectRootRecoveryFeedback::Checking;
-    let retry_focus = window
-        .use_keyed_state("retry-project-root-recovery", cx, |_, cx| cx.focus_handle())
-        .read(cx)
-        .clone();
     let (heading, helper) = match issue {
         runtime_data::ProjectRecoveryIssue::MissingRoot => (
             "Project folder not found",
@@ -200,6 +214,7 @@ pub(super) fn project_root_recovery_notice(
             )
             .child(
                 Button::new("retry-project-root-recovery")
+                    .debug_selector(|| "retry-project-root-recovery".to_owned())
                     .label(if checking { "Checking…" } else { "Try again" })
                     .small()
                     .ghost()
@@ -207,8 +222,10 @@ pub(super) fn project_root_recovery_notice(
                     .loading(checking)
                     .on_click({
                         let weak = shell.clone();
-                        move |_, _, cx| {
-                            let retry_focus = retry_focus.clone();
+                        move |_, window, cx| {
+                            let Some(retry_focus) = window.focused(cx) else {
+                                return;
+                            };
                             let _ = weak.update(cx, |shell, cx| {
                                 shell.retry_project_root_recovery(retry_focus, cx);
                             });

@@ -438,12 +438,41 @@ impl RuntimeProjectData {
         project: ProjectId,
         project_name: impl Into<String>,
     ) -> Self {
+        let project_contexts = Arc::new(ProjectRuntimeContexts::for_test(
+            project,
+            runtime.clone(),
+            HostProviderRouteSettings::default(),
+        ));
+        Self::with_test_contexts(runtime, executor, project, project_name, project_contexts)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test_with_data_dir(
+        runtime: Runtime,
+        executor: Handle,
+        project: ProjectId,
+        project_name: impl Into<String>,
+        data_dir: PathBuf,
+    ) -> Self {
+        let project_contexts = Arc::new(ProjectRuntimeContexts::new(
+            data_dir,
+            project,
+            runtime.clone(),
+            HostProviderRouteSettings::default(),
+        ));
+        Self::with_test_contexts(runtime, executor, project, project_name, project_contexts)
+    }
+
+    #[cfg(test)]
+    fn with_test_contexts(
+        runtime: Runtime,
+        executor: Handle,
+        project: ProjectId,
+        project_name: impl Into<String>,
+        project_contexts: Arc<ProjectRuntimeContexts>,
+    ) -> Self {
         Self {
-            project_contexts: Arc::new(ProjectRuntimeContexts::for_test(
-                project,
-                runtime.clone(),
-                HostProviderRouteSettings::default(),
-            )),
+            project_contexts,
             runtime,
             executor,
             route_settings: HostProviderRouteSettings::default(),
