@@ -44,17 +44,19 @@ impl DecisionsView {
                 }
             }));
         if let Some(id) = self.snoozed_toast {
-            toast_view = toast_view.child(
-                Button::new("undo-snooze")
-                    .tab_stop(true)
-                    .accessibility_label("Undo snooze")
-                    .label("Undo")
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.undo_snooze(id, window, cx);
-                    })),
-            );
+            toast_view = toast_view
+                .track_focus(&self.snooze_undo_focus_handle)
+                .child(
+                    Button::new("undo-snooze")
+                        .tab_stop(true)
+                        .accessibility_label("Undo snooze")
+                        .label("Undo")
+                        .small()
+                        .ghost()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.undo_snooze(id, window, cx);
+                        })),
+                );
         }
         Some(toast_view)
     }
@@ -280,20 +282,12 @@ impl Render for DecisionsView {
 
 impl DecisionsView {
     fn ensure_snooze_undo_focus_tracking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Button owns its focus handle in keyed state beneath this toast ID.
-        // Keep that keyed state alive even while no toast is shown, and use
-        // that same handle for focus traversal and toast lifetime.
-        let snooze_undo_focus_handle = window
-            .with_id("inbox-toast", |window| {
-                window.use_keyed_state("undo-snooze", cx, |_, cx| cx.focus_handle())
-            })
-            .read(cx)
-            .clone();
+        // Observe the toast scope so its lifetime follows focus on the rendered
+        // Undo Button, whose component owns a separate keyed focus handle.
         if self.snooze_undo_focus_subscription.is_none() {
-            self.snooze_undo_focus_handle = snooze_undo_focus_handle;
             self.snooze_undo_focus_subscription =
                 Some(
-                    cx.on_focus(&self.snooze_undo_focus_handle, window, |this, _, cx| {
+                    cx.on_focus_in(&self.snooze_undo_focus_handle, window, |this, _, cx| {
                         if let Some(toast) = &mut this.notices.toast {
                             toast.set_focused(true, Instant::now());
                             cx.notify();
@@ -302,7 +296,7 @@ impl DecisionsView {
                 );
             self.snooze_undo_blur_subscription =
                 Some(
-                    cx.on_blur(&self.snooze_undo_focus_handle, window, |this, _, cx| {
+                    cx.on_focus_out(&self.snooze_undo_focus_handle, window, |this, _, _, cx| {
                         if let Some(toast) = &mut this.notices.toast {
                             toast.set_focused(false, Instant::now());
                             cx.notify();
