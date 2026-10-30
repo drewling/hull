@@ -3,7 +3,7 @@
 use super::RuntimeProjectData;
 use hull_core::{CommandId, OwnerFence, SeatView as RuntimeSeatView, ViewAvailability};
 use hull_runtime::{CompactContextInput, DecisionReadContext, commands::CompactCommand};
-use tokio_util::sync::CancellationToken;
+use std::fmt::Write as _;
 
 impl RuntimeProjectData {
     pub(super) async fn saved_compact_notice(
@@ -40,10 +40,10 @@ impl RuntimeProjectData {
             "Saved compaction IDs. Nothing was run. A missing checkpoint receipt does not prove the provider was not called. Retrying an ID may make another provider call and incur another charge. Select an ID explicitly only if repeating that call is acceptable:\n",
         );
         for command in page.commands {
-            notice.push_str(&format!("/compact-retry {command}\n"));
+            let _ = writeln!(notice, "/compact-retry {command}");
         }
         if let Some(after) = page.next_after {
-            notice.push_str(&format!("Next page: /compact-saved after {after}"));
+            let _ = write!(notice, "Next page: /compact-saved after {after}");
         }
         Ok(notice)
     }
