@@ -263,20 +263,20 @@ mod tests {
             let sibling = cx.focus_handle();
             let seats_index = traversal.register(seats.clone(), 3, "seats");
             let pod_index = traversal.register(pod.clone(), 4, "pod");
-            let seat_index = traversal.register(seat, 5, "seat");
+            let seat_position = traversal.register(seat, 5, "seat");
             let sibling_index = traversal.register(sibling, 6, "sibling");
             traversal.set_parent(pod_index, seats.clone());
-            traversal.set_parent(seat_index, pod);
+            traversal.set_parent(seat_position, pod);
             traversal.set_parent(sibling_index, seats);
 
             assert_eq!(traversal.tree_target(seats_index, "right"), Some(pod_index));
-            assert_eq!(traversal.tree_target(pod_index, "right"), Some(seat_index));
-            assert_eq!(traversal.tree_target(seat_index, "left"), Some(pod_index));
-            assert_eq!(traversal.tree_target(seat_index, "right"), None);
+            assert_eq!(traversal.tree_target(pod_index, "right"), Some(seat_position));
+            assert_eq!(traversal.tree_target(seat_position, "left"), Some(pod_index));
+            assert_eq!(traversal.tree_target(seat_position, "right"), None);
             assert_eq!(traversal.tree_target(sibling_index, "right"), None);
-            assert_eq!(traversal.tree_target(seat_index, "home"), Some(seats_index));
+            assert_eq!(traversal.tree_target(seat_position, "home"), Some(seats_index));
             assert_eq!(
-                traversal.tree_target(seat_index, "end"),
+                traversal.tree_target(seat_position, "end"),
                 Some(sibling_index)
             );
         });

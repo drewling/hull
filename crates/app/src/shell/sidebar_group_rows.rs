@@ -91,7 +91,7 @@ pub(super) fn render(
         .on_click(move |_, window, cx| {
             click_focus.focus(window, cx);
             let _ = click_shell.update(cx, |shell, cx| {
-                shell.set_sidebar_group(click_key.clone(), !open, cx)
+                shell.set_sidebar_group(click_key.clone(), !open, cx);
             });
         });
     div()
@@ -110,7 +110,7 @@ pub(super) fn render(
                 _ => return,
             };
             let _ = keyboard_shell.update(cx, |shell, cx| {
-                shell.set_sidebar_group(keyboard_key.clone(), next, cx)
+                shell.set_sidebar_group(keyboard_key.clone(), next, cx);
             });
             window.prevent_default();
             cx.stop_propagation();

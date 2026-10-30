@@ -137,6 +137,9 @@ fn new_work_focus_restoration_returns_to_its_opener(test_cx: &mut gpui::TestAppC
 }
 
 #[gpui::test]
+// This regression intentionally exercises one mounted list lifecycle end to end:
+// initial failure, empty success, retained rows on refresh failure, and clearing.
+#[allow(clippy::too_many_lines)]
 fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -223,7 +226,7 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
         let shell = harness.read(cx).shell.read(cx);
         assert_eq!(shell.snapshot.screen, AppScreen::NoProject);
         assert_eq!(shell.snapshot.project_name, None);
-        assert!(shell.snapshot.recent_projects.is_empty());
+        assert_eq!(shell.snapshot.recent_projects.len(), 0);
         assert!(shell.destination == super::AppDestination::HullConversation);
         assert!(!shell.project_list_loading);
         assert!(!shell.project_list_error);
@@ -318,7 +321,7 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
     window.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| {
-            shell.toggle_sidebar_overlay(window, true, cx)
+            shell.toggle_sidebar_overlay(window, true, cx);
         });
         window.draw(cx).clear(cx);
     });
@@ -349,7 +352,7 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
     window.update(|_, cx| {
         let shell = harness.read(cx).shell.read(cx);
         assert_eq!(shell.snapshot.screen, AppScreen::NoProject);
-        assert!(shell.project_items.is_empty());
+        assert_eq!(shell.project_items.len(), 0);
         assert!(!shell.project_list_error);
     });
     window.update(|window, _| {
