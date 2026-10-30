@@ -43,7 +43,14 @@ This is the contract for the planned consumer, not a claim that App ingestion is
 - A revision conflict, `CommandPayloadConflict` caused by changed permissions or a removed source, disabled learning, or another permission change requires re-reading authoritative state and source and rechecking eligibility. It is not itself a fatal ingestion error. Do not advance past an unprocessed eligible event except at the explicit permission boundary below. Store must validate the live source and learning controls in the evidence transaction, not trust a stale App snapshot. Bound retries and expose a recoverable error rather than spinning or silently dropping evidence. Cursor writes need an ownership/version fence or compare-and-swap so competing workers cannot move the checkpoint backward or past unfinished work.
 - The default is no historical backfill. `set_learning_controls` and source permission changes record the project journal head in the same transaction as the change. A newly registered source starts at the project head recorded in its registration transaction. On enable, the consumer starts at `max(checkpoint, enable cursor)` for that project/model/source, so answers made while learning or the source permission was off are not ingested. Learning from that interval later requires a separate explicit user action. Source removal must not resurrect removed evidence via an old checkpoint. Preserve the user's existing controls without adding a new approval gate.
 
-Prove with disposable Store/Runtime fixtures: two eligible answers across bounded pages, unrelated and automatic answers skipped, per-project isolation, repeat wake and restart, evidence-commit-before-checkpoint crash, changed revision and command replay, concurrent consumer fencing, learning-off and source removal/revocation races. Show the resulting attributed episode through the existing Learned review surface, including loading, disabled and failure states. This does not establish a model rewrite, real-owner accuracy, or a successful continuation.
+First-code tests, using disposable Store/Runtime fixtures:
+
+1. Commit evidence, crash before checkpoint, restart and replay: exactly one attributed episode remains.
+2. A page with multiple eligible answers advances only through the first, then processes the next without skipping it.
+3. Disable learning, answer, re-enable and answer again: the off-interval answer is not backfilled, the later answer is ingested.
+4. Revoke source permission between page read and evidence commit: no episode or cursor advance past the eligible event, then re-read controls and source.
+
+Also cover unrelated and automatic answers, project isolation, duplicate wakes, changed revision and command replay, concurrent consumer fencing and source removal. Show the resulting attributed episode through the existing Learned review surface, including loading, disabled and failure states. This does not establish a model rewrite, real-owner accuracy, or a successful continuation.
 
 ## Evaluation is evidence, not authority
 
