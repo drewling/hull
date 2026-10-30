@@ -130,7 +130,7 @@ impl Runtime {
                 let cancellation = input.cancellation.clone();
                 return self
                     .blocking_call(move || {
-                        decode_request(&root, existing, cancellation).map(|_| ())
+                        decode_request(&root, &existing, cancellation).map(|_| ())
                     })
                     .await;
             }
@@ -183,7 +183,7 @@ impl Runtime {
                 .await?
                 .ok_or(RuntimeError::ContextCheckpointUnavailable)?;
             let root = self.inner.artifact_root.clone();
-            self.blocking_call(move || decode_request(&root, binding, cancellation))
+            self.blocking_call(move || decode_request(&root, &binding, cancellation))
                 .await
         }
         .await;
@@ -217,7 +217,7 @@ fn request_path(
 
 fn decode_request(
     root: &std::path::Path,
-    binding: ManualCompactCallerRequest,
+    binding: &ManualCompactCallerRequest,
     cancellation: CancellationToken,
 ) -> Result<CompactContextInput, RuntimeError> {
     let unavailable = || RuntimeError::ContextCheckpointUnavailable;
