@@ -1,6 +1,11 @@
 //! Host-scoped plain-text chat with durable turns and no project capabilities.
 
 mod composer;
+mod stream;
+
+use stream::{
+    HistoryAction, StreamAction, StreamSnapshot, reduce_event, reduce_history, reduce_lag,
+};
 
 use std::{
     collections::{HashMap, HashSet},
@@ -45,6 +50,14 @@ enum HistoryLoad {
     Failed,
 }
 
+#[derive(Clone, Copy)]
+enum StreamDisposition {
+    Ignored,
+    Applied,
+    Reconcile,
+    Settled,
+}
+
 pub(crate) struct HullConversationView {
     controller: HullConversationController,
     editor: Entity<TextareaState>,
@@ -62,7 +75,6 @@ pub(crate) struct HullConversationView {
     draft_text: String,
     cancellation: Option<CancellationToken>,
     stop_requested_for: Option<CommandId>,
-    stopped_commands: HashSet<CommandId>,
     streaming_command: Option<CommandId>,
     streaming_text: String,
     stream_sequence: u64,
@@ -115,7 +127,6 @@ impl HullConversationView {
             draft_text: String::new(),
             cancellation: None,
             stop_requested_for: None,
-            stopped_commands: HashSet::new(),
             streaming_command: None,
             streaming_text: String::new(),
             stream_sequence: 0,
@@ -326,24 +337,22 @@ impl HullConversationView {
                 tokio::select! {
                     event = events.recv(), if !receiver_closed => match event {
                         Ok(event) if event.command_id == command => {
-                            let sequence = event.sequence;
-                            let settled = matches!(&event.update, HostConversationStreamUpdate::TurnSettled(_));
-                            let reconcile = matches!(&event.update, HostConversationStreamUpdate::ReconcileRequired)
-                                || stream_sequence_has_gap(&weak, cx, command, generation, sequence);
-                            if reconcile {
-                                mark_stream_reconciling(&weak, cx, command, generation);
-                            } else {
-                                let _ = this.update(cx, |this, cx| this.apply_stream_event(command, generation, event, cx));
-                            }
-                            if settled {
-                                break;
-                            }
-                            if reconcile {
-                                match reconcile_stream(&weak, &controller, command, generation, cx).await {
-                                    ReconcileResult::Settled => break,
-                                    ReconcileResult::Pending => backoff = Duration::from_secs(1),
-                                    ReconcileResult::Unavailable => backoff = (backoff * 2).min(Duration::from_secs(8)),
+                            let disposition = this
+                                .update(cx, |this, cx| {
+                                    this.apply_stream_event(command, generation, event, cx)
+                                })
+                                .unwrap_or(StreamDisposition::Ignored);
+                            match disposition {
+                                StreamDisposition::Settled => break,
+                                StreamDisposition::Reconcile => {
+                                    match reconcile_stream(&weak, &controller, command, generation, cx).await {
+                                        ReconcileResult::Settled => break,
+                                        ReconcileResult::Pending | ReconcileResult::Unavailable => {
+                                            backoff = (backoff * 2).min(Duration::from_secs(8));
+                                        }
+                                    }
                                 }
+                                StreamDisposition::Ignored | StreamDisposition::Applied => {}
                             }
                         }
                         Ok(_) => {}
@@ -351,7 +360,7 @@ impl HullConversationView {
                             mark_stream_reconciling(&weak, cx, command, generation);
                             match reconcile_stream(&weak, &controller, command, generation, cx).await {
                                 ReconcileResult::Settled => break,
-                                ReconcileResult::Pending => backoff = Duration::from_secs(1),
+                                ReconcileResult::Pending => backoff = (backoff * 2).min(Duration::from_secs(8)),
                                 ReconcileResult::Unavailable => backoff = (backoff * 2).min(Duration::from_secs(8)),
                             }
                         }
@@ -360,16 +369,21 @@ impl HullConversationView {
                             mark_stream_reconciling(&weak, cx, command, generation);
                             match reconcile_stream(&weak, &controller, command, generation, cx).await {
                                 ReconcileResult::Settled => break,
-                                ReconcileResult::Pending => backoff = Duration::from_secs(1),
+                                ReconcileResult::Pending => backoff = (backoff * 2).min(Duration::from_secs(8)),
                                 ReconcileResult::Unavailable => backoff = (backoff * 2).min(Duration::from_secs(8)),
                             }
                         }
                     },
                     _ = tokio::time::sleep(backoff) => {
-                        match reconcile_stream(&weak, &controller, command, generation, cx).await {
-                            ReconcileResult::Settled => break,
-                            ReconcileResult::Pending => backoff = Duration::from_secs(1),
-                            ReconcileResult::Unavailable => backoff = (backoff * 2).min(Duration::from_secs(8)),
+                        if stream_needs_reconciliation(&weak, cx, command, generation) {
+                            match reconcile_stream(&weak, &controller, command, generation, cx).await {
+                                ReconcileResult::Settled => break,
+                                ReconcileResult::Pending | ReconcileResult::Unavailable => {
+                                    backoff = (backoff * 2).min(Duration::from_secs(8));
+                                }
+                            }
+                        } else {
+                            backoff = Duration::from_secs(1);
                         }
                     }
                 }
@@ -383,49 +397,46 @@ impl HullConversationView {
         generation: u64,
         event: HostConversationStreamEvent,
         cx: &mut Context<Self>,
-    ) {
-        if event.command_id != command
-            || self.streaming_command != Some(command)
-            || self.stream_generation != generation
-        {
-            return;
+    ) -> StreamDisposition {
+        if self.streaming_command != Some(command) || self.stream_generation != generation {
+            return StreamDisposition::Ignored;
         }
-        if self.stream_reconciling.contains(&command)
-            && !matches!(&event.update, HostConversationStreamUpdate::TurnSettled(_))
-        {
-            return;
-        }
-        if event.sequence <= self.stream_sequence {
-            return;
-        }
-        if event.sequence != self.stream_sequence.saturating_add(1) {
+        let snapshot = StreamSnapshot {
+            command,
+            generation,
+            last_sequence: self.stream_sequence,
+            reconciling: self.stream_reconciling.contains(&command),
+        };
+        let (snapshot, action) = reduce_event(snapshot, self.stream_generation, event);
+        self.stream_sequence = snapshot.last_sequence;
+        if snapshot.reconciling {
             self.stream_reconciling.insert(command);
-            self.streaming_text.clear();
-            self.refresh_turn_row(command);
-            return;
         }
-        self.stream_sequence = event.sequence;
-        match event.update {
-            HostConversationStreamUpdate::TextDelta(text) => {
+        match action {
+            StreamAction::Ignore => StreamDisposition::Ignored,
+            StreamAction::Append(text) => {
                 self.streaming_text.push_str(&text);
                 self.refresh_turn_row(command);
+                cx.notify();
+                StreamDisposition::Applied
             }
-            HostConversationStreamUpdate::TurnSettled(turn) => {
+            StreamAction::Settle(turn) => {
                 self.accept_settled_turn(command, turn);
+                cx.notify();
+                StreamDisposition::Settled
             }
-            HostConversationStreamUpdate::ReconcileRequired => {}
+            StreamAction::Reconcile => {
+                self.streaming_text.clear();
+                self.refresh_turn_row(command);
+                cx.notify();
+                StreamDisposition::Reconcile
+            }
         }
-        cx.notify();
     }
 
     fn accept_settled_turn(&mut self, command: CommandId, turn: HostConversationTurn) {
         if turn.command_id != command {
             return;
-        }
-        if self.stop_requested_for == Some(command)
-            && turn.state == HostConversationTurnState::Uncertain
-        {
-            self.stopped_commands.insert(command);
         }
         self.stream_reconciling.remove(&command);
         if self.local_errors.remove(&command) {
@@ -533,7 +544,6 @@ impl HullConversationView {
         let theme = *theme;
         let weak = cx.entity().downgrade();
         let copied_command = self.copied_command;
-        let stopped_commands = self.stopped_commands.clone();
         let partial_text = self.partial_text.clone();
         let local_errors = self.local_errors.clone();
         let stream_reconciling = self.stream_reconciling.clone();
@@ -554,13 +564,24 @@ impl HullConversationView {
                             &theme,
                             weak.clone(),
                             copied_command == Some(turn.command_id),
-                            stopped_commands.contains(&turn.command_id),
                             local_errors.contains(&turn.command_id),
-                            (streaming_command == Some(turn.command_id)
+                            (turn.state == HostConversationTurnState::Pending
+                                && streaming_command == Some(turn.command_id)
                                 && !stream_reconciling.contains(&turn.command_id)
                                 && !streaming_text.is_empty())
-                            .then(|| streaming_text.clone())
-                            .or_else(|| partial_text.get(&turn.command_id).cloned()),
+                            .then(|| (streaming_text.clone(), false))
+                            .or_else(|| {
+                                partial_text
+                                    .get(&turn.command_id)
+                                    .cloned()
+                                    .map(|text| (text, true))
+                            })
+                            .or_else(|| {
+                                (turn.state == HostConversationTurnState::Completed)
+                                    .then(|| turn.assistant_text.clone())
+                                    .flatten()
+                                    .map(|text| (text, false))
+                            }),
                         )
                         .into_any()
                     },
@@ -734,21 +755,6 @@ enum ReconcileResult {
     Unavailable,
 }
 
-fn stream_sequence_has_gap(
-    view: &gpui::WeakEntity<HullConversationView>,
-    cx: &mut gpui::AsyncApp,
-    command: CommandId,
-    generation: u64,
-    sequence: u64,
-) -> bool {
-    view.update(cx, |view, _| {
-        view.streaming_command == Some(command)
-            && view.stream_generation == generation
-            && sequence > view.stream_sequence.saturating_add(1)
-    })
-    .unwrap_or(false)
-}
-
 fn stream_is_relevant(
     view: &gpui::WeakEntity<HullConversationView>,
     cx: &mut gpui::AsyncApp,
@@ -769,7 +775,15 @@ fn mark_stream_reconciling(
 ) {
     let _ = view.update(cx, |view, cx| {
         if view.streaming_command == Some(command) && view.stream_generation == generation {
-            view.stream_reconciling.insert(command);
+            let snapshot = StreamSnapshot {
+                command,
+                generation,
+                last_sequence: view.stream_sequence,
+                reconciling: view.stream_reconciling.contains(&command),
+            };
+            let (snapshot, _) = reduce_lag(snapshot);
+            view.stream_reconciling = HashSet::from([command]);
+            view.stream_sequence = snapshot.last_sequence;
             view.streaming_text.clear();
             view.refresh_turn_row(command);
             cx.notify();
@@ -784,41 +798,38 @@ async fn reconcile_stream(
     generation: u64,
     cx: &mut gpui::AsyncApp,
 ) -> ReconcileResult {
-    let history = match controller.load().await {
-        Ok(history) => history,
-        Err(error) => {
+    let history = controller.load().await;
+    let history_error = history.as_ref().err().map(ToString::to_string);
+    let history_turn = history
+        .ok()
+        .and_then(|history| history.into_iter().find(|turn| turn.command_id == command));
+    let action = reduce_history(Ok(history_turn));
+    let turn = match action {
+        HistoryAction::Poll(turn) => {
             let _ = view.update(cx, |view, cx| {
                 if view.streaming_command == Some(command) && view.stream_generation == generation {
-                    view.error = Some(format!(
-                        "Hull could not refresh this reply. It has not been resent: {error}"
-                    ));
+                    view.replace_turn(turn);
+                    view.error = None;
                     cx.notify();
                 }
             });
+            return ReconcileResult::Pending;
+        }
+        HistoryAction::Replace(turn) => turn,
+        HistoryAction::ShowUnavailable => {
+            let _ = view.update(cx, |view, cx| {
+            if view.streaming_command == Some(command) && view.stream_generation == generation {
+                view.error = Some(history_error.map_or_else(
+                    || "Hull could not find this reply in conversation history. It has not been resent.".to_owned(),
+                    |error| format!("Hull could not refresh this reply. It has not been resent: {error}"),
+                ));
+                cx.notify();
+            }
+        });
             return ReconcileResult::Unavailable;
         }
     };
-    let Some(turn) = history.into_iter().find(|turn| turn.command_id == command) else {
-        let _ = view.update(cx, |view, cx| {
-            if view.streaming_command == Some(command) && view.stream_generation == generation {
-                view.error = Some(
-                    "Hull could not find this reply in conversation history. It has not been resent."
-                        .to_owned(),
-                );
-                cx.notify();
-            }
-        });
-        return ReconcileResult::Unavailable;
-    };
-    if turn.state == HostConversationTurnState::Pending {
-        let _ = view.update(cx, |view, cx| {
-            if view.streaming_command == Some(command) && view.stream_generation == generation {
-                view.replace_turn(turn);
-                cx.notify();
-            }
-        });
-        ReconcileResult::Pending
-    } else {
+    {
         let _ = view.update(cx, |view, cx| {
             if view.streaming_command == Some(command) && view.stream_generation == generation {
                 view.accept_settled_turn(command, turn);
@@ -834,12 +845,10 @@ fn render_turn(
     theme: &Theme,
     weak: gpui::WeakEntity<HullConversationView>,
     copied: bool,
-    stopped: bool,
     local_error: bool,
-    response_text: Option<String>,
+    response_text: Option<(String, bool)>,
 ) -> gpui::Div {
     let command = turn.command_id;
-    let copyable = turn.state != HostConversationTurnState::Pending || stopped;
     div()
         .w_full()
         .flex()
@@ -858,21 +867,30 @@ fn render_turn(
                     .child(turn.user_text.clone()),
             ),
         )
-        .when_some(response_text.or_else(|| turn.assistant_text.clone()), |this, text| {
+        .when_some(response_text, |this, (text, unconfirmed)| {
             this.child(
                 div().w_full().flex().flex_col().gap(px(spacing::XS))
-                    .child(div().w_full().text_size(px(BODY_SIZE)).text_color(theme.text).child(text.clone()))
-                    .when(copyable, |this| this.child(div().w_full().flex().justify_end().child(
+                    .when(unconfirmed, |this| this.child(
+                        div().text_size(px(META_SIZE)).text_color(theme.text_muted)
+                            .child("Unconfirmed partial reply"),
+                    ))
+                    .child(div().w_full().text_size(px(BODY_SIZE))
+                        .text_color(if unconfirmed { theme.text_muted } else { theme.text })
+                        .child(text.clone()))
+                    .when(!unconfirmed && turn.state == HostConversationTurnState::Completed, |this| this.child(div().w_full().flex().justify_end().child(
                         Button::new(format!("hull-copy-{}", turn.command_id))
                             .label(if copied { "Copied" } else { "Copy" })
                             .small()
                             .ghost()
                             .tooltip(if copied { "Copied" } else { "Copy answer" })
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                                let _ = weak.update(cx, |this, cx| {
-                                    this.show_copied(command, cx);
-                                });
+                            .on_click({
+                                let weak = weak.clone();
+                                move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                                    let _ = weak.update(cx, |this, cx| {
+                                        this.show_copied(command, cx);
+                                    });
+                                }
                             }),
                     ))),
             )
@@ -889,14 +907,6 @@ fn render_turn(
                     .child("Waiting for a reply…"),
             )
         })
-        .when(stopped, |this| {
-            this.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Stopped"),
-            )
-        })
         .when(local_error, |this| {
             this.child(
                 div()
@@ -910,10 +920,10 @@ fn render_turn(
                 div()
                     .text_size(px(META_SIZE))
                     .text_color(theme.status_waiting)
-                    .child("Hull may not have received a reply. This message was not resent. Send it again if you want to retry."),
+                    .child("Hull may not have received a reply. This message was not resent. Check conversation history before sending again."),
             )
         })
-        .when(!stopped && turn.state == HostConversationTurnState::Failed, |this| {
+        .when(turn.state == HostConversationTurnState::Failed, |this| {
             this.child(
                 div()
                     .text_size(px(META_SIZE))
