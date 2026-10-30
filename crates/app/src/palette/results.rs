@@ -23,6 +23,7 @@ pub enum PaletteCommandId {
     OpenProjectSwitcher,
     OpenProject,
     ClearSearch,
+    OpenHull,
     OpenInbox,
     OpenSettings,
     OpenShortcuts,
@@ -456,6 +457,15 @@ fn navigation_actions(
     selected_seat: Option<&AppSeat>,
 ) -> Vec<PaletteResult> {
     let mut actions = vec![
+        PaletteResult::new(
+            PaletteResultId::Command(PaletteCommandId::OpenHull),
+            "Navigation",
+            "Open Hull".to_owned(),
+            "Open the Hull conversation".to_owned(),
+            &["chat", "conversation", "assistant"],
+            None,
+            Availability::Available,
+        ),
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenInbox),
             "Navigation",

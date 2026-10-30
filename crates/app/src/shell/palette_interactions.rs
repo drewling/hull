@@ -222,7 +222,8 @@ impl AppShell {
                 self.palette_notice = None;
             }
             PaletteResultId::Command(
-                command @ (PaletteCommandId::OpenInbox
+                command @ (PaletteCommandId::OpenHull
+                | PaletteCommandId::OpenInbox
                 | PaletteCommandId::OpenRoutines
                 | PaletteCommandId::OpenUserModel),
             ) => self.open_navigation_destination(command, window, cx),
@@ -281,6 +282,7 @@ impl AppShell {
     ) {
         self.close_palette(window, cx);
         match command {
+            PaletteCommandId::OpenHull => self.open_hull_conversation(window, cx),
             PaletteCommandId::OpenInbox => {
                 self.enter_inbox(window, cx);
                 if let Some(inbox) = &self.inbox {
