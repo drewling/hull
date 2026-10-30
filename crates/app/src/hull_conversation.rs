@@ -1227,7 +1227,16 @@ mod tests {
                 view.sending = true;
                 view.unread = false;
                 view.editor.update(cx, |editor, cx| {
-                    editor.set_value("newer draft", window, cx);
+                    editor.set_value("second message", window, cx);
+                });
+                let editor = view.editor.clone();
+                let window_handle = view.window_handle;
+                cx.defer(move |cx| {
+                    let _ = window_handle.update(cx, |_, window, cx| {
+                        editor.update(cx, |editor, cx| {
+                            editor.set_value("newer draft", window, cx);
+                        })
+                    });
                 });
                 view.draft_save_error = Some(DRAFT_SAVE_WARNING.to_owned());
                 view.turns.push(HostConversationTurn {
@@ -1246,6 +1255,7 @@ mod tests {
                 );
             });
         });
+        window.run_until_parked();
         let second_state = window.update(|_, cx| {
             let view = host.read(cx).view.read(cx);
             (
