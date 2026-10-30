@@ -150,10 +150,10 @@ fn dismissing_briefing_restores_the_previous_destination() {
         super::AppDestination::ProjectHome,
         super::AppDestination::AwayBriefing,
     );
-    assert_eq!(
+    assert!(matches!(
         state.return_destination,
         Some(super::AppDestination::ProjectHome)
-    );
+    ));
 
     state.prepare_navigation_change(
         super::AppDestination::AwayBriefing,
