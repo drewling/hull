@@ -25,6 +25,22 @@ Build target: [seat-view chat](seat-view.md) without seat chrome. References are
 
 Unsent drafts and transcript survive the supported restart path. Visual and live-provider acceptance are tracked in Slice 04 progress, not implied by this spec.
 
+## Running turn (spec for the streaming PR)
+
+Annotated crop on real Zeron frames: `~/.jcode/scratch/sbs/chat-running-annotated.png` (streaming-keyboard and attachment-wrap). Hull has no producer yet, so these are targets, not shipped behavior. Existing words only.
+
+| State | Target |
+|---|---|
+| Idle | Composer as today, Send enabled when there is text. |
+| Sending | Send becomes Stop at once. The user bubble shows. Above the composer, left, `META_SIZE` muted: spinner and "Waiting for a reply…". |
+| Streaming | Same status line stays. Provisional text renders in primary text colour like a finished answer, no cursor block, no veil. The status line says it is unfinished. The transcript follows the tail unless the user scrolls up. |
+| Stop | One button in the Send slot, same size and position, filled with a square glyph. Tooltip "Stop" with Esc. Never a second button beside Send. Typing stays live, Send is disabled while running. |
+| Stopped | Keep the partial text. The status line goes away and a muted line under the answer says "Stopped". Send returns. Copy shows. Nothing is resent. |
+| Error | Keep the partial text and the input. Under the answer, `status_error` line with the cause (existing failure copy) and a ghost Retry. Retry resends the same user message as a new turn, and says so only if the earlier one is known not delivered. For the Uncertain case keep today's no-resend wording and no Retry button. |
+| Copy | User turn: muted Copy icon under the bubble, right aligned. Assistant turn: Copy appears once complete or stopped, not while streaming. Code block: header strip, language label left, Copy icon right, tooltip "Copy", becomes a check and "Copied" for 1.5 s. |
+
+New words to confirm: "Stopped". Everything else exists.
+
 ## Later, when routing exists
 
 Intended, not implemented: authorized project/pod/seat delegation, actionable routing rows with live status and unavailable-target handling, a "Waiting in Inbox" row, a real-step status chip and Loader mark. Reuse existing project authorization, work receipts and Inbox rather than treating a registered project as authority. Cmd-K "Go to Hull" and a View menu item are intended follow-ups, not current behavior.
