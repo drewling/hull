@@ -1001,8 +1001,17 @@ mod tests {
         assert_eq!(registration.schema().name, "project.read_seat_plan");
         assert_eq!(registration.project_scope(), Some(project));
         assert_eq!(registration.backend.requires_project_lead(), Some(project));
-        assert_eq!(registration.schema().schema["required"], serde_json::json!(["seat_id"]));
+        assert_eq!(
+            registration.schema().schema["required"],
+            serde_json::json!(["seat_id"])
+        );
         assert_eq!(registration.schema().schema["additionalProperties"], false);
-        assert_eq!(registration.schema().schema["properties"].as_object().unwrap().len(), 1);
+        assert_eq!(
+            registration.schema().schema["properties"]
+                .as_object()
+                .unwrap()
+                .len(),
+            1
+        );
     }
 }
