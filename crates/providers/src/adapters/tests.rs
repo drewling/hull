@@ -392,8 +392,8 @@ async fn messages_stream_maps_text_tool_call_native_id_usage_and_headers() {
         ProviderEvent::Usage(usage)
             if usage.input == 7
                 && usage.output == 3
-                && usage.cache_read == 4
-                && usage.cache_write == 2
+                && usage.cache_read == Some(4)
+                && usage.cache_write == Some(2)
                 && usage.cache_write_details.as_ref().is_some_and(|details|
                     matches!(details, hull_core::CacheWriteDetails::Anthropic {
                         cache_write_5m: Some(1), cache_write_1h: Some(1)
@@ -451,8 +451,8 @@ async fn messages_stream_ignores_unknown_events_and_content_blocks() {
         ] if text == "visible"
             && usage.input == 1
             && usage.output == 1
-            && usage.cache_read == 0
-            && usage.cache_write == 0
+            && usage.cache_read.is_none()
+            && usage.cache_write.is_none()
             && usage.cache_write_details.is_none()
     ));
 }

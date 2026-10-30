@@ -154,6 +154,22 @@ pub struct WorkAcceptanceRecord {
     pub actor: Actor,
     pub accepted_at: Timestamp,
     pub evidence: Vec<ArtifactRef>,
+    #[serde(default)]
+    pub outcome_revision: Option<u64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkOutcomeRecord {
+    pub revision: u64,
+    pub result: String,
+    pub actor: Actor,
+    pub declared_at: Timestamp,
+    pub source_item: QueueItemId,
+    pub source_run: hull_core::RunId,
+    pub source_attempt: hull_core::AttemptId,
+    pub evidence: Vec<ArtifactRef>,
+    pub current: bool,
+    pub accepted: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -167,6 +183,8 @@ pub struct WorkSnapshot {
     pub execution_input: Option<hull_core::WorkExecutionInputPin>,
     pub obligations: Vec<WorkObligationRecord>,
     pub evidence: Vec<WorkEvidenceRecord>,
+    #[serde(default)]
+    pub completion: Option<WorkOutcomeRecord>,
     pub acceptance: Option<WorkAcceptanceRecord>,
     pub cursor: EventCursor,
 }
