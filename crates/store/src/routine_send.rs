@@ -89,10 +89,6 @@ impl RoutineSendStage {
             _ => Err(StoreError::MalformedRecord),
         }
     }
-
-    const fn unresolved(self) -> bool {
-        !matches!(self, Self::GenerateAdmitted | Self::Retired)
-    }
 }
 
 /// Immutable intent identity supplied to a stage-producing Store transaction.
@@ -1147,6 +1143,60 @@ mod tests {
                 operation,
             )
             .unwrap();
+        let collision_command = CommandId::new();
+        let collision_message = SeatMessageAdmissionInput {
+            delivery,
+            expected_generation: None,
+            expected_control_revision: 0,
+            source: super::super::HeldDeliverySource {
+                actor: Actor::User,
+                command: collision_command,
+            },
+            payload: super::super::ArtifactRef {
+                path: super::super::ProjectRelativePath::new("messages/unrelated.json").unwrap(),
+                content_hash: super::super::ContentHash::sha256(b"unrelated message"),
+                media_type: Some("application/json".to_owned()),
+            },
+        };
+        assert!(matches!(
+            store.admit_seat_message(
+                collision_command,
+                &payload_hash,
+                super::super::RunId::new(),
+                super::super::AttemptId::new(),
+                task,
+                &scope,
+                Vec::new(),
+                seat,
+                "unrelated-message",
+                Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+                &collision_message,
+                operation,
+            ),
+            Err(StoreError::HeldDeliveryConflict)
+        ));
+        let collision_was_recorded = store
+            .with_connection(|connection| {
+                connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM held_deliveries WHERE id=?1)",
+                    [delivery.to_string()],
+                    |row| row.get::<_, bool>(0),
+                )
+            })
+            .unwrap();
+        assert!(
+            !collision_was_recorded,
+            "reserved-ID rejection must leave no held row"
+        );
+        assert_eq!(
+            store
+                .get_routine_send(operation_id, operation)
+                .unwrap()
+                .unwrap()
+                .stage,
+            RoutineSendStage::IntentRecorded,
+            "the collision must not advance the reserved intent"
+        );
         let held = store
             .admit_seat_message_for_routine(
                 operation_id,

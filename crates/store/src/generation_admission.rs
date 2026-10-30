@@ -725,6 +725,14 @@ impl Store {
                 if duplicate {
                     return Err(StoreError::HeldDeliveryConflict);
                 }
+                let reserved: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM routine_send_operations WHERE held_delivery_id=?1)",
+                    [message.delivery.to_string()],
+                    |row| row.get(0),
+                )?;
+                if reserved && routine.is_none() {
+                    return Err(StoreError::HeldDeliveryConflict);
+                }
                 let created_at = Timestamp::now();
                 let record = hull_core::HeldDeliveryRecord {
                     id: message.delivery,
