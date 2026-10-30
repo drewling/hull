@@ -274,7 +274,7 @@ async fn start_created_work(
         .await
         .map_err(|error| {
             CliError(format!(
-                "work {task} was created and remains queued, but run {run} failed: {error}"
+                "Could not confirm whether work {task} started (run {run}). Check `hull work status {task}` before trying again: {error}"
             ))
         })?;
     if receipt.task != Some(task) {
