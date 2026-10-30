@@ -26,6 +26,8 @@ pub mod host_config;
 mod host_conversation;
 pub mod lifecycle;
 mod loop_stop;
+mod loop_stop_retry;
+pub use loop_stop_retry::{InterruptedRunDecisionLink, RetryStoppedDecision};
 mod manual_compaction;
 mod presence;
 mod project_active_work;
@@ -95,7 +97,9 @@ pub use host_config::{
     ProviderRequestDefaults, configured_oauth_profiles, host_provider_routes_path,
     initialize_host_provider_routes, load_host_provider_routes, open_host_runtime,
 };
-pub use host_conversation::HostConversationSubmission;
+pub use host_conversation::{
+    HostConversationStreamEvent, HostConversationStreamUpdate, HostConversationSubmission,
+};
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, CommandId,
     EventCursor, LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode,
@@ -123,7 +127,7 @@ pub use prompt_context::{
 };
 pub use provider_connection::{
     ProviderConnectOutcome, ProviderConnectionError, ProviderConnectionOption,
-    ProviderRecoveryStatus, ProviderRouteSelectionOutcome,
+    ProviderReconnectOutcome, ProviderRecoveryStatus, ProviderRouteSelectionOutcome,
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub(crate) use provider_usage::{merge_usage, usage_counts_overflow};
@@ -176,13 +180,13 @@ pub use hull_store::{
     ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadDesignation,
     ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
     ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectOperationRef,
-    ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind, ProjectRecentlyDonePage,
-    ProjectRecord, ProjectRoster, ProposalTerminalTransition, RecoveryStart,
-    RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput,
-    RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
-    RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt, SeatRecord, SeatTurnLimit,
-    SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure,
-    WakeIntent, WorkSnapshot,
+    ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind,
+    ProjectRecentlyDonePage, ProjectRecord, ProjectRoster, ProposalTerminalTransition,
+    RecoveryStart, RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput,
+    RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
+    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt,
+    SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store, StoreError,
+    UserModelSnapshot, WakeFailure, WakeIntent, WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
@@ -619,6 +623,7 @@ struct RuntimeInner {
     user_model_rewrites: Mutex<HashSet<(UserModelId, ProjectId)>>,
     provisional: broadcast::Sender<ProvisionalOutput>,
     admitted: broadcast::Sender<RunAdmitted>,
+    host_conversation_provisional: broadcast::Sender<HostConversationStreamEvent>,
     tool_activity: Arc<tool_activity::ToolActivityRegistry>,
     shutting_down: AtomicBool,
     changed: tokio::sync::Notify,

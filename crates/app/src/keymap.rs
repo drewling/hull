@@ -21,6 +21,7 @@ pub(crate) enum ActionId {
     SnoozeInbox,
     RejectInbox,
     RetryInbox,
+    RetryStoppedRun,
     OpenInbox,
 }
 
@@ -42,6 +43,7 @@ impl ActionId {
             Self::SnoozeInbox => "snooze_inbox",
             Self::RejectInbox => "reject_inbox",
             Self::RetryInbox => "retry_inbox",
+            Self::RetryStoppedRun => "retry_stopped_run",
             Self::OpenInbox => "open_inbox",
         }
     }
@@ -164,6 +166,13 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         section: "Inbox",
         chord: "secondary-i",
         context: "Anywhere",
+    },
+    ActionBinding {
+        id: ActionId::RetryStoppedRun,
+        label: "Retry stopped run",
+        section: "Inbox",
+        chord: "secondary-shift-r",
+        context: "In the Inbox when a stopped run can be retried",
     },
     ActionBinding {
         id: ActionId::SwitchProject,
@@ -376,11 +385,13 @@ impl KeymapState {
 }
 
 fn inbox_local_key_conflict(id: ActionId, chord: &Keystroke) -> bool {
-    matches!(id, ActionId::RejectInbox | ActionId::RetryInbox)
-        && ["1", "2", "up", "down", "j", "k"]
-            .iter()
-            .filter_map(|key| Keystroke::parse(key).ok())
-            .any(|local_key| &local_key == chord)
+    matches!(
+        id,
+        ActionId::RejectInbox | ActionId::RetryInbox | ActionId::RetryStoppedRun
+    ) && ["1", "2", "up", "down", "j", "k"]
+        .iter()
+        .filter_map(|key| Keystroke::parse(key).ok())
+        .any(|local_key| &local_key == chord)
 }
 
 fn contexts_overlap(left: &str, right: &str) -> bool {
@@ -405,6 +416,7 @@ fn context_contains(parent: &str, child: &str) -> bool {
             "Selected Inbox question"
                 | "In the Inbox when a proposal can be rejected"
                 | "In the Inbox when retry is available"
+                | "In the Inbox when a stopped run can be retried"
         )
 }
 
@@ -558,7 +570,11 @@ mod tests {
         let directory = tempfile::tempdir().expect("temporary keymap directory");
         let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
 
-        for action in [ActionId::RejectInbox, ActionId::RetryInbox] {
+        for action in [
+            ActionId::RejectInbox,
+            ActionId::RetryInbox,
+            ActionId::RetryStoppedRun,
+        ] {
             for chord in ["1", "2", "up", "down", "j", "k"] {
                 assert_eq!(
                     state.set(action, Some(chord.to_owned())),

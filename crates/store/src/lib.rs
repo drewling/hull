@@ -71,6 +71,7 @@ mod wake_commands;
 mod wake_queries;
 mod work_creation;
 mod work_lifecycle;
+mod work_outcome;
 mod work_snapshot;
 mod work_validation;
 pub use context_compaction::{
@@ -82,7 +83,7 @@ pub use decision::{
     DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
     DecisionInboxFilter, DecisionInboxPage, DecisionModelProposalReceipt, DecisionNotification,
     DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
-    DecisionOutboxPage, DecisionRecord, ProposalTerminalTransition,
+    DecisionOutboxPage, DecisionRecord, InterruptedRunDecisionLink, ProposalTerminalTransition,
     RecordDecisionModelProposalInput, StopRunWithDecisionInput,
     TransitionDecisionModelProposalInput,
 };
@@ -124,8 +125,8 @@ pub use project_mutation::{
     ProjectMutationSnapshot, ProjectMutationSnapshotState,
 };
 pub use project_recently_done::{
-    MAX_PROJECT_RECENTLY_DONE_ITEMS, ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind,
-    ProjectRecentlyDonePage,
+    MAX_PROJECT_RECENTLY_DONE_ITEMS, ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem,
+    ProjectRecentlyDoneOutcomeKind, ProjectRecentlyDonePage,
 };
 pub(crate) use receipts::{
     attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash, payload_hash,
@@ -138,9 +139,9 @@ pub use recovery_gate::{
 pub(crate) use run_state::{
     attempt_state_text, load_run_context, load_unsettled_effects, parse_attempt_state,
     parse_effect_state, parse_run_state, pending_queue_item_id, run_state_text,
-    validate_run_attempt_fence, validate_run_owner, validate_run_owner_fence,
-    validate_run_owner_fence_for_attempt_start, validate_run_recovery_fence,
-    validate_run_terminal_fence,
+    validate_completed_outcome_attempt_fence, validate_run_attempt_fence, validate_run_owner,
+    validate_run_owner_fence, validate_run_owner_fence_for_attempt_start,
+    validate_run_recovery_fence, validate_run_terminal_fence,
 };
 pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
@@ -155,7 +156,7 @@ pub use project_work::{
     CreateMissionInput, CreateSliceInput, CreateWorkInput, PodRecord, ProjectListItem,
     ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster, QueueItemState, SeatRecord,
     WorkAcceptanceRecord, WorkEvidenceRecord, WorkHandoffRecord, WorkObligationRecord,
-    WorkSnapshot,
+    WorkOutcomeRecord, WorkSnapshot,
 };
 pub use routine::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
@@ -190,11 +191,14 @@ pub(crate) use wake_commands::{
 };
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 pub use work_creation::CreateTaskWithInput;
+pub use work_outcome::{
+    MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS, WorkOutcomeReplayInput,
+};
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 40;
+pub const CURRENT_SCHEMA_VERSION: i64 = 41;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -299,6 +303,8 @@ pub enum StoreError {
     WorkExecutionInputNotAuthorized,
     #[error("work execution input is invalid for the requested project")]
     InvalidWorkExecutionInput,
+    #[error("work completion needs a bounded nonblank result and valid evidence")]
+    InvalidWorkOutcomeInput,
     #[error("work execution input pin changed before admission")]
     WorkExecutionInputChanged,
     #[error("work obligation does not belong to the task")]

@@ -869,6 +869,7 @@ impl ComposerPill {
                     this.child(
                         Button::new(retry_id.clone())
                             .accessibility_id(retry_id)
+                            .debug_selector(|| "composer-retry".to_owned())
                             .label("Retry")
                             .small()
                             .ghost()

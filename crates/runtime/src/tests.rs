@@ -20,6 +20,8 @@ use std::{
 };
 use tokio::sync::Notify;
 
+#[path = "tests/away_returned_interval.rs"]
+mod away_returned_interval;
 #[path = "tests/cli_task_input.rs"]
 mod cli_task_input;
 #[path = "tests/context_compaction_runtime.rs"]
@@ -34,6 +36,8 @@ mod generation_routes;
 mod hooks;
 #[path = "tests/lifecycle.rs"]
 mod lifecycle;
+#[path = "tests/loop_stop_retry.rs"]
+mod loop_stop_retry;
 #[path = "tests/process_execution.rs"]
 mod process_execution;
 #[path = "tests/process_policy.rs"]
@@ -66,6 +70,8 @@ mod tool_effects;
 mod usage;
 #[path = "tests/wake_scheduling.rs"]
 mod wake_scheduling;
+#[path = "tests/work_outcome.rs"]
+mod work_outcome;
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
@@ -675,8 +681,8 @@ impl Provider for ConfigurableToolProvider {
                 Ok(ProviderEvent::Usage(TokenUsage {
                     input: 5,
                     output: 2,
-                    cache_read: 0,
-                    cache_write: 0,
+                    cache_read: Some(0),
+                    cache_write: Some(0),
                     cache_write_details: None,
                 })),
                 Ok(ProviderEvent::Completed),
@@ -723,8 +729,8 @@ impl Provider for ToolLoopProvider {
                     Ok(ProviderEvent::Usage(TokenUsage {
                         input: 3,
                         output: 1,
-                        cache_read: 0,
-                        cache_write: 0,
+                        cache_read: Some(0),
+                        cache_write: Some(0),
                         cache_write_details: None,
                     })),
                     Ok(ProviderEvent::Completed),
@@ -929,8 +935,8 @@ impl Provider for ScriptedProvider {
                 Ok(ProviderEvent::Usage(TokenUsage {
                     input: 4,
                     output: 2,
-                    cache_read: 0,
-                    cache_write: 0,
+                    cache_read: Some(0),
+                    cache_write: Some(0),
                     cache_write_details: None,
                 })),
                 Ok(ProviderEvent::Completed),
@@ -1067,8 +1073,8 @@ impl Provider for IncompleteProvider {
                 Ok(ProviderEvent::Usage(TokenUsage {
                     input: 7,
                     output: 3,
-                    cache_read: 0,
-                    cache_write: 0,
+                    cache_read: Some(0),
+                    cache_write: Some(0),
                     cache_write_details: None,
                 })),
                 Ok(ProviderEvent::Incomplete),

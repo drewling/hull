@@ -607,8 +607,12 @@ fn schema_36_migrates_staged_writes_with_undo_marker() {
     connection
         .execute_batch(
             "ALTER TABLE staged_writes DROP COLUMN undo_unavailable_round_id;
+             DROP TABLE work_outcomes;
+             ALTER TABLE work_acceptances DROP COLUMN outcome_revision;
              DROP TABLE host_conversation_draft;
              DROP TABLE host_conversation_turns;
+             DROP INDEX manual_compact_caller_requests_by_seat;
+             DROP TABLE manual_compact_caller_requests;
              PRAGMA user_version=36;",
         )
         .unwrap();
