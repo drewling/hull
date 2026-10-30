@@ -660,9 +660,9 @@ impl DecisionsView {
             .child(
                 div()
                     .tooltip(if can_answer {
-                        inbox_action_tooltip(crate::keymap::ActionId::AnswerInbox, "Answer", cx)
+                        inbox_action_tooltip(crate::keymap::ActionId::AnswerInbox, "⌘↵", cx)
                     } else {
-                        "Choose an answer first"
+                        "Choose an answer first".to_owned()
                     })
                     .child(
                         Button::new("answer-decision-footer")
@@ -797,17 +797,12 @@ fn inbox_keyboard_hint_for(
         hints.push(format!("{action} snooze"));
     }
     if proposal_actionable {
-        if let Some(action) = chord(ActionId::AcceptInbox, "Enter") {
-            hints.push(format!("{action} accept"));
-        }
-        if let Some(action) = chord(ActionId::RejectInbox, "X") {
-            hints.push(format!("{action} reject"));
-        }
+        hints
+            .extend(chord(ActionId::AcceptInbox, "Enter").map(|action| format!("{action} accept")));
+        hints.extend(chord(ActionId::RejectInbox, "X").map(|action| format!("{action} reject")));
     }
     if retry_available {
-        if let Some(action) = chord(ActionId::RetryInbox, "R") {
-            hints.push(format!("{action} retry"));
-        }
+        hints.extend(chord(ActionId::RetryInbox, "R").map(|action| format!("{action} retry")));
     }
     hints.join(" · ")
 }
@@ -894,6 +889,10 @@ mod inbox_shortcut_hint_tests {
         assert_eq!(
             inbox_shortcut_label(Some(&keymap), ActionId::AnswerInbox, "⌘↵", "Answer"),
             format!("Answer · {answer_chord}")
+        );
+        assert_eq!(
+            inbox_shortcut_label(None, ActionId::AnswerInbox, "⌘↵", "Answer"),
+            "Answer · ⌘↵"
         );
         keymap
             .set(ActionId::AnswerInbox, None)
