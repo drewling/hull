@@ -358,8 +358,8 @@ fn usage(project: ProjectId, owner: SeatId, run: RunId, attempt: AttemptId) -> U
         tokens: Some(TokenUsage {
             input: 9,
             output: 4,
-            cache_read: 0,
-            cache_write: 0,
+            cache_read: Some(0),
+            cache_write: Some(0),
             cache_write_details: None,
         }),
         cost: None,
