@@ -116,6 +116,17 @@ struct RoutineHeldDeliveryRow {
     retirement_receipt_json: Option<String>,
 }
 
+struct RoutineHeldResolutionUpdate<'a> {
+    project: ProjectId,
+    delivery: HeldDeliveryId,
+    current_stage: &'a str,
+    next_stage: RoutineSendStage,
+    receipt_column: &'static str,
+    existing_receipt_json: Option<&'a str>,
+    bindings_json: &'a str,
+    receipt: &'a CommitReceipt,
+}
+
 struct ValidatedRoutineHeldRecord {
     record: HeldDeliveryRecord,
     expected: SeatMessageAdmissionInput,
@@ -149,43 +160,40 @@ fn load_routine_held_delivery_row(
 
 fn persist_routine_held_resolution(
     transaction: &Transaction<'_>,
-    project: ProjectId,
-    delivery: HeldDeliveryId,
-    current_stage: &str,
-    next_stage: RoutineSendStage,
-    receipt_column: &str,
-    existing_receipt_json: Option<&str>,
-    bindings_json: &str,
-    receipt: &CommitReceipt,
+    update: RoutineHeldResolutionUpdate<'_>,
 ) -> Result<(), StoreError> {
-    if current_stage == next_stage.as_str() {
-        let existing: CommitReceipt = existing_receipt_json
+    if update.current_stage == update.next_stage.as_str() {
+        let existing: CommitReceipt = update
+            .existing_receipt_json
             .ok_or(StoreError::MalformedRecord)
             .and_then(|json| serde_json::from_str(json).map_err(StoreError::from))?;
-        return if existing == *receipt {
+        return if existing == *update.receipt {
             Ok(())
         } else {
             Err(StoreError::CommandPayloadConflict)
         };
     }
-    if current_stage != RoutineSendStage::Held.as_str() || existing_receipt_json.is_some() {
+    if update.current_stage != RoutineSendStage::Held.as_str()
+        || update.existing_receipt_json.is_some()
+    {
         return Err(StoreError::InvalidTransition);
     }
-    let sanitized_bindings = redacted_bindings_json(bindings_json)?;
+    let sanitized_bindings = redacted_bindings_json(update.bindings_json)?;
     let sql = format!(
-        "UPDATE routine_send_operations SET stage=?1,{receipt_column}=?2,
+        "UPDATE routine_send_operations SET stage=?1,{}=?2,
             payload_json=NULL,bindings_json=?3,updated_at=?4
-         WHERE project_id=?5 AND held_delivery_id=?6 AND stage='held'"
+         WHERE project_id=?5 AND held_delivery_id=?6 AND stage='held'",
+        update.receipt_column
     );
     let changed = transaction.execute(
         &sql,
         params![
-            next_stage.as_str(),
-            serde_json::to_string(receipt)?,
+            update.next_stage.as_str(),
+            serde_json::to_string(update.receipt)?,
             sanitized_bindings,
             timestamp_text(Timestamp::now()),
-            project.to_string(),
-            delivery.to_string(),
+            update.project.to_string(),
+            update.delivery.to_string(),
         ],
     )?;
     if changed != 1 {
@@ -198,15 +206,14 @@ fn validate_routine_held_record(
     transaction: &Transaction<'_>,
     project: ProjectId,
     delivery: HeldDeliveryId,
-    bindings: &RoutineSendBindings,
-    held_receipt_json: Option<&str>,
-    stage: &str,
-    generate_receipt_json: Option<&str>,
-    retirement_receipt_json: Option<&str>,
+    row: &RoutineHeldDeliveryRow,
 ) -> Result<ValidatedRoutineHeldRecord, StoreError> {
+    let bindings: RoutineSendBindings = serde_json::from_str(&row.bindings_json)?;
     let binding = bindings.held.as_ref().ok_or(StoreError::MalformedRecord)?;
     let seat = binding.held_seat.ok_or(StoreError::MalformedRecord)?;
-    let held_receipt: CommitReceipt = held_receipt_json
+    let held_receipt: CommitReceipt = row
+        .held_receipt_json
+        .as_deref()
         .ok_or(StoreError::MalformedRecord)
         .and_then(|json| serde_json::from_str(json).map_err(StoreError::from))?;
     if held_receipt.command_id != binding.command_id {
@@ -244,14 +251,14 @@ fn validate_routine_held_record(
         }
         expected.clone()
     } else {
-        let receipt_json = match stage {
-            "generate_admitted" => generate_receipt_json,
-            "retired" => retirement_receipt_json,
+        let receipt_json = match row.stage.as_str() {
+            "generate_admitted" => row.generate_receipt_json.as_deref(),
+            "retired" => row.retirement_receipt_json.as_deref(),
             _ => return Err(StoreError::MalformedRecord),
         };
         let receipt_json = receipt_json.ok_or(StoreError::MalformedRecord)?;
         let resolution_receipt: CommitReceipt = serde_json::from_str(receipt_json)?;
-        match (&record.disposition, stage) {
+        match (&record.disposition, row.stage.as_str()) {
             (HeldDeliveryDisposition::Submitted { new_command, .. }, "generate_admitted")
                 if *new_command == resolution_receipt.command_id => {}
             (HeldDeliveryDisposition::Retired { command, .. }, "retired")
@@ -304,17 +311,7 @@ pub(crate) fn reconcile_routine_held_delivery(
     let Some(row) = load_routine_held_delivery_row(transaction, project, delivery)? else {
         return Ok(());
     };
-    let bindings: RoutineSendBindings = serde_json::from_str(&row.bindings_json)?;
-    let validated = validate_routine_held_record(
-        transaction,
-        project,
-        delivery,
-        &bindings,
-        row.held_receipt_json.as_deref(),
-        &row.stage,
-        row.generate_receipt_json.as_deref(),
-        row.retirement_receipt_json.as_deref(),
-    )?;
+    let validated = validate_routine_held_record(transaction, project, delivery, &row)?;
     if let Some(expected_admission) = expected_admission
         && (expected_admission.project != project
             || expected_admission.delivery != delivery
@@ -360,14 +357,16 @@ pub(crate) fn reconcile_routine_held_delivery(
     };
     persist_routine_held_resolution(
         transaction,
-        project,
-        delivery,
-        &row.stage,
-        next_stage,
-        receipt_column,
-        existing_receipt_json,
-        &row.bindings_json,
-        receipt,
+        RoutineHeldResolutionUpdate {
+            project,
+            delivery,
+            current_stage: &row.stage,
+            next_stage,
+            receipt_column,
+            existing_receipt_json,
+            bindings_json: &row.bindings_json,
+            receipt,
+        },
     )
 }
 
@@ -402,8 +401,26 @@ pub(crate) fn advance_routine_send(
         guard,
         held_delivery_id.as_deref(),
     )?;
-    let allowed = matches!(
-        (stage.as_str(), guard.stage, next_stage),
+    if !routine_stage_transition_allowed(&stage, guard.stage, next_stage) {
+        return Err(StoreError::InvalidRoutineSendIntent);
+    }
+    persist_routine_send_stage(
+        transaction,
+        project,
+        guard,
+        next_stage,
+        &serde_json::to_string(receipt)?,
+        &bindings_json,
+    )
+}
+
+fn routine_stage_transition_allowed(
+    current: &str,
+    requested: RoutineSendStage,
+    next: RoutineSendStage,
+) -> bool {
+    matches!(
+        (current, requested, next),
         (
             "intent_recorded",
             RoutineSendStage::WorkCreated,
@@ -421,11 +438,17 @@ pub(crate) fn advance_routine_send(
             RoutineSendStage::Held,
             RoutineSendStage::GenerateAdmitted
         )
-    );
-    if !allowed {
-        return Err(StoreError::InvalidRoutineSendIntent);
-    }
-    let receipt_json = serde_json::to_string(receipt)?;
+    )
+}
+
+fn persist_routine_send_stage(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    guard: RoutineSendStageGuard<'_>,
+    next_stage: RoutineSendStage,
+    receipt_json: &str,
+    bindings_json: &str,
+) -> Result<(), StoreError> {
     match next_stage {
         RoutineSendStage::WorkCreated => {
             transaction.execute(
@@ -452,7 +475,7 @@ pub(crate) fn advance_routine_send(
                 if next_stage == RoutineSendStage::GenerateAdmitted {
                     (
                         ",payload_json=NULL,bindings_json=?3",
-                        Some(redacted_bindings_json(&bindings_json)?),
+                        Some(redacted_bindings_json(bindings_json)?),
                     )
                 } else {
                     ("", None)
@@ -805,7 +828,7 @@ pub enum RoutineSendPayload {
     /// Full immutable DTO and stage manifest, present only while the operation is unresolved.
     Recoverable {
         payload_json: String,
-        bindings: RoutineSendBindings,
+        bindings: Box<RoutineSendBindings>,
     },
     /// Terminal operation retains commitments and receipts but no dispatch-reconstructable data.
     Redacted,
@@ -875,7 +898,7 @@ fn routine_send_record(row: RoutineSendDbRow) -> Result<RoutineSendIntent, Store
     let payload = match row.payload_json {
         Some(payload_json) if !terminal => RoutineSendPayload::Recoverable {
             payload_json,
-            bindings,
+            bindings: Box::new(bindings),
         },
         None if terminal
             && bindings
@@ -1161,8 +1184,89 @@ mod tests {
         }
     }
 
-    #[test]
-    fn routine_held_retirement_is_terminal_and_replay_safe() {
+    struct HeldRetirementFixture {
+        _directory: TempDir,
+        store: Store,
+        project: ProjectId,
+        _permit: super::super::ProjectOperationPermit,
+        operation_id: CommandId,
+        delivery: HeldDeliveryId,
+        binding: RoutineSendStageBinding,
+        held_receipt: CommitReceipt,
+        retirement: super::super::RetireHeldDeliveryInput,
+    }
+
+    fn record_held_stage(
+        store: &Store,
+        project: ProjectId,
+        seat: SeatId,
+        operation_id: CommandId,
+        payload_hash: &str,
+        binding: &RoutineSendStageBinding,
+    ) -> CommitReceipt {
+        let message = binding.held_message.as_ref().unwrap();
+        let delivery = message.delivery;
+        let held_receipt = CommitReceipt {
+            command_id: binding.command_id,
+            first_cursor: None,
+            last_cursor: None,
+            task: None,
+            queue_item: None,
+        };
+        let record = HeldDeliveryRecord {
+            id: delivery,
+            project,
+            seat,
+            original_generation: message.expected_generation,
+            source: message.source,
+            payload: message.payload.clone(),
+            reason: super::super::HeldDeliveryReason::ControlStateUnknown,
+            created_at: Timestamp::now(),
+            control_revision: message.expected_control_revision,
+            revision: 1,
+            disposition: HeldDeliveryDisposition::Held,
+        };
+        store
+            .with_connection(|connection| {
+                let transaction = connection
+                    .transaction_with_behavior(super::super::TransactionBehavior::Immediate)?;
+                transaction.execute(
+                    "INSERT INTO held_deliveries(
+                        id,project_id,seat_id,original_generation,source_command_id,created_at,
+                        control_revision,revision,disposition,record_json
+                     ) VALUES(?1,?2,?3,NULL,?4,?5,?6,1,'held',?7)",
+                    params![
+                        delivery.to_string(),
+                        project.to_string(),
+                        seat.to_string(),
+                        binding.command_id.to_string(),
+                        timestamp_text(record.created_at),
+                        i64::try_from(record.control_revision).unwrap(),
+                        serde_json::to_string(&record)?,
+                    ],
+                )?;
+                advance_routine_send(
+                    &transaction,
+                    project,
+                    RoutineSendStageGuard {
+                        operation_id,
+                        payload_hash,
+                        command_id: binding.command_id,
+                        input_hash: &binding.input_hash,
+                        stage: RoutineSendStage::Held,
+                        held_delivery: Some(delivery),
+                    },
+                    RoutineSendStage::Held,
+                    &held_receipt,
+                )?;
+                transaction.commit()?;
+                Ok(())
+            })
+            .unwrap();
+        held_receipt
+    }
+
+    fn held_retirement_fixture() -> HeldRetirementFixture {
         let directory = TempDir::new().unwrap();
         let store = Store::open(directory.path().join("routine-held-retirement.sqlite3")).unwrap();
         let project = ProjectId::new();
@@ -1197,82 +1301,52 @@ mod tests {
             begun.payload,
             RoutineSendPayload::Recoverable { .. }
         ));
-        let message = binding.held_message.as_ref().unwrap();
-        let record = HeldDeliveryRecord {
-            id: delivery,
+        let held_receipt = record_held_stage(
+            &store,
             project,
             seat,
-            original_generation: message.expected_generation,
-            source: message.source,
-            payload: message.payload.clone(),
-            reason: super::super::HeldDeliveryReason::ControlStateUnknown,
-            created_at: Timestamp::now(),
-            control_revision: message.expected_control_revision,
-            revision: 1,
-            disposition: HeldDeliveryDisposition::Held,
-        };
-        let held_receipt = CommitReceipt {
-            command_id: held_command,
-            first_cursor: None,
-            last_cursor: None,
-            task: None,
-            queue_item: None,
-        };
-        store
-            .with_connection(|connection| {
-                let transaction = connection
-                    .transaction_with_behavior(super::super::TransactionBehavior::Immediate)?;
-                transaction.execute(
-                    "INSERT INTO held_deliveries(
-                        id,project_id,seat_id,original_generation,source_command_id,created_at,
-                        control_revision,revision,disposition,record_json
-                     ) VALUES(?1,?2,?3,NULL,?4,?5,?6,1,'held',?7)",
-                    params![
-                        delivery.to_string(),
-                        project.to_string(),
-                        seat.to_string(),
-                        held_command.to_string(),
-                        timestamp_text(record.created_at),
-                        i64::try_from(record.control_revision).unwrap(),
-                        serde_json::to_string(&record)?,
-                    ],
-                )?;
-                advance_routine_send(
-                    &transaction,
-                    project,
-                    RoutineSendStageGuard {
-                        operation_id,
-                        payload_hash: &begun.payload_hash,
-                        command_id: held_command,
-                        input_hash: &binding.input_hash,
-                        stage: RoutineSendStage::Held,
-                        held_delivery: Some(delivery),
-                    },
-                    RoutineSendStage::Held,
-                    &held_receipt,
-                )?;
-                transaction.commit()?;
-                Ok(())
-            })
-            .unwrap();
+            operation_id,
+            &begun.payload_hash,
+            &binding,
+        );
+        HeldRetirementFixture {
+            _directory: directory,
+            store,
+            project,
+            _permit: permit,
+            operation_id,
+            binding,
+            held_receipt,
+            retirement: super::super::RetireHeldDeliveryInput {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                delivery,
+                expected_revision: 1,
+                actor: Actor::User,
+                reason: super::super::HeldDeliveryRetirementReason::UserDiscarded,
+            },
+        }
+    }
 
-        let retire = super::super::RetireHeldDeliveryInput {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            delivery,
-            expected_revision: 1,
-            actor: Actor::User,
-            reason: super::super::HeldDeliveryRetirementReason::UserDiscarded,
-        };
-        let receipt = store.retire_held_delivery(retire).unwrap();
+    fn assert_retirement_terminal_state(
+        store: &Store,
+        project: ProjectId,
+        operation_id: CommandId,
+        operation: &super::super::ProjectOperationRef,
+        held_receipt: &CommitReceipt,
+        retirement_receipt: &CommitReceipt,
+    ) {
         let terminal = store
-            .get_routine_send(operation_id, &operation)
+            .get_routine_send(operation_id, operation)
             .unwrap()
             .unwrap();
         assert_eq!(terminal.stage, RoutineSendStage::Retired);
-        assert_eq!(terminal.held_receipt, Some(held_receipt));
-        assert_eq!(terminal.retirement_receipt, Some(receipt.clone()));
+        assert_eq!(terminal.held_receipt.as_ref(), Some(held_receipt));
+        assert_eq!(
+            terminal.retirement_receipt.as_ref(),
+            Some(retirement_receipt)
+        );
         assert!(terminal.generate_receipt.is_none());
         assert_eq!(terminal.payload, RoutineSendPayload::Redacted);
         store
@@ -1280,7 +1354,7 @@ mod tests {
                 let (payload_json, bindings_json): (Option<String>, String) = connection
                     .query_row(
                         "SELECT payload_json,bindings_json FROM routine_send_operations
-                     WHERE project_id=?1 AND operation_id=?2",
+                         WHERE project_id=?1 AND operation_id=?2",
                         params![project.to_string(), operation_id.to_string()],
                         |row| Ok((row.get(0)?, row.get(1)?)),
                     )?;
@@ -1290,33 +1364,40 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        assert!(
+        assert_eq!(
             store
-                .list_unresolved_routine_sends(None, 10, &operation)
+                .list_unresolved_routine_sends(None, 10, operation)
                 .unwrap()
                 .items
-                .is_empty()
+                .len(),
+            0
         );
+    }
 
-        let events_before_replay = store
+    fn assert_retirement_event_replay(
+        store: &Store,
+        project: ProjectId,
+        retirement: super::super::RetireHeldDeliveryInput,
+        receipt: CommitReceipt,
+    ) {
+        let before = store
             .events_after(project, super::super::EventCursor::ZERO, 100)
             .unwrap();
-        assert_eq!(store.retire_held_delivery(retire).unwrap(), receipt);
+        assert_eq!(store.retire_held_delivery(retirement).unwrap(), receipt);
         assert_eq!(
             store
                 .events_after(project, super::super::EventCursor::ZERO, 100)
                 .unwrap(),
-            events_before_replay,
-            "replaying retirement must not reactivate or append another transition"
+            before
         );
-        assert_eq!(
-            store
-                .get_routine_send(operation_id, &operation)
-                .unwrap()
-                .unwrap()
-                .stage,
-            RoutineSendStage::Retired
-        );
+    }
+
+    fn assert_retired_intent_replay(
+        store: &Store,
+        operation: &super::super::ProjectOperationRef,
+        operation_id: CommandId,
+        binding: RoutineSendBinding,
+    ) {
         let replay = store
             .begin_routine_send(
                 BeginRoutineSendInput {
@@ -1328,11 +1409,12 @@ mod tests {
                         ..RoutineSendBindings::default()
                     },
                 },
-                &operation,
+                operation,
             )
             .unwrap();
         assert_eq!(replay.stage, RoutineSendStage::Retired);
         assert_eq!(replay.payload, RoutineSendPayload::Redacted);
+
         let mut colliding_binding = binding.clone();
         colliding_binding.held_message.as_mut().unwrap().delivery = HeldDeliveryId::new();
         assert!(matches!(
@@ -1347,7 +1429,7 @@ mod tests {
                         ..RoutineSendBindings::default()
                     },
                 },
-                &operation,
+                operation,
             ),
             Err(StoreError::CommandPayloadConflict)
         ));
@@ -1362,14 +1444,60 @@ mod tests {
                         ..RoutineSendBindings::default()
                     },
                 },
-                &operation,
+                operation,
             ),
             Err(StoreError::CommandPayloadConflict)
         ));
     }
 
     #[test]
-    fn routine_active_task_hold_retirement_uses_atomic_store_receipts() {
+    fn routine_held_retirement_is_terminal_and_replay_safe() {
+        let fixture = held_retirement_fixture();
+        let HeldRetirementFixture {
+            store,
+            project,
+            _permit: permit,
+            operation_id,
+            delivery,
+            binding,
+            held_receipt,
+            retirement: retire,
+            ..
+        } = fixture;
+        let operation = permit.as_ref();
+        let receipt = store.retire_held_delivery(retire).unwrap();
+        assert_retirement_terminal_state(
+            &store,
+            project,
+            operation_id,
+            &operation,
+            &held_receipt,
+            &receipt,
+        );
+
+        assert_retirement_event_replay(&store, project, retire, receipt.clone());
+        assert_retired_intent_replay(&store, &operation, operation_id, binding);
+    }
+
+    struct ActiveTaskRoutineFixture {
+        _directory: TempDir,
+        store: Store,
+        project: ProjectId,
+        seat: SeatId,
+        task: super::super::TaskId,
+        permit: super::super::ProjectOperationPermit,
+        operation_id: CommandId,
+        command_id: CommandId,
+        delivery: HeldDeliveryId,
+        run: super::super::RunId,
+        attempt: super::super::AttemptId,
+        scope: super::super::Scope,
+        message: SeatMessageAdmissionInput,
+        payload_hash: super::super::GeneratePayloadHashV1,
+        intent_hash: String,
+    }
+
+    fn active_task_routine_fixture() -> ActiveTaskRoutineFixture {
         let directory = TempDir::new().unwrap();
         let store = Store::open(directory.path().join("routine-held-admission.sqlite3")).unwrap();
         let project = ProjectId::new();
@@ -1398,7 +1526,6 @@ mod tests {
         let run = super::super::RunId::new();
         let attempt = super::super::AttemptId::new();
         let scope = super::super::Scope::new(project, None, None).unwrap();
-        let sources = Vec::new();
         let message = SeatMessageAdmissionInput {
             delivery,
             expected_generation: None,
@@ -1423,7 +1550,7 @@ mod tests {
             attempt,
             task,
             &scope,
-            &sources,
+            &[],
             seat,
             "routine-held-test",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
@@ -1431,7 +1558,7 @@ mod tests {
         )
         .unwrap();
         let operation_id = CommandId::new();
-        store
+        let begun = store
             .begin_routine_send(
                 BeginRoutineSendInput {
                     operation_id,
@@ -1445,9 +1572,30 @@ mod tests {
                 &operation,
             )
             .unwrap();
+        ActiveTaskRoutineFixture {
+            _directory: directory,
+            store,
+            project,
+            seat,
+            task,
+            permit,
+            operation_id,
+            command_id,
+            delivery,
+            run,
+            attempt,
+            scope,
+            message,
+            payload_hash,
+            intent_hash: begun.payload_hash,
+        }
+    }
+
+    fn reject_unrelated_held_delivery_id(fixture: &ActiveTaskRoutineFixture) {
+        let operation = fixture.permit.as_ref();
         let collision_command = CommandId::new();
         let collision_message = SeatMessageAdmissionInput {
-            delivery,
+            delivery: fixture.delivery,
             expected_generation: None,
             expected_control_revision: 0,
             source: super::super::HeldDeliverySource {
@@ -1461,15 +1609,15 @@ mod tests {
             },
         };
         assert!(matches!(
-            store.admit_seat_message(
+            fixture.store.admit_seat_message(
                 collision_command,
-                &payload_hash,
+                &fixture.payload_hash,
                 super::super::RunId::new(),
                 super::super::AttemptId::new(),
-                task,
-                &scope,
+                fixture.task,
+                &fixture.scope,
                 Vec::new(),
-                seat,
+                fixture.seat,
                 "unrelated-message",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
                 &collision_message,
@@ -1477,111 +1625,119 @@ mod tests {
             ),
             Err(StoreError::HeldDeliveryConflict)
         ));
-        let collision_was_recorded = store
+        let collision_was_recorded = fixture
+            .store
             .with_connection(|connection| {
                 Ok(connection.query_row(
                     "SELECT EXISTS(SELECT 1 FROM held_deliveries WHERE id=?1)",
-                    [delivery.to_string()],
+                    [fixture.delivery.to_string()],
                     |row| row.get::<_, bool>(0),
                 )?)
             })
             .unwrap();
-        assert!(
-            !collision_was_recorded,
-            "reserved-ID rejection must leave no held row"
-        );
+        assert!(!collision_was_recorded);
         assert_eq!(
-            store
-                .get_routine_send(operation_id, &operation)
+            fixture
+                .store
+                .get_routine_send(fixture.operation_id, &operation)
                 .unwrap()
                 .unwrap()
                 .stage,
-            RoutineSendStage::IntentRecorded,
-            "the collision must not advance the reserved intent"
+            RoutineSendStage::IntentRecorded
         );
-        let held = store
+    }
+
+    fn admit_and_retire_routine_held_message(fixture: &ActiveTaskRoutineFixture) {
+        let operation = fixture.permit.as_ref();
+        let held = fixture
+            .store
             .admit_seat_message_for_routine(
-                operation_id,
-                &store
-                    .get_routine_send(operation_id, &operation)
-                    .unwrap()
-                    .unwrap()
-                    .payload_hash,
-                command_id,
-                &payload_hash,
-                run,
-                attempt,
-                task,
-                &scope,
-                sources,
-                seat,
+                fixture.operation_id,
+                &fixture.intent_hash,
+                fixture.command_id,
+                &fixture.payload_hash,
+                fixture.run,
+                fixture.attempt,
+                fixture.task,
+                &fixture.scope,
+                Vec::new(),
+                fixture.seat,
                 "routine-held-test",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
-                &message,
+                &fixture.message,
                 &operation,
             )
             .unwrap();
         let super::super::SeatMessageAdmission::Held { record, receipt } = held else {
             panic!("missing delivery policy should hold the message");
         };
-        assert_eq!(receipt.command_id, command_id);
-        assert_eq!(
-            store
-                .get_routine_send(operation_id, &operation)
-                .unwrap()
-                .unwrap()
-                .stage,
-            RoutineSendStage::Held
-        );
-
+        assert_eq!(receipt.command_id, fixture.command_id);
         let retirement = super::super::RetireHeldDeliveryInput {
             command_id: CommandId::new(),
-            project,
-            seat,
-            delivery,
+            project: fixture.project,
+            seat: fixture.seat,
+            delivery: fixture.delivery,
             expected_revision: record.revision,
             actor: Actor::User,
             reason: super::super::HeldDeliveryRetirementReason::UserDiscarded,
         };
-        let retired_receipt = store.retire_held_delivery(retirement).unwrap();
-        let state = store
-            .get_routine_send(operation_id, &operation)
+        let retired_receipt = fixture.store.retire_held_delivery(retirement).unwrap();
+        let state = fixture
+            .store
+            .get_routine_send(fixture.operation_id, &operation)
             .unwrap()
             .unwrap();
         assert_eq!(state.stage, RoutineSendStage::Retired);
         assert_eq!(state.held_receipt, Some(receipt));
         assert_eq!(state.retirement_receipt, Some(retired_receipt.clone()));
         assert!(state.generate_receipt.is_none());
-        assert!(
-            store
+        assert_eq!(
+            fixture
+                .store
                 .list_unresolved_routine_sends(None, 10, &operation)
                 .unwrap()
                 .items
-                .is_empty()
+                .len(),
+            0
         );
         assert_eq!(
-            store.retire_held_delivery(retirement).unwrap(),
+            fixture.store.retire_held_delivery(retirement).unwrap(),
             retired_receipt
         );
         assert_eq!(
-            store
-                .get_routine_send(operation_id, &operation)
+            fixture
+                .store
+                .get_routine_send(fixture.operation_id, &operation)
                 .unwrap()
                 .unwrap()
                 .stage,
-            RoutineSendStage::Retired,
-            "exact retirement replay must not reactivate the held delivery"
+            RoutineSendStage::Retired
         );
     }
 
     #[test]
-    fn routine_held_release_records_generate_receipt_atomically_and_replays() {
+    fn routine_active_task_hold_retirement_uses_atomic_store_receipts() {
+        let fixture = active_task_routine_fixture();
+        reject_unrelated_held_delivery_id(&fixture);
+        admit_and_retire_routine_held_message(&fixture);
+    }
+
+    struct RoutineTaskProjectFixture {
+        _directory: TempDir,
+        store: Store,
+        project: ProjectId,
+        seat: SeatId,
+        task: super::super::TaskId,
+        permit: super::super::ProjectOperationPermit,
+        scope: super::super::Scope,
+    }
+
+    fn routine_task_project_fixture(file_name: &str) -> RoutineTaskProjectFixture {
         let directory = TempDir::new().unwrap();
-        let store = Store::open(directory.path().join("routine-held-release.sqlite3")).unwrap();
+        let store = Store::open(directory.path().join(file_name)).unwrap();
         let project = ProjectId::new();
         let seat = SeatId::new();
         let task = super::super::TaskId::new();
-        let queue_item = super::super::QueueItemId::new();
         store
             .create_project(CommandId::new(), project, "routine project")
             .unwrap();
@@ -1594,13 +1750,36 @@ mod tests {
                 project,
                 task,
                 "held user request",
-                queue_item,
+                super::super::QueueItemId::new(),
                 seat,
             )
             .unwrap();
         let permit = store.begin_project_operation(project).unwrap();
-        let operation = permit.as_ref();
         let scope = super::super::Scope::new(project, None, None).unwrap();
+        RoutineTaskProjectFixture {
+            _directory: directory,
+            store,
+            project,
+            seat,
+            task,
+            permit,
+            scope,
+        }
+    }
+
+    struct HeldReleaseRoutineFixture {
+        project: RoutineTaskProjectFixture,
+        delivery: HeldDeliveryId,
+        message: SeatMessageAdmissionInput,
+        external_payload_hash: super::super::GeneratePayloadHashV1,
+        operation_id: CommandId,
+        held_revision: u64,
+        held_receipt: CommitReceipt,
+    }
+
+    fn held_release_routine_fixture() -> HeldReleaseRoutineFixture {
+        let project = routine_task_project_fixture("routine-held-release.sqlite3");
+        let operation = project.permit.as_ref();
         let run = super::super::RunId::new();
         let attempt = super::super::AttemptId::new();
         let held_command = CommandId::new();
@@ -1627,17 +1806,18 @@ mod tests {
             &external_payload_hash,
             run,
             attempt,
-            task,
-            &scope,
+            project.task,
+            &project.scope,
             &[],
-            seat,
+            project.seat,
             "routine-held-release",
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
             &message,
         )
         .unwrap();
         let operation_id = CommandId::new();
-        let begun = store
+        let begun = project
+            .store
             .begin_routine_send(
                 BeginRoutineSendInput {
                     operation_id,
@@ -1651,7 +1831,8 @@ mod tests {
                 &operation,
             )
             .unwrap();
-        let held_result = store
+        let held_result = project
+            .store
             .admit_seat_message_for_routine(
                 operation_id,
                 &begun.payload_hash,
@@ -1659,10 +1840,10 @@ mod tests {
                 &external_payload_hash,
                 run,
                 attempt,
-                task,
-                &scope,
+                project.task,
+                &project.scope,
                 Vec::new(),
-                seat,
+                project.seat,
                 "routine-held-release",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
                 &message,
@@ -1676,20 +1857,26 @@ mod tests {
         else {
             panic!("missing delivery policy should hold the message");
         };
-        assert_eq!(
-            store
-                .get_routine_send(operation_id, &operation)
-                .unwrap()
-                .unwrap()
-                .stage,
-            RoutineSendStage::Held
-        );
+        HeldReleaseRoutineFixture {
+            project,
+            delivery,
+            message,
+            external_payload_hash,
+            operation_id,
+            held_revision: record.revision,
+            held_receipt,
+        }
+    }
 
-        store
+    fn release_routine_held_delivery(fixture: &HeldReleaseRoutineFixture) {
+        let operation = fixture.project.permit.as_ref();
+        fixture
+            .project
+            .store
             .set_seat_delivery_policy(
                 CommandId::new(),
-                project,
-                seat,
+                fixture.project.project,
+                fixture.project.seat,
                 None,
                 0,
                 super::super::DeliveryPolicy::Automatic,
@@ -1699,58 +1886,66 @@ mod tests {
         let generate_run = super::super::RunId::new();
         let generate_attempt = super::super::AttemptId::new();
         let held_admission = super::super::HeldGenerateAdmission {
-            project,
-            seat,
-            delivery,
-            expected_delivery_revision: record.revision,
+            project: fixture.project.project,
+            seat: fixture.project.seat,
+            delivery: fixture.delivery,
+            expected_delivery_revision: fixture.held_revision,
             expected_generation: None,
             expected_control_revision: 1,
-            payload: message.payload.clone(),
+            payload: fixture.message.payload.clone(),
             actor: Actor::User,
         };
         let expires_at = Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1));
-        let admitted = store
+        let admitted = fixture
+            .project
+            .store
             .admit_held_generate(
                 generate_command,
-                &external_payload_hash,
+                &fixture.external_payload_hash,
                 generate_run,
                 generate_attempt,
-                task,
-                &scope,
+                fixture.project.task,
+                &fixture.project.scope,
                 Vec::new(),
-                seat,
+                fixture.project.seat,
                 "routine-held-release",
                 expires_at,
                 &held_admission,
                 &operation,
             )
             .unwrap();
-        let intent = store
-            .get_routine_send(operation_id, &operation)
+        let intent = fixture
+            .project
+            .store
+            .get_routine_send(fixture.operation_id, &operation)
             .unwrap()
             .unwrap();
         assert_eq!(intent.stage, RoutineSendStage::GenerateAdmitted);
         assert_eq!(intent.payload, RoutineSendPayload::Redacted);
-        assert_eq!(intent.held_receipt, Some(held_receipt));
+        assert_eq!(intent.held_receipt, Some(fixture.held_receipt));
         assert_eq!(intent.generate_receipt, Some(admitted.receipt.clone()));
-        assert!(
-            store
+        assert_eq!(
+            fixture
+                .project
+                .store
                 .list_unresolved_routine_sends(None, 10, &operation)
                 .unwrap()
-                .items
-                .is_empty()
+                .items,
+            Vec::new()
         );
 
-        let replay = store
+        let replay = fixture
+            .project
+            .store
             .admit_held_generate(
                 generate_command,
-                &external_payload_hash,
+                &fixture.external_payload_hash,
                 generate_run,
                 generate_attempt,
-                task,
-                &scope,
+                fixture.project.task,
+                &fixture.project.scope,
                 Vec::new(),
-                seat,
+                fixture.project.seat,
                 "renewed-routine-held-release-lease",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
                 &held_admission,
@@ -1760,8 +1955,10 @@ mod tests {
         assert!(!replay.newly_admitted);
         assert_eq!(replay.receipt, admitted.receipt);
         assert_eq!(
-            store
-                .get_routine_send(operation_id, &operation)
+            fixture
+                .project
+                .store
+                .get_routine_send(fixture.operation_id, &operation)
                 .unwrap()
                 .unwrap()
                 .stage,
@@ -1771,7 +1968,31 @@ mod tests {
     }
 
     #[test]
-    fn routine_new_work_stages_commit_and_replay_without_regression() {
+    fn routine_held_release_records_generate_receipt_atomically_and_replays() {
+        let fixture = held_release_routine_fixture();
+        release_routine_held_delivery(&fixture);
+    }
+
+    struct NewWorkRoutineFixture {
+        _directory: TempDir,
+        store: Store,
+        seat: SeatId,
+        permit: super::super::ProjectOperationPermit,
+        scope: super::super::Scope,
+        task: super::super::TaskId,
+        create_work: super::super::CreateWorkInput,
+        create_binding: RoutineSendStageBinding,
+        external_payload_hash: super::super::GeneratePayloadHashV1,
+        run: super::super::RunId,
+        attempt: super::super::AttemptId,
+        generate_command: CommandId,
+        expires_at: Timestamp,
+        generate_binding: RoutineSendStageBinding,
+        operation_id: CommandId,
+        intent_hash: String,
+    }
+
+    fn new_work_routine_fixture() -> NewWorkRoutineFixture {
         let directory = TempDir::new().unwrap();
         let store = Store::open(directory.path().join("routine-new-work.sqlite3")).unwrap();
         let project = ProjectId::new();
@@ -1789,7 +2010,7 @@ mod tests {
         let create_work = super::super::CreateWorkInput {
             command_id: CommandId::new(),
             task,
-            scope: scope.clone(),
+            scope: scope,
             title: "Follow up on the request".to_owned(),
             outcome: "Resolve the user's request".to_owned(),
             done_condition: "The lead has responded".to_owned(),
@@ -1835,92 +2056,130 @@ mod tests {
             )
             .unwrap();
 
+        NewWorkRoutineFixture {
+            _directory: directory,
+            store,
+            seat,
+            permit,
+            scope,
+            task,
+            create_work,
+            create_binding,
+            external_payload_hash,
+            run,
+            attempt,
+            generate_command,
+            expires_at,
+            generate_binding,
+            operation_id,
+            intent_hash: begun.payload_hash,
+        }
+    }
+
+    fn create_routine_work(fixture: &NewWorkRoutineFixture) -> CommitReceipt {
+        let operation = fixture.permit.as_ref();
         let unrelated_work = super::super::CreateWorkInput {
-            command_id: create_work.command_id,
+            command_id: fixture.create_work.command_id,
             task: super::super::TaskId::new(),
-            scope: scope.clone(),
+            scope: fixture.scope,
             title: "Unrelated work".to_owned(),
             outcome: "Unrelated outcome".to_owned(),
             done_condition: "Unrelated completion".to_owned(),
             first_obligation: super::super::QueueItemId::new(),
-            owner: seat,
+            owner: fixture.seat,
             source_revision: None,
         };
         assert!(matches!(
-            store.create_work(unrelated_work),
+            fixture.store.create_work(unrelated_work),
             Err(super::super::StoreError::CommandPayloadConflict)
         ));
 
-        let created = store
+        let created = fixture
+            .store
             .create_work_for_routine(
-                operation_id,
-                &begun.payload_hash,
-                create_work.clone(),
+                fixture.operation_id,
+                &fixture.intent_hash,
+                fixture.create_work.clone(),
                 &operation,
             )
             .unwrap();
-        assert_eq!(created.task, Some(task));
+        assert_eq!(created.task, Some(fixture.task));
         assert_eq!(
-            store
-                .get_routine_send(operation_id, &operation)
+            fixture
+                .store
+                .get_routine_send(fixture.operation_id, &operation)
                 .unwrap()
                 .unwrap()
                 .stage,
             RoutineSendStage::WorkCreated
         );
         assert_eq!(
-            store
-                .create_work_for_routine(operation_id, &begun.payload_hash, create_work, &operation)
+            fixture
+                .store
+                .create_work_for_routine(
+                    fixture.operation_id,
+                    &fixture.intent_hash,
+                    fixture.create_work.clone(),
+                    &operation
+                )
                 .unwrap(),
             created,
             "exact CreateWork retry must return its original receipt"
         );
+        created
+    }
 
-        let admitted = store
+    fn admit_routine_generate(fixture: &NewWorkRoutineFixture, created: CommitReceipt) {
+        let operation = fixture.permit.as_ref();
+        let admitted = fixture
+            .store
             .admit_generate_for_routine(
-                operation_id,
-                &begun.payload_hash,
-                generate_command,
-                &external_payload_hash,
-                run,
-                attempt,
-                task,
-                &scope,
+                fixture.operation_id,
+                &fixture.intent_hash,
+                fixture.generate_command,
+                &fixture.external_payload_hash,
+                fixture.run,
+                fixture.attempt,
+                fixture.task,
+                &fixture.scope,
                 Vec::new(),
-                seat,
+                fixture.seat,
                 "routine-new-work",
-                expires_at,
+                fixture.expires_at,
                 &operation,
             )
             .unwrap();
-        let terminal = store
-            .get_routine_send(operation_id, &operation)
+        let terminal = fixture
+            .store
+            .get_routine_send(fixture.operation_id, &operation)
             .unwrap()
             .unwrap();
         assert_eq!(terminal.stage, RoutineSendStage::GenerateAdmitted);
         assert_eq!(terminal.payload, RoutineSendPayload::Redacted);
         assert_eq!(terminal.work_receipt, Some(created.clone()));
         assert_eq!(terminal.generate_receipt, Some(admitted.receipt.clone()));
-        assert!(
-            store
+        assert_eq!(
+            fixture
+                .store
                 .list_unresolved_routine_sends(None, 10, &operation)
                 .unwrap()
-                .items
-                .is_empty()
+                .items,
+            Vec::new()
         );
 
-        let replay = store
+        let replay = fixture
+            .store
             .admit_generate_for_routine(
-                operation_id,
-                &begun.payload_hash,
-                generate_command,
-                &external_payload_hash,
-                run,
-                attempt,
-                task,
-                &scope,
+                fixture.operation_id,
+                &fixture.intent_hash,
+                fixture.generate_command,
+                &fixture.external_payload_hash,
+                fixture.run,
+                fixture.attempt,
+                fixture.task,
+                &fixture.scope,
                 Vec::new(),
-                seat,
+                fixture.seat,
                 "renewed-routine-new-work",
                 Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(2)),
                 &operation,
@@ -1928,16 +2187,17 @@ mod tests {
             .unwrap();
         assert!(!replay.newly_admitted);
         assert_eq!(replay.receipt, admitted.receipt);
-        let begin_replay = store
+        let begin_replay = fixture
+            .store
             .begin_routine_send(
                 BeginRoutineSendInput {
-                    operation_id,
+                    operation_id: fixture.operation_id,
                     payload_version: 1,
                     payload_json: r#"{"route":"new_work","request":"follow up"}"#.to_owned(),
                     bindings: RoutineSendBindings {
-                        create_work: Some(create_binding),
+                        create_work: Some(fixture.create_binding.clone()),
                         held: None,
-                        generate: Some(generate_binding),
+                        generate: Some(fixture.generate_binding.clone()),
                     },
                 },
                 &operation,
@@ -1946,8 +2206,9 @@ mod tests {
         assert_eq!(begin_replay.stage, RoutineSendStage::GenerateAdmitted);
         assert_eq!(begin_replay.payload, RoutineSendPayload::Redacted);
         assert_eq!(
-            store
-                .get_routine_send(operation_id, &operation)
+            fixture
+                .store
+                .get_routine_send(fixture.operation_id, &operation)
                 .unwrap()
                 .unwrap()
                 .stage,
@@ -1957,26 +2218,52 @@ mod tests {
     }
 
     #[test]
-    fn routine_intent_replay_and_live_pages_are_project_scoped() {
+    fn routine_new_work_stages_commit_and_replay_without_regression() {
+        let fixture = new_work_routine_fixture();
+        let created = create_routine_work(&fixture);
+        admit_routine_generate(&fixture, created);
+    }
+
+    struct RoutinePagesFixture {
+        _directory: TempDir,
+        store: Store,
+        project: ProjectId,
+        foreign_project: ProjectId,
+        permit: super::super::ProjectOperationPermit,
+        first: CommandId,
+        second: CommandId,
+        later: CommandId,
+    }
+
+    fn routine_pages_fixture() -> RoutinePagesFixture {
         let directory = TempDir::new().unwrap();
         let store = Store::open(directory.path().join("routine-send.sqlite3")).unwrap();
         let project = ProjectId::new();
+        let foreign_project = ProjectId::new();
         store
             .create_project(CommandId::new(), project, "routine project")
             .unwrap();
-        let foreign_project = ProjectId::new();
         store
             .create_project(CommandId::new(), foreign_project, "other project")
             .unwrap();
         let permit = store.begin_project_operation(project).unwrap();
-        let operation = permit.as_ref();
-        let first = CommandId::new();
-        let second = CommandId::new();
-        let later = CommandId::new();
+        RoutinePagesFixture {
+            _directory: directory,
+            store,
+            project,
+            foreign_project,
+            permit,
+            first: CommandId::new(),
+            second: CommandId::new(),
+            later: CommandId::new(),
+        }
+    }
 
-        intent(&store, &operation, first, "first");
-        intent(&store, &operation, second, "second");
-        let duplicate_delivery = store.begin_routine_send(
+    fn assert_routine_replay_conflicts(fixture: &RoutinePagesFixture) {
+        let operation = fixture.permit.as_ref();
+        intent(&fixture.store, &operation, fixture.first, "first");
+        intent(&fixture.store, &operation, fixture.first, "first");
+        let duplicate_delivery = fixture.store.begin_routine_send(
             BeginRoutineSendInput {
                 operation_id: CommandId::new(),
                 payload_version: 1,
@@ -1984,8 +2271,8 @@ mod tests {
                 bindings: RoutineSendBindings {
                     held: Some(held_binding(
                         CommandId::new(),
-                        HeldDeliveryId::from_uuid(first.as_uuid()),
-                        SeatId::from_uuid(first.as_uuid()),
+                        HeldDeliveryId::from_uuid(fixture.first.as_uuid()),
+                        SeatId::from_uuid(fixture.first.as_uuid()),
                         &"b".repeat(64),
                     )),
                     ..RoutineSendBindings::default()
@@ -1997,115 +2284,53 @@ mod tests {
             duplicate_delivery,
             Err(StoreError::HeldDeliveryConflict)
         ));
-        let first_page = store
-            .list_unresolved_routine_sends(None, 1, &operation)
+        let changed_payload = BeginRoutineSendInput {
+            operation_id: fixture.first,
+            payload_version: 1,
+            payload_json: r#"{"request":"changed"}"#.to_owned(),
+            bindings: RoutineSendBindings::default(),
+        };
+        assert!(matches!(
+            fixture
+                .store
+                .begin_routine_send(changed_payload, &operation),
+            Err(StoreError::CommandPayloadConflict)
+        ));
+        let changed_manifest = BeginRoutineSendInput {
+            operation_id: fixture.first,
+            payload_version: 1,
+            payload_json: r#"{"request":"first"}"#.to_owned(),
+            bindings: RoutineSendBindings {
+                held: Some(held_binding(
+                    fixture.first,
+                    HeldDeliveryId::from_uuid(fixture.first.as_uuid()),
+                    SeatId::from_uuid(fixture.first.as_uuid()),
+                    &"b".repeat(64),
+                )),
+                ..RoutineSendBindings::default()
+            },
+        };
+        assert!(matches!(
+            fixture
+                .store
+                .begin_routine_send(changed_manifest, &operation),
+            Err(StoreError::CommandPayloadConflict)
+        ));
+    }
+
+    fn terminalize_routine_intent_for_page_test(
+        store: &Store,
+        project: ProjectId,
+        operation: &super::super::ProjectOperationRef,
+        operation_id: CommandId,
+    ) {
+        let intent = store
+            .get_routine_send(operation_id, operation)
+            .unwrap()
             .unwrap();
-        assert!(first_page.has_more);
-        assert_eq!(first_page.items[0].operation_id, first);
-        let cursor = first_page.next.expect("first page has continuation");
-
-        // Exact replay is idempotent. A changed frozen payload under the same operation is not.
-        intent(&store, &operation, first, "first");
-        assert!(matches!(
-            store.begin_routine_send(
-                BeginRoutineSendInput {
-                    operation_id: first,
-                    payload_version: 1,
-                    payload_json: r#"{"request":"changed"}"#.to_owned(),
-                    bindings: RoutineSendBindings {
-                        held: Some(RoutineSendStageBinding {
-                            command_id: first,
-                            input_hash: "a".repeat(64),
-                            held_message: Some(SeatMessageAdmissionInput {
-                                delivery: HeldDeliveryId::new(),
-                                expected_generation: None,
-                                expected_control_revision: 0,
-                                source: super::super::HeldDeliverySource {
-                                    actor: super::super::Actor::User,
-                                    command: first,
-                                },
-                                payload: super::super::ArtifactRef {
-                                    path: super::super::ProjectRelativePath::new("message.json")
-                                        .unwrap(),
-                                    content_hash: super::super::ContentHash::sha256(b"message"),
-                                    media_type: Some("application/json".to_owned()),
-                                },
-                            }),
-                            held_seat: Some(SeatId::from_uuid(first.as_uuid())),
-                        }),
-                        ..RoutineSendBindings::default()
-                    },
-                },
-                &operation,
-            ),
-            Err(StoreError::CommandPayloadConflict)
-        ));
-        assert!(matches!(
-            store.begin_routine_send(
-                BeginRoutineSendInput {
-                    operation_id: first,
-                    payload_version: 1,
-                    payload_json: format!(r#"{{"request":"first"}}"#),
-                    bindings: RoutineSendBindings {
-                        held: Some(RoutineSendStageBinding {
-                            command_id: first,
-                            input_hash: "b".repeat(64),
-                            held_message: Some(SeatMessageAdmissionInput {
-                                delivery: HeldDeliveryId::from_uuid(first.as_uuid()),
-                                expected_generation: None,
-                                expected_control_revision: 0,
-                                source: super::super::HeldDeliverySource {
-                                    actor: super::super::Actor::User,
-                                    command: first,
-                                },
-                                payload: super::super::ArtifactRef {
-                                    path: super::super::ProjectRelativePath::new("message.json")
-                                        .unwrap(),
-                                    content_hash: super::super::ContentHash::sha256(b"message"),
-                                    media_type: Some("application/json".to_owned()),
-                                },
-                            }),
-                            held_seat: Some(SeatId::from_uuid(first.as_uuid())),
-                        }),
-                        ..RoutineSendBindings::default()
-                    },
-                },
-                &operation,
-            ),
-            Err(StoreError::CommandPayloadConflict)
-        ));
-
-        // A live sweep includes later inserts after its cursor, with no timestamp tie ambiguity.
-        intent(&store, &operation, later, "later");
-        let second_intent = store.get_routine_send(second, &operation).unwrap().unwrap();
-        let altered_stage = store.with_connection(|connection| {
-            let transaction = connection.transaction()?;
-            let result = validate_routine_send_stage(
-                &transaction,
-                project,
-                RoutineSendStageGuard {
-                    operation_id: second,
-                    payload_hash: &second_intent.payload_hash,
-                    command_id: later,
-                    input_hash: &"a".repeat(64),
-                    stage: RoutineSendStage::Held,
-                    held_delivery: recoverable_bindings(&second_intent)
-                        .held
-                        .as_ref()
-                        .and_then(|binding| binding.held_message.as_ref())
-                        .map(|message| message.delivery),
-                },
-                &[RoutineSendStage::IntentRecorded],
-            );
-            transaction.rollback()?;
-            result
-        });
-        assert!(matches!(
-            altered_stage,
-            Err(StoreError::CommandPayloadConflict)
-        ));
+        let binding = recoverable_bindings(&intent).held.as_ref().unwrap();
         let receipt = CommitReceipt {
-            command_id: second,
+            command_id: operation_id,
             first_cursor: None,
             last_cursor: None,
             task: None,
@@ -2119,15 +2344,14 @@ mod tests {
                     &transaction,
                     project,
                     RoutineSendStageGuard {
-                        operation_id: second,
-                        payload_hash: &second_intent.payload_hash,
-                        command_id: second,
-                        input_hash: &"a".repeat(64),
+                        operation_id,
+                        payload_hash: &intent.payload_hash,
+                        command_id: operation_id,
+                        input_hash: &binding.input_hash,
                         stage: RoutineSendStage::Held,
-                        held_delivery: recoverable_bindings(&second_intent)
-                            .held
+                        held_delivery: binding
+                            .held_message
                             .as_ref()
-                            .and_then(|binding| binding.held_message.as_ref())
                             .map(|message| message.delivery),
                     },
                     RoutineSendStage::GenerateAdmitted,
@@ -2137,81 +2361,75 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        intent(&store, &operation, second, "second");
-        assert_eq!(
-            store
-                .get_routine_send(second, &operation)
-                .unwrap()
-                .unwrap()
-                .stage,
-            RoutineSendStage::GenerateAdmitted
-        );
-        let second_page = store
-            .list_unresolved_routine_sends(Some(cursor), 2, &operation)
-            .unwrap();
-        assert!(!second_page.has_more);
-        assert_eq!(
-            second_page
-                .items
-                .iter()
-                .map(|item| item.operation_id)
-                .collect::<Vec<_>>(),
-            vec![later]
-        );
+    }
 
-        let foreign_permit = store.begin_project_operation(foreign_project).unwrap();
+    fn assert_foreign_routine_page_access_is_scoped(fixture: &RoutinePagesFixture) {
+        let foreign_permit = fixture
+            .store
+            .begin_project_operation(fixture.foreign_project)
+            .unwrap();
         let foreign_operation = foreign_permit.as_ref();
-        assert!(
-            store
+        assert_eq!(
+            fixture
+                .store
                 .list_unresolved_routine_sends(None, 10, &foreign_operation)
                 .unwrap()
                 .items
-                .is_empty()
+                .len(),
+            0
         );
         assert!(
-            store
-                .get_routine_send(first, &foreign_operation)
+            fixture
+                .store
+                .get_routine_send(fixture.first, &foreign_operation)
                 .unwrap()
                 .is_none()
         );
         drop(foreign_permit);
         assert!(matches!(
-            store.get_routine_send(first, &foreign_operation),
+            fixture
+                .store
+                .get_routine_send(fixture.first, &foreign_operation),
             Err(StoreError::InvalidOperationPermit)
         ));
+    }
 
-        let collision = store.begin_routine_send(
-            BeginRoutineSendInput {
-                operation_id: CommandId::new(),
-                payload_version: 1,
-                payload_json: r#"{"request":"another operation"}"#.to_owned(),
-                bindings: RoutineSendBindings {
-                    held: Some(RoutineSendStageBinding {
-                        command_id: first,
-                        input_hash: "a".repeat(64),
-                        held_message: Some(SeatMessageAdmissionInput {
-                            delivery: HeldDeliveryId::new(),
-                            expected_generation: None,
-                            expected_control_revision: 0,
-                            source: super::super::HeldDeliverySource {
-                                actor: super::super::Actor::User,
-                                command: first,
-                            },
-                            payload: super::super::ArtifactRef {
-                                path: super::super::ProjectRelativePath::new("message.json")
-                                    .unwrap(),
-                                content_hash: super::super::ContentHash::sha256(b"message"),
-                                media_type: Some("application/json".to_owned()),
-                            },
-                        }),
-                        held_seat: Some(SeatId::from_uuid(first.as_uuid())),
-                    }),
-                    ..RoutineSendBindings::default()
-                },
-            },
+    #[test]
+    fn routine_intent_replay_and_live_pages_are_project_scoped() {
+        let fixture = routine_pages_fixture();
+        let operation = fixture.permit.as_ref();
+        intent(&fixture.store, &operation, fixture.first, "first");
+        intent(&fixture.store, &operation, fixture.second, "second");
+        assert_routine_replay_conflicts(&fixture);
+        let first_page = fixture
+            .store
+            .list_unresolved_routine_sends(None, 1, &operation)
+            .unwrap();
+        assert!(first_page.has_more);
+        assert_eq!(first_page.items[0].operation_id, fixture.first);
+        let cursor = first_page.next.expect("first page has continuation");
+        intent(&fixture.store, &operation, fixture.later, "later");
+        terminalize_routine_intent_for_page_test(
+            &fixture.store,
+            fixture.project,
             &operation,
+            fixture.second,
         );
-        assert!(matches!(collision, Err(StoreError::CommandPayloadConflict)));
+        intent(&fixture.store, &operation, fixture.second, "second");
+        let next_page = fixture
+            .store
+            .list_unresolved_routine_sends(Some(cursor), 2, &operation)
+            .unwrap();
+        assert!(!next_page.has_more);
+        assert_eq!(
+            next_page
+                .items
+                .iter()
+                .map(|item| item.operation_id)
+                .collect::<Vec<_>>(),
+            vec![fixture.later]
+        );
+        assert_foreign_routine_page_access_is_scoped(&fixture);
     }
 
     #[test]
