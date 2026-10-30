@@ -40,6 +40,7 @@ pub(super) fn render(
     let keyboard_key = group.key.clone();
     let open = group.open;
     let click_focus = group.focus.clone();
+    let keyboard_focus = group.focus.clone();
     let button = Button::new(group.key)
         .ghost()
         .tab_stop(false)
@@ -100,13 +101,13 @@ pub(super) fn render(
         .tab_stop(true)
         .focus_visible(|style| style.shadow(vec![crate::hull_row::keyboard_focus_ring(theme)]))
         .on_key_down(move |event, window: &mut Window, cx| {
-            if event.is_held {
+            if event.is_held || !keyboard_focus.is_focused(window) {
                 return;
             }
             let next = match event.keystroke.key.as_str() {
                 "right" if !open => true,
                 "left" if open => false,
-                "enter" | "return" | "space" => !open,
+                _ if super::sidebar_keyboard::is_plain_activation(event) => !open,
                 _ => return,
             };
             let _ = keyboard_shell.update(cx, |shell, cx| {

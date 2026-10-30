@@ -200,6 +200,7 @@ fn recently_done_row(
     let accepted_age = accepted_age_label(age_seconds);
     let task = item.task;
     let focus_handle = focus.rows[index].clone();
+    let keyboard_focus = focus_handle.clone();
     let is_focused = focus_handle.contains_focused(window, cx);
     let next = focus.rows.get(index.saturating_add(1)).cloned();
     let previous = index
@@ -227,7 +228,7 @@ fn recently_done_row(
                 .shadow(vec![keyboard_focus_ring(theme)])
         })
         .on_key_down(move |event, window, cx| {
-            if event.is_held {
+            if event.is_held || !keyboard_focus.is_focused(window) {
                 return;
             }
             match event.keystroke.key.to_ascii_lowercase().as_str() {
@@ -243,7 +244,9 @@ fn recently_done_row(
                     }
                     window.prevent_default();
                 }
-                "enter" | "space" => {
+                "enter" | "return" | "space"
+                    if super::sidebar_keyboard::is_plain_activation(event) =>
+                {
                     open_recently_done_item(&weak, task, &detail_focus_key, window, cx);
                     window.prevent_default();
                 }
@@ -350,6 +353,7 @@ fn recently_done_detail(
     let weak_key = shell.clone();
     let focus_key = return_focus.clone();
     let detail_focus = detail_focus.clone();
+    let keyboard_focus = detail_focus.clone();
     let accepted_at = item
         .accepted_at
         .as_utc()
@@ -364,10 +368,13 @@ fn recently_done_detail(
     div()
         .track_focus(&detail_focus)
         .on_key_down(move |event, window, cx| {
-            if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                close_recently_done_detail(&weak_key, &focus_key, window, cx);
-                window.prevent_default();
+            if !keyboard_focus.is_focused(window)
+                || !super::sidebar_keyboard::is_plain_activation(event)
+            {
+                return;
             }
+            close_recently_done_detail(&weak_key, &focus_key, window, cx);
+            window.prevent_default();
         })
         .flex()
         .flex_col()
@@ -460,13 +467,17 @@ fn recently_done_missing_item(
     let detail_focus = detail_focus.clone();
     let weak_key = shell.clone();
     let focus_key = return_focus.clone();
+    let keyboard_focus = detail_focus.clone();
     div()
         .track_focus(&detail_focus)
         .on_key_down(move |event, window, cx| {
-            if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                close_recently_done_detail(&weak_key, &focus_key, window, cx);
-                window.prevent_default();
+            if !keyboard_focus.is_focused(window)
+                || !super::sidebar_keyboard::is_plain_activation(event)
+            {
+                return;
             }
+            close_recently_done_detail(&weak_key, &focus_key, window, cx);
+            window.prevent_default();
         })
         .flex()
         .flex_col()
@@ -478,7 +489,6 @@ fn recently_done_missing_item(
                 .ghost()
                 .w_full()
                 .px(px(0.))
-                .track_focus(&detail_focus)
                 .tab_stop(true)
                 .child(
                     h_flex()
@@ -751,6 +761,36 @@ mod tests {
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
             row_focus.focus(window, cx);
+        });
+        window.simulate_keystrokes("space");
+        window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                shell
+                    .read(cx)
+                    .project_home
+                    .as_ref()
+                    .unwrap()
+                    .opened_recently_done,
+                Some(task)
+            );
+            assert!(detail_focus.contains_focused(window, cx));
+        });
+        window.simulate_keystrokes("enter");
+        window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                shell
+                    .read(cx)
+                    .project_home
+                    .as_ref()
+                    .unwrap()
+                    .opened_recently_done,
+                None
+            );
+            assert!(row_focus.contains_focused(window, cx));
         });
         window.simulate_keystrokes("enter");
         window.update(|window, cx| {

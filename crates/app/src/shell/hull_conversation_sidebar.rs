@@ -20,6 +20,7 @@ pub(super) fn row(
         .clone();
     let keyboard_shell = shell.clone();
     let click_shell = shell.clone();
+    let keyboard_focus = focus.clone();
     let label = if unread {
         "Hull conversation, unread response"
     } else {
@@ -81,15 +82,16 @@ pub(super) fn row(
         .flex_shrink_0()
         .justify_center()
         .on_key_down(move |event, window, cx| {
-            if !event.is_held
-                && matches!(event.keystroke.key.as_str(), "enter" | "return" | "space")
+            if !keyboard_focus.is_focused(window)
+                || !super::sidebar_keyboard::is_plain_activation(event)
             {
-                let _ = keyboard_shell.update(cx, |shell, cx| {
-                    shell.open_hull_conversation(window, cx);
-                });
-                window.prevent_default();
-                cx.stop_propagation();
+                return;
             }
+            let _ = keyboard_shell.update(cx, |shell, cx| {
+                shell.open_hull_conversation(window, cx);
+            });
+            window.prevent_default();
+            cx.stop_propagation();
         })
         .child(row)
         .into_any_element()

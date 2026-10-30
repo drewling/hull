@@ -5,6 +5,18 @@ use super::{
 use gpui::InteractiveElement;
 use std::{cell::RefCell, rc::Rc};
 
+pub(super) fn is_plain_activation(event: &gpui::KeyDownEvent) -> bool {
+    activation_key_is_plain(
+        event.keystroke.key.as_str(),
+        event.is_held,
+        event.keystroke.modifiers,
+    )
+}
+
+fn activation_key_is_plain(key: &str, is_held: bool, modifiers: gpui::Modifiers) -> bool {
+    !is_held && !modifiers.modified() && matches!(key, "enter" | "return" | "space")
+}
+
 impl AppShell {
     pub(super) fn handle_project_flyout_dismissal(
         &mut self,
@@ -209,7 +221,43 @@ pub(super) fn traversal_wrapper(
 
 #[cfg(test)]
 mod tests {
-    use super::SidebarKeyboardTraversal;
+    use super::{SidebarKeyboardTraversal, activation_key_is_plain};
+
+    #[test]
+    fn activation_requires_an_unmodified_press_of_enter_or_space() {
+        let no_modifiers = gpui::Modifiers::default();
+        assert!(activation_key_is_plain("enter", false, no_modifiers));
+        assert!(activation_key_is_plain("return", false, no_modifiers));
+        assert!(activation_key_is_plain("space", false, no_modifiers));
+        assert!(!activation_key_is_plain("tab", false, no_modifiers));
+        assert!(!activation_key_is_plain("space", true, no_modifiers));
+
+        for modifiers in [
+            gpui::Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+            gpui::Modifiers {
+                platform: true,
+                ..Default::default()
+            },
+            gpui::Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            gpui::Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+            gpui::Modifiers {
+                function: true,
+                ..Default::default()
+            },
+        ] {
+            assert!(!activation_key_is_plain("space", false, modifiers));
+            assert!(!activation_key_is_plain("enter", false, modifiers));
+        }
+    }
 
     #[gpui::test]
     fn tree_arrows_follow_parents_without_entering_a_sibling(cx: &mut gpui::TestAppContext) {

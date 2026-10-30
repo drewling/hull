@@ -321,7 +321,9 @@ pub(super) fn project_list_rows(
                         "left" if active => {
                             // The wide tree's project row is its root and has no parent.
                         }
-                        "enter" | "return" | "space" if active => {
+                        "enter" | "return" | "space"
+                            if active && sidebar_keyboard::is_plain_activation(event) =>
+                        {
                             let name = project_name.clone();
                             let _ = weak_keyboard.update(cx, |shell, cx| {
                                 shell.switch_project(project_id, name, cx);
@@ -858,16 +860,15 @@ fn needs_you_sidebar_row(
     let title = row.decision.request.question.clone();
     let weak = shell.clone();
     let weak_keyboard = shell.clone();
-    crate::hull_row::HullRow::new(("sidebar-needs-you-row", index), theme)
+    let keyboard_focus = focus.clone();
+    div()
         .track_focus(focus)
-        .focusable()
-        .rounded_none()
+        .tab_stop(true)
         .w_full()
         .h(px(SEAT_ROW_HEIGHT))
+        .focus_visible(|style| style.shadow(vec![crate::hull_row::keyboard_focus_ring(theme)]))
         .on_key_down(move |event, window, cx| {
-            if event.is_held
-                || !matches!(event.keystroke.key.as_str(), "enter" | "return" | "space")
-            {
+            if !keyboard_focus.is_focused(window) || !sidebar_keyboard::is_plain_activation(event) {
                 return;
             }
             let _ = weak_keyboard.update(cx, |shell, cx| {
@@ -882,35 +883,43 @@ fn needs_you_sidebar_row(
             cx.stop_propagation();
         })
         .child(
-            Button::new(("sidebar-needs-you", index))
-                .ghost()
-                .tab_stop(false)
+            crate::hull_row::HullRow::new(("sidebar-needs-you-row", index), theme)
+                .rounded_none()
                 .w_full()
-                .min_w_0()
-                .px(px(36.))
-                .justify_start()
-                .text_size(px(META_SIZE))
-                .accessibility_label(title.clone())
-                .tooltip(title.clone())
+                .h(px(SEAT_ROW_HEIGHT))
                 .child(
-                    div()
-                        .flex_1()
+                    Button::new(("sidebar-needs-you", index))
+                        .ghost()
+                        .tab_stop(false)
+                        .w_full()
                         .min_w_0()
-                        .overflow_hidden()
-                        .truncate()
-                        .text_left()
-                        .child(title),
-                )
-                .on_click(move |_, window, cx| {
-                    let _ = weak.update(cx, |shell, cx| {
-                        shell.open_inbox_decision(decision, window, cx);
-                        if let Some(trigger_focus) = shell.project_overlay_return_focus.take() {
-                            shell.project_overlay_open = false;
-                            trigger_focus.focus(window, cx);
-                            cx.notify();
-                        }
-                    });
-                }),
+                        .px(px(36.))
+                        .justify_start()
+                        .text_size(px(META_SIZE))
+                        .accessibility_label(title.clone())
+                        .tooltip(title.clone())
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .truncate()
+                                .text_left()
+                                .child(title),
+                        )
+                        .on_click(move |_, window, cx| {
+                            let _ = weak.update(cx, |shell, cx| {
+                                shell.open_inbox_decision(decision, window, cx);
+                                if let Some(trigger_focus) =
+                                    shell.project_overlay_return_focus.take()
+                                {
+                                    shell.project_overlay_open = false;
+                                    trigger_focus.focus(window, cx);
+                                    cx.notify();
+                                }
+                            });
+                        }),
+                ),
         )
 }
 
@@ -1086,6 +1095,7 @@ fn mission_sidebar_row(
 ) -> impl IntoElement {
     let scope = hull_core::Scope::new(project, Some(mission), None).ok();
     let weak = shell.clone();
+    let keyboard_focus = focus.clone();
     let button_focus = (*focus).clone();
     let button = Button::new(format!("sidebar-mission-{mission}"))
         .ghost()
@@ -1122,9 +1132,7 @@ fn mission_sidebar_row(
         .w_full()
         .focus_visible(|style| style.shadow(vec![crate::hull_row::keyboard_focus_ring(theme)]))
         .on_key_down(move |event, window, cx| {
-            if event.is_held
-                || !matches!(event.keystroke.key.as_str(), "enter" | "return" | "space")
-            {
+            if !keyboard_focus.is_focused(window) || !sidebar_keyboard::is_plain_activation(event) {
                 return;
             }
             if let Ok(scope) = hull_core::Scope::new(project, Some(mission), None) {
@@ -1162,6 +1170,7 @@ fn slice_sidebar_row(
 ) -> impl IntoElement {
     let scope = hull_core::Scope::new(project, Some(mission), Some(slice)).ok();
     let weak = shell.clone();
+    let keyboard_focus = focus.clone();
     let button_focus = (*focus).clone();
     let button = Button::new(format!("sidebar-slice-{slice}"))
         .ghost()
@@ -1198,9 +1207,7 @@ fn slice_sidebar_row(
         .w_full()
         .focus_visible(|style| style.shadow(vec![crate::hull_row::keyboard_focus_ring(theme)]))
         .on_key_down(move |event, window, cx| {
-            if event.is_held
-                || !matches!(event.keystroke.key.as_str(), "enter" | "return" | "space")
-            {
+            if !keyboard_focus.is_focused(window) || !sidebar_keyboard::is_plain_activation(event) {
                 return;
             }
             if let Ok(scope) = hull_core::Scope::new(project, Some(mission), Some(slice)) {

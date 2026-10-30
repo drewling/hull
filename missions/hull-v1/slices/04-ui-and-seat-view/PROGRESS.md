@@ -48,6 +48,20 @@ Seat-view item 1 is in progress on branch `feat/app-one-chat-seat-view`; PR #599
 
 ## Acceptance gaps
 
+### Proof traceability, 2026-10-30
+
+This is an evidence map, not a new acceptance or a designer pass. The Slice 11 checklist at designer commit `233f15a5` identifies the screens and awkward states still needing one-head light/dark review; its voice section is source-only, not a graded frame.
+
+| Slice 04 proof | Evidence and remaining gap | Next owner |
+|---|---|---|
+| Screens and states reviewed against references | QA's Terminal-owned light/dark empty Hull frames show navigation to an empty composer. Preserved release binary SHA-256 `26c916aacc3cc8a5234ce99ed030bc382f1295e9a9c913f981928c78d94f289a`; source build SHA was not recorded, so these are not exact-head proof. They do not show populated or running chat, sending, a provider or all screens. Done when exact-head light/dark screen and state evidence covers overflow, multi-pod/Ungrouped, scope routes and reorder, and the designer passes the reference regrade. | ui-impl and core-qa for current sidebar/native evidence; design-designer for grading; ui-impl-2 for Hull chat |
+| Deterministic takeover and handback | The checked SPEC line is supported by the #513 Runtime-backed seat-view regression at `bf39b4c9`, merged as `4aa1b311`, described below. Its deterministic criterion is met; it is not release-app pointer or composer proof. | Existing proof; core-qa for separate native flow |
+| Production composer typing guard | Runtime-backed regression exists. Done when QA proves the release-app pointer and keyboard takeover, guard and handback flow with the exact artifact. | ui-impl / core-qa |
+| Release performance | Readiness marker is not displayed-frame evidence. Done when 20 process-cold release runs correlate usable presented frames, identity and Cmd-K, meet the SPEC median and record the evidence. | core-app-split; core-qa for authorized visible validation |
+| CI, review, merge and decisions | Per-PR checks and reviews do not establish the complete acceptance set. Done when acceptance changes have green CI, independent review and merged PRs, and decisions are updated. | main-lead and review-reviewer |
+
+QA frames used a disposable data clone and no model request; they are not in git. Light image SHA-256 `6299b6760c52eeed67f42c2cbe81bf5fcfd5b03a0079c1bf4451d445e3292f53`, dark `825b580952e95fdcfe37979fc52d222bc9f0e161deb0c9d6a143c192a56b89e6`.
+
 - [x] A selected seat shows its latest completed run transcript when no run is active. Implemented with a Runtime-backed latest-run lookup and transcript fallback in the seat view; final app tests are part of this PR's validation.
 - [x] Deterministic Runtime delivery guard and held-message replay. `seat_view::tests::taking_control_protects_held_delivery_until_handback_and_replays_once` submits a message through `Runtime::deliver_seat_message` while the seat is controlled and delivery is paused, verifies it is durably Held without a provider call, then hands back through the seat-view control action and submits it once. Repeating the submission returns the same receipt without a duplicate provider call. This proves the Runtime guard/replay contract, not a release-app composer typing path.
 - [x] Deterministic takeover, handback, and held replay. `seat_view::tests::taking_control_protects_held_delivery_until_handback_and_replays_once` passed on #513 fix head `bf39b4c9`, merged to main as `4aa1b311` (#513). It requests control during an active provider run, verifies delivery is held, confirms the view reaches `ControlReady` after drain, acquires control on explicit confirmation, hands back to `Observing`, and verifies the held message is dispatched once with duplicate submission reusing its receipt. The earlier release capture remained pending and is not evidence of successful acquisition or handback.
