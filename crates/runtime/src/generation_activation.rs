@@ -110,7 +110,7 @@ async fn activate_prepared(
     } = prepared_routes;
     let GenerateAdmission {
         receipt: admission_receipt,
-        context,
+        mut context,
         attempt: _,
         newly_admitted,
     } = admission;
@@ -120,6 +120,10 @@ async fn activate_prepared(
             admission_receipt,
         )));
     }
+
+    // An interrupted retry may acquire a newer owner generation than the one persisted in the
+    // original RunContext. Use the admitted lease fence for all live effect and transcript writes.
+    context.owner = lease.fence;
 
     let (default_system_message, default_system_is_persisted) =
         default_system_message(&transcript_history);
