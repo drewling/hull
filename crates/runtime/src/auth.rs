@@ -919,11 +919,10 @@ mod tests {
     fn stale_oauth_completion_cannot_replace_a_newer_route_reference() {
         let directory = tempfile::tempdir().unwrap();
         let first = CredentialRef::from("first-reference");
-        let expected_revision;
         let stale_completion = CredentialRef::from("stale-completion-reference");
         let other_profile = CredentialRef::from("other-profile-reference");
         set_credential(directory.path(), AuthProvider::OpenAi, "route-a", &first).unwrap();
-        expected_revision = read_metadata(directory.path()).unwrap().revision;
+        let expected_revision = read_metadata(directory.path()).unwrap().revision;
         // Rebinding the same opaque reference still advances metadata identity.
         set_credential(directory.path(), AuthProvider::OpenAi, "route-a", &first).unwrap();
         set_credential(
