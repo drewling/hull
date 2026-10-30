@@ -185,6 +185,25 @@ impl UserModelView {
             .is_some_and(|bundle| bundle.snapshot.active_revision.is_some())
     }
 
+    fn shows_import_panel(&self) -> bool {
+        self.bundle
+            .as_ref()
+            .is_some_and(|bundle| bundle.snapshot.active_revision.is_some())
+            || self.import_panel.preview.is_some()
+            || self.import_panel.loading
+            || self.import_panel.error.is_some()
+    }
+
+    fn shows_empty_import_action(&self) -> bool {
+        self.bundle
+            .as_ref()
+            .is_some_and(|bundle| bundle.snapshot.active_revision.is_none())
+    }
+
+    fn has_import_tab_stop(&self) -> bool {
+        self.shows_import_panel() || self.shows_empty_import_action()
+    }
+
     pub(crate) fn focus_tab_stop(
         &self,
         backwards: bool,
@@ -220,8 +239,15 @@ impl UserModelView {
             cx.notify();
             return true;
         }
+        // Loading and initial failure states do not draw an Import control.
+        // Let native Tab reach their visible recovery control, or leave this
+        // page when there is no body control, instead of focusing a hidden
+        // handle.
+        if next == UserModelTabStop::Import && !self.has_import_tab_stop() {
+            return false;
+        }
         // Without a belief list the body shows its own control instead
-        // (Retry or Go to Inbox). Move to the next stop actually drawn so
+        // (Retry or Import). Move to the next stop actually drawn so
         // focus never lands on a list that is not on screen.
         if next == UserModelTabStop::Beliefs && !self.shows_belief_list() {
             window.focus_next(cx);
