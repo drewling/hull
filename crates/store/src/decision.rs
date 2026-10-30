@@ -194,7 +194,11 @@ pub struct DecisionOutboxCursor {
     pub after: Option<EventCursor>,
 }
 mod commands;
+mod loop_stop;
 mod queries;
+
+pub use loop_stop::InterruptedRunDecisionLink;
+pub(crate) use loop_stop::load_current_link;
 
 fn canonical_projects(projects: &[ProjectId]) -> Result<Vec<ProjectId>, StoreError> {
     if projects.is_empty() || projects.len() > MAX_PROJECT_CONTEXT {
