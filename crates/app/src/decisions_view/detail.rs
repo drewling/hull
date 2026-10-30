@@ -35,65 +35,84 @@ impl DecisionsView {
         } else {
             format!("{requester} · {summary}")
         };
+        let answered = self.state.filter == DecisionInboxFilter::Answered;
+        let suggested = snapshot.model_proposal.as_ref().is_some_and(|proposal| {
+            matches!(
+                (&proposal.content, &proposal.status),
+                (
+                    ModelProposalContent::Suggested(_),
+                    ModelProposalStatus::Proposed
+                )
+            ) && proposal.request_revision == request.revision
+        });
+        let age = crate::format::relative_age(
+            chrono::Utc::now()
+                .timestamp()
+                .saturating_sub(request.created_at.as_utc().timestamp()),
+        );
         let selected = self.state.selected == Some(id);
         let mut row = HullRow::new(("decision", index), theme)
             .selected(selected)
             .accessibility_label(request.question.clone())
+            .tooltip(request.question.clone())
             .w_full()
-            .min_h(px(INBOX_DECISION_ROW_HEIGHT))
+            .h(px(INBOX_DECISION_ROW_HEIGHT))
             .px_3()
-            .py_1()
+            .py_2()
             .flex()
             .flex_col()
-            .justify_start()
+            .justify_center()
+            .gap_1()
             .child(
                 div()
                     .w_full()
+                    .flex()
+                    .items_center()
                     .text_size(px(BODY_SIZE))
-                    .child(request.question.clone()),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(if answered {
+                                theme.text_muted
+                            } else {
+                                theme.text
+                            })
+                            .child(request.question.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .ml(px(spacing::SM))
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_faint)
+                            .child(age),
+                    ),
             )
             .child(
                 div()
                     .w_full()
+                    .flex()
+                    .items_center()
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .truncate()
-                    .child(subtitle),
-            )
-            .when_some(snapshot.model_proposal.as_ref(), |row, proposal| {
-                let status = match (&proposal.content, &proposal.status) {
-                    (ModelProposalContent::Suggested(_), ModelProposalStatus::Proposed)
-                        if proposal.request_revision == request.revision =>
-                    {
-                        "✦ Suggested"
-                    }
-                    _ => "",
-                };
-                if status.is_empty() {
-                    row
-                } else if status == "✦ Suggested" {
-                    row.child(
-                        div().flex().child(
+                    .child(div().flex_1().min_w_0().truncate().child(subtitle))
+                    .when(suggested, |line| {
+                        line.child(
                             div()
+                                .flex_shrink_0()
+                                .ml(px(spacing::SM))
                                 .px_1()
                                 .rounded(px(CONTROL_RADIUS))
                                 .border_1()
                                 .border_color(theme.accent)
                                 .text_size(px(LABEL_SIZE))
                                 .text_color(theme.accent)
-                                .child(status),
-                        ),
-                    )
-                } else {
-                    row.child(
-                        div()
-                            .w_full()
-                            .text_size(px(LABEL_SIZE))
-                            .text_color(theme.text_faint)
-                            .child(status),
-                    )
-                }
-            });
+                                .child("✦ Suggested"),
+                        )
+                    }),
+            );
         if selected {
             row = row.track_focus(&self.row_focus_handle).focusable();
         }
@@ -105,7 +124,7 @@ impl DecisionsView {
 
     pub(super) fn render_list(
         &self,
-        _window: &Window,
+        window: &Window,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
@@ -176,13 +195,15 @@ impl DecisionsView {
                     rows.push(row);
                 }
             }
-            list = list.child(
-                div()
-                    .id("inbox-list")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .children(rows),
-            );
+            let mut scroll_list = div()
+                .id("inbox-list")
+                .flex_1()
+                .overflow_y_scroll()
+                .children(rows);
+            if window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT) {
+                scroll_list = scroll_list.tooltip("J/K move · H snooze");
+            }
+            list = list.child(scroll_list);
         }
         if self.state.next.is_some() {
             list = list.child(
@@ -297,6 +318,7 @@ impl DecisionsView {
                 div()
                     .w_full()
                     .text_size(px(TITLE_SIZE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(request.question.clone()),
             )
             .child(
@@ -334,7 +356,6 @@ impl DecisionsView {
                     )),
             );
         }
-        content = proposal::render_model_proposal(self, content, snapshot, theme, cx);
         if let Some(banner) = self.notices.banner() {
             content = content.child(
                 div()
@@ -346,7 +367,7 @@ impl DecisionsView {
         if let Some(status) = &self.state.answer_status {
             content = content.child(self.render_answer_status(status, theme, cx));
         }
-        self.render_answers(content, request, window, theme, cx)
+        self.render_answers(content, snapshot, window, theme, cx)
     }
 
     fn render_answer_status(
@@ -397,14 +418,16 @@ impl DecisionsView {
     fn render_answers(
         &self,
         content: gpui::Stateful<gpui::Div>,
-        request: &hull_core::DecisionRequest,
+        snapshot: &hull_core::DecisionSnapshot,
         window: &Window,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let mut content = content;
         if self.state.can_answer() {
-            content = self.render_answer_entry(content, request, window, theme, cx);
+            content = self.render_answer_entry(content, snapshot, window, theme, cx);
+        } else {
+            content = proposal::render_model_proposal(self, content, snapshot, theme, cx);
         }
         if let Some(input) = self.confirmation.clone() {
             content = self.render_confirmation(content, input, window, theme, cx);
@@ -415,24 +438,26 @@ impl DecisionsView {
     fn render_answer_entry(
         &self,
         mut content: gpui::Stateful<gpui::Div>,
-        request: &hull_core::DecisionRequest,
+        snapshot: &hull_core::DecisionSnapshot,
         window: &Window,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let request = &snapshot.request;
         content = self.render_answer_choices(content, request, window, theme, cx);
+        content = proposal::render_model_proposal(self, content, snapshot, theme, cx);
         if !answer_choices(request, &self.state.draft).is_empty() {
             content = content.child(
                 div()
                     .w_full()
-                    .py_2()
-                    .text_size(px(LABEL_SIZE))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(theme.text_faint)
-                    .child("OR ANSWER YOURSELF"),
+                    .mt(px(spacing::LG))
+                    .mb(px(spacing::XS))
+                    .text_size(px(META_SIZE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.text_muted)
+                    .child("Or answer yourself"),
             );
         }
-        content = content.child(div().w_full().text_size(px(META_SIZE)).child("Your answer"));
         content = content.child(
             div()
                 .id("inbox-answer-editor-events")
@@ -544,11 +569,12 @@ impl DecisionsView {
                 .child(
                     div()
                         .w_full()
-                        .py_2()
-                        .text_size(px(LABEL_SIZE))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(theme.text_faint)
-                        .child("CHOOSE AN ANSWER"),
+                        .mt(px(spacing::LG))
+                        .mb(px(spacing::XS))
+                        .text_size(px(META_SIZE))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text_muted)
+                        .child("Choose an answer"),
                 )
                 .children(rows),
         )
@@ -604,6 +630,16 @@ impl DecisionsView {
             .border_color(theme.border)
             .bg(theme.raised)
             .child(
+                div()
+                    .id("inbox-keyboard-hint")
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .truncate()
+                    .child("J/K move · H snooze"),
+            )
+            .child(
                 Button::new("snooze-decision-footer")
                     .label("Snooze · H")
                     .small()
@@ -615,10 +651,15 @@ impl DecisionsView {
                     .label(if can_answer {
                         "Answer · ⌘↵"
                     } else {
-                        "Choose an answer · ⌘↵"
+                        "Answer"
                     })
                     .small()
                     .primary()
+                    .tooltip(if can_answer {
+                        "Answer · ⌘↵"
+                    } else {
+                        "Choose an answer first"
+                    })
                     .disabled(!can_answer || self.state.answer_in_flight)
                     .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
             )

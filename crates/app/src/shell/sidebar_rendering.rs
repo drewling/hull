@@ -510,6 +510,11 @@ fn needs_you_sidebar_section(
             for (index, row) in visible_rows.iter().take(5).enumerate() {
                 let decision = row.decision.request.id;
                 let title = row.decision.request.question.clone();
+                let age = crate::format::relative_age(
+                    chrono::Utc::now()
+                        .timestamp()
+                        .saturating_sub(row.decision.request.created_at.as_utc().timestamp()),
+                );
                 let weak = shell.clone();
                 section = section.child(
                     Button::new(("sidebar-needs-you", index))
@@ -519,9 +524,31 @@ fn needs_you_sidebar_section(
                         .min_w_0()
                         .px(px(36.))
                         .justify_start()
-                        .text_size(px(META_SIZE))
-                        .truncate()
-                        .child(title)
+                        .accessibility_label(format!("{title}, waiting {age}"))
+                        .tooltip(title.clone())
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap(px(spacing::SM))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(px(META_SIZE))
+                                        .truncate()
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_size(px(META_SIZE))
+                                        .text_color(theme.text_faint)
+                                        .child(age),
+                                ),
+                        )
                         .on_click(move |_, window, cx| {
                             let _ = weak.update(cx, |shell, cx| {
                                 shell.open_inbox_decision(decision, window, cx);
