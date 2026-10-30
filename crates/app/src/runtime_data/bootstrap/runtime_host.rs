@@ -1,7 +1,6 @@
 use super::{
     Arc, CommandId, HostProviderRouteSettings, Mutex, PathBuf, ProjectId, ReadTracker, Runtime,
-    RuntimeCommand, RuntimeError, RuntimeProjectData, StoreError, mpsc, oneshot,
-    open_host_runtime,
+    RuntimeCommand, RuntimeError, RuntimeProjectData, StoreError, mpsc, oneshot, open_host_runtime,
 };
 use super::{ProjectRecoveryIssue, ProjectRuntimeContexts};
 use std::{

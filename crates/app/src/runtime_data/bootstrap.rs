@@ -65,8 +65,9 @@ use std::{
     future::Future,
     path::PathBuf,
     sync::{
-        Arc, Mutex, mpsc,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
+        mpsc,
     },
 };
 use tokio::{
@@ -74,8 +75,8 @@ use tokio::{
     sync::{Notify, broadcast, oneshot},
     task::{JoinError, JoinSet},
 };
-use work_start_error::WorkStartError;
 use tokio_util::sync::CancellationToken;
+use work_start_error::WorkStartError;
 
 pub const PROJECT_SEAT_LIMIT: usize = 500;
 pub const MAX_ACTIVE_READS: usize = 4;
