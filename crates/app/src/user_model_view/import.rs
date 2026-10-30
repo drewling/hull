@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, path::PathBuf};
 
-use gpui::{AnyElement, Context, FontWeight, IntoElement, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, IntoElement, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{Disableable, Selectable, Sizable, h_flex};
 use hull_core::{CommandId, SourcePermissions};
@@ -9,9 +9,10 @@ use hull_runtime::{
 };
 
 use crate::shell::runtime_data::user_model::UserModelImportRequest;
-use crate::theme::{BODY_SIZE, CONTROL_RADIUS, META_SIZE, SURFACE_RADIUS, Theme, spacing};
+use crate::theme::{BODY_SIZE, CONTROL_RADIUS, META_SIZE, Theme, spacing};
 
 use super::UserModelView;
+use super::render::setting_row;
 
 fn import_selection_keys(source: &ImportSourcePreview) -> Vec<(usize, String)> {
     source
@@ -233,86 +234,58 @@ impl UserModelView {
     ) -> AnyElement {
         let weak = cx.entity().downgrade();
         let open = weak.clone();
-        let section = div()
-            .w_full()
-            .p(px(spacing::MD))
-            .flex()
-            .flex_col()
-            .gap(px(spacing::SM))
+        let control = div()
+            .track_focus(&self.import_focus)
+            .tab_stop(true)
+            .rounded(px(CONTROL_RADIUS))
             .border_1()
-            .border_color(theme.border)
-            .rounded(px(SURFACE_RADIUS))
-            .bg(theme.surface)
+            .border_color(if self.import_focus.is_focused(window) {
+                theme.focus
+            } else {
+                gpui::transparent_black().into()
+            })
+            .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") && !event.is_held {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    view.open_import_picker(cx);
+                }
+            }))
             .child(
-                h_flex()
-                    .w_full()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(spacing::SM))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(spacing::XXS))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child("Import decisions"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(META_SIZE))
-                                    .text_color(theme.text_muted)
-                                    .child("Preview stays on this device until you adopt selected decisions. Adopted decisions can inform Inbox suggestions."),
-                            ),
+                Button::new("user-model-import-open")
+                    .label(
+                        if self.import_panel.preview.is_some()
+                            || !self.import_panel.paths.is_empty()
+                        {
+                            "Choose files…"
+                        } else {
+                            "Import decisions…"
+                        },
                     )
-                    .child(
-                        div()
-                            .track_focus(&self.import_focus)
-                            .tab_stop(true)
-                            .rounded(px(CONTROL_RADIUS))
-                            .border_1()
-                            .border_color(if self.import_focus.is_focused(window) {
-                                theme.focus
-                            } else {
-                                gpui::transparent_black().into()
-                            })
-                            .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
-                                if matches!(event.keystroke.key.as_str(), "enter" | "space")
-                                    && !event.is_held
-                                {
-                                    window.prevent_default();
-                                    cx.stop_propagation();
-                                    view.open_import_picker(cx);
-                                }
-                            }))
-                            .child(
-                                Button::new("user-model-import-open")
-                                    .label(if self.import_panel.preview.is_some() || !self.import_panel.paths.is_empty() {
-                                        "Choose files…"
-                                    } else {
-                                        "Import…"
-                                    })
-                                    .small()
-                                    .outline()
-                                    .tab_stop(false)
-                                    .disabled(
-                                        self.activity.is_busy()
-                                            || self.import_panel.loading
-                                            || self.import_panel.picker_open,
-                                    )
-                                    .loading(self.import_panel.loading || self.import_panel.picker_open)
-                .on_click(move |_, _, cx| {
-                    let _ = open.update(cx, UserModelView::open_import_picker);
-                }),
-                            ),
-                    ),
+                    .small()
+                    .ghost()
+                    .tab_stop(false)
+                    .disabled(
+                        self.activity.is_busy()
+                            || self.import_panel.loading
+                            || self.import_panel.picker_open,
+                    )
+                    .loading(self.import_panel.loading || self.import_panel.picker_open)
+                    .on_click(move |_, _, cx| {
+                        let _ = open.update(cx, UserModelView::open_import_picker);
+                    }),
             );
-        let mut section = section;
+        let mut section = div().w_full().flex().flex_col().child(setting_row(
+            "Import decisions".to_owned(),
+            "Preview stays on this device until you adopt selected decisions.",
+            control,
+            theme,
+        ));
         if self.import_panel.loading {
             section = section.child(
                 div()
+                    .px(px(spacing::MD))
+                    .py(px(spacing::SM))
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child("Reading selected files locally…"),
@@ -321,13 +294,23 @@ impl UserModelView {
         if let Some(error) = &self.import_panel.error {
             section = section.child(
                 div()
+                    .px(px(spacing::MD))
+                    .py(px(spacing::SM))
                     .text_size(px(META_SIZE))
                     .text_color(theme.status_error)
                     .child(error.clone()),
             );
         }
         if let Some(preview) = &self.import_panel.preview {
-            section = section.child(self.render_import_preview(preview, theme, cx));
+            section = section.child(
+                div()
+                    .w_full()
+                    .px(px(spacing::MD))
+                    .py(px(spacing::SM))
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .child(self.render_import_preview(preview, theme, cx)),
+            );
         }
         section.into_any_element()
     }

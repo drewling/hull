@@ -23,7 +23,23 @@ impl UserModelView {
     ) -> Vec<AnyElement> {
         let episodes = &bundle.evidence.episodes;
         if episodes.is_empty() {
-            return Vec::new();
+            return vec![
+                div()
+                    .pt(px(spacing::SM))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Answers and sources")
+                    .into_any_element(),
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(if bundle.evidence.next.is_none() {
+                        "No evidence recorded."
+                    } else {
+                        "No evidence is loaded on this page."
+                    })
+                    .into_any_element(),
+            ];
         }
         let superseded = episodes
             .iter()
