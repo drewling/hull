@@ -102,16 +102,29 @@ fn partial_away_retry_moves_focus_to_done_while_loading(test_cx: &mut gpui::Test
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        let done_focus = shell
+            .away
+            .done_focus()
+            .expect("rendered Away briefing should expose its Done button focus handle");
+        assert_eq!(window.focused(cx), Some(done_focus));
+    });
     window.simulate_keystrokes("tab");
-    window.update(|window, _| {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let retry_focused = snapshots.iter().any(|snapshot| {
+            snapshot.label() == Some("Retry")
+                && snapshot.role() == Some(gpui::Role::Button)
+                && snapshot.focused() == Some(true)
+        });
         assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .into_iter()
-                .any(|snapshot| {
-                    snapshot.label() == Some("Retry")
-                        && snapshot.role() == Some(gpui::Role::Button)
-                        && snapshot.focused() == Some(true)
-                })
+            retry_focused,
+            "focusable GPUI elements after one Tab from Done: {snapshots:#?}"
         );
     });
 
