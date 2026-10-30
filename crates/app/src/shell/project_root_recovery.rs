@@ -1,8 +1,42 @@
 use super::*;
 use crate::project_home::ProjectRootRecoveryFeedback;
 
+pub(super) fn project_home_recovery_focus_context_matches(
+    shell: &AppShell,
+    project: ProjectId,
+    selection: ProjectSelection,
+    destination_generation: u64,
+) -> bool {
+    shell.destination == AppDestination::ProjectHome
+        && shell.destination_generation == destination_generation
+        && shell
+            .project_home
+            .as_ref()
+            .is_some_and(|home| home.project == project && home.selection == selection)
+}
+
+pub(super) fn project_home_recovery_should_restore_focus(
+    shell: &AppShell,
+    project: ProjectId,
+    selection: ProjectSelection,
+    destination_generation: u64,
+    retry_still_owns_focus: bool,
+) -> bool {
+    retry_still_owns_focus
+        && project_home_recovery_focus_context_matches(
+            shell,
+            project,
+            selection,
+            destination_generation,
+        )
+}
+
 impl AppShell {
-    pub(super) fn retry_project_root_recovery(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn retry_project_root_recovery(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(data) = self.runtime_data.clone() else {
             return;
         };
@@ -15,6 +49,11 @@ impl AppShell {
 
         let selection = home.selection;
         let project = data.project();
+        let destination_generation = self.destination_generation;
+        let retry_focus = window
+            .use_keyed_state("retry-project-root-recovery", cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
         let window_handle = self.window_handle;
         cx.notify();
         let task = cx.spawn(async move |this, cx| {
@@ -29,10 +68,12 @@ impl AppShell {
                         .runtime_data
                         .as_ref()
                         .is_some_and(|data| data.project() == project);
-                let return_focus = shell
-                    .project_home
-                    .as_ref()
-                    .is_some_and(|home| home.project == project && home.selection == selection);
+                let return_focus = project_home_recovery_focus_context_matches(
+                    shell,
+                    project,
+                    selection,
+                    destination_generation,
+                );
                 if !same_project {
                     return None;
                 }
@@ -42,15 +83,30 @@ impl AppShell {
                 if outcome == runtime_data::ProjectRootRecoveryOutcome::Recovered {
                     let title_focus = shell.project_home_title_focus.clone();
                     shell.request_project_home_load(cx);
-                    return_focus.then_some(title_focus)
+                    return_focus.then_some((title_focus, retry_focus))
                 } else {
                     cx.notify();
                     None
                 }
             });
-            if let Ok(Some(title_focus)) = update {
-                let _ = cx.update_window(window_handle, |_, window, app| {
-                    title_focus.focus(window, app);
+            if let Ok(Some((title_focus, retry_focus))) = update {
+                let shell_entity = this.clone();
+                let _ = cx.update_window(window_handle, move |_, window, app| {
+                    let retry_still_owns_focus = retry_focus.is_focused(window);
+                    let should_restore_focus = shell_entity
+                        .update(app, |shell, _| {
+                            project_home_recovery_should_restore_focus(
+                                shell,
+                                project,
+                                selection,
+                                destination_generation,
+                                retry_still_owns_focus,
+                            )
+                        })
+                        .unwrap_or(false);
+                    if should_restore_focus {
+                        title_focus.focus(window, app);
+                    }
                 });
             }
         });
@@ -116,8 +172,12 @@ pub(super) fn project_root_recovery_notice(
                             .min_w_0()
                             .text_size(px(META_SIZE))
                             .font_family("monospace")
+                            .truncate()
                             .text_color(theme.text_muted)
-                            .child(path),
+                            .child(path.clone())
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(path.clone()).build(window, cx)
+                            }),
                     )
                     .child(
                         div()
@@ -141,12 +201,13 @@ pub(super) fn project_root_recovery_notice(
                     .small()
                     .ghost()
                     .tab_stop(true)
-                    .disabled(checking)
+                    .loading(checking)
                     .on_click({
                         let weak = shell.clone();
-                        move |_, _, cx| {
-                            let _ =
-                                weak.update(cx, |shell, cx| shell.retry_project_root_recovery(cx));
+                        move |_, window, cx| {
+                            let _ = weak.update(cx, |shell, cx| {
+                                shell.retry_project_root_recovery(window, cx);
+                            });
                         }
                     }),
             )
