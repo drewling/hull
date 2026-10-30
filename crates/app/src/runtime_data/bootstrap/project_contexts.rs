@@ -17,7 +17,24 @@ pub(crate) enum ProjectRecoveryIssue {
     StartupRecoveryPaused,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ProjectRootRecoveryOutcome {
+    Recovered,
+    StillMissing,
+    StillUnavailable,
+    CouldNotCheck,
+    CouldNotFinishRecovery,
+}
+
 impl ProjectRecoveryIssue {
+    fn from_root_health(health: RootHealth) -> Self {
+        match health {
+            RootHealth::Missing => Self::MissingRoot,
+            RootHealth::Unavailable => Self::RootUnavailable,
+            RootHealth::Unknown => Self::ContextUnavailable,
+        }
+    }
+
     pub(crate) fn safe_message(self) -> &'static str {
         match self {
             Self::MissingRoot => {
@@ -175,8 +192,9 @@ impl ProjectRuntimeContexts {
             .project
             .root
             .ok_or(ProjectRecoveryIssue::MissingRoot)?;
-        let project_root = std::fs::canonicalize(project_root)
-            .map_err(|_| ProjectRecoveryIssue::RootUnavailable)?;
+        let project_root = canonical_project_root(project_root)
+            .await
+            .map_err(ProjectRecoveryIssue::from_root_health)?;
         match self
             .root_runtime
             .register_host_project_context(data_dir, project)
@@ -188,13 +206,13 @@ impl ProjectRuntimeContexts {
             }
             Err(_) => return Err(ProjectRecoveryIssue::ContextUnavailable),
         }
-        let verified_root = self
-            .root_runtime
-            .project_roster(project, 1)
-            .await
-            .ok()
-            .and_then(|roster| roster.project.root)
-            .and_then(|root| std::fs::canonicalize(root).ok());
+        let verified_root = match self.root_runtime.project_roster(project, 1).await {
+            Ok(roster) => match roster.project.root {
+                Some(root) => canonical_project_root(root).await.ok(),
+                None => None,
+            },
+            Err(_) => None,
+        };
         if verified_root.as_ref() != Some(&project_root) {
             return Err(ProjectRecoveryIssue::RootUnavailable);
         }
@@ -228,6 +246,72 @@ impl ProjectRuntimeContexts {
 
     pub async fn recovery_issue(&self, project: ProjectId) -> Option<ProjectRecoveryIssue> {
         self.recovery_issues.read().await.get(&project).copied()
+    }
+
+    pub async fn retry_project_root_recovery(
+        &self,
+        project: ProjectId,
+    ) -> ProjectRootRecoveryOutcome {
+        if self.closed.load(Ordering::SeqCst) {
+            return ProjectRootRecoveryOutcome::CouldNotCheck;
+        }
+        let roster = match self.root_runtime.project_roster(project, 1).await {
+            Ok(roster) if roster.project.id == project => roster,
+            Ok(_) | Err(_) => return ProjectRootRecoveryOutcome::CouldNotCheck,
+        };
+        let Some(root) = roster.project.root else {
+            self.record_reconciliation(project, Some(ProjectRecoveryIssue::MissingRoot))
+                .await;
+            return ProjectRootRecoveryOutcome::StillMissing;
+        };
+        match canonical_project_root(root).await {
+            Ok(_) => {}
+            Err(RootHealth::Missing) => {
+                self.record_reconciliation(project, Some(ProjectRecoveryIssue::MissingRoot))
+                    .await;
+                return ProjectRootRecoveryOutcome::StillMissing;
+            }
+            Err(RootHealth::Unavailable) => {
+                self.record_reconciliation(project, Some(ProjectRecoveryIssue::RootUnavailable))
+                    .await;
+                return ProjectRootRecoveryOutcome::StillUnavailable;
+            }
+            Err(RootHealth::Unknown) => return ProjectRootRecoveryOutcome::CouldNotCheck,
+        }
+
+        let Some(data_dir) = self.data_dir.as_deref() else {
+            self.record_reconciliation(project, Some(ProjectRecoveryIssue::ContextUnavailable))
+                .await;
+            return ProjectRootRecoveryOutcome::CouldNotFinishRecovery;
+        };
+        if self
+            .root_runtime
+            .register_host_project_context(data_dir, project)
+            .await
+            .is_err()
+        {
+            self.record_reconciliation(project, Some(ProjectRecoveryIssue::ContextUnavailable))
+                .await;
+            return ProjectRootRecoveryOutcome::CouldNotFinishRecovery;
+        }
+
+        let context = match self.ensure(project).await {
+            Ok(context) => context,
+            Err(_) => return ProjectRootRecoveryOutcome::CouldNotFinishRecovery,
+        };
+        if let Err(error) = context.runtime.reconcile_startup(project, 10_000).await {
+            self.record_reconciliation(project, Some(ProjectRecoveryIssue::StartupRecoveryPaused))
+                .await;
+            report_runtime_error(
+                Severity::Error,
+                Some(project),
+                "project_root_retry_reconciliation",
+                &error,
+            );
+            return ProjectRootRecoveryOutcome::CouldNotFinishRecovery;
+        }
+        self.record_reconciliation(project, None).await;
+        ProjectRootRecoveryOutcome::Recovered
     }
 
     pub async fn opened(&self) -> Vec<ProjectRuntimeContext> {
@@ -361,6 +445,31 @@ impl ProjectRuntimeContexts {
         let _ = std::mem::take(&mut *self.contexts.write().await);
         let _ = self.root_runtime.shutdown(ShutdownMode::Drain).await;
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum RootHealth {
+    Missing,
+    Unavailable,
+    Unknown,
+}
+
+pub(super) async fn canonical_project_root(root: PathBuf) -> Result<PathBuf, RootHealth> {
+    tokio::task::spawn_blocking(move || {
+        let canonical = match std::fs::canonicalize(root) {
+            Ok(root) => root,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(RootHealth::Missing);
+            }
+            Err(_) => return Err(RootHealth::Unavailable),
+        };
+        if !canonical.is_dir() || std::fs::read_dir(&canonical).is_err() {
+            return Err(RootHealth::Unavailable);
+        }
+        Ok(canonical)
+    })
+    .await
+    .map_err(|_| RootHealth::Unknown)?
 }
 
 #[cfg(test)]
