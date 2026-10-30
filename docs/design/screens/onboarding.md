@@ -16,9 +16,9 @@ No illustrations, no hero art, no carousel, no progress bar.
 
 | Step | Row text | Control | Done when |
 |---|---|---|---|
-| 1 Add a project | "Pick the folder your team will work in." | Primary "Add project" (folder picker, same action as the sidebar and Cmd-N). One primary on the screen, so it moves to step 2 once step 1 is done. | A project exists. Row shows the folder name and path (middle-truncated). |
+| 1 Add a project | "Pick the folder your team will work in." | Primary "Add project" (folder picker, same action as the sidebar). One primary on the screen, so it moves to step 2 once step 1 is done. | A project exists. Row shows the folder name and path (middle-truncated). |
 | 2 Connect a provider | "Agents need a model provider to run." | "Connect" opens the same provider connect rows as Settings > Providers, inline under the row, not a new dialog. | At least one provider is connected. Row shows its name. |
-| 3 Ask for work | "Tell Hull what you want done." | Composer-style field inline: placeholder "What should the team do?". Enter sends. | First message sent. Onboarding closes and the Hull conversation opens with that turn. |
+| 3 Ask for work | "Tell Hull what you want done." | Composer-style field inline: placeholder "What should the team do?". Enter sends the message to the Hull conversation. | First message sent to Hull. Onboarding closes and the Hull conversation opens with that turn. |
 
 Seat choice is not a step. Agents create and size the seats the work needs ([sidebar.md](sidebar.md) Display only). Show it as one muted line under step 3 once a project exists: "Seats are set up for you based on the work." No picker, no generate button. If a later slice adds seat templates, it adds a row here.
 
@@ -62,6 +62,6 @@ Recommended owner: slice **04 UI and seat view** (screens and empty states), not
 Smallest increment, in this order, each one shippable:
 1. **Add project.** The page with step 1 live (reusing the existing picker and `create_project_from_root`), steps 2 and 3 shown but disabled with their hints, plus Skip setup and the picker-failed state. Replaces today's bare "No project open".
 2. **Connect provider.** Step 2 live using the existing provider connection options and connect outcome, with the connecting and failed states.
-3. **First work.** Step 3 inline field handing off to the Hull conversation.
+3. **First work.** Step 3 inline field sends the first ask to Hull, the primary surface.
 
 Evidence needed per increment: window-only light and dark frames at the candidate head for fresh, step done, picker or provider failure. Mark fixtures SIMULATED unless from a real fresh host.
