@@ -160,7 +160,7 @@ fn load_routine_held_delivery_row(
 
 fn persist_routine_held_resolution(
     transaction: &Transaction<'_>,
-    update: RoutineHeldResolutionUpdate<'_>,
+    update: &RoutineHeldResolutionUpdate<'_>,
 ) -> Result<(), StoreError> {
     if update.current_stage == update.next_stage.as_str() {
         let existing: CommitReceipt = update
@@ -357,7 +357,7 @@ pub(crate) fn reconcile_routine_held_delivery(
     };
     persist_routine_held_resolution(
         transaction,
-        RoutineHeldResolutionUpdate {
+        &RoutineHeldResolutionUpdate {
             project,
             delivery,
             current_stage: &row.stage,
@@ -1379,12 +1379,12 @@ mod tests {
         store: &Store,
         project: ProjectId,
         retirement: super::super::RetireHeldDeliveryInput,
-        receipt: CommitReceipt,
+        receipt: &CommitReceipt,
     ) {
         let before = store
             .events_after(project, super::super::EventCursor::ZERO, 100)
             .unwrap();
-        assert_eq!(store.retire_held_delivery(retirement).unwrap(), receipt);
+        assert_eq!(&store.retire_held_delivery(retirement).unwrap(), receipt);
         assert_eq!(
             store
                 .events_after(project, super::super::EventCursor::ZERO, 100)
@@ -1459,7 +1459,6 @@ mod tests {
             project,
             _permit: permit,
             operation_id,
-            delivery,
             binding,
             held_receipt,
             retirement: retire,
@@ -1476,7 +1475,7 @@ mod tests {
             &receipt,
         );
 
-        assert_retirement_event_replay(&store, project, retire, receipt.clone());
+        assert_retirement_event_replay(&store, project, retire, &receipt);
         assert_retired_intent_replay(&store, &operation, operation_id, binding);
     }
 
@@ -2130,7 +2129,7 @@ mod tests {
         created
     }
 
-    fn admit_routine_generate(fixture: &NewWorkRoutineFixture, created: CommitReceipt) {
+    fn admit_routine_generate(fixture: &NewWorkRoutineFixture, created: &CommitReceipt) {
         let operation = fixture.permit.as_ref();
         let admitted = fixture
             .store
@@ -2157,7 +2156,7 @@ mod tests {
             .unwrap();
         assert_eq!(terminal.stage, RoutineSendStage::GenerateAdmitted);
         assert_eq!(terminal.payload, RoutineSendPayload::Redacted);
-        assert_eq!(terminal.work_receipt, Some(created.clone()));
+        assert_eq!(terminal.work_receipt, Some((*created).clone()));
         assert_eq!(terminal.generate_receipt, Some(admitted.receipt.clone()));
         assert_eq!(
             fixture
@@ -2222,7 +2221,7 @@ mod tests {
     fn routine_new_work_stages_commit_and_replay_without_regression() {
         let fixture = new_work_routine_fixture();
         let created = create_routine_work(&fixture);
-        admit_routine_generate(&fixture, created);
+        admit_routine_generate(&fixture, &created);
     }
 
     struct RoutinePagesFixture {
