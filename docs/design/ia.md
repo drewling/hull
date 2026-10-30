@@ -4,7 +4,7 @@ Owner: design.designer. Source: GOAL.md and Tayo's direction of 2026-10-23. Refe
 
 **Whole screen first.** Before an implementer starts a new screen or a major change to one, the designer posts a one-page spec in `docs/design/screens/` as part of that slice. It covers the job, the one primary action, what is secondary or hidden, the type scale, the states, and a side-by-side crop against the closest reference. Specs build from the [shared patterns](patterns.md). At each slice acceptance, the designer runs one full-screen pass against the reference for every screen the slice touched and adds what it finds to the fix list in `missions/hull-v1/PROGRESS.md`. This is part of acceptance, not an extra gate.
 
-Specs: [Seat view](screens/seat-view.md), [Sidebar](screens/sidebar.md), [Hull](screens/hull.md).
+Specs: [Seat view](screens/seat-view.md), [Sidebar](screens/sidebar.md), [Hull](screens/hull.md), [Onboarding](screens/onboarding.md).
 
 ## Structure
 
