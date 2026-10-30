@@ -236,6 +236,15 @@ impl UserModelView {
         let Some(next) = next_user_model_tab_stop(current, backwards) else {
             return false;
         };
+        if self.failed
+            && self.shows_empty_import_action()
+            && ((current == UserModelTabStop::Update && !backwards)
+                || (current == UserModelTabStop::Import && backwards))
+        {
+            // The retained empty bundle draws Retry before its empty-state
+            // Import action. Let native traversal visit Retry in both directions.
+            return false;
+        }
         if current == UserModelTabStop::Import && !backwards {
             window.focus_next(cx);
             cx.notify();

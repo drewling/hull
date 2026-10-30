@@ -358,6 +358,64 @@ fn tab_skips_disabled_import_while_files_are_loading(test_cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+fn failed_empty_reload_keeps_retry_before_import_in_both_tab_directions(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            assert!(view.bundle.is_some(), "the empty model has loaded");
+            assert!(view.shows_empty_import_action());
+            view.failed = true;
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    let previous_selection = window.update(|_, cx| host.read(cx).view.read(cx).selection);
+    tab_past_update(&host, window);
+    window.update(|window, cx| {
+        let view = host.read(cx).view.read(cx);
+        assert!(view.failed);
+        assert!(!view.import_focus.is_focused(window));
+        assert!(!host.read(cx).after_view.is_focused(window));
+    });
+    press_enter(window);
+    wait_until(&host, window, |view| !view.loading && !view.failed);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.read(cx);
+        assert_ne!(view.selection, previous_selection, "Tab reached Retry");
+        assert!(!view.import_panel.picker_open);
+    });
+
+    let previous_selection = window.update(|window, cx| {
+        let previous_selection = host.read(cx).view.read(cx).selection;
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            view.failed = true;
+            view.import_focus.focus(window, cx);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        previous_selection
+    });
+    window.simulate_keystrokes("shift-tab");
+    press_enter(window);
+    wait_until(&host, window, |view| !view.loading && !view.failed);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.read(cx);
+        assert_ne!(
+            view.selection, previous_selection,
+            "Shift-Tab reached Retry"
+        );
+        assert!(!view.import_panel.picker_open);
+    });
+}
+
+#[gpui::test]
 fn tab_skips_unmounted_import_and_leaves_loading_state(test_cx: &mut gpui::TestAppContext) {
     let fixture = fixture();
     let (host, window) = open_page(test_cx, &fixture.data);

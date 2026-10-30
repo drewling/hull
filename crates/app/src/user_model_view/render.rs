@@ -531,6 +531,7 @@ impl UserModelView {
             let mut body = Vec::with_capacity(2);
             if self.failed {
                 body.push(self.render_reload_error(theme, cx));
+                body.push(render_stale_bundle_notice(theme));
             }
             body.push(
                 div()
@@ -558,12 +559,21 @@ impl UserModelView {
             );
             return body;
         };
-        let mut body = Vec::with_capacity(2 + bundle.evidence.episodes.len());
+        let mut body = Vec::with_capacity(3 + bundle.evidence.episodes.len());
         if self.failed {
             body.push(self.render_reload_error(theme, cx));
+            body.push(render_stale_bundle_notice(theme));
         }
         body.push(self.render_belief_list(bundle, revision, theme, window, cx));
         body.extend(self.render_evidence_list(bundle, theme, cx));
         body
     }
+}
+
+fn render_stale_bundle_notice(theme: &Theme) -> AnyElement {
+    div()
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_muted)
+        .child("Showing last loaded data.")
+        .into_any_element()
 }
