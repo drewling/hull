@@ -19,6 +19,27 @@ pub struct BeginRoutineSendInput {
     pub payload_version: u32,
     /// Deterministically serialized Runtime payload, including every stable child ID.
     pub payload_json: String,
+    /// Store-native child command identities and canonical input hashes, frozen with the payload.
+    pub bindings: RoutineSendBindings,
+}
+
+/// Route-specific Store transaction commitments frozen before side effects begin.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RoutineSendBindings {
+    /// Present only for the NewWork route, paired with `generate`.
+    pub create_work: Option<RoutineSendStageBinding>,
+    /// Present only for the ActiveTask message route. Its single atomic admission may record
+    /// either a Held receipt or a Generate receipt.
+    pub held: Option<RoutineSendStageBinding>,
+    /// Present only for the NewWork route after CreateWork has committed.
+    pub generate: Option<RoutineSendStageBinding>,
+}
+
+/// Stable command identity and canonical Store input hash for one stage.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RoutineSendStageBinding {
+    pub command_id: CommandId,
+    pub input_hash: String,
 }
 
 /// Persisted stage of a routine-send operation.
@@ -65,6 +86,9 @@ impl RoutineSendStage {
 pub(crate) struct RoutineSendStageGuard<'a> {
     pub operation_id: CommandId,
     pub payload_hash: &'a str,
+    pub command_id: CommandId,
+    pub input_hash: &'a str,
+    pub stage: RoutineSendStage,
 }
 
 /// Checks the immutable intent and advances it in the caller's transaction, alongside the
@@ -76,27 +100,34 @@ pub(crate) fn advance_routine_send(
     next_stage: RoutineSendStage,
     receipt: &CommitReceipt,
 ) -> Result<(), StoreError> {
-    let existing: Option<(String, String)> = transaction
+    let existing: Option<(String, String, String)> = transaction
         .query_row(
-            "SELECT payload_hash,stage FROM routine_send_operations
+            "SELECT payload_hash,stage,bindings_json FROM routine_send_operations
              WHERE operation_id=?1 AND project_id=?2",
             params![guard.operation_id.to_string(), project.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let Some((payload_hash, stage)) = existing else {
+    let Some((payload_hash, stage, bindings_json)) = existing else {
         return Err(StoreError::RoutineSendIntentNotFound);
     };
     if payload_hash != guard.payload_hash {
         return Err(StoreError::CommandPayloadConflict);
     }
-    let allowed = match (stage.as_str(), next_stage) {
-        ("intent_recorded", RoutineSendStage::WorkCreated)
-        | ("intent_recorded", RoutineSendStage::Held)
-        | ("intent_recorded", RoutineSendStage::GenerateAdmitted)
-        | ("work_created", RoutineSendStage::Held)
-        | ("work_created", RoutineSendStage::GenerateAdmitted)
-        | ("held", RoutineSendStage::GenerateAdmitted) => true,
+    if receipt.command_id != guard.command_id {
+        return Err(StoreError::CommandPayloadConflict);
+    }
+    validate_stage_binding(&serde_json::from_str(&bindings_json)?, guard)?;
+    let allowed = match (stage.as_str(), guard.stage, next_stage) {
+        ("intent_recorded", RoutineSendStage::WorkCreated, RoutineSendStage::WorkCreated)
+        | ("intent_recorded", RoutineSendStage::Held, RoutineSendStage::Held)
+        | ("intent_recorded", RoutineSendStage::Held, RoutineSendStage::GenerateAdmitted)
+        | (
+            "work_created",
+            RoutineSendStage::GenerateAdmitted,
+            RoutineSendStage::GenerateAdmitted,
+        )
+        | ("held", RoutineSendStage::Held, RoutineSendStage::GenerateAdmitted) => true,
         _ => false,
     };
     if !allowed {
@@ -152,25 +183,47 @@ pub(crate) fn validate_routine_send_stage(
     guard: RoutineSendStageGuard<'_>,
     allowed_stages: &[RoutineSendStage],
 ) -> Result<RoutineSendStage, StoreError> {
-    let row: Option<(String, String)> = transaction
+    let row: Option<(String, String, String)> = transaction
         .query_row(
-            "SELECT payload_hash,stage FROM routine_send_operations
+            "SELECT payload_hash,stage,bindings_json FROM routine_send_operations
              WHERE operation_id=?1 AND project_id=?2",
             params![guard.operation_id.to_string(), project.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let Some((stored_hash, stage)) = row else {
+    let Some((stored_hash, stage, bindings_json)) = row else {
         return Err(StoreError::RoutineSendIntentNotFound);
     };
     if stored_hash != guard.payload_hash {
         return Err(StoreError::CommandPayloadConflict);
     }
+    validate_stage_binding(&serde_json::from_str(&bindings_json)?, guard)?;
     let stage = RoutineSendStage::parse(&stage)?;
     if !allowed_stages.contains(&stage) {
         return Err(StoreError::InvalidRoutineSendIntent);
     }
     Ok(stage)
+}
+
+fn validate_stage_binding(
+    bindings: &RoutineSendBindings,
+    guard: RoutineSendStageGuard<'_>,
+) -> Result<(), StoreError> {
+    let binding = match guard.stage {
+        RoutineSendStage::WorkCreated => bindings.create_work.as_ref(),
+        RoutineSendStage::Held => bindings.held.as_ref(),
+        RoutineSendStage::GenerateAdmitted => bindings.generate.as_ref(),
+        RoutineSendStage::IntentRecorded => None,
+    }
+    .ok_or(StoreError::InvalidRoutineSendIntent)?;
+    if binding.command_id != guard.command_id || binding.input_hash != guard.input_hash {
+        return Err(StoreError::CommandPayloadConflict);
+    }
+    Ok(())
+}
+
+fn valid_input_hash(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// Authorized view of one immutable routine-send operation and its authoritative Store receipts.
@@ -181,6 +234,7 @@ pub struct RoutineSendIntent {
     pub payload_version: u32,
     pub payload_json: String,
     pub payload_hash: String,
+    pub bindings: RoutineSendBindings,
     pub stage: RoutineSendStage,
     /// Present after CreateWork commits; never means the lead received the request.
     pub work_receipt: Option<CommitReceipt>,
@@ -214,6 +268,7 @@ fn routine_send_record(
     payload_version: i64,
     payload_json: &str,
     payload_hash: &str,
+    bindings_json: &str,
     stage: &str,
     work_receipt_json: Option<&str>,
     held_receipt_json: Option<&str>,
@@ -228,6 +283,7 @@ fn routine_send_record(
             .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         payload_json: payload_json.to_owned(),
         payload_hash: payload_hash.to_owned(),
+        bindings: serde_json::from_str(bindings_json)?,
         stage: RoutineSendStage::parse(stage)?,
         work_receipt: work_receipt_json.map(serde_json::from_str).transpose()?,
         held_receipt: held_receipt_json.map(serde_json::from_str).transpose()?,
@@ -240,7 +296,7 @@ fn routine_send_record(
 }
 
 const ROUTINE_SEND_SELECT: &str = "SELECT operation_id,project_id,payload_version,payload_json,
-    payload_hash,stage,work_receipt_json,held_receipt_json,generate_receipt_json,
+    payload_hash,bindings_json,stage,work_receipt_json,held_receipt_json,generate_receipt_json,
     created_at,updated_at,sequence
     FROM routine_send_operations";
 
@@ -253,6 +309,7 @@ fn load_routine_send(
         String,
         String,
         i64,
+        String,
         String,
         String,
         String,
@@ -280,6 +337,7 @@ fn load_routine_send(
                     row.get(9)?,
                     row.get(10)?,
                     row.get(11)?,
+                    row.get(12)?,
                 ))
             },
         )
@@ -292,11 +350,12 @@ fn load_routine_send(
             &row.3,
             &row.4,
             &row.5,
-            row.6.as_deref(),
+            &row.6,
             row.7.as_deref(),
             row.8.as_deref(),
-            &row.9,
+            row.9.as_deref(),
             &row.10,
+            &row.11,
         )
     })
     .transpose()
@@ -313,16 +372,48 @@ impl Store {
     ) -> Result<RoutineSendIntent, StoreError> {
         let project = operation.project();
         let _operation_use = operation.enter(self, project)?;
+        let bindings_json = serde_json::to_string(&input.bindings)?;
+        let new_work_route = input.bindings.create_work.is_some()
+            && input.bindings.held.is_none()
+            && input.bindings.generate.is_some();
+        let active_task_route = input.bindings.create_work.is_none()
+            && input.bindings.held.is_some()
+            && input.bindings.generate.is_none();
         if input.payload_version != 1
             || input.payload_json.is_empty()
-            || input.payload_json.len() > MAX_ROUTINE_SEND_PAYLOAD_BYTES
+            || input.payload_json.len() + bindings_json.len() > MAX_ROUTINE_SEND_PAYLOAD_BYTES
             || !serde_json::from_str::<serde_json::Value>(&input.payload_json)?.is_object()
+            || !(new_work_route || active_task_route)
+            || [
+                input.bindings.create_work.as_ref(),
+                input.bindings.held.as_ref(),
+                input.bindings.generate.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|binding| !valid_input_hash(&binding.input_hash))
+            || (new_work_route
+                && input
+                    .bindings
+                    .create_work
+                    .as_ref()
+                    .map(|binding| binding.command_id)
+                    == input
+                        .bindings
+                        .generate
+                        .as_ref()
+                        .map(|binding| binding.command_id))
         {
             return Err(StoreError::InvalidRoutineSendIntent);
         }
         let hash = payload_hash(
             "routine_send.intent.v1",
-            &(project, input.payload_version, &input.payload_json),
+            &(
+                project,
+                input.payload_version,
+                &input.payload_json,
+                &bindings_json,
+            ),
         )?;
         let hash_text = hash.as_str();
         let version = i64::from(input.payload_version);
@@ -344,6 +435,7 @@ impl Store {
                 if existing.payload_version != input.payload_version
                     || existing.payload_hash != hash_text
                     || existing.payload_json != input.payload_json
+                    || existing.bindings != input.bindings
                 {
                     return Err(StoreError::CommandPayloadConflict);
                 }
@@ -360,17 +452,50 @@ impl Store {
             if operation_project.is_some() {
                 return Err(StoreError::CommandPayloadConflict);
             }
+            let child_command_ids = [
+                input.bindings.create_work.as_ref(),
+                input.bindings.held.as_ref(),
+                input.bindings.generate.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            .map(|binding| binding.command_id.to_string())
+            .collect::<Vec<_>>();
+            for child_command_id in child_command_ids {
+                let receipt_exists: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM receipts WHERE command_id=?1)",
+                    [&child_command_id],
+                    |row| row.get(0),
+                )?;
+                if receipt_exists {
+                    return Err(StoreError::CommandPayloadConflict);
+                }
+                let collision: bool = transaction.query_row(
+                    "SELECT EXISTS(
+                        SELECT 1 FROM routine_send_operations
+                        WHERE json_extract(bindings_json,'$.create_work.command_id')=?1
+                           OR json_extract(bindings_json,'$.held.command_id')=?1
+                           OR json_extract(bindings_json,'$.generate.command_id')=?1
+                     )",
+                    [&child_command_id],
+                    |row| row.get(0),
+                )?;
+                if collision {
+                    return Err(StoreError::CommandPayloadConflict);
+                }
+            }
             transaction.execute(
                 "INSERT INTO routine_send_operations(
-                    operation_id,project_id,payload_version,payload_json,payload_hash,stage,
+                    operation_id,project_id,payload_version,payload_json,payload_hash,bindings_json,stage,
                     created_at,updated_at
-                 ) VALUES(?1,?2,?3,?4,?5,'intent_recorded',?6,?6)",
+                 ) VALUES(?1,?2,?3,?4,?5,?6,'intent_recorded',?7,?7)",
                 params![
                     input.operation_id.to_string(),
                     project.to_string(),
                     version,
                     input.payload_json,
                     hash_text,
+                    bindings_json,
                     now,
                 ],
             )?;
@@ -433,12 +558,13 @@ impl Store {
                         row.get::<_, String>(3)?,
                         row.get::<_, String>(4)?,
                         row.get::<_, String>(5)?,
-                        row.get::<_, Option<String>>(6)?,
+                        row.get::<_, String>(6)?,
                         row.get::<_, Option<String>>(7)?,
                         row.get::<_, Option<String>>(8)?,
-                        row.get::<_, String>(9)?,
+                        row.get::<_, Option<String>>(9)?,
                         row.get::<_, String>(10)?,
-                        row.get::<_, i64>(11)?,
+                        row.get::<_, String>(11)?,
+                        row.get::<_, i64>(12)?,
                     ))
                 },
             )?;
@@ -448,7 +574,7 @@ impl Store {
                 records.truncate(limit);
             }
             let next_sequence = if has_more {
-                records.last().map(|row| row.11)
+                records.last().map(|row| row.12)
             } else {
                 None
             };
@@ -462,11 +588,12 @@ impl Store {
                         &row.3,
                         &row.4,
                         &row.5,
-                        row.6.as_deref(),
+                        &row.6,
                         row.7.as_deref(),
                         row.8.as_deref(),
-                        &row.9,
+                        row.9.as_deref(),
                         &row.10,
+                        &row.11,
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -483,6 +610,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Barrier};
     use tempfile::TempDir;
 
     fn intent(store: &Store, operation: &ProjectOperationRef, id: CommandId, text: &str) {
@@ -492,6 +620,13 @@ mod tests {
                     operation_id: id,
                     payload_version: 1,
                     payload_json: format!(r#"{{"request":"{text}"}}"#),
+                    bindings: RoutineSendBindings {
+                        held: Some(RoutineSendStageBinding {
+                            command_id: id,
+                            input_hash: "a".repeat(64),
+                        }),
+                        ..RoutineSendBindings::default()
+                    },
                 },
                 operation,
             )
@@ -533,6 +668,31 @@ mod tests {
                     operation_id: first,
                     payload_version: 1,
                     payload_json: r#"{"request":"changed"}"#.to_owned(),
+                    bindings: RoutineSendBindings {
+                        held: Some(RoutineSendStageBinding {
+                            command_id: first,
+                            input_hash: "a".repeat(64),
+                        }),
+                        ..RoutineSendBindings::default()
+                    },
+                },
+                &operation,
+            ),
+            Err(StoreError::CommandPayloadConflict)
+        ));
+        assert!(matches!(
+            store.begin_routine_send(
+                BeginRoutineSendInput {
+                    operation_id: first,
+                    payload_version: 1,
+                    payload_json: format!(r#"{{"request":"first"}}"#),
+                    bindings: RoutineSendBindings {
+                        held: Some(RoutineSendStageBinding {
+                            command_id: first,
+                            input_hash: "b".repeat(64),
+                        }),
+                        ..RoutineSendBindings::default()
+                    },
                 },
                 &operation,
             ),
@@ -542,8 +702,29 @@ mod tests {
         // A live sweep includes later inserts after its cursor, with no timestamp tie ambiguity.
         intent(&store, &operation, later, "later");
         let second_intent = store.get_routine_send(second, &operation).unwrap().unwrap();
+        let altered_stage = store.with_connection(|connection| {
+            let transaction = connection.transaction()?;
+            let result = validate_routine_send_stage(
+                &transaction,
+                project,
+                RoutineSendStageGuard {
+                    operation_id: second,
+                    payload_hash: &second_intent.payload_hash,
+                    command_id: later,
+                    input_hash: &"a".repeat(64),
+                    stage: RoutineSendStage::Held,
+                },
+                &[RoutineSendStage::IntentRecorded],
+            );
+            transaction.rollback()?;
+            result
+        });
+        assert!(matches!(
+            altered_stage,
+            Err(StoreError::CommandPayloadConflict)
+        ));
         let receipt = CommitReceipt {
-            command_id: CommandId::new(),
+            command_id: second,
             first_cursor: None,
             last_cursor: None,
             task: None,
@@ -559,6 +740,9 @@ mod tests {
                     RoutineSendStageGuard {
                         operation_id: second,
                         payload_hash: &second_intent.payload_hash,
+                        command_id: second,
+                        input_hash: &"a".repeat(64),
+                        stage: RoutineSendStage::Held,
                     },
                     RoutineSendStage::GenerateAdmitted,
                     &receipt,
@@ -567,6 +751,15 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+        intent(&store, &operation, second, "second");
+        assert_eq!(
+            store
+                .get_routine_send(second, &operation)
+                .unwrap()
+                .unwrap()
+                .stage,
+            RoutineSendStage::GenerateAdmitted
+        );
         let second_page = store
             .list_unresolved_routine_sends(Some(cursor), 2, &operation)
             .unwrap();
@@ -600,5 +793,61 @@ mod tests {
             store.get_routine_send(first, &foreign_operation),
             Err(StoreError::InvalidOperationPermit)
         ));
+
+        let collision = store.begin_routine_send(
+            BeginRoutineSendInput {
+                operation_id: CommandId::new(),
+                payload_version: 1,
+                payload_json: r#"{"request":"another operation"}"#.to_owned(),
+                bindings: RoutineSendBindings {
+                    held: Some(RoutineSendStageBinding {
+                        command_id: first,
+                        input_hash: "a".repeat(64),
+                    }),
+                    ..RoutineSendBindings::default()
+                },
+            },
+            &operation,
+        );
+        assert!(matches!(collision, Err(StoreError::CommandPayloadConflict)));
+    }
+
+    #[test]
+    fn concurrent_exact_routine_intent_retries_return_one_frozen_record() {
+        let directory = TempDir::new().unwrap();
+        let store = Store::open(directory.path().join("routine-send.sqlite3")).unwrap();
+        let project = ProjectId::new();
+        store
+            .create_project(CommandId::new(), project, "routine project")
+            .unwrap();
+        let operation_id = CommandId::new();
+        let child_command_id = CommandId::new();
+        let input = BeginRoutineSendInput {
+            operation_id,
+            payload_version: 1,
+            payload_json: r#"{"request":"same frozen request"}"#.to_owned(),
+            bindings: RoutineSendBindings {
+                held: Some(RoutineSendStageBinding {
+                    command_id: child_command_id,
+                    input_hash: "c".repeat(64),
+                }),
+                ..RoutineSendBindings::default()
+            },
+        };
+        let barrier = Arc::new(Barrier::new(2));
+        let results = [0, 1].map(|_| {
+            let store = store.clone();
+            let barrier = Arc::clone(&barrier);
+            let input = input.clone();
+            std::thread::spawn(move || {
+                let permit = store.begin_project_operation(project).unwrap();
+                barrier.wait();
+                store.begin_routine_send(input, permit.as_ref()).unwrap()
+            })
+        });
+        let [left_handle, right_handle] = results;
+        let left = left_handle.join().unwrap();
+        let right = right_handle.join().unwrap();
+        assert_eq!(left, right);
     }
 }

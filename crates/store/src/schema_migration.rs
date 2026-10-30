@@ -570,6 +570,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
                  payload_version INTEGER NOT NULL CHECK(payload_version > 0),
                  payload_json TEXT NOT NULL,
                  payload_hash TEXT NOT NULL,
+                 bindings_json TEXT NOT NULL,
                  stage TEXT NOT NULL CHECK(stage IN
                     ('intent_recorded','work_created','held','generate_admitted')),
                  work_receipt_json TEXT,
