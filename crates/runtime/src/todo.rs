@@ -92,6 +92,20 @@ impl Runtime {
         .await
     }
 
+    pub(super) async fn seat_todo_plan_for_project_lead(
+        &self,
+        run: hull_core::RunId,
+        fence: OwnerFence,
+        project: hull_core::ProjectId,
+        target_seat: hull_core::SeatId,
+    ) -> Result<hull_core::TodoPlan, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| {
+            store.get_seat_todo_plan_for_project_lead(run, fence, project, target_seat)
+        })
+        .await
+    }
+
     /// Reads multiple saved plans for a project authorized by the local host.
     ///
     /// Results are returned in the same order as `seats`; membership or malformed-plan errors
