@@ -58,7 +58,6 @@ use hull_runtime::{
     CommandReceipt, ConfiguredRouteSummary, HostProviderRouteSettings, ProjectEventSubscription,
     ProjectListChangePage, ProjectListEventSubscription, ProjectListPage, ProjectListSnapshot,
     ProviderUsageSnapshot, ProvisionalOutput, Runtime, RuntimeCommand, RuntimeError,
-    open_host_runtime,
 };
 use hull_runtime::{CreateWorkInput, StoreError};
 pub(crate) use project_contexts::ProjectRecoveryIssue;
