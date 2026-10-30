@@ -980,6 +980,9 @@ fn render_turn_status(
 
     Some(
         div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::SM))
             .when(
                 turn.state == HostConversationTurnState::Pending && !local_error,
                 |this| {
