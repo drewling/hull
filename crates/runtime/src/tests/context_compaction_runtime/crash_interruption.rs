@@ -79,10 +79,11 @@ async fn checkpoint_written_before_admission_is_ignored_after_process_restart() 
     );
 
     let calls = Arc::new(AtomicUsize::new(0));
+    let observed_requests = Arc::new(Mutex::new(Vec::new()));
     let (reopened, tool_calls, _count_mode) = compaction_runtime_with_tool(
         root.path(),
         calls.clone(),
-        Arc::new(Mutex::new(Vec::new())),
+        observed_requests.clone(),
         None,
         None,
         false,
@@ -100,11 +101,14 @@ async fn checkpoint_written_before_admission_is_ignored_after_process_restart() 
         .path()
         .join("artifacts")
         .join(format!("seats/{project}/{seat}/continuity"));
-    assert_eq!(
-        std::fs::read_dir(continuity).unwrap().count(),
-        1,
-        "the interrupted checkpoint artifact remains unreferenced"
+    let mut orphan_files = std::fs::read_dir(&continuity).unwrap();
+    let orphan_path = orphan_files.next().unwrap().unwrap().path();
+    assert!(
+        orphan_files.next().is_none(),
+        "only the crash artifact exists"
     );
+    let orphan: context_compaction::SummaryCheckpoint =
+        serde_json::from_slice(&std::fs::read(orphan_path).unwrap()).unwrap();
 
     reopened
         .submit(RuntimeCommand::RetryInterrupted {
@@ -140,6 +144,15 @@ async fn checkpoint_written_before_admission_is_ignored_after_process_restart() 
         std::fs::read_dir(continuity).unwrap().count(),
         1,
         "the interrupted checkpoint artifact remains unreferenced after retry"
+    );
+    assert!(
+        !observed_requests
+            .lock()
+            .unwrap()
+            .iter()
+            .flatten()
+            .any(|message| message == &orphan.summary),
+        "the unadmitted checkpoint summary is not included in retry provider requests"
     );
     assert_eq!(
         calls.load(Ordering::SeqCst),
