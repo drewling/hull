@@ -200,9 +200,10 @@ impl AppShell {
             self.project_event_progress.applied_cursor(),
         );
         let completion_applied = selection_is_current
-            && self.project_home.as_mut().is_some_and(|model| {
-                model.apply_sections(outcome, apply_home_projection)
-            });
+            && self
+                .project_home
+                .as_mut()
+                .is_some_and(|model| model.apply_sections(outcome, apply_home_projection));
         tracing::info!(
             selection_is_current,
             completion_applied,

@@ -270,11 +270,20 @@ mod tests {
             traversal.set_parent(sibling_index, seats);
 
             assert_eq!(traversal.tree_target(seats_index, "right"), Some(pod_index));
-            assert_eq!(traversal.tree_target(pod_index, "right"), Some(seat_position));
-            assert_eq!(traversal.tree_target(seat_position, "left"), Some(pod_index));
+            assert_eq!(
+                traversal.tree_target(pod_index, "right"),
+                Some(seat_position)
+            );
+            assert_eq!(
+                traversal.tree_target(seat_position, "left"),
+                Some(pod_index)
+            );
             assert_eq!(traversal.tree_target(seat_position, "right"), None);
             assert_eq!(traversal.tree_target(sibling_index, "right"), None);
-            assert_eq!(traversal.tree_target(seat_position, "home"), Some(seats_index));
+            assert_eq!(
+                traversal.tree_target(seat_position, "home"),
+                Some(seats_index)
+            );
             assert_eq!(
                 traversal.tree_target(seat_position, "end"),
                 Some(sibling_index)
