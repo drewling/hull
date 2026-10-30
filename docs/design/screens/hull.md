@@ -25,7 +25,6 @@ Build target: [seat-view chat](seat-view.md) without seat chrome. References are
 
 Unsent drafts and transcript survive the supported restart path. Visual and live-provider acceptance are tracked in Slice 04 progress, not implied by this spec.
 
-<<<<<<< HEAD
 ## Attach and paste (composer)
 
 Closest gap to Claude Code Desktop and ChatGPT, which both take images, PDFs and files. Spec only, no runtime support claimed: the composer cannot attach anything today, and what the Runtime accepts (types, size limit, how the model receives them) decides what ships. Show only what Runtime can carry, never an attach button that silently drops files.
@@ -44,7 +43,7 @@ Closest gap to Claude Code Desktop and ChatGPT, which both take images, PDFs and
 - **States.** Reading shows the loader on the chip. Disconnected or model unavailable keeps chips and says so in the existing notice line.
 - **Reference.** zeron `crates/ui/src/composer/chip.rs` and `attachments.rs` (chip kinds, size limit, staged file). Learn pattern only, no code copied.
 - **Annotated crop.** REAL Zeron composer with wrapping image chips, annotated: `~/.jcode/scratch/sbs/attach-annotated.png`. The earlier SIMULATED mock at `~/.jcode/scratch/attach/composer-attach-annotated.png` is superseded.
-=======
+
 ## Running turn (spec for the streaming PR)
 
 Annotated crop on real Zeron frames: `~/.jcode/scratch/sbs/chat-running-annotated.png` (streaming-keyboard and attachment-wrap). Hull has no producer yet, so these are targets, not shipped behavior. Existing words only.
@@ -95,7 +94,6 @@ Annotated crop on real Zeron frames (context-usage): `~/.jcode/scratch/sbs/conte
 - **Frames.** Normal, nearing, nearly full, not reported, each light and dark, plus one focused with the tooltip, and the divider in a transcript.
 
 Copy is final from product-partner (04:29Z): "Context compacted", "Latest completed report", "Context nearing limit", "Context nearly full", "Context usage not reported yet". "Context window" follows Zeron.
->>>>>>> origin/design-designer/onboarding-values
 
 ## Later, when routing exists
 
