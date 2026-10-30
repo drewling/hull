@@ -8,6 +8,7 @@ use hull_core::{
 
 use super::DecisionsView;
 use crate::{
+    composer_pill::Listener,
     keymap::{ActionId, KeymapState},
     theme::Theme,
     voice_controls::{VoiceControlHandlers, VoiceControlState, render_voice_controls},
@@ -197,6 +198,37 @@ impl DecisionsView {
             .try_global::<crate::voice_preferences::VoicePreferences>()
             .is_none_or(|preferences| preferences.hold_to_talk);
         let (state, status) = self.answer_voice_control_status();
+        let hold_press: Option<Listener> = if hold_to_talk_enabled {
+            Some(Rc::new(cx.listener(|this, _, _, cx| {
+                if cx
+                    .try_global::<crate::voice_preferences::VoicePreferences>()
+                    .is_none_or(|preferences| preferences.hold_to_talk)
+                    && !this.inbox_voice.dictate_pending
+                {
+                    this.inbox_voice.dictate_pending = true;
+                    this.inbox_voice.dictate_generation =
+                        this.inbox_voice.dictate_generation.wrapping_add(1);
+                    let generation = this.inbox_voice.dictate_generation;
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            if this.inbox_voice.dictate_pending
+                                && this.inbox_voice.dictate_generation == generation
+                            {
+                                this.inbox_voice.dictate_pending = false;
+                                this.inbox_voice.dictate_hold_active = true;
+                                this.record_answer(cx);
+                            }
+                        });
+                    })
+                    .detach();
+                }
+            })))
+        } else {
+            None
+        };
         let handlers = VoiceControlHandlers {
             record: Some(Rc::new(
                 cx.listener(|this, _, _, cx| this.record_answer(cx)),
@@ -208,35 +240,7 @@ impl DecisionsView {
                 this.cancel_answer_recording(cx);
             }))),
             discard: None,
-            hold_press: hold_to_talk_enabled.then(|| {
-                Rc::new(cx.listener(|this, _, _, cx| {
-                    if cx
-                        .try_global::<crate::voice_preferences::VoicePreferences>()
-                        .is_none_or(|preferences| preferences.hold_to_talk)
-                        && !this.inbox_voice.dictate_pending
-                    {
-                        this.inbox_voice.dictate_pending = true;
-                        this.inbox_voice.dictate_generation =
-                            this.inbox_voice.dictate_generation.wrapping_add(1);
-                        let generation = this.inbox_voice.dictate_generation;
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor()
-                                .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
-                                .await;
-                            let _ = this.update(cx, |this, cx| {
-                                if this.inbox_voice.dictate_pending
-                                    && this.inbox_voice.dictate_generation == generation
-                                {
-                                    this.inbox_voice.dictate_pending = false;
-                                    this.inbox_voice.dictate_hold_active = true;
-                                    this.record_answer(cx);
-                                }
-                            });
-                        })
-                        .detach();
-                    }
-                }))
-            }),
+            hold_press,
             hold_release: Some(Rc::new(cx.listener(|this, _, _, cx| {
                 if this.inbox_voice.dictate_pending {
                     this.inbox_voice.dictate_pending = false;

@@ -12,7 +12,7 @@ use crate::{shell::runtime_data::VoiceTaskError, voice_controls::VoiceControlSta
 const MAX_RECORDING: Duration = Duration::from_secs(30);
 const MONITOR_INTERVAL: Duration = Duration::from_millis(250);
 const MODEL_AVAILABILITY_POLL_INTERVAL: Duration = Duration::from_secs(2);
-const MODEL_MISSING_MESSAGE: &str = crate::voice_controls::MODEL_MISSING_MESSAGE;
+pub(super) const MODEL_MISSING_MESSAGE: &str = crate::voice_controls::MODEL_MISSING_MESSAGE;
 pub(super) const MODEL_MISSING_TOOLTIP: &str = crate::voice_controls::MODEL_MISSING_TOOLTIP;
 
 #[derive(Clone, Copy, Debug)]
