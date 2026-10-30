@@ -2,7 +2,7 @@ use hull_core::{AttemptId, EffectId, RunId, ToolCallId};
 use std::sync::Mutex;
 use tokio::sync::broadcast;
 
-const TOOL_CALL_EVENT_CAPACITY: usize = 128;
+pub(super) const TOOL_CALL_EVENT_CAPACITY: usize = 128;
 
 /// Lifecycle boundary for one provider-proposed tool call.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

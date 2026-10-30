@@ -363,8 +363,8 @@ impl Drop for ToolActivityRunGuard {
 #[cfg(test)]
 mod tests {
     use super::{
-        TOOL_CALL_EVENT_CAPACITY, ToolActivityPhase, ToolActivityRegistry, ToolCallActivityOutcome,
-        ToolCallActivityStage,
+        ToolActivityPhase, ToolActivityRegistry, ToolCallActivityOutcome, ToolCallActivityStage,
+        call_events::TOOL_CALL_EVENT_CAPACITY,
     };
     use hull_core::{AttemptId, EffectId, RunId, ToolCallId};
     use std::sync::Arc;
