@@ -232,7 +232,10 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
         assert!(!shell.project_list_error);
     });
     window.update(|window, _| {
-        assert_rendered_accessibility_labels(window, &["Inbox", "Settings and shortcuts"]);
+        assert_rendered_accessibility_labels(
+            window,
+            &["Inbox, count unknown", "Settings and shortcuts"],
+        );
     });
 
     window.update(|window, cx| {
@@ -275,7 +278,7 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
         assert_rendered_accessibility_labels(
             window,
             &[
-                "Inbox",
+                "Inbox, count unknown",
                 "Settings and shortcuts",
                 "Project Existing project",
             ],
@@ -326,7 +329,10 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
         window.draw(cx).clear(cx);
     });
     window.update(|window, _| {
-        assert_rendered_accessibility_labels(window, &["Inbox", "Settings and shortcuts"]);
+        assert_rendered_accessibility_labels(
+            window,
+            &["Inbox, count unknown", "Settings and shortcuts"],
+        );
     });
 
     window.update(|window, cx| {
@@ -356,7 +362,10 @@ fn empty_host_shows_no_project_after_list_load_but_keeps_load_errors_visible(
         assert!(!shell.project_list_error);
     });
     window.update(|window, _| {
-        assert_rendered_accessibility_labels(window, &["Inbox", "Settings and shortcuts"]);
+        assert_rendered_accessibility_labels(
+            window,
+            &["Inbox, count unknown", "Settings and shortcuts"],
+        );
     });
 }
 
