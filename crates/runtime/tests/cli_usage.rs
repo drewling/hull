@@ -140,6 +140,7 @@ fn assert_usage_records(first: &Value, last: &Value) {
 fn assert_usage_text(text: &str, continuation: &str) {
     for expected in [
         "Older versions saved omitted cache counts as zero",
+        "legacy zero values cannot be distinguished",
         "Cost estimates treat omitted cache counters as zero",
         "not an invoice",
         "historical-catalog",
