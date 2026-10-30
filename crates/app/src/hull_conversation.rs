@@ -1148,7 +1148,7 @@ mod tests {
         let (host, window) = test_cx.add_window_view(|window, cx| {
             let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
             view.update(cx, |view, _| {
-                view.load_task.take();
+                drop(view.load_task.take());
                 view.history_load = HistoryLoad::Ready;
                 view.turns.push(HostConversationTurn {
                     command_id: command,
