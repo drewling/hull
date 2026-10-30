@@ -613,6 +613,8 @@ fn schema_36_migrates_staged_writes_with_undo_marker() {
              DROP TABLE host_conversation_turns;
              DROP INDEX manual_compact_caller_requests_by_seat;
              DROP TABLE manual_compact_caller_requests;
+             DROP TABLE routine_send_command_reservations;
+             DROP TABLE routine_send_operations;
              PRAGMA user_version=36;",
         )
         .unwrap();
