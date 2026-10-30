@@ -1205,6 +1205,28 @@ mod tests {
         assert_eq!(delta["costs"][0]["micros"], 15);
     }
 
+    #[test]
+    fn pipe_usage_delta_omits_counters_when_the_previous_value_is_unknown() {
+        let before = json!({
+            "availability": "available",
+            "value": {
+                "tokens": {"input": 4, "output": 2, "cache_read": null}
+            }
+        });
+        let after = json!({
+            "availability": "available",
+            "value": {
+                "tokens": {"input": 7, "output": 3, "cache_read": 5}
+            }
+        });
+
+        let delta = usage_delta(&before, &after);
+
+        assert_eq!(delta["tokens"]["input"], 3);
+        assert_eq!(delta["tokens"]["output"], 1);
+        assert!(delta["tokens"].get("cache_read").is_none());
+    }
+
     #[tokio::test]
     async fn routine_commands_create_list_run_now_and_pause() {
         use hull_core::{MissedRunPolicy, PinnedRoutineWork, Recurrence, RoutineRevision};
