@@ -609,6 +609,8 @@ fn schema_36_migrates_staged_writes_with_undo_marker() {
             "ALTER TABLE staged_writes DROP COLUMN undo_unavailable_round_id;
              DROP TABLE host_conversation_draft;
              DROP TABLE host_conversation_turns;
+             DROP INDEX manual_compact_caller_requests_by_seat;
+             DROP TABLE manual_compact_caller_requests;
              PRAGMA user_version=36;",
         )
         .unwrap();
