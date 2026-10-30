@@ -16,6 +16,7 @@ Inbox Refresh now sits in the header's right slot as a ghost icon with a tooltip
 
 Loader 2 replaces the composer start spinner and renders truthful transcript Working/tool activity from the Runtime contract. At `34dc3074`, strict App Clippy and full tests passed in default (376 passed, one ignored) and offscreen-capture (377 passed, one ignored) builds. Designer and reviewer accepted simulated production-consumer light/dark, narrow, reduced-motion and finish geometry evidence in PR #864 comment 6496526452. Static contrast is above 3:1 in both themes and synthetic Finished preserves transcript position. These frames do not prove actual terminal projection/history refresh, composer-start visuals, native motion smoothness, or provider/tool execution. The isolated real `hi` attempt failed at the provider HTTP-response boundary. Normal integration of newer main retains Inbox editor Tab bindings in centralized startup setup; integration checks remain pending. PR #864 stays draft, with standalone demo and earlier rejected captures stale.
 
+<<<<<<< HEAD
 1. Designer: side-by-side comparison of every screen against its closest reference (ChatGPT, Claude Code, Zeron, Zed and the rest of the reference folder), with the biggest gaps ranked and owned. The 2026-10-30 defect list (14 items, routed by queue) is the starting point.
 2. Owners fix the top gaps per screen, with light and dark captures. The last raw radius (`hull_conversation.rs:267`) rides along in an existing PR.
 3. Refresh the README screenshots, then run the click-through and review.
@@ -190,3 +191,28 @@ Focus order from source: Settings gear and project header row, New project, proj
 | `composer_pill.rs` chips (model, effort etc.) | `tab_stop(false)` with wrapper focus, ok, hover only the kit ghost, text_muted at rest | check hover frame |
 
 Already good: seat rows (tooltip, keyboard ring), rail rows (focusable, tooltips), project actions button (tooltip, group hover), composer send and routine buttons (tooltips).
+=======
+1. Refresh the README screenshots for sidebar, Inbox, learned, and composer from the running app.
+2. Apply remaining radius-list items by owner, then run the Slice 11 click-through and review.
+
+### Running defect list from existing captures (designer, 2026-10-30)
+
+Graded by viewing existing window-only captures in `~/.jcode/scratch`. I did not run or capture the app. Each frame is named with its head or folder, and a defect needs a recheck at the current head before it is fixed if the frame is old. Light was viewed for every screen. Dark was viewed for project home only.
+
+| # | Screen | Defect | Frame | Suggested owner |
+|---|---|---|---|---|
+| 1 | Sidebar, every screen | Settings icon is a text glyph, smaller and fainter than the Hull and Inbox icons. Fixed on ui-impl's branch, not on main. | `hull-compact-proof-qa-20261030b/model-check/composer.png`, `learned-evidence-focus-20261029/exact-head-light/focus-06.png` | ui-impl (ships with the sidebar PR) |
+| 2 | Sidebar footer | Provider chips at the bottom are clipped at the sidebar edge ("anthropic-main -", "openai-ma"). | `hull-compact-proof-qa-20261030b/model-check/composer.png` | ui-impl |
+| 3 | Project home | Seat rows have ragged columns. Seat names start at a different x because the status chips have different widths. Give the chip a fixed width or put the name first. | same frame | ui-impl |
+| 4 | Project home | Active work rows repeat "Scope unavailable, 1 pending obligation, No recorded running seats" on every row. Show it once as a section note, keep rows to title and status. | same frame | ui-impl |
+| 5 | Project home | The Builder seat appears in Seats and again in Seat plans with the same Stale chip. Link one to the other or drop the duplicate chip. | same frame | ui-impl |
+| 6 | Inbox | The "K/J move, H snooze" hint sits on the tab baseline and reads as a fourth tab. Move it to the list footer or the detail footer. | `inbox-refresh-c379f7bb/inbox-refresh-settled.png` | ui-impl-2 |
+| 7 | Inbox detail | The Record button touches the pinned footer bar. Add bottom padding so the last control clears it. | same frame | ui-impl-2 |
+| 8 | Learned | Breadcrumb ends in a dangling chevron after the project name. | `learned-evidence-focus-20261029/exact-head-light/focus-06.png` | core-impl-3 |
+| 9 | Learned | "Update now" is a disabled outlined button with grey text. Disabled state needs the same weight as other disabled buttons and the reason beside it should come first. | same frame | core-impl-3 |
+| 10 | Learned | "Show all 5" is indented differently from the rows above it. Align it to the row text edge. | same frame | core-impl-3 |
+| 11 | Settings, Shortcuts | "Open keymap file" is plain text and does not look clickable. Give it the ghost button treatment. | `ui-impl-compact-settings/settings.png` | ui-impl |
+| 12 | Routines | Empty state has its only action ("New routine") far at the top right. Add the same action under the empty message. Frame is old (Oct 27), recheck first. | `sc/n-sw2/t11-routines.png` | core-impl-2 |
+| 13 | Sidebar, dark | The Hull row has no icon in dark while light shows the chat icon. Frame is old, recheck at the current head. | `hull-d706bb52/dark/project-dark.png` | ui-impl |
+| 14 | Coverage gap | No dark capture exists for Inbox, learned, composer, routines or settings. Owners must supply dark frames at the exact head at the Slice 11 click-through. | none | core-qa, ui-impl-2 |
+>>>>>>> origin/design-designer/slice11-list
