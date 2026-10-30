@@ -11,6 +11,11 @@ use crate::{shell::runtime_data::VoiceTaskError, voice_controls::VoiceControlSta
 
 const MAX_RECORDING: Duration = Duration::from_secs(30);
 const MONITOR_INTERVAL: Duration = Duration::from_millis(250);
+const MODEL_AVAILABILITY_POLL_INTERVAL: Duration = Duration::from_secs(2);
+const MODEL_MISSING_MESSAGE: &str =
+    "The local voice model is not installed. Install it with `hull voice install`.";
+pub(super) const MODEL_MISSING_TOOLTIP: &str =
+    "No voice model installed. Install it with `hull voice install`.";
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum SeatVoiceState {
@@ -125,6 +130,9 @@ impl SeatView {
     }
 
     pub(super) fn begin_voice_capture(&mut self, cx: &mut Context<Self>) {
+        if self.voice_model_missing {
+            return;
+        }
         if !matches!(
             self.voice_state,
             SeatVoiceState::Idle | SeatVoiceState::Failed
@@ -200,13 +208,52 @@ impl SeatView {
                             this.finish_cancelled_voice_start(attempt, cx);
                         } else if matches!(this.voice_state, SeatVoiceState::Starting) {
                             this.voice_state = SeatVoiceState::Failed;
+                            let model_missing = is_model_missing(&error);
+                            let start_availability_watch =
+                                model_missing && !this.voice_model_missing;
+                            this.voice_model_missing = model_missing;
                             this.voice_context = None;
                             this.composer_error = Some(voice_error_message(&error));
+                            if start_availability_watch {
+                                this.watch_for_voice_model(cx);
+                            }
                         } else {
                             return;
                         }
                         cx.notify();
                     });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn watch_for_voice_model(&self, cx: &mut Context<Self>) {
+        let data = self.data.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(MODEL_AVAILABILITY_POLL_INTERVAL)
+                    .await;
+                let assets_present = data.voice_model_assets_present().await.unwrap_or(false);
+                let still_waiting = this
+                    .update(cx, |this, cx| {
+                        if !this.voice_model_missing {
+                            return false;
+                        }
+                        if assets_present {
+                            this.voice_model_missing = false;
+                            if this.composer_error.as_deref() == Some(MODEL_MISSING_MESSAGE) {
+                                this.composer_error = None;
+                            }
+                            cx.notify();
+                            return false;
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !still_waiting {
+                    break;
                 }
             }
         })
@@ -296,7 +343,14 @@ impl SeatView {
                         Err(error) => {
                             this.voice_context = None;
                             this.voice_state = SeatVoiceState::Failed;
+                            let model_missing = is_model_missing(&error);
+                            let start_availability_watch =
+                                model_missing && !this.voice_model_missing;
+                            this.voice_model_missing = model_missing;
                             this.composer_error = Some(voice_error_message(&error));
+                            if start_availability_watch {
+                                this.watch_for_voice_model(app);
+                            }
                         }
                     }
                     app.notify();
@@ -419,7 +473,7 @@ fn transcription_completion_is_current(
 
 fn voice_error_message(error: &VoiceTaskError) -> String {
     match error {
-        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelMissing) => "The local voice model is not installed. Install it before recording.".to_owned(),
+        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelMissing) => MODEL_MISSING_MESSAGE.to_owned(),
         VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelUnavailable) => "The local voice model is unavailable. Check the installation and try again.".to_owned(),
         VoiceTaskError::Operation(hull_runtime::VoiceOperationError::MicrophoneUnavailable) => "Microphone access or the input device is unavailable. Check system permission and try again.".to_owned(),
         VoiceTaskError::Operation(hull_runtime::VoiceOperationError::Busy) => "Another voice session is already active. Cancel it before recording again.".to_owned(),
@@ -427,6 +481,13 @@ fn voice_error_message(error: &VoiceTaskError) -> String {
         VoiceTaskError::Operation(hull_runtime::VoiceOperationError::Cancelled) => "Recording was cancelled. Your typed text is unchanged.".to_owned(),
         _ => "Voice capture or local transcription failed. Your typed text is unchanged. Try again.".to_owned(),
     }
+}
+
+fn is_model_missing(error: &VoiceTaskError) -> bool {
+    matches!(
+        error,
+        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelMissing)
+    )
 }
 
 #[cfg(test)]

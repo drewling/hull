@@ -2,13 +2,13 @@ use gpui::{
     AnyElement, ClickEvent, FocusHandle, KeyDownEvent, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::{
-    Disableable, IconName, Sizable,
+    Disableable, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
 };
 
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
-    theme::{COMPOSER_ACTION_SIZE, CONTROL_RADIUS, META_SIZE, Theme, spacing},
+    theme::{COMPOSER_ACTION_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, Theme, spacing},
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -367,7 +367,22 @@ fn render_recording_controls(
     props: &VoiceControlProps<'_>,
     status: Option<String>,
 ) -> Vec<AnyElement> {
-    render_cancel_control(props, true)
+    let indicator = div()
+        .id(format!("{}.voice-recording-indicator", props.id_prefix))
+        .size(px(COMPOSER_ACTION_SIZE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .border_1()
+        .border_color(props.theme.accent)
+        .rounded(px(CONTROL_RADIUS))
+        .text_color(props.theme.accent)
+        .role(gpui::Role::Status)
+        .accessibility_label("Recording")
+        .child(Icon::new(IconName::Mic).size(px(ICON_SIZE_SM)))
+        .into_any_element();
+    std::iter::once(indicator)
+        .chain(render_cancel_control(props, true))
         .into_iter()
         .chain(
             status
