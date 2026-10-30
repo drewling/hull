@@ -1,5 +1,8 @@
 use gpui::{Context, FontWeight, IntoElement, Window, div, prelude::*, px};
-use gpui_component::button::Button;
+use gpui_component::{
+    IconName, Sizable,
+    button::{Button, ButtonVariants},
+};
 use hull_core::{
     AwayInterval, AwayIntervalId, AwayPolicy, BriefingCursor, BriefingItem, BriefingKind,
     EventCursor, PresenceMode, SetPresenceInput,
@@ -8,9 +11,10 @@ use hull_runtime::DecisionReadContext;
 
 use crate::{
     away_footer::AwayFooterStatus,
+    components::{empty_state_title_only, error_state, loading_state},
     theme::{
-        BODY_SIZE, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, PROJECT_HOME_MAX_WIDTH, Theme,
-        spacing,
+        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, INBOX_DECISION_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE,
+        PAGE_TITLE_SIZE, Theme, spacing,
     },
 };
 
@@ -312,15 +316,15 @@ impl AppShell {
             let succeeded = result.is_ok();
             let _ = weak.update(cx, |shell, cx| {
                 if let Err(error) = result {
-                    shell.away.status_error = Some(format!(
-                        "Away mode could not be changed: {error}. Current status is being refreshed."
-                    ));
+                    tracing::warn!(%error, "could not change Away mode; refreshing status");
+                    shell.away.status_error = Some(
+                        "Away mode could not be changed. Current status is being refreshed."
+                            .to_owned(),
+                    );
                 }
-                shell.away.record_presence_change(
-                    requested_mode,
-                    succeeded,
-                    navigation_generation,
-                );
+                shell
+                    .away
+                    .record_presence_change(requested_mode, succeeded, navigation_generation);
                 shell.away.presence_work = PresenceWorkState::LoadingPolicy;
                 shell.fetch_away_policy(data.clone(), true, cx);
                 cx.notify();
@@ -369,8 +373,8 @@ impl AppShell {
                     Err(error) => {
                         shell.away.clear_return_intent();
                         shell.away.policy = None;
-                        shell.away.status_error =
-                            Some(format!("Away status is unavailable: {error}"));
+                        tracing::warn!(%error, "could not load Away status");
+                        shell.away.status_error = Some("Away status is unavailable.".to_owned());
                     }
                 }
                 cx.notify();
@@ -581,6 +585,8 @@ impl AppShell {
                 .child(
                     Button::new("away-briefing-dismiss")
                         .label("Done")
+                        .small()
+                        .ghost()
                         .on_click({
                             let weak = shell.clone();
                             move |_, window, cx| {
@@ -595,7 +601,7 @@ impl AppShell {
             let returned = interval.ended.map(|end| {
                 format!(
                     "Returned {}",
-                    end.returned_at.as_utc().format("%Y-%m-%d %H:%M UTC")
+                    crate::format::local_month_day_time(end.returned_at)
                 )
             });
             content = content.child(
@@ -604,7 +610,7 @@ impl AppShell {
                     .text_color(theme.text_muted)
                     .child(format!(
                         "Away since {}",
-                        interval.started_at.as_utc().format("%Y-%m-%d %H:%M UTC")
+                        crate::format::local_month_day_time(interval.started_at)
                     ))
                     .when_some(returned, |row, returned| row.child(" · ").child(returned)),
             );
@@ -616,7 +622,7 @@ impl AppShell {
             div()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .child("Events and references are shown as recorded. This view does not include decision wording or answer basis. Work already admitted before return may continue."),
+                .child("Only recorded activity is shown."),
         );
         if self.away.interval.is_some() {
             for item in &self.away.items {
@@ -628,49 +634,72 @@ impl AppShell {
                 } else {
                     "Some items could not be loaded."
                 };
-                content = content.child(div().text_color(theme.status_waiting).child(message));
-                let weak = shell.clone();
-                content =
-                    content.child(Button::new("away-briefing-retry").label("Retry").on_click(
-                        move |_, _, cx| {
-                            let _ = weak.update(cx, AppShell::retry_away_briefing);
-                        },
-                    ));
+                content = content.child(error_state(
+                    "away-briefing-retry",
+                    message,
+                    self.away.page_loading,
+                    cx.listener(|shell, _, _, cx| shell.retry_away_briefing(cx)),
+                    theme,
+                ));
             } else if self.away.page_loading {
-                content = content.child("Loading what happened while you were away…");
+                content = content.child(loading_state(
+                    "Loading what happened while you were away…",
+                    theme,
+                ));
             } else if self.away.items.is_empty()
                 && self.away.context.is_some()
                 && self.away.next.is_none()
             {
-                content = content.child("Nothing to show from your time away.");
+                content = content.child(empty_state_title_only(
+                    IconName::Inbox,
+                    "Nothing to show from your time away.",
+                    theme,
+                ));
             }
             if self.away.next.is_some() {
-                content = content.child(format!("{} shown", self.away.items.len()));
-                let weak = shell.clone();
                 content = content.child(
-                    Button::new("away-briefing-more")
-                        .label("Load more")
-                        .on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, AppShell::request_more_away_briefing);
-                        }),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(spacing::SM))
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(format!("{} shown", self.away.items.len()))
+                        .child(
+                            Button::new("away-briefing-more")
+                                .label(if self.away.page_loading {
+                                    "Loading…"
+                                } else {
+                                    "Load more"
+                                })
+                                .small()
+                                .ghost()
+                                .disabled(self.away.page_loading)
+                                .on_click(cx.listener(|shell, _, _, cx| {
+                                    shell.request_more_away_briefing(cx);
+                                })),
+                        ),
                 );
             }
         } else if self.away.briefing_error.is_some() {
-            content = content.child(
-                div()
-                    .text_color(theme.status_waiting)
-                    .child(BRIEFING_LOAD_ERROR),
-            );
-            let weak = shell.clone();
-            content = content.child(Button::new("away-briefing-retry").label("Retry").on_click(
-                move |_, _, cx| {
-                    let _ = weak.update(cx, AppShell::retry_away_briefing);
-                },
+            content = content.child(error_state(
+                "away-briefing-retry",
+                BRIEFING_LOAD_ERROR,
+                self.away.page_loading,
+                cx.listener(|shell, _, _, cx| shell.retry_away_briefing(cx)),
+                theme,
             ));
         } else if self.away.returned_interval == ReturnedIntervalState::Checked {
-            content = content.child("No time away recorded yet.");
+            content = content.child(empty_state_title_only(
+                IconName::Calendar,
+                "No time away recorded yet.",
+                theme,
+            ));
         } else if self.away.returned_interval == ReturnedIntervalState::Loading {
-            content = content.child("Loading what happened while you were away…");
+            content = content.child(loading_state(
+                "Loading what happened while you were away…",
+                theme,
+            ));
         }
         div()
             .id("away-briefing-scroll")
@@ -682,7 +711,7 @@ impl AppShell {
                 div().w_full().flex().justify_center().child(
                     div()
                         .w_full()
-                        .max_w(px(PROJECT_HOME_MAX_WIDTH))
+                        .max_w(px(CHAT_COLUMN_MAX_WIDTH))
                         .px(px(spacing::LG))
                         .py(px(spacing::XL))
                         .child(content),
@@ -862,47 +891,48 @@ fn briefing_item(
         BriefingKind::Waiting => "Waiting for a response",
         BriefingKind::Uncertain => "Outcome uncertain",
     };
-    let mut references = div()
-        .flex()
-        .flex_wrap()
-        .gap(px(spacing::XS))
-        .text_size(px(META_SIZE))
-        .text_color(theme.text_muted)
-        .child("Project activity");
+    let mut reference_labels = vec!["Project activity"];
     if item.task.is_some() {
-        references = references.child("Task activity");
+        reference_labels.push("Task activity");
     }
     if item.decision.is_some() {
-        references = references.child("Decision activity");
+        reference_labels.push("Decision activity");
     }
     if item.run.is_some() {
-        references = references.child("Run activity");
+        reference_labels.push("Run activity");
     }
-    let mut evidence = div().flex().flex_col().gap(px(spacing::XXS));
-    if !item.evidence.is_empty() {
-        evidence = evidence.child(format!("{} evidence items", item.evidence.len()));
-    }
-    let mut card = div()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XS))
+    let references = reference_labels.join(" · ");
+    let evidence_count =
+        (!item.evidence.is_empty()).then(|| format!(" · {} evidence items", item.evidence.len()));
+    let mut heading = div()
         .w_full()
-        .border_b_1()
-        .border_color(theme.border)
-        .py(px(spacing::MD))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(spacing::SM))
         .child(
             div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(spacing::XS))
                 .text_size(px(BODY_SIZE))
                 .font_weight(FontWeight::MEDIUM)
-                .child(kind),
-        )
-        .child(references)
-        .child(evidence);
+                .when(item.kind == BriefingKind::Failure, |line| {
+                    line.child(div().size(px(6.)).rounded_full().bg(theme.status_error))
+                })
+                .when(item.kind == BriefingKind::Uncertain, |line| {
+                    line.child(div().size(px(6.)).rounded_full().bg(theme.status_waiting))
+                })
+                .child(div().min_w_0().truncate().child(kind)),
+        );
     if let Some(decision) = item.decision {
         let weak = shell.clone();
-        card = card.child(
+        heading = heading.child(
             Button::new(format!("away-open-decision-{}", item.cursor.get()))
                 .label("Open decision")
+                .small()
+                .ghost()
                 .on_click(move |_, window, cx| {
                     let _ = weak.update(cx, |shell, cx| {
                         shell.open_inbox_decision(decision, window, cx);
@@ -910,5 +940,32 @@ fn briefing_item(
                 }),
         );
     }
+    let mut card = div()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XS))
+        .w_full()
+        .min_h(px(INBOX_DECISION_ROW_HEIGHT))
+        .border_b_1()
+        .border_color(theme.border)
+        .py(px(spacing::MD))
+        .child(heading)
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(div().min_w_0().flex_1().truncate().child(references))
+                .when_some(evidence_count, |line, count| {
+                    line.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(theme.text_faint)
+                            .child(count),
+                    )
+                }),
+        );
     card
 }

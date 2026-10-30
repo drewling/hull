@@ -26,6 +26,24 @@ pub(crate) fn empty_state(
     body: &'static str,
     theme: &Theme,
 ) -> impl IntoElement {
+    empty_state_inner(icon, title, Some(body), theme)
+}
+
+/// An icon and one short message when the screen has no additional guidance to show.
+pub(crate) fn empty_state_title_only(
+    icon: IconName,
+    title: &'static str,
+    theme: &Theme,
+) -> impl IntoElement {
+    empty_state_inner(icon, title, None, theme)
+}
+
+fn empty_state_inner(
+    icon: IconName,
+    title: &'static str,
+    body: Option<&'static str>,
+    theme: &Theme,
+) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
@@ -38,12 +56,14 @@ pub(crate) fn empty_state(
                 .text_color(theme.text_faint),
         )
         .child(div().font_weight(gpui::FontWeight::MEDIUM).child(title))
-        .child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(body),
-        )
+        .when_some(body, |state, body| {
+            state.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(body),
+            )
+        })
 }
 
 /// What failed, with a Retry button beside it. Pass `retry_disabled` while
