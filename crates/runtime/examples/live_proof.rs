@@ -363,8 +363,14 @@ async fn main() -> ExitCode {
                         (
                             tokens.input.to_string(),
                             tokens.output.to_string(),
-                            tokens.cache_read.to_string(),
-                            tokens.cache_write.to_string(),
+                            tokens.cache_read.map_or_else(
+                                || "not reported".to_owned(),
+                                |value| value.to_string(),
+                            ),
+                            tokens.cache_write.map_or_else(
+                                || "not reported".to_owned(),
+                                |value| value.to_string(),
+                            ),
                         )
                     },
                 );

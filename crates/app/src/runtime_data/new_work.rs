@@ -612,6 +612,12 @@ impl NewWorkComposer {
             )),
             send: Some(Rc::new(cx.listener(|this, _, _, cx| this.begin_submit(cx)))),
             retry: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                let picker_has_error = this.model_picker.read(cx).error.is_some();
+                if picker_has_error {
+                    this.model_picker
+                        .update(cx, |picker, cx| picker.set_open(true, cx));
+                    return;
+                }
                 if let Some(input) = this.status.pending.clone() {
                     this.submit(input, cx);
                 }
@@ -841,6 +847,50 @@ mod tests {
                     .focus_handle
                     .contains_focused(window, cx)
             );
+        });
+    }
+
+    #[gpui::test]
+    fn model_picker_retry_reopens_picker_without_submitting_work(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+
+        let composer = window.update(|_, cx| harness.read(cx).composer.clone());
+        window.update(|_, cx| {
+            let picker = composer.read(cx).model_picker.clone();
+            picker.update(cx, |picker, cx| {
+                picker.error =
+                    Some("Could not load the saved model selection. Try again.".to_owned());
+                cx.notify();
+            });
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let retry = window
+            .debug_bounds("composer-retry")
+            .expect("picker error exposes a Retry button");
+        window.simulate_click(retry.center(), gpui::Modifiers::default());
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        window.update(|window, cx| {
+            let composer = composer.read(cx);
+            assert!(composer.model_picker.read(cx).open);
+            assert!(composer.status.pending.is_none());
+            let menu = composer
+                .model_picker
+                .read(cx)
+                .menu
+                .borrow()
+                .clone()
+                .expect("Retry reopens the model menu");
+            assert!(menu.focus_handle(cx).is_focused(window));
         });
     }
 
