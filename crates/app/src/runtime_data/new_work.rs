@@ -851,6 +851,36 @@ mod tests {
     }
 
     #[gpui::test]
+    fn model_picker_retry_reopens_picker_without_submitting_work(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+
+        let composer = window.update(|_, cx| harness.read(cx).composer.clone());
+        window.update(|_, cx| {
+            let picker = composer.read(cx).model_picker.clone();
+            picker.update(cx, |picker, cx| {
+                picker.error = Some("Couldn't load the saved model selection.".to_owned());
+                cx.notify();
+            });
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let retry = window
+            .debug_bounds("new-work.retry")
+            .expect("picker error exposes a Retry button");
+        window.simulate_click(retry.center(), gpui::Modifiers::default());
+
+        window.update(|_, cx| {
+            let composer = composer.read(cx);
+            assert!(composer.model_picker.read(cx).open);
+            assert!(composer.status.pending.is_none());
+        });
+    }
+
+    #[gpui::test]
     fn tab_traverses_composer_controls_and_escape_restores_shell_focus(
         test_cx: &mut gpui::TestAppContext,
     ) {
