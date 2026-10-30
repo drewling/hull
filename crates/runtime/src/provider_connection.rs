@@ -72,6 +72,22 @@ pub enum ProviderConnectOutcome {
     },
 }
 
+/// Outcome after an explicit OAuth reconnect that does not change the generated default route.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ProviderReconnectOutcome {
+    SignInCompleted {
+        route_id: RouteId,
+    },
+    SignInCompletedButSettingsChanged {
+        route_id: RouteId,
+        selected_route: Option<RouteId>,
+    },
+    SignInCompletedButRefreshFailed {
+        route_id: RouteId,
+        reason: &'static str,
+    },
+}
+
 /// Result of an explicit route selection. Saving and live registry refresh are reported separately.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProviderRouteSelectionOutcome {
@@ -312,6 +328,48 @@ impl Runtime {
         }
     }
 
+    /// Runs an explicit OAuth reconnect without selecting or changing the generated default route.
+    ///
+    /// After sign-in, Runtime refreshes its in-memory route snapshot. If the model settings changed
+    /// independently while login was in progress, the outcome reports that fact and the current
+    /// selected route instead of overwriting those settings.
+    ///
+    /// # Errors
+    /// Returns a redacted login or profile error. A post-login refresh problem is returned as a
+    /// partial-success outcome because credentials may already be stored.
+    pub async fn reconnect_provider(
+        &self,
+        data_dir: &Path,
+        route_id: RouteId,
+    ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
+        let profile = profiles_for_connection(data_dir)?
+            .into_iter()
+            .find(|profile| profile.route_id == route_id.as_str())
+            .ok_or(ProviderConnectionError::ProfileUnavailable)?;
+        let before = self.host_provider_route_settings(data_dir)?;
+
+        auth::login(data_dir, profile.provider, &profile.route_id).await?;
+
+        let after = match self.refresh_host_provider_routes(data_dir) {
+            Ok(settings) => settings,
+            Err(_) => {
+                return Ok(ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
+                    route_id,
+                    reason: "Sign-in completed, but model options could not be refreshed. Try again.",
+                });
+            }
+        };
+        if !same_model_settings(&before, &after) {
+            return Ok(
+                ProviderReconnectOutcome::SignInCompletedButSettingsChanged {
+                    route_id,
+                    selected_route: after.default_route,
+                },
+            );
+        }
+        Ok(ProviderReconnectOutcome::SignInCompleted { route_id })
+    }
+
     /// Explicitly selects a connected OAuth route for future generation requests.
     ///
     /// The route and credential reference are revalidated under the shared route-file lock before
@@ -391,6 +449,16 @@ impl Runtime {
         *current = registry;
         Ok(settings)
     }
+}
+
+fn same_model_settings(
+    before: &HostProviderRouteSettings,
+    after: &HostProviderRouteSettings,
+) -> bool {
+    before.default_route == after.default_route
+        && before.route_source == after.route_source
+        && before.request_defaults == after.request_defaults
+        && before.configured_routes == after.configured_routes
 }
 
 fn settings_from_routes(routes: &crate::HostProviderRoutes) -> HostProviderRouteSettings {
