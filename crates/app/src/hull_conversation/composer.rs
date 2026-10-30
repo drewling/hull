@@ -50,21 +50,19 @@ impl HullConversationView {
     }
 
     fn render_composer_status(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        let has_retry_status = self.streaming_command.is_some_and(|command| {
-            self.stream_reconciling.contains(&command) && !self.local_errors.contains(&command)
-        }) && self.error.is_some();
         let has_load_retry = self.history_load == HistoryLoad::Failed;
-        if self.error.is_none() && !has_retry_status && !has_load_retry {
+        if self.draft_save_error.is_none() && !has_load_retry {
             return None;
         }
 
+        let weak = cx.entity().downgrade();
         Some(
             div()
                 .w_full()
                 .flex()
                 .flex_col()
                 .gap(px(spacing::SM))
-                .when_some(self.error.clone(), |this, text| {
+                .when_some(self.draft_save_error.clone(), |this, text| {
                     this.child(
                         div()
                             .text_size(px(META_SIZE))
@@ -73,27 +71,20 @@ impl HullConversationView {
                     )
                 })
                 .when(self.history_load == HistoryLoad::Failed, |content| {
-                    content.child(
-                        Button::new("hull-chat-retry-load")
-                            .label("Retry loading")
-                            .on_click(cx.listener(|this, _, _, cx| {
+                    let weak = weak.clone();
+                    content.child(error_state(
+                        "hull-chat-retry-load",
+                        "Could not load Hull chat.",
+                        false,
+                        move |_, _, app| {
+                            let _ = weak.update(app, |this, cx| {
                                 this.history_load = HistoryLoad::Loading;
-                                this.error = None;
                                 this.load_task = Some(this.startup_load(cx));
                                 cx.notify();
-                            })),
-                    )
-                })
-                .when(has_retry_status, |content| {
-                    content.child(
-                        Button::new("hull-chat-retry-status")
-                            .label("Retry status check")
-                            .small()
-                            .outline()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.retry_stream_status(cx);
-                            })),
-                    )
+                            });
+                        },
+                        theme,
+                    ))
                 }),
         )
     }
