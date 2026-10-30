@@ -321,7 +321,7 @@ pub(super) fn project_list_rows(
                         "left" if active => {
                             // The wide tree's project row is its root and has no parent.
                         }
-                        "enter" | "return" if active => {
+                        "enter" | "return" | "space" if active => {
                             let name = project_name.clone();
                             let _ = weak_keyboard.update(cx, |shell, cx| {
                                 shell.switch_project(project_id, name, cx);
@@ -865,7 +865,9 @@ fn needs_you_sidebar_row(
         .w_full()
         .h(px(SEAT_ROW_HEIGHT))
         .on_key_down(move |event, window, cx| {
-            if event.is_held || !matches!(event.keystroke.key.as_str(), "enter" | "return") {
+            if event.is_held
+                || !matches!(event.keystroke.key.as_str(), "enter" | "return" | "space")
+            {
                 return;
             }
             let _ = weak_keyboard.update(cx, |shell, cx| {
@@ -1120,7 +1122,9 @@ fn mission_sidebar_row(
         .w_full()
         .focus_visible(|style| style.shadow(vec![crate::hull_row::keyboard_focus_ring(theme)]))
         .on_key_down(move |event, window, cx| {
-            if event.is_held || !matches!(event.keystroke.key.as_str(), "enter" | "return") {
+            if event.is_held
+                || !matches!(event.keystroke.key.as_str(), "enter" | "return" | "space")
+            {
                 return;
             }
             if let Ok(scope) = hull_core::Scope::new(project, Some(mission), None) {
@@ -1194,7 +1198,9 @@ fn slice_sidebar_row(
         .w_full()
         .focus_visible(|style| style.shadow(vec![crate::hull_row::keyboard_focus_ring(theme)]))
         .on_key_down(move |event, window, cx| {
-            if event.is_held || !matches!(event.keystroke.key.as_str(), "enter" | "return") {
+            if event.is_held
+                || !matches!(event.keystroke.key.as_str(), "enter" | "return" | "space")
+            {
                 return;
             }
             if let Ok(scope) = hull_core::Scope::new(project, Some(mission), Some(slice)) {
