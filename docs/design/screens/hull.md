@@ -39,7 +39,7 @@ Annotated crop on real Zeron frames: `~/.jcode/scratch/sbs/chat-running-annotate
 | Error | Keep the partial text and the input. Under the answer, `status_error` line with the cause (existing failure copy) and a ghost Retry. Retry resends the same user message as a new turn, and says so only if the earlier one is known not delivered. For the Uncertain case keep today's no-resend wording and no Retry button. |
 | Copy | User turn: muted Copy icon under the bubble, right aligned. Assistant turn: Copy appears once complete or stopped, not while streaming. Code block: header strip, language label left, Copy icon right, tooltip "Copy", becomes a check and "Copied" for 1.5 s. |
 
-New words to confirm: "Stopped". Everything else exists.
+"Stopped" is final copy from product-partner. Every other word already exists.
 
 ## Later, when routing exists
 
