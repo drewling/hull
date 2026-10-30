@@ -5,7 +5,7 @@ use hull_core::{ProjectId, SeatId};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
-const DISCLOSURE: &str = "Recorded reports only, not complete per-turn accounting. Historical cache-field presence is unknown: recorded zero does not prove reported zero. Input counter semantics differ by provider. Recorded cost is an API-equivalent estimate, not an invoice or subscription charge. No cache hit rate or savings inferred. Empty reports do not mean zero usage. Local bootstrap may create project identity/metadata, but creates no work and contacts no provider.";
+const DISCLOSURE: &str = "Recorded reports only, not complete per-turn accounting. Legacy cache-field presence is unknown, so a zero saved by an older version may not prove that zero was reported. Input counter semantics differ by provider. Recorded cost is an API-equivalent estimate, not an invoice or subscription charge. No cache hit rate or savings inferred. Empty reports do not mean zero usage. Local bootstrap may create project identity/metadata, but creates no work and contacts no provider.";
 
 pub(super) fn parse(seat: &str, args: &[&str]) -> Result<CliCommand, CliError> {
     let mut limit = None;
@@ -59,10 +59,28 @@ pub(super) async fn inspect(
         "Recorded usage for seat {seat}\n{DISCLOSURE}\nProject revision: {}\n",
         page.revision
     );
+    let cache_read = page
+        .summary
+        .tokens
+        .as_ref()
+        .and_then(|tokens| tokens.cache_read);
+    let cache_write = page
+        .summary
+        .tokens
+        .as_ref()
+        .and_then(|tokens| tokens.cache_write);
+    let _ = writeln!(
+        text,
+        "\nSeat cache totals across recorded reports:\nCache read: {}\nCache write: {}",
+        cache_count_label(cache_read),
+        cache_count_label(cache_write),
+    );
     for record in &page.records {
+        let cache_read = record.tokens.as_ref().and_then(|tokens| tokens.cache_read);
+        let cache_write = record.tokens.as_ref().and_then(|tokens| tokens.cache_write);
         let _ = writeln!(
             text,
-            "\nProvider: {} | Model: {} | Catalog: {}\nRun: {} | Attempt: {} | Report: {}\nStatus: {:?}\nRecorded tokens: {}\nRecorded estimated cost: {}",
+            "\nProvider: {} | Model: {} | Catalog: {}\nRun: {} | Attempt: {} | Report: {}\nStatus: {:?}\nRecorded tokens: {}\nCache read: {}\nCache write: {}\nRecorded estimated cost: {}",
             record.route.provider,
             record.route.model,
             record
@@ -75,6 +93,8 @@ pub(super) async fn inspect(
             record.report_key,
             record.status,
             serde_json::to_string(&record.tokens).map_err(json_error)?,
+            cache_count_label(cache_read),
+            cache_count_label(cache_write),
             serde_json::to_string(&record.cost).map_err(json_error)?,
         );
     }
@@ -99,4 +119,8 @@ pub(super) async fn inspect(
         "cost_provenance": "recorded_api_equivalent_estimate_not_invoice",
         "disclosure": DISCLOSURE, "answer": text,
     }))
+}
+
+fn cache_count_label(count: Option<u64>) -> String {
+    count.map_or_else(|| "Not reported".into(), |count| format!("{count} tokens"))
 }

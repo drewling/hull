@@ -1033,6 +1033,8 @@ struct UsageAccumulator {
     cost_complete: bool,
     status: UsageStatus,
     token_record_count: usize,
+    cache_read_complete: bool,
+    cache_write_complete: bool,
     cache_write_details: Option<CacheWriteDetails>,
     cache_write_details_complete: bool,
 }
@@ -1048,6 +1050,8 @@ impl UsageAccumulator {
             cost_complete: true,
             status: UsageStatus::ProviderReported,
             token_record_count: 0,
+            cache_read_complete: true,
+            cache_write_complete: true,
             cache_write_details: None,
             cache_write_details_complete: true,
         }
@@ -1068,16 +1072,26 @@ impl UsageAccumulator {
                 .output
                 .checked_add(tokens.output)
                 .ok_or(StoreError::MalformedRecord)?;
-            self.token_total.cache_read = self
-                .token_total
-                .cache_read
-                .checked_add(tokens.cache_read)
-                .ok_or(StoreError::MalformedRecord)?;
-            self.token_total.cache_write = self
-                .token_total
-                .cache_write
-                .checked_add(tokens.cache_write)
-                .ok_or(StoreError::MalformedRecord)?;
+            if let Some(cache_read) = tokens.cache_read {
+                let total = self.token_total.cache_read.unwrap_or_default();
+                self.token_total.cache_read = Some(
+                    total
+                        .checked_add(cache_read)
+                        .ok_or(StoreError::MalformedRecord)?,
+                );
+            } else {
+                self.cache_read_complete = false;
+            }
+            if let Some(cache_write) = tokens.cache_write {
+                let total = self.token_total.cache_write.unwrap_or_default();
+                self.token_total.cache_write = Some(
+                    total
+                        .checked_add(cache_write)
+                        .ok_or(StoreError::MalformedRecord)?,
+                );
+            } else {
+                self.cache_write_complete = false;
+            }
             self.token_record_count += 1;
             self.cache_write_details = match (self.cache_write_details, tokens.cache_write_details)
             {
@@ -1097,6 +1111,8 @@ impl UsageAccumulator {
             };
         } else {
             self.token_complete = false;
+            self.cache_read_complete = false;
+            self.cache_write_complete = false;
             self.cache_write_details_complete = false;
         }
         if let Some(cost) = &record.cost {
@@ -1120,6 +1136,9 @@ impl UsageAccumulator {
         if self.attempts_with_usage.len() != attempt_count {
             self.token_complete = false;
             self.cost_complete = false;
+            self.cache_read_complete = false;
+            self.cache_write_complete = false;
+            self.cache_write_details_complete = false;
         }
         let coverage = |complete| {
             if has_records && complete {
@@ -1144,6 +1163,12 @@ impl UsageAccumulator {
             .cache_write_details_complete
             .then_some(self.cache_write_details)
             .flatten();
+        if !self.cache_read_complete {
+            self.token_total.cache_read = None;
+        }
+        if !self.cache_write_complete {
+            self.token_total.cache_write = None;
+        }
         if !has_records {
             self.status = UsageStatus::Unknown;
         }
@@ -1158,7 +1183,7 @@ impl UsageAccumulator {
     }
 }
 
-fn aggregate_usage(
+pub(crate) fn aggregate_usage(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,

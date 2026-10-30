@@ -111,8 +111,8 @@ impl Provider for McpProvider {
                     Ok(ProviderEvent::Usage(TokenUsage {
                         input: 7,
                         output: 3,
-                        cache_read: 0,
-                        cache_write: 0,
+                        cache_read: Some(0),
+                        cache_write: Some(0),
                         cache_write_details: None,
                     })),
                     Ok(ProviderEvent::Completed),

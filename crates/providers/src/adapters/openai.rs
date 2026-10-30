@@ -694,12 +694,10 @@ impl OpenAiStreamState {
                     let input_details = usage.get("input_tokens_details");
                     self.usage.cache_read = input_details
                         .and_then(|details| details.get("cached_tokens"))
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0);
+                        .and_then(Value::as_u64);
                     self.usage.cache_write = input_details
                         .and_then(|details| details.get("cache_write_tokens"))
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0);
+                        .and_then(Value::as_u64);
                     self.usage.cache_write_details = input_details
                         .and_then(|details| details.get("cache_write_tokens_details"))
                         .map(|details| hull_core::CacheWriteDetails::OpenAi {
