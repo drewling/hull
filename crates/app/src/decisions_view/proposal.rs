@@ -52,10 +52,12 @@ pub(super) fn render_model_proposal(
     detail = detail
         .child(
             div()
-                .text_size(px(LABEL_SIZE))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(theme.text_faint)
-                .child("HULL’S SUGGESTION"),
+                .mt(px(spacing::LG))
+                .mb(px(spacing::XS))
+                .text_size(px(META_SIZE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.text_muted)
+                .child("Hull’s suggestion"),
         )
         .child(card);
     if current {
@@ -298,7 +300,7 @@ fn proposal_heading(current: bool, theme: &Theme) -> gpui::Div {
         div()
             .flex_1()
             .min_w_0()
-            .text_size(px(LABEL_SIZE))
+            .text_size(px(META_SIZE))
             .font_weight(gpui::FontWeight::MEDIUM)
             .child(attribution),
     );
@@ -331,7 +333,7 @@ fn render_evidence(
         card = card.child(
             div()
                 .mt_1()
-                .text_size(px(LABEL_SIZE))
+                .text_size(px(META_SIZE))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme.text_muted)
                 .child("Past choices behind this suggestion"),
