@@ -209,7 +209,7 @@ async fn successful_send_clears_voice_draft_and_allows_dictation_again(
             view.voice_state = crate::seat_view::voice::SeatVoiceState::Draft;
             view.voice_previous_text = Some("prior draft".to_owned());
             view.voice_inserted_text = Some("spoken words".to_owned());
-            view.apply_send_result(Err("temporary send failure".to_owned()), cx);
+            view.apply_send_result(Err("temporary send failure".to_owned()), window, cx);
             assert!(matches!(
                 view.voice_state,
                 crate::seat_view::voice::SeatVoiceState::Draft
@@ -221,6 +221,7 @@ async fn successful_send_clears_voice_draft_and_allows_dictation_again(
             view.composer_sending = true;
             view.apply_send_result(
                 Ok(crate::shell::runtime_data::SeatMessageResult::Compacted),
+                window,
                 cx,
             );
 
@@ -240,6 +241,17 @@ async fn successful_send_clears_voice_draft_and_allows_dictation_again(
                 crate::seat_view::voice::SeatVoiceState::Starting
             ));
             view.cancel_voice_capture(cx);
+
+            view.voice_model_missing = true;
+            view.begin_voice_capture(cx);
+            assert!(matches!(
+                view.voice_state,
+                crate::seat_view::voice::SeatVoiceState::Idle
+            ));
+            assert_eq!(
+                view.composer_error.as_deref(),
+                Some(crate::seat_view::voice::MODEL_MISSING_MESSAGE)
+            );
         });
     });
 

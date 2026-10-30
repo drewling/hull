@@ -854,13 +854,16 @@ impl SeatView {
         let data = self.data.clone();
         let seat = self.seat.clone();
         let target = self.target;
+        let window_handle = self.window_handle;
         self.message_task = Some(cx.spawn(async move |this, cx| {
             let result = data.send_seat_message(seat, message).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.target != target {
-                    return;
-                }
-                this.apply_send_result(result, cx);
+            let _ = window_handle.update(cx, |_, window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    if this.target != target {
+                        return;
+                    }
+                    this.apply_send_result(result, window, cx);
+                });
             });
         }));
         cx.notify();
@@ -869,6 +872,7 @@ impl SeatView {
     fn apply_send_result(
         &mut self,
         result: Result<crate::shell::runtime_data::SeatMessageResult, String>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.composer_sending = false;
@@ -877,17 +881,17 @@ impl SeatView {
                 self.composer_notice = Some(notice);
             }
             Ok(crate::shell::runtime_data::SeatMessageResult::Started(started)) => {
-                self.clear_sent_editor(cx);
+                self.clear_sent_editor(window, cx);
                 self.attach_started_run(started, cx);
             }
             Ok(crate::shell::runtime_data::SeatMessageResult::Compacted) => {
-                self.clear_sent_editor(cx);
+                self.clear_sent_editor(window, cx);
                 self.composer_notice = Some(
                     "Context compacted. Future responses will use the saved summary.".to_owned(),
                 );
             }
             Ok(crate::shell::runtime_data::SeatMessageResult::Held) => {
-                self.clear_sent_editor(cx);
+                self.clear_sent_editor(window, cx);
                 self.composer_error =
                     Some("Message saved and waiting for delivery to resume.".to_owned());
             }
@@ -896,13 +900,9 @@ impl SeatView {
         cx.notify();
     }
 
-    fn clear_sent_editor(&mut self, cx: &mut Context<Self>) {
-        let editor = self.editor.clone();
-        let window_handle = self.window_handle;
-        let _ = window_handle.update(cx, |_, window, cx| {
-            editor.update(cx, |editor, editor_cx| {
-                editor.set_value(String::new(), window, editor_cx);
-            });
+    fn clear_sent_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.update(cx, |editor, editor_cx| {
+            editor.set_value(String::new(), window, editor_cx);
         });
         self.clear_voice_draft_after_send();
     }
