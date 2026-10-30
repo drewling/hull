@@ -1866,27 +1866,29 @@ mod tests {
         }
     }
 
-    fn release_routine_held_delivery(fixture: &mut HeldReleaseRoutineFixture) {
-        drop(fixture.project.permit.take().expect("fixture permit"));
+    fn switch_routine_fixture_to_automatic(fixture: &mut RoutineTaskProjectFixture) {
+        drop(fixture.permit.take().expect("fixture permit"));
         fixture
-            .project
             .store
             .set_seat_delivery_policy(
                 CommandId::new(),
-                fixture.project.project,
-                fixture.project.seat,
+                fixture.project,
+                fixture.seat,
                 None,
                 0,
                 super::super::DeliveryPolicy::Automatic,
             )
             .unwrap();
-        fixture.project.permit = Some(
+        fixture.permit = Some(
             fixture
-                .project
                 .store
-                .begin_project_operation(fixture.project.project)
+                .begin_project_operation(fixture.project)
                 .unwrap(),
         );
+    }
+
+    fn release_routine_held_delivery(fixture: &mut HeldReleaseRoutineFixture) {
+        switch_routine_fixture_to_automatic(&mut fixture.project);
         let operation = fixture
             .project
             .permit
