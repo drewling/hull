@@ -12,6 +12,18 @@ The learned screen's evidence list has a padded, accessible “Show all” contr
 
 Inbox Refresh now sits in the header's right slot as a ghost icon with a tooltip and accessible label, retaining its reload callback. At source head `261b0aed`, scratch-only native light/dark captures show Tab reaching the first answer choice and then the answer editor. The existing routing test covers row, choices and editor mapping; its synthetic header focus test does not prove rendered header traversal. Reverse wrap and keyboard activation of Refresh remain unverified. Focused routing test, strict App Clippy and the 365-test App suite passed before capture; the exact capture-head release build passed. No real-model path was exercised. This is bounded evidence, not full Inbox keyboard acceptance.
 
+## Hull conversation acceptance
+
+The following is the intended user journey, not evidence that it works yet. Keep Hull the primary surface and do not use “delegates” or “routes” in user-facing copy.
+
+- Open Hull, enter a first message and send with Enter; Shift-Enter inserts a line. Show the submitted message in the conversation without claiming project work happened.
+- While a reply is pending, show a truthful waiting state, then render received text incrementally in order. Keep later composer edits intact and distinguish a finished reply from provisional text.
+- Stop an active reply using a visible keyboard-accessible action. Show that it stopped, retain any received text, and do not claim completion or silently restart it.
+- With no provider or a failed request, explain the problem and offer an available recovery action; retain the draft and transcript. If the outcome is uncertain after interruption, say so and never silently resend.
+- In a long conversation, scroll back with mouse and keyboard without incoming text pulling the reader away; provide a clear way to return to the latest message.
+- Copy a code block using a labeled keyboard-accessible action; verify clipboard contents match the code and give brief feedback without changing the transcript.
+- Navigate away and back, then restart: restore the supported saved history and unsent draft, preserve the selected project, and indicate a reply completed while Hull was inactive. A failed history load offers Retry rather than presenting an empty conversation as fact.
+
 ## Next
 
 Loader 2 replaces the composer start spinner and renders truthful transcript Working/tool activity from the Runtime contract. At `34dc3074`, strict App Clippy and full tests passed in default (376 passed, one ignored) and offscreen-capture (377 passed, one ignored) builds. Designer and reviewer accepted simulated production-consumer light/dark, narrow, reduced-motion and finish geometry evidence in PR #864 comment 6496526452. Static contrast is above 3:1 in both themes and synthetic Finished preserves transcript position. These frames do not prove actual terminal projection/history refresh, composer-start visuals, native motion smoothness, or provider/tool execution. The isolated real `hi` attempt failed at the provider HTTP-response boundary. Normal integration of newer main retains Inbox editor Tab bindings in centralized startup setup; integration checks remain pending. PR #864 stays draft, with standalone demo and earlier rejected captures stale.
