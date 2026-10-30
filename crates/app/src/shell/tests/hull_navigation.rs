@@ -104,3 +104,75 @@ fn hull_navigation_retains_view_project_and_composer_focus(test_cx: &mut gpui::T
         });
     });
 }
+
+#[gpui::test]
+fn command_palette_learned_entry_focuses_scope_after_mount(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let (_root, _executor, data, _seat, fixture) = super::seat_detail_focus_fixture();
+    let (harness, window) = test_cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| {
+            AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        });
+        shell.update(cx, |shell, _| shell.runtime_data = Some(data));
+        PaletteActivationHarness { shell }
+    });
+
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_keystrokes("cmd-k");
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, _| {
+            assert!(shell.palette.is_open());
+            shell.palette.set_query("What Hull has learned");
+            assert_eq!(
+                shell.palette.selected_id(),
+                Some(&crate::palette::PaletteResultId::Command(
+                    crate::palette::PaletteCommandId::OpenUserModel,
+                ))
+            );
+        });
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.run_until_parked();
+    let (scope, update, import) = window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert_eq!(shell.destination, AppDestination::UserModel);
+        assert!(!shell.palette.is_open());
+        let view = shell
+            .user_model_view
+            .as_ref()
+            .expect("Learned view mounted")
+            .read(cx);
+        let scope = view.scope_focus_handle_for_test();
+        let (update, import) = view.update_and_import_focus_handles_for_test();
+        assert_eq!(window.focused(cx), Some(scope));
+        (scope, update, import)
+    });
+
+    for _ in 0..3 {
+        window.simulate_keystrokes("tab");
+    }
+    window.update(|window, cx| assert_eq!(window.focused(cx), Some(update.clone())));
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| {
+        assert_eq!(window.focused(cx), Some(import));
+        assert!(
+            !scope.is_focused(window),
+            "Scope must not keep a stale focus ring"
+        );
+    });
+}
