@@ -29,7 +29,10 @@ fn interval_for_transition(
         (PresenceMode::Present, PresenceMode::Away) => Ok(Some(AwayIntervalId::new())),
         (PresenceMode::Away, PresenceMode::Present) => {
             current.active_interval.map(Some).ok_or_else(|| {
-                CliError("cannot return to Present because no active Away interval exists".into())
+                CliError(
+                    "Could not confirm Away status. Reopen Hull and check the current status."
+                        .into(),
+                )
             })
         }
         (PresenceMode::Away, PresenceMode::Away) => Ok(current.active_interval),
@@ -79,7 +82,10 @@ mod tests {
             ..AwayPolicy::default()
         };
         let error = interval_for_transition(&inconsistent, PresenceMode::Present).unwrap_err();
-        assert!(error.0.contains("no active Away interval"));
+        assert_eq!(
+            error.0,
+            "Could not confirm Away status. Reopen Hull and check the current status."
+        );
     }
 
     #[test]

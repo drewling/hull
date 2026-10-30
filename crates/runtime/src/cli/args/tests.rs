@@ -163,6 +163,7 @@ fn parser_accepts_explicit_voice_model_install_command() {
 
 #[test]
 fn parser_accepts_presence_transitions_and_briefing() {
+    assert!(usage().contains("pass the returned next cursor unchanged"));
     assert_eq!(
         parse_args(&["presence".into(), "set".into(), "away".into()])
             .unwrap()
