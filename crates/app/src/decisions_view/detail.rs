@@ -1,8 +1,7 @@
 use super::*;
 use crate::components::{empty_state, error_state, loading_state};
-use crate::theme::{CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, spacing};
-use gpui::InteractiveElement;
-use gpui_component::{IconName, kbd::Kbd, tooltip::Tooltip};
+use crate::theme::{spacing, CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT};
+use gpui_component::{kbd::Kbd, tooltip::Tooltip, IconName};
 
 impl DecisionsView {
     pub(super) fn list_load_message(&self) -> Option<&'static str> {
@@ -664,18 +663,17 @@ impl DecisionsView {
                     .on_click(cx.listener(|this, _, window, cx| this.snooze_selected(window, cx))),
             )
             .child(
-                div()
-                    .tooltip(move |window, cx| {
-                        Tooltip::new(answer_tooltip.clone()).build(window, cx)
-                    })
-                    .child(
-                        Button::new("answer-decision-footer")
-                            .label("Answer")
-                            .small()
-                            .primary()
-                            .disabled(!can_answer || self.state.answer_in_flight)
-                            .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
-                    ),
+                gpui::InteractiveElement::tooltip(div(), move |window, cx| {
+                    Tooltip::new(answer_tooltip.clone()).build(window, cx)
+                })
+                .child(
+                    Button::new("answer-decision-footer")
+                        .label("Answer")
+                        .small()
+                        .primary()
+                        .disabled(!can_answer || self.state.answer_in_flight)
+                        .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
+                ),
             )
     }
 
@@ -783,7 +781,7 @@ fn inbox_keyboard_hint_for(
     proposal_actionable: bool,
     retry_available: bool,
 ) -> String {
-    use crate::keymap::{ActionId, display_state_chord};
+    use crate::keymap::{display_state_chord, ActionId};
 
     let chord = |action: ActionId, fallback: &str| match keymap {
         Some(state) => display_state_chord(action, state),
