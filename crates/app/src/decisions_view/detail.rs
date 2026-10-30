@@ -1,7 +1,7 @@
 use super::*;
 use crate::components::{empty_state, error_state, loading_state};
 use crate::theme::{CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, spacing};
-use gpui_component::{IconName, StyledExt, kbd::Kbd, tooltip::Tooltip};
+use gpui_component::{IconName, kbd::Kbd, tooltip::Tooltip};
 
 impl DecisionsView {
     pub(super) fn list_load_message(&self) -> Option<&'static str> {
