@@ -859,7 +859,7 @@ fn render_row(
             .items_center()
             .gap(px(spacing::SM))
             .border_color(theme.border)
-            .when(separator_before, gpui::Styled::border_t_1())
+            .when(separator_before, gpui::Styled::border_t_1)
             .when(selected, |style| style.bg(theme.selected))
             .on_click({
                 let weak = (*weak).clone();
