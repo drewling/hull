@@ -575,6 +575,7 @@ impl AppShell {
     ) -> gpui::AnyElement {
         if self.away.focus_done_pending {
             self.away.focus_done_pending = false;
+            // The mounted test tracks this Button-owned key; if it changes, give Away an owned handle.
             let done_focus = window
                 .with_id("away-briefing-scroll", |window| {
                     window.with_id(std::any::type_name::<Button>(), |window| {
