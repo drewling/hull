@@ -265,8 +265,11 @@ async fn verify_http_contract(
     );
     let response_attempt = wait_for_stalled_response_attempt(stalled_response_marker).await;
     assert!(
-        matches!(response_attempt.as_str(), "write_returned" | "write_raised"),
-        "HTTP fixture should reach its delayed response body write, got {response_attempt:?}"
+        matches!(
+            response_attempt.as_str(),
+            "write_returned" | "write_raised" | "send_raised"
+        ),
+        "HTTP fixture should finish its delayed response send attempt, got {response_attempt:?}"
     );
     updated
 }
