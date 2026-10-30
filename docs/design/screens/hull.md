@@ -54,11 +54,39 @@ Annotated crop on real Zeron frames: `~/.jcode/scratch/sbs/chat-running-annotate
 | Sending | Send becomes Stop at once. The user bubble shows. Above the composer, left, `META_SIZE` muted: spinner and "Waiting for a reply…". |
 | Streaming | Same status line stays. Provisional text renders in primary text colour like a finished answer, no cursor block, no veil. The status line says it is unfinished. The transcript follows the tail unless the user scrolls up. |
 | Stop | One button in the Send slot, same size and position, filled with a square glyph. Tooltip "Stop" with Esc. Never a second button beside Send. Typing stays live, Send is disabled while running. |
-| Stopped | Keep the partial text. The status line goes away and a muted line under the answer says "Stopped". Send returns. Copy shows. Nothing is resent. |
-| Error | Keep the partial text and the input. Under the answer, `status_error` line with the cause (existing failure copy) and a ghost Retry. Retry resends the same user message as a new turn, and says so only if the earlier one is known not delivered. For the Uncertain case keep today's no-resend wording and no Retry button. |
+| Stopped | Keep any partial text. When stopping is confirmed without an uncertain dispatched outcome, show a muted "Stopped" line, restore Send and allow Copy. For an uncertain outcome, show the uncertainty explanation instead. Nothing is resent. |
+| Error | Keep the input and any partial text. Show the known cause under the answer. Offer Retry only when the earlier request is known not delivered and retry is safe. For an uncertain outcome, show the no-resend wording and no Retry button. |
 | Copy | User turn: muted Copy icon under the bubble, right aligned. Assistant turn: Copy appears once complete or stopped, not while streaming. Code block: header strip, language label left, Copy icon right, tooltip "Copy", becomes a check and "Copied" for 1.5 s. |
 
-"Stopped" is final copy from product-partner. Every other word already exists.
+“Stopped” is final copy from product-partner. Retry and failure copy is specified below.
+
+## Retry and interrupted turns
+
+Product decision for the streaming follow-on, not a claim that these controls or retry classifications already exist. Keep partial reply and any newer composer draft in every case. Put status under the affected reply and announce changes accessibly. Never infer retry safety from an error string.
+
+| Situation | Copy and action |
+|---|---|
+| A safe automatic retry is actually underway | Show the known reason and real attempt count, for example “Connection interrupted. Retrying (2 of 3)…”. Do not display a count or retry status the Runtime has not supplied. Never auto-retry after a committed turn, cancellation, or uncertain effects. |
+| Retryable failure, with a safe retry established | “Could not complete the reply. Try again.” Show **Retry** on that turn. It sends the same message as a new turn only when the earlier request is known not to have been delivered and there are no uncertain effects. Preserve the current draft. If that safety cannot be established, use the uncertain state instead. |
+| Non-retryable failure | Show the known, safe reason and next step, for example “Could not connect. Check your provider settings.” Do not show Retry until the underlying issue can actually be retried. Do not expose raw provider errors or offer a settings link unless that destination works. |
+| Outcome uncertain | “Could not confirm the reply. This message was not resent.” No Retry or automatic replay. Keep the original message and any partial reply visible so the user can review and choose what to do next. Do not imply the provider did or did not receive it. |
+| User stopped | “Stopped”. Preserve any partial reply and draft. Do not silently resend. If the dispatched outcome is uncertain, show the uncertain explanation rather than claiming cancellation prevented effects. |
+| Slice 10 loop-protection stop | Show the actual stop reason and a separate **Retry** only when the explicit Runtime interrupted-run retry is available for that exact run and is safe. Acknowledging the Inbox item is not retrying. Preserve the prior transcript and distinguish this operation from sending a new Hull chat turn. |
+
+Reference checked 2026-10-30: [OpenAI troubleshooting](https://help.openai.com/en/articles/7996703-troubleshooting-chatgpt-error-messages) suggests Stop then Regenerate for a stuck ChatGPT response. Hull's stricter no-replay rule for uncertain effects follows its own runtime contract, not a claim about ChatGPT.
+
+## User journey acceptance
+
+These checks describe the target, not evidence that it ships. QA uses a disposable Runtime and an approved route. For real model checks use Claude Haiku 5.5 at low effort with a tiny prompt such as "hi". Never use owner data as a fixture. Record the exact build, route, observed result and any untested state. Do not start a duplicate proof while another owner is running it.
+
+- **Empty:** Open Hull with no history. The greeting and composer appear, and choosing a suggested prompt fills the draft without sending it.
+- **Send:** Enter "hi" and Send. One user message appears and one assistant reply completes; navigating away and back preserves the conversation and any new unsent draft.
+- **Streaming:** During a real or controlled streaming turn, provisional text appears while the status says the reply is pending. Typing a new draft remains possible and does not submit it. If a tiny live reply completes too quickly, use a controlled stream for this state and report that separately.
+- **Stop:** During an active controlled or live stream, activate Stop. Retain any partial text and do not automatically resend. Show "Stopped" only when stopping is confirmed without an uncertain dispatched outcome; otherwise show the uncertain explanation. Check Escape only when the binding is implemented.
+- **Copy:** Copy a completed or stopped assistant reply and verify the clipboard equals the visible text. For a code block, verify its Copy action copies the block, not the whole conversation.
+- **Safe retry:** With a controlled known-undelivered failure, retain input and any existing partial text, show the real failure and Retry, and verify one explicit Retry creates one new attempt. A permanent error offers only a relevant recovery action.
+- **Uncertain:** With a controlled interrupted or uncertain delivery, retain the input and partial output, show "Could not confirm the reply. This message was not resent.", offer no resend Retry, and observe no automatic redispatch.
+- **Attachments, when the Runtime path lands:** Paste a small supported PNG or JPEG into the draft. See its preview and the first-image metadata note before sending; remove it and verify the text and other images remain. Send a tiny image with a tiny prompt on each route actually claimed to support images, and verify the persisted transcript references the same image after restart. Use a fake provider for malformed or oversized images, unsupported or unknown capability, dispatch failure and uncertain outcome: each must show an honest error, preserve the draft and never silently resend or drop an image. File picker, drag and drop, PDF and text files are not part of the first paste-only contract. Do not claim route support from fake tests alone.
 
 ## Context usage and compaction (seat view and Hull chat)
 
@@ -94,6 +122,10 @@ Annotated crop on real Zeron frames (context-usage): `~/.jcode/scratch/sbs/conte
 - **Frames.** Normal, nearing, nearly full, not reported, each light and dark, plus one focused with the tooltip, and the divider in a transcript.
 
 Copy is final from product-partner (04:29Z): "Context compacted", "Latest completed report", "Context nearing limit", "Context nearly full", "Context usage not reported yet". "Context window" follows Zeron.
+
+## Voice interaction copy
+
+For the voice work in progress, use "To record, run hull voice install in Terminal." when the model is missing, "Transcribing…" and "Canceling…" for in-progress states, and "Esc to cancel" only where Escape actually cancels. After an observed install failure, the proposed copy is "Could not install the voice model. Try running hull voice install in Terminal again." These words are not evidence that the controls or installation are available in a released build.
 
 ## Later, when routing exists
 
