@@ -1190,7 +1190,6 @@ mod tests {
         project: ProjectId,
         _permit: super::super::ProjectOperationPermit,
         operation_id: CommandId,
-        delivery: HeldDeliveryId,
         binding: RoutineSendStageBinding,
         held_receipt: CommitReceipt,
         retirement: super::super::RetireHeldDeliveryInput,
@@ -1315,7 +1314,6 @@ mod tests {
             project,
             _permit: permit,
             operation_id,
-            delivery,
             binding,
             held_receipt,
             retirement: super::super::RetireHeldDeliveryInput {
