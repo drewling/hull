@@ -7,7 +7,7 @@ use gpui::{
     VisualTestContext, Window, div, prelude::*,
 };
 
-use super::{ImportPanelState, ModelScope, UserModelView};
+use super::{BeliefRowId, ImportPanelState, ModelScope, UserModelView};
 use crate::shell::runtime_data::RuntimeProjectData;
 use hull_core::{
     AttemptId, BeliefUncertainty, ConditionalBelief, ConditionalBeliefInput, EvidenceEpisodeId,
