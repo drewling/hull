@@ -131,6 +131,28 @@ Rule: one head sha for every frame, window-only, light and dark, stated in the f
 
 Each screen also checks: hover, selected and focus ring present on rows (stills cannot show hover, so QA records one hovered frame per screen), long and short text, and that dark has no contrast below the token fixes already queued.
 
+## Settings and seat view defects re-checked at 42fe0dcf (source only, app not run)
+
+Read `shortcuts_view.rs`, `shell/widgets.rs`, `shell/sidebar_rows.rs`, `shell/sidebar_rendering.rs` at `42fe0dcf`. QA grades only the Open rows.
+
+| # | Status | Evidence at 42fe0dcf |
+|---|---|---|
+| S1 page title | Open | Page header still `"Shortcuts"` (`shortcuts_view.rs:640`), sidebar item says Settings. |
+| S2 Open keymap file | Open | Still a ghost `Button` with label only, no icon, no tooltip (`:652`). It is a real button, so a lower priority than listed. |
+| S3 keycaps | Open | Shortcuts view builds a plain `display` string, no `Kbd` (Kbd is used only in Inbox detail and keymap.rs). |
+| S4 row height rhythm | Partly fixed | Rows use `min_h(SHORTCUT_ROW_HEIGHT)`, so only rows with a notice grow. Needs one frame to confirm the card edge. |
+| S5 group labels | Open | `render_group` title is `LABEL_SIZE`, `SEMIBOLD`, `theme.text`, still the loudest text. |
+| S6 filter ring | Unclear from source | Filter is focused on open (`:457`), ring colour is the kit's. Needs a frame. |
+| S7 Settings index | Out of scope | Slice 12 note. |
+| V1 Running vs Seat unavailable | Open | `detail_status_pill` and the body message are separate, no single-state rule in source. Needs the populated frame. |
+| V2 unavailable said twice | Open | Header still renders `"· {pod} · model unavailable"` and `"cost unavailable"` (`widgets.rs:1427,1436`). |
+| V3 Control button | Open | Header still ends with `disabled_detail_action("Control")`. The seat tooltip item (qitem 15529) is not visible at this head. |
+| V4 right side weight | Open | Status pill, faint cost text and Control still sit at equal weight. |
+| V5 rail dots without names | Fixed | `sidebar_rows.rs` rail rows carry a tooltip with the seat name and status (`:150`, `:324`). |
+| V6 seat transcript | Ungraded | Needs a populated frame, requested from core-qa at the #901 head. |
+
+Other: sidebar `+` now has a tooltip ("New project. Press Tab to focus."), project actions button has "Project actions", needs-you titles have a tooltip (`sidebar_rendering.rs:894`), so those audit rows are fixed.
+
 ## Interaction states audit, sidebar and seat view (source read at origin/main, not run)
 
 `HullRow` gives hover, selected and pressed (`Theme::list_row`), and focus ring plus tab stop only when `.focusable()` or `.track_focus()` is set. `Button` brings its own states. Gaps:
