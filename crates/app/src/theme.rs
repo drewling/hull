@@ -91,12 +91,8 @@ impl Theme {
                 text: rgb(0x00ec_ecef),
                 text_muted: rgb(0x00a1_a1aa),
                 disabled_text: rgb(0x00a1_a1aa),
-                text_faint: if increase_contrast {
-                    rgb(0x00a1_a1aa)
-                } else {
-                    rgb(0x009a_9aa3)
-                },
-                accent: rgb(0x007c_93ff),
+                text_faint: rgb(0x00a1_a1aa),
+                accent: rgb(0x008a_a0ff),
                 focus: rgb(0x007c_93ff),
                 on_accent: rgb(0x000f_0f10),
                 status_running: rgb(0x004a_de80),
@@ -447,7 +443,9 @@ mod tests {
             assert_eq!(increased.border, increased.border_strong);
             assert_eq!(increased.text_faint, increased.text_muted);
             assert_ne!(standard.border, increased.border);
-            assert_ne!(standard.text_faint, increased.text_faint);
+            if !standard.dark {
+                assert_ne!(standard.text_faint, increased.text_faint);
+            }
         }
     }
 
@@ -457,6 +455,29 @@ mod tests {
 
         assert!(contrast_ratio(dark.text, dark.bg) >= 4.5);
         assert!(contrast_ratio(dark.text, dark.surface) >= 4.5);
+    }
+
+    #[test]
+    fn dark_faint_and_accent_text_meet_minimum_contrast_on_all_surfaces() {
+        let dark = Theme::for_appearance(WindowAppearance::Dark, false);
+        let text_tokens = [("faint text", dark.text_faint), ("accent", dark.accent)];
+        let surfaces = [
+            ("background", dark.bg),
+            ("surface", dark.surface),
+            ("raised", dark.raised),
+            ("hover", dark.hover),
+            ("selected", dark.selected),
+        ];
+
+        for (token_name, token) in text_tokens {
+            for (surface_name, surface) in surfaces {
+                let ratio = contrast_ratio(token, surface);
+                assert!(
+                    ratio >= 4.5,
+                    "{token_name} on {surface_name} has contrast {ratio:.2}:1"
+                );
+            }
+        }
     }
 
     #[test]
