@@ -57,8 +57,8 @@ Source read at origin/main: `decisions_view/detail.rs` (`render_decision_row`, `
 - Subtitle line unchanged (`requester · summary`, `META_SIZE`, `text_muted`, `truncate`).
 - Answered tab rows: question and subtitle `text_muted`, age `text_faint`, so answered reads quieter than waiting.
 
-**I3. One fixed row height.** Today `min_h(INBOX_DECISION_ROW_HEIGHT)` (68) and the Suggested pill adds a third line, so rows grow.
-- Every row is the same 68 px and always 2 lines (question, subtitle), as `min_h(INBOX_DECISION_ROW_HEIGHT)`. Decision: keep `min_h`, not an exact `h`, so larger accessible text is never clipped. Keep the token at 68.
+**I3. One consistent row height (68 px minimum).** Today `min_h(INBOX_DECISION_ROW_HEIGHT)` (68) and the Suggested pill adds a third line, so rows grow.
+- Every row is at least 68 px and always 2 lines (question, subtitle), as `min_h(INBOX_DECISION_ROW_HEIGHT)`. Decision: keep `min_h`, not an exact `h`, so larger accessible text is never clipped. Keep the token at 68.
 - Move the "✦ Suggested" pill onto the subtitle line, right aligned, `flex_shrink_0`: subtitle is `flex_1 min_w_0 truncate`, pill after it with `ml(spacing::SM)`. Pill unchanged (`px_1`, `CONTROL_RADIUS`, 1 px `accent` border, `LABEL_SIZE`, `accent` text).
 - Vertical padding `py_2` (8) so two lines (BODY 13 plus META 12 at about 18 and 16 line heights) sit centred in 68. Selected and unselected rows have the same height. Do not add an outline on select.
 - The faint status line used in other proposal states (`text_faint`, `LABEL_SIZE`) also goes on the subtitle line, never a third line.
