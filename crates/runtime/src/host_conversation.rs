@@ -77,7 +77,8 @@ impl Runtime {
     ///
     /// # Errors
     /// Returns an error for invalid or conflicting input, shutdown, registry access, or Store
-    /// failure. An error after dispatch does not prove that the provider did not process input.
+    /// failure. An error or `Uncertain` result does not prove that the provider received the
+    /// message; cancellation can win before dispatch, and failures can occur after dispatch.
     pub async fn send_host_conversation_message(
         &self,
         command_id: CommandId,
@@ -175,6 +176,9 @@ impl Runtime {
             Vec::new(),
             None,
         );
+        if cancellation.is_cancelled() {
+            return mark_uncertain_and_load(self, command_id).await;
+        }
         let Some(stream) = (tokio::select! {
             () = cancellation.cancelled() => None,
             result = provider.adapter.stream(request, cancellation.clone()) => result.ok(),
@@ -603,6 +607,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pre_dispatch_cancellation_is_uncertain_without_claiming_provider_receipt() {
+        let directory = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let runtime = configured_runtime(
+            &directory,
+            Arc::new(StreamingProvider {
+                calls: calls.clone(),
+                wait_after_delta: false,
+                fail_after_delta: false,
+            }),
+        );
+        let command_id = CommandId::new();
+        let mut events = runtime.subscribe_host_conversation();
+        let cancellation = CancellationToken::new();
+        cancellation.cancel();
+
+        let submitted = runtime
+            .send_host_conversation_message(command_id, "hello".into(), cancellation)
+            .await
+            .unwrap();
+
+        assert_eq!(submitted.turn.state, HostConversationTurnState::Uncertain);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(matches!(
+            events.recv().await.unwrap().update,
+            HostConversationStreamUpdate::TurnSettled(HostConversationTurn {
+                state: HostConversationTurnState::Uncertain,
+                ..
+            })
+        ));
+        assert!(matches!(
+            events.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn failed_host_stream_settles_as_uncertain_after_provisional_text() {
         let directory = tempfile::tempdir().unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
@@ -636,6 +678,53 @@ mod tests {
             HostConversationStreamUpdate::TurnSettled(submitted.turn)
         );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn lagged_host_stream_reconciles_the_lost_terminal_from_history() {
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = configured_runtime(
+            &directory,
+            Arc::new(StreamingProvider {
+                calls: Arc::new(AtomicUsize::new(0)),
+                wait_after_delta: false,
+                fail_after_delta: false,
+            }),
+        );
+        let command_id = CommandId::new();
+        let mut events = runtime.subscribe_host_conversation();
+        let submitted = runtime
+            .send_host_conversation_message(command_id, "hello".into(), CancellationToken::new())
+            .await
+            .unwrap();
+        for _ in 0..3 {
+            events.recv().await.unwrap();
+        }
+
+        let mut sequence = 0;
+        runtime.publish_host_conversation_update(
+            command_id,
+            &mut sequence,
+            HostConversationStreamUpdate::TurnSettled(submitted.turn.clone()),
+        );
+        for _ in 0..crate::PROVISIONAL_CAPACITY {
+            runtime.publish_host_conversation_update(
+                CommandId::new(),
+                &mut sequence,
+                HostConversationStreamUpdate::TextDelta("later update".into()),
+            );
+        }
+
+        assert!(matches!(
+            events.recv().await,
+            Err(broadcast::error::RecvError::Lagged(missed)) if missed > 0
+        ));
+        assert_eq!(
+            runtime.host_conversation_history().await.unwrap(),
+            vec![submitted.turn],
+            "a lagged stream recovers from durable history, even when its terminal was overwritten"
+        );
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 }
