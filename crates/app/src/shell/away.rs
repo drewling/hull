@@ -785,21 +785,19 @@ impl AppShell {
                 ),
         );
         if let Some(interval) = &self.away.interval {
-            let returned = interval.ended.map(|end| {
-                format!(
-                    "Returned {}",
+            let away_since = crate::format::local_month_day_time(interval.started_at);
+            let label = match interval.ended {
+                Some(end) => format!(
+                    "Away since {away_since} · Returned {}",
                     crate::format::local_month_day_time(end.returned_at)
-                )
-            });
+                ),
+                None => format!("Away since {away_since}"),
+            };
             content = content.child(
                 div()
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child(format!(
-                        "Away since {}",
-                        crate::format::local_month_day_time(interval.started_at)
-                    ))
-                    .when_some(returned, |row, returned| row.child(" · ").child(returned)),
+                    .child(label),
             );
         }
         if let Some(error) = &self.away.status_error {
@@ -959,7 +957,7 @@ fn briefing_item(
     let evidence_count = (!item.evidence.is_empty()).then(|| {
         let count = item.evidence.len();
         let label = if count == 1 { "item" } else { "items" };
-        format!(" · {count} evidence {label}")
+        format!("{count} evidence {label}")
     });
     let mut heading = div()
         .w_full()
@@ -1012,6 +1010,7 @@ fn briefing_item(
                 .min_w_0()
                 .flex()
                 .items_center()
+                .gap(px(spacing::XS))
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
                 .child(div().min_w_0().flex_1().truncate().child(references))
