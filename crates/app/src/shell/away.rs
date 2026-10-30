@@ -226,9 +226,10 @@ impl AppShell {
                     hull_runtime::DecisionReadContext::for_local_user(vec![fixture.project]).ok();
                 self.away.interval = Some(fixture.interval);
                 self.away.items = fixture.items;
-            } else if scenario == AwayCaptureScenario::None {
-                self.away.returned_interval = ReturnedIntervalState::Checked;
-            } else if scenario == AwayCaptureScenario::Failed {
+            } else if matches!(
+                scenario,
+                AwayCaptureScenario::None | AwayCaptureScenario::Failed
+            ) {
                 self.away.returned_interval = ReturnedIntervalState::Checked;
             } else {
                 self.away.returned_interval = ReturnedIntervalState::Loading;
@@ -1094,8 +1095,11 @@ fn briefing_item(
     } else {
         reference_labels.join(" · ")
     };
-    let evidence_count =
-        (!item.evidence.is_empty()).then(|| format!(" · {} evidence items", item.evidence.len()));
+    let evidence_count = (!item.evidence.is_empty()).then(|| {
+        let count = item.evidence.len();
+        let label = if count == 1 { "item" } else { "items" };
+        format!(" · {count} evidence {label}")
+    });
     let mut heading = div()
         .w_full()
         .flex()

@@ -97,21 +97,26 @@ fn capture_item(index: usize, project: ProjectId) -> BriefingItem {
         2 => BriefingKind::Uncertain,
         _ => BriefingKind::Waiting,
     };
-    let evidence = if index == 0 {
-        match (
-            ProjectRelativePath::new("docs/capture-evidence.md"),
-            ContentHash::new("0".repeat(64)),
-        ) {
-            (Ok(path), Ok(content_hash)) => vec![ArtifactRef {
+    let evidence_count = match index {
+        0 => 1,
+        1 => 2,
+        _ => 0,
+    };
+    let evidence = (0..evidence_count)
+        .filter_map(|evidence_index| {
+            let path = ProjectRelativePath::new(format!(
+                "docs/capture-evidence-{index}-{evidence_index}.md"
+            ))
+            .ok()?;
+            let hash_value = index.saturating_mul(2).saturating_add(evidence_index);
+            let content_hash = ContentHash::new(format!("{hash_value:064x}")).ok()?;
+            Some(ArtifactRef {
                 path,
                 content_hash,
                 media_type: Some("text/markdown".to_owned()),
-            }],
-            _ => Vec::new(),
-        }
-    } else {
-        Vec::new()
-    };
+            })
+        })
+        .collect();
     BriefingItem {
         event: EventId::new(),
         cursor: EventCursor::new(u64::try_from(index + 1).unwrap_or(u64::MAX)),
@@ -141,7 +146,8 @@ mod tests {
             rows.iter()
                 .any(|item| item.kind == BriefingKind::WorkCompleted)
         );
-        assert!(rows.iter().any(|item| !item.evidence.is_empty()));
+        assert!(rows.iter().any(|item| item.evidence.len() == 1));
+        assert!(rows.iter().any(|item| item.evidence.len() == 2));
 
         let long = AwayCaptureData::new(AwayCaptureScenario::Long)
             .map_or(0, |fixture| fixture.items.len());
