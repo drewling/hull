@@ -42,6 +42,65 @@ struct PaletteActivationHarness {
     shell: gpui::Entity<super::AppShell>,
 }
 
+#[gpui::test]
+fn delayed_root_recovery_does_not_restore_focus_after_navigation_away_and_back(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::shell::runtime_data::ProjectSelection;
+    use hull_core::{CommandId, ProjectId};
+
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        });
+        PaletteActivationHarness { shell }
+    });
+
+    let (project, selection, generation) = window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            let project = ProjectId::new();
+            let selection = ProjectSelection::new(project, CommandId::new());
+            shell.project_home = Some(crate::project_home::ProjectHomeModel::new(
+                selection,
+                "Project Home focus test",
+            ));
+            shell.set_destination(super::AppDestination::ProjectHome, cx);
+            (project, selection, shell.destination_generation)
+        })
+    });
+
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            assert!(
+                super::project_root_recovery::project_home_recovery_focus_context_matches(
+                    shell, project, selection, generation,
+                )
+            );
+            shell.set_destination(super::AppDestination::Inbox, cx);
+            shell.set_destination(super::AppDestination::ProjectHome, cx);
+            assert!(
+                !super::project_root_recovery::project_home_recovery_focus_context_matches(
+                    shell, project, selection, generation,
+                )
+            );
+        });
+    });
+}
+
 fn new_shortcuts_shell(
     window: &mut gpui::Window,
     cx: &mut gpui::Context<PaletteActivationHarness>,
