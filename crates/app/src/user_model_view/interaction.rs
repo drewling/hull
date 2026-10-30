@@ -56,18 +56,8 @@ pub(super) enum UpdateReadiness {
     MissingRoute,
 }
 
-pub(super) fn model_controls_status(
-    has_snapshot: bool,
-    loading: bool,
-    failed: bool,
-) -> Option<&'static str> {
-    if failed {
-        Some(if has_snapshot {
-            "Showing last loaded data."
-        } else {
-            "Status unavailable"
-        })
-    } else if loading {
+pub(super) fn model_controls_status(has_snapshot: bool, loading: bool) -> Option<&'static str> {
+    if loading {
         Some("Loading…")
     } else if !has_snapshot {
         Some("Status unavailable")
@@ -83,7 +73,8 @@ pub(super) fn model_controls_enabled(
     activity: UserModelActivity,
 ) -> bool {
     activity == UserModelActivity::Idle
-        && model_controls_status(has_snapshot, loading, failed).is_none()
+        && !failed
+        && model_controls_status(has_snapshot, loading).is_none()
 }
 
 pub(super) fn model_update_state_reason(

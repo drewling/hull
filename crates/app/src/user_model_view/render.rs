@@ -284,7 +284,7 @@ impl UserModelView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let snapshot = self.bundle.as_ref().map(|bundle| &bundle.snapshot);
-        let status = model_controls_status(snapshot.is_some(), self.loading, self.failed);
+        let status = model_controls_status(snapshot.is_some(), self.loading);
         let disabled =
             !model_controls_enabled(snapshot.is_some(), self.loading, self.failed, self.activity);
         let switch = |id: &'static str,
