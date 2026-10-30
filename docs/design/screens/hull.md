@@ -25,6 +25,22 @@ Build target: [seat-view chat](seat-view.md) without seat chrome. References are
 
 Unsent drafts and transcript survive the supported restart path. Visual and live-provider acceptance are tracked in Slice 04 progress, not implied by this spec.
 
+## Attach and paste (composer)
+
+Closest gap to Claude Code Desktop and ChatGPT, which both take images, PDFs and files. Spec only, no runtime support claimed: the composer cannot attach anything today, and what the Runtime accepts (types, size limit, how the model receives them) decides what ships. Show only what Runtime can carry, never an attach button that silently drops files.
+
+- **Affordance.** A ghost "+" icon button, `CONTROL_HEIGHT_SM`, first in the composer toolbar before the project chip, same 1 px border as Routine and the mic, tooltip "Attach", accessible name "Attach files". Enter or Space opens the native file picker. Other chips shift right.
+- **Sources.** Picker, Cmd-V (image or file on the clipboard), and drag from Finder. Text paste is unchanged.
+- **Drop target.** While files are dragged over the window, the whole composer shows a dashed `accent` border, a faint accent tint and the centered words "Drop to attach". Leaving the composer clears it. A drop of unsupported items shows the error below, not silence.
+- **Chip row.** Attached items appear as chips in a wrapping row above the input, inside the composer card. Each chip is 28 px high, `CONTROL_RADIUS`, 1 px `border`, 24 px thumbnail for images or a file icon, the name truncated in the middle at `META_SIZE`, and a "×" button with tooltip "Remove". Hover and focus on the chip as other rows. Order is attach order.
+- **Remove.** × click, or Delete or Backspace on a focused chip. Removing never touches the draft text.
+- **Errors.** A chip that cannot be attached stays in the row with `status_error` border and one line under the row at `META_SIZE`: "{name} is too large" or "{name} is not a supported file type". The chip's × removes it. Send is disabled only while an attachment is still reading, with the reason in the tooltip. Draft is always kept.
+- **Send.** Sending with only attachments and no text is allowed if Runtime allows it. After send the chips move into the sent message in the transcript.
+- **Keyboard.** Tab reaches "+", then chips, then the input. Left and Right move between chips, Delete removes, Esc returns to the input. Cmd-V pastes. The chord for Attach is not assigned here, pick one through the keymap.
+- **States.** Reading shows the loader on the chip. Disconnected or model unavailable keeps chips and says so in the existing notice line.
+- **Reference.** zeron `crates/ui/src/composer/chip.rs` and `attachments.rs` (chip kinds, size limit, staged file). Learn pattern only, no code copied.
+- **Annotated crop.** `~/.jcode/scratch/attach/composer-attach-annotated.png`, a SIMULATED mock over QA's composer frame, not a running screen.
+
 ## Later, when routing exists
 
 Intended, not implemented: authorized project/pod/seat delegation, actionable routing rows with live status and unavailable-target handling, a "Waiting in Inbox" row, a real-step status chip and Loader mark. Reuse existing project authorization, work receipts and Inbox rather than treating a registered project as authority. Cmd-K "Go to Hull" and a View menu item are intended follow-ups, not current behavior.
