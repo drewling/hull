@@ -9,7 +9,7 @@ Build target: [seat-view chat](seat-view.md) without seat chrome. References are
 - Header: "Hull", semibold title. No role, model picker, cost or takeover controls.
 - Chat: centred `CHAT_COLUMN_MAX_WIDTH` (720 px), theme spacing and primary assistant text. User messages have a distinct block treatment.
 - Composer: placeholder "Message Hull", growing height, theme border/radius/padding, small primary Send button. Enter sends; Shift-Enter adds a line. Keep edits made while an earlier reply is pending.
-- Empty state: "Start a conversation with Hull." and at most three quiet ghost prompts that fill the composer without sending. The chat API needs no project. The current App still uses its legacy project-bound bootstrap, so project-free startup is not accepted in this increment.
+- Empty state: "Start a conversation with Hull." and at most three quiet ghost prompts that fill the composer without sending. Layout target: the greeting at `TITLE_SIZE`, semibold, centred in the 720 px column, the composer directly under it, and the prompts as 28 px outline chips (not list rows with chevrons) under the composer, as in Claude Code and ChatGPT home. Shipped today is a small muted `META_SIZE` greeting, three chevron rows and the composer pinned far below. Once a first message is sent the composer returns to the bottom. Existing words only. The chat API needs no project. The current App still uses its legacy project-bound bootstrap, so project-free startup is not accepted in this increment. SIMULATED crop: `~/.jcode/scratch/chatempty/chat-empty-annotated.png`.
 - Sidebar: Hull above Inbox, unread dot without a count. Selecting Hull preserves the selected project. Keep the view and draft across navigation, focus composer on first creation only.
 
 ## States
@@ -24,6 +24,76 @@ Build target: [seat-view chat](seat-view.md) without seat chrome. References are
 | History/draft load failed | Error and Retry loading; editor disabled until the saved state is available. |
 
 Unsent drafts and transcript survive the supported restart path. Visual and live-provider acceptance are tracked in Slice 04 progress, not implied by this spec.
+
+## Attach and paste (composer)
+
+Closest gap to Claude Code Desktop and ChatGPT, which both take images, PDFs and files. Spec only, no runtime support claimed: the composer cannot attach anything today, and what the Runtime accepts (types, size limit, how the model receives them) decides what ships. Show only what Runtime can carry, never an attach button that silently drops files.
+
+- **Affordance (later only, hidden in the first increment).** A ghost "+" icon button, `CONTROL_HEIGHT_SM`, first in the composer toolbar before the project chip, same 1 px border as Routine and the mic, tooltip and accessible name "Attach files". Enter or Space opens the native file picker, whose action is labelled "Attach". Other chips shift right.
+- **Sources.** First increment: Cmd-V paste of a PNG or JPEG image only. Later only: the picker and drag from Finder, and non-image files. Text paste is unchanged.
+- **First increment (design-architect contract, `foundation-interfaces.md` "Planned message attachments").** Pasted PNG or JPEG images only, text optional. At most 4 images, 5,000,000 bytes each, 10,000,000 total, 4096 px per side and 16 million pixels. Hull chat and seat composers use the same rules. Picker, drag and non-image files are the same UI but stay hidden until the contract enables them, so there is never an attach button that silently drops files. Later PDF and text files reuse the same chips.
+- **Limit states.** A fifth image: the chip is not added and the one line under the row says "Could not attach {filename}. You can attach up to 4 images." Over size or pixel budget: "Could not attach {filename}. It is too large." Wrong type: "Could not attach {filename}. Only PNG and JPEG images are supported." Total over budget: same line naming the file that crossed it. All use the final failure copy, with the safe reason added. Other chips and the draft are kept, Send stays enabled for what is attached.
+- **Drop target (later only).** While files are dragged over the window, the whole composer shows a dashed `accent` border, a faint accent tint and the centered words "Drop to attach" (product copy, final). Leaving the composer clears it. A drop of unsupported items shows the error below, not silence.
+- **Chip row.** Attached items appear as chips in a wrapping row above the input, inside the composer card. Each chip is 28 px high, `CONTROL_RADIUS`, 1 px `border`, 24 px thumbnail for images or a file icon, the name truncated in the middle at `META_SIZE`, and a "×" button with tooltip "Remove" and accessible label "Remove {filename}". Hover and focus on the chip as other rows. Order is attach order.
+- **Photo metadata note.** Shown once, beside the first image preview before send: "Photos may include location and other metadata." It is one muted `META_SIZE` line next to the chip row, not a modal and not a per-send gate, and it never blocks Send. Mark it seen only after it has actually been shown. Original metadata is kept, nothing is stripped. Non-image files never show it.
+- **Remove.** × click, or Delete or Backspace on a focused chip. Removing never touches the draft text.
+- **Errors.** A chip that cannot be attached stays in the row with `status_error` border and one line under the row at `META_SIZE`: "Could not attach {filename}. Try again." Use a specific safe reason when known, for example too large or not a supported type. Other attachments and the draft are kept. Never say a failed file was uploaded or sent. The chip's × removes it. Send is disabled only while an attachment is still reading, with the reason in the tooltip. Draft is always kept.
+- **Send.** Sending with only attachments and no text is allowed if Runtime allows it. After send the chips move into the sent message in the transcript.
+- **Keyboard.** First increment: Cmd-V pastes, Tab reaches the chips, then the input. Left and Right move between chips, Delete removes, Esc returns to the input. Later only: Tab reaches "+" before the chips, and the chord for Attach, picked through the keymap.
+- **States.** Reading shows the loader on the chip. Disconnected or model unavailable keeps chips and says so in the existing notice line.
+- **Reference.** zeron `crates/ui/src/composer/chip.rs` and `attachments.rs` (chip kinds, size limit, staged file). Learn pattern only, no code copied.
+- **Annotated crop.** REAL Zeron composer with wrapping image chips, annotated: `~/.jcode/scratch/sbs/attach-annotated.png`. The earlier SIMULATED mock at `~/.jcode/scratch/attach/composer-attach-annotated.png` is superseded.
+
+## Running turn (spec for the streaming PR)
+
+Annotated crop on real Zeron frames: `~/.jcode/scratch/sbs/chat-running-annotated.png` (streaming-keyboard and attachment-wrap). Hull has no producer yet, so these are targets, not shipped behavior. Existing words only.
+
+| State | Target |
+|---|---|
+| Idle | Composer as today, Send enabled when there is text. |
+| Sending | Send becomes Stop at once. The user bubble shows. Above the composer, left, `META_SIZE` muted: spinner and "Waiting for a reply…". |
+| Streaming | Same status line stays. Provisional text renders in primary text colour like a finished answer, no cursor block, no veil. The status line says it is unfinished. The transcript follows the tail unless the user scrolls up. |
+| Stop | One button in the Send slot, same size and position, filled with a square glyph. Tooltip "Stop" with Esc. Never a second button beside Send. Typing stays live, Send is disabled while running. |
+| Stopped | Keep the partial text. The status line goes away and a muted line under the answer says "Stopped". Send returns. Copy shows. Nothing is resent. |
+| Error | Keep the partial text and the input. Under the answer, `status_error` line with the cause (existing failure copy) and a ghost Retry. Retry resends the same user message as a new turn, and says so only if the earlier one is known not delivered. For the Uncertain case keep today's no-resend wording and no Retry button. |
+| Copy | User turn: muted Copy icon under the bubble, right aligned. Assistant turn: Copy appears once complete or stopped, not while streaming. Code block: header strip, language label left, Copy icon right, tooltip "Copy", becomes a check and "Copied" for 1.5 s. |
+
+"Stopped" is final copy from product-partner. Every other word already exists.
+
+## Context usage and compaction (seat view and Hull chat)
+
+Annotated crop on real Zeron frames (context-usage): `~/.jcode/scratch/sbs/context-indicator-annotated.png`. Spec only. Claude Code Desktop has a similar glance control, with no cache-hit readout, and Hull matches that. The detailed breakdown stays in the existing /context inspector.
+
+| State | Control under the composer, right | Tooltip |
+|---|---|---|
+| Normal (under 80 percent) | 16 px ring and the percent, `text_muted` | "Context window", "{used} / {limit} tokens", "{n} tokens remaining", muted "Latest completed report" |
+| Nearing limit (80 to 94 percent) | ring and percent in `status_waiting` | first line "Context nearing limit", then as above |
+| Nearly full (95 percent and over) | ring and percent in `status_error` | first line "Context nearly full", then as above. "At limit" is used only when measured at or above 100 percent |
+| Compacted | unchanged ring, which follows the next report | transcript row, see below |
+| Not reported, or stale after compaction | empty ring and an en dash, `text_muted` | "Context usage not reported yet" |
+
+- **Not reported is never zero.** Zero percent is a measurement. If no report exists, or the first report after compaction has not arrived, show the not-reported state.
+- **Latest completed report only.** Never per turn and never live. The tooltip says so in its third line. No cache-token or hit-rate line, per the cache-token plan.
+- **Colour is never the only cue.** The percent stays printed in every state. Thresholds use existing `status_waiting` and `status_error`, no new tokens.
+- **Compaction.** A centred, muted `META_SIZE` divider row in the transcript: "Context compacted" with the time, shown only for a confirmed completed compaction. Nothing is claimed about what was dropped. It is a row in the transcript, not a toast.
+- **Thresholds are display cues.** 80 and 95 percent are not a claim of exact capacity and not an automatic compaction trigger.
+- **Only reported or validly derived values.** Show used, limit, remaining and percent only when genuinely reported or derived from reported values. Label an estimate "Estimated". No inferred totals, no zero.
+- **"Latest completed report"** is shown only when that report really is the source.
+- **Keyboard.** The control is a tab stop after the composer actions, Enter opens the /context inspector, tooltip shows on focus as well as hover. Accessible label "Context window, {percent} percent used" or "Context window, not reported".
+- **Placement.** Seat view composer and Hull chat composer use the same control and the same position. It sits outside the text field so it never overlaps typed text.
+- **Reference.** zeron `docs/screenshots/context-usage/` (normal, near capacity, unavailable). Learn pattern only.
+
+### Exact values for the context ring (core-app-split)
+
+- **Position.** In the composer footer row, right of the hint text and left of the Send pill, `spacing::XS` from each. Never inside the text field. Row height unchanged, 28 px (`COMPOSER_ACTION_SIZE`), control vertically centred.
+- **Control.** Whole control is a ghost-style button, `h(24)`, `px(spacing::XS)`, `CONTROL_RADIUS`, hover `theme.hover`, focus `keyboard_focus_ring`. Content: 16 px ring (`WAITING_MARK_INLINE_SIZE`), `spacing::ICON_GAP`, percent in `META_SIZE` tabular, for example "42%". Percent has no space before the sign.
+- **Ring.** Track 2 px stroke in `border`, progress arc 2 px in the state colour, round cap, starting at 12 o'clock and running clockwise. Not reported: track only, and the percent slot shows an en dash.
+- **State colours.** Under 80: ring and text `text_muted`. 80 to 94: both `status_waiting`. 95 and over: both `status_error`. Not reported: both `text_muted`, no arc.
+- **Tooltip.** Standard kit tooltip, lines in this order: first line "Context window" (or "Context nearing limit", "Context nearly full" in those states), "{used} / {limit} tokens", "{n} tokens remaining", then "Latest completed report" muted. Not reported has the single line "Context usage not reported yet". Numbers use thousands separators.
+- **Compaction divider.** Transcript row, centred, `META_SIZE` `text_muted`, hairline `border` either side with `spacing::SM` gaps, text "Context compacted · {time}", `my(spacing::MD)`.
+- **Frames.** Normal, nearing, nearly full, not reported, each light and dark, plus one focused with the tooltip, and the divider in a transcript.
+
+Copy is final from product-partner (04:29Z): "Context compacted", "Latest completed report", "Context nearing limit", "Context nearly full", "Context usage not reported yet". "Context window" follows Zeron.
 
 ## Later, when routing exists
 
