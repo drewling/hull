@@ -10,6 +10,7 @@ mod bounded_process;
 pub mod cli;
 mod command_submission;
 pub mod commands;
+mod compact_caller_recovery;
 mod context_compaction;
 mod delegation;
 pub mod diagnostics;
@@ -50,6 +51,7 @@ mod provider_error_class;
 mod provider_stream;
 mod provider_tool_call;
 mod provider_usage;
+mod route_access;
 mod routine_scheduler;
 mod routine_scheduler_task;
 mod routines;
@@ -61,8 +63,10 @@ mod runtime_lifecycle;
 mod runtime_read;
 mod seat_credentials;
 pub mod seat_model;
+pub mod seat_usage;
 mod seat_view;
 mod shell;
+mod skill_preparation;
 mod skill_tool;
 pub mod skills;
 mod startup_reconciliation;
@@ -155,6 +159,7 @@ pub use user_model::{
 pub use voice::VoiceOperationError;
 mod tools;
 mod wake_runtime;
+pub use compact_caller_recovery::CompactCallerRequestPage;
 pub use hull_store::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, AdoptImportedEvidenceInput,
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CommitReceipt,
@@ -676,32 +681,6 @@ impl Runtime {
             .tool_activity
             .prepare(run, attempt)
             .ok_or(RuntimeError::ToolActivityAlreadyObserved)
-    }
-
-    pub(crate) fn route_registry_snapshot(&self) -> Result<RouteRegistry, RuntimeError> {
-        self.inner
-            .route_registry
-            .read()
-            .map(|registry| registry.clone())
-            .map_err(|_| RuntimeError::UnknownRoute)
-    }
-
-    pub(crate) fn route_provider_snapshot(
-        &self,
-        route_id: &RouteId,
-    ) -> Result<(Route, ProviderRegistration), RuntimeError> {
-        let registry = self.route_registry_snapshot()?;
-        let route = registry
-            .routes
-            .get(route_id)
-            .cloned()
-            .ok_or(RuntimeError::UnknownRoute)?;
-        let provider = registry
-            .providers
-            .get(&route.provider)
-            .cloned()
-            .ok_or(RuntimeError::UnknownRoute)?;
-        Ok((route, provider))
     }
 }
 
@@ -2267,80 +2246,6 @@ impl Runtime {
             }));
         }
         Err(RuntimeError::Provider(ProviderError::Transient))
-    }
-
-    async fn project_skill_registration(&self, project: ProjectId) -> Option<ToolRegistration> {
-        let registration = self
-            .inner
-            .project_host_contexts
-            .read()
-            .ok()
-            .and_then(|contexts| {
-                contexts
-                    .get(&project)
-                    .and_then(|context| context.tools.get("skill").cloned())
-            })
-            .or_else(|| {
-                self.inner
-                    .tools
-                    .get(&(Some(project), "skill".to_owned()))
-                    .cloned()
-            })
-            .or_else(|| self.inner.tools.get(&(None, "skill".to_owned())).cloned())
-            .or_else(|| {
-                self.inner
-                    .tools
-                    .values()
-                    .find(|registration| matches!(registration.backend, ToolBackend::Skill { .. }))
-                    .cloned()
-            })?;
-        if self
-            .inner
-            .project_host_contexts
-            .read()
-            .is_ok_and(|contexts| contexts.contains_key(&project))
-            || self
-                .inner
-                .tools
-                .contains_key(&(Some(project), "skill".to_owned()))
-            || self.inner.tools.contains_key(&(None, "skill".to_owned()))
-        {
-            return Some(registration);
-        }
-        let ToolBackend::Skill { user_root, .. } = &registration.backend else {
-            return None;
-        };
-        let root = self.project_roster(project, 1).await.ok()?.project.root?;
-        let root = std::fs::canonicalize(root).ok()?;
-        Some(ToolRegistration::skill_for_project(
-            project,
-            &root,
-            user_root.clone(),
-        ))
-    }
-
-    async fn skill_model_index(&self, project: ProjectId) -> Option<String> {
-        let registration = self.project_skill_registration(project).await?;
-        let ToolBackend::Skill {
-            project_root: registered_project_root,
-            user_root,
-        } = &registration.backend
-        else {
-            return None;
-        };
-        let roster = self.project_roster(project, 1).await.ok()?;
-        let project_root = registered_project_root
-            .as_ref()
-            .filter(|(registered_project, _)| *registered_project == project)
-            .map(|(_, root)| root.as_path())
-            .or(roster.project.root.as_deref().map(Path::new));
-        let mut index = SkillRegistry::discover(project_root, user_root.as_deref()).model_index();
-        if user_root.is_none() {
-            index.push_str(
-                "\nUser-level skills are unavailable because HOME is not set. Set HOME to enable them.\n",
-            );
-        }
-        Some(index)
     }
 
     async fn cleanup_failed_attempt_admission(

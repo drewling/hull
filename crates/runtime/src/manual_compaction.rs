@@ -63,6 +63,9 @@ impl Runtime {
     /// Summarizes a completed transcript prefix and durably admits the checkpoint.
     ///
     /// The caller must retain and reuse the command ID when retrying the same user command.
+    /// A receipt replay does not call the provider again, but the absence of a receipt does not
+    /// establish that a prior provider call was never dispatched. Retrying without a receipt can
+    /// therefore call the provider again.
     ///
     /// # Errors
     /// Returns an error if the seat is active or controlled, its source or checkpoint lineage

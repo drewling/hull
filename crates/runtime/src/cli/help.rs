@@ -81,10 +81,21 @@ pub(super) async fn dispatch(
 fn availability(kind: CommandKind, name: &str) -> (&'static str, &'static str) {
     match (kind, name) {
         (CommandKind::BuiltIn, "help") => ("local", "Lists commands locally without a model"),
+        (CommandKind::BuiltIn, "init") => (
+            "preview",
+            "Previews project AGENTS.md locally without writing files; apply is not implemented",
+        ),
         (CommandKind::BuiltIn, "compact") => (
             "operation",
             "Requires an existing conversation and configured model; delivery controls apply",
         ),
+        (CommandKind::BuiltIn, "compact-retry") => (
+            "operation",
+            "Uses the saved ID and payload; if no receipt exists, retry may call the provider again and incur another charge",
+        ),
+        (CommandKind::BuiltIn, "compact-saved") => {
+            ("local", "Lists saved IDs locally; nothing is executed")
+        }
         (CommandKind::BuiltIn, "undo") => (
             "unavailable",
             "Slash dispatch is not implemented; use hull seat SEAT_ID undo",
