@@ -114,6 +114,7 @@ impl Store {
             control.seat_message,
             operation,
             Some(control.selection),
+            None,
         )
     }
 
@@ -160,6 +161,49 @@ impl Store {
             None,
             operation,
             None,
+            None,
+        )
+        .and_then(expect_generate_admission)
+    }
+
+    /// Atomically admits a routine-bound Generate and advances its durable operation receipt.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    pub fn admit_generate_for_routine(
+        &self,
+        routine_operation_id: CommandId,
+        expected_payload_hash: &str,
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: &Scope,
+        sources: Vec<SourceRevision>,
+        owner: SeatId,
+        holder: &str,
+        expires_at: Timestamp,
+        operation: &ProjectOperationRef,
+    ) -> Result<GenerateAdmission, StoreError> {
+        self.admit_generate_inner(
+            command_id,
+            external_payload_hash,
+            run,
+            attempt,
+            task,
+            scope,
+            sources,
+            owner,
+            holder,
+            expires_at,
+            None,
+            None,
+            None,
+            operation,
+            None,
+            Some(super::routine_send::RoutineSendStageGuard {
+                operation_id: routine_operation_id,
+                payload_hash: expected_payload_hash,
+            }),
         )
         .and_then(expect_generate_admission)
     }
@@ -200,6 +244,7 @@ impl Store {
             Some(held),
             None,
             operation,
+            None,
             None,
         )
         .and_then(expect_generate_admission)
@@ -245,6 +290,7 @@ impl Store {
             None,
             operation,
             None,
+            None,
         )
         .and_then(expect_generate_admission)
     }
@@ -289,6 +335,52 @@ impl Store {
             Some(message),
             operation,
             None,
+            None,
+        )
+    }
+
+    /// Atomically admits a routine-bound seat message and records its Held or Generate receipt.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    pub fn admit_seat_message_for_routine(
+        &self,
+        routine_operation_id: CommandId,
+        expected_payload_hash: &str,
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: &Scope,
+        sources: Vec<SourceRevision>,
+        owner: SeatId,
+        holder: &str,
+        expires_at: Timestamp,
+        message: &SeatMessageAdmissionInput,
+        operation: &ProjectOperationRef,
+    ) -> Result<SeatMessageAdmission, StoreError> {
+        if message.source.actor != Actor::User || message.source.command != command_id {
+            return Err(StoreError::InvalidTransition);
+        }
+        self.admit_generate_inner(
+            command_id,
+            external_payload_hash,
+            run,
+            attempt,
+            task,
+            scope,
+            sources,
+            owner,
+            holder,
+            expires_at,
+            None,
+            None,
+            Some(message),
+            operation,
+            None,
+            Some(super::routine_send::RoutineSendStageGuard {
+                operation_id: routine_operation_id,
+                payload_hash: expected_payload_hash,
+            }),
         )
     }
 
@@ -310,6 +402,7 @@ impl Store {
         seat_message: Option<&SeatMessageAdmissionInput>,
         operation: &ProjectOperationRef,
         seat_model_admission: Option<&super::SeatModelAdmission>,
+        routine: Option<super::routine_send::RoutineSendStageGuard<'_>>,
     ) -> Result<SeatMessageAdmission, StoreError> {
         if scope.project() != operation.project() {
             return Err(StoreError::InvalidOperationPermit);
@@ -322,6 +415,21 @@ impl Store {
         let receipt_hash = payload_hash("runtime.generate.v1", &external_payload_hash)?;
         let admission = self.with_connection(|connection| {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let routine_stage = if let Some(guard) = routine {
+            Some(super::routine_send::validate_routine_send_stage(
+                &transaction,
+                scope.project(),
+                guard,
+                &[
+                    super::RoutineSendStage::IntentRecorded,
+                    super::RoutineSendStage::WorkCreated,
+                    super::RoutineSendStage::Held,
+                    super::RoutineSendStage::GenerateAdmitted,
+                ],
+            )?)
+        } else {
+            None
+        };
         let project_text: Option<String> = transaction
             .query_row(
                 "SELECT project_id FROM tasks WHERE id=?1",
@@ -340,6 +448,17 @@ impl Store {
             command_id,
             &receipt_hash,
         )? {
+            if routine.is_some()
+                && !matches!(
+                    routine_stage,
+                    Some(
+                        super::RoutineSendStage::Held
+                            | super::RoutineSendStage::GenerateAdmitted
+                    )
+                )
+            {
+                return Err(StoreError::InvalidRoutineSendIntent);
+            }
             if let Some(message) = &seat_message {
                 let record_json: Option<String> = transaction
                     .query_row(
@@ -383,6 +502,10 @@ impl Store {
                 attempt,
                 newly_admitted: false,
             }));
+        }
+
+        if routine_stage == Some(super::RoutineSendStage::GenerateAdmitted) {
+            return Err(StoreError::InvalidRoutineSendIntent);
         }
 
         let held_record = if let Some(held) = held {
@@ -509,6 +632,15 @@ impl Store {
                     queue_item: None,
                 };
                 save_receipt(&transaction, &receipt_hash, &receipt)?;
+                if let Some(guard) = routine {
+                    super::routine_send::advance_routine_send(
+                        &transaction,
+                        scope.project(),
+                        guard,
+                        super::RoutineSendStage::Held,
+                        &receipt,
+                    )?;
+                }
                 transaction.commit()?;
                 return Ok(SeatMessageAdmission::Held { record, receipt });
             }
@@ -756,6 +888,15 @@ impl Store {
             queue_item: None,
         };
         save_receipt(&transaction, &receipt_hash, &receipt)?;
+        if let Some(guard) = routine {
+            super::routine_send::advance_routine_send(
+                &transaction,
+                scope.project(),
+                guard,
+                super::RoutineSendStage::GenerateAdmitted,
+                &receipt,
+            )?;
+        }
         transaction.execute(
             "INSERT INTO generate_admissions(command_id,run_id,attempt_id) VALUES(?1,?2,?3)",
             params![command_id.to_string(), run.to_string(), attempt.to_string()],

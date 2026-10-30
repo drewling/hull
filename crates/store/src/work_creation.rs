@@ -133,6 +133,35 @@ impl Store {
     /// Returns an error if the replay payload conflicts, scope ancestry or seat membership is
     /// invalid, or any database or serialization operation fails.
     pub fn create_work(&self, input: CreateWorkInput) -> Result<CommitReceipt, StoreError> {
+        self.create_work_inner(input, None)
+    }
+
+    /// Creates routine work and advances its durable operation stage in the same transaction.
+    pub fn create_work_for_routine(
+        &self,
+        operation_id: CommandId,
+        expected_payload_hash: &str,
+        input: CreateWorkInput,
+        operation: &super::ProjectOperationRef,
+    ) -> Result<CommitReceipt, StoreError> {
+        if input.scope.project() != operation.project() {
+            return Err(StoreError::InvalidOperationPermit);
+        }
+        let _operation_use = operation.enter(self, input.scope.project())?;
+        self.create_work_inner(
+            input,
+            Some(super::routine_send::RoutineSendStageGuard {
+                operation_id,
+                payload_hash: expected_payload_hash,
+            }),
+        )
+    }
+
+    fn create_work_inner(
+        &self,
+        input: CreateWorkInput,
+        routine: Option<super::routine_send::RoutineSendStageGuard<'_>>,
+    ) -> Result<CommitReceipt, StoreError> {
         let payload_hash = payload_hash(
             "create_work",
             &(
@@ -148,7 +177,32 @@ impl Store {
         )?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some(guard) = routine {
+                let current = super::routine_send::validate_routine_send_stage(
+                    &transaction,
+                    input.scope.project(),
+                    guard,
+                    &[super::RoutineSendStage::IntentRecorded, super::RoutineSendStage::WorkCreated],
+                )?;
+                if current == super::RoutineSendStage::WorkCreated {
+                    if let Some(receipt) = replay_receipt(&transaction, input.command_id, &payload_hash)? {
+                        transaction.commit()?;
+                        return Ok(receipt);
+                    }
+                    return Err(StoreError::InvalidRoutineSendIntent);
+                }
+            }
             if let Some(receipt) = replay_receipt(&transaction, input.command_id, &payload_hash)? {
+                if let Some(guard) = routine {
+                    super::routine_send::advance_routine_send(
+                        &transaction,
+                        input.scope.project(),
+                        guard,
+                        super::RoutineSendStage::WorkCreated,
+                        &receipt,
+                    )?;
+                    transaction.commit()?;
+                }
                 return Ok(receipt);
             }
             validate_scope_parents(&transaction, &input.scope)?;
@@ -225,6 +279,15 @@ impl Store {
                 queue_item: Some(input.first_obligation),
             };
             save_receipt(&transaction, &payload_hash, &receipt)?;
+            if let Some(guard) = routine {
+                super::routine_send::advance_routine_send(
+                    &transaction,
+                    input.scope.project(),
+                    guard,
+                    super::RoutineSendStage::WorkCreated,
+                    &receipt,
+                )?;
+            }
             transaction.commit()?;
             Ok(receipt)
         })

@@ -559,5 +559,37 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         transaction.execute_batch("PRAGMA user_version=41;")?;
         transaction.commit()?;
     }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 41 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE routine_send_operations(
+                 sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                 operation_id TEXT NOT NULL UNIQUE,
+                 project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                 payload_version INTEGER NOT NULL CHECK(payload_version > 0),
+                 payload_json TEXT NOT NULL,
+                 payload_hash TEXT NOT NULL,
+                 stage TEXT NOT NULL CHECK(stage IN
+                    ('intent_recorded','work_created','held','generate_admitted')),
+                 work_receipt_json TEXT,
+                 held_receipt_json TEXT,
+                 generate_receipt_json TEXT,
+                 created_at TEXT NOT NULL,
+                 updated_at TEXT NOT NULL,
+                 CHECK((stage='intent_recorded' AND work_receipt_json IS NULL
+                            AND held_receipt_json IS NULL AND generate_receipt_json IS NULL)
+                    OR (stage='work_created' AND work_receipt_json IS NOT NULL
+                            AND held_receipt_json IS NULL AND generate_receipt_json IS NULL)
+                    OR (stage='held' AND held_receipt_json IS NOT NULL
+                            AND generate_receipt_json IS NULL)
+                    OR (stage='generate_admitted' AND generate_receipt_json IS NOT NULL))
+             );
+             CREATE INDEX routine_send_operations_unresolved
+                 ON routine_send_operations(project_id,stage,sequence);
+             PRAGMA user_version=42;",
+        )?;
+        transaction.commit()?;
+    }
     Ok(())
 }
