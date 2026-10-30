@@ -18,6 +18,7 @@ pub(crate) struct ModelMenu {
     focus: FocusHandle,
     return_focus: FocusHandle,
     selected: usize,
+    settings_highlighted: bool,
     theme: Theme,
 }
 
@@ -42,6 +43,7 @@ impl ModelMenu {
             focus: cx.focus_handle(),
             return_focus,
             selected,
+            settings_highlighted: false,
             theme: *theme,
         }
     }
@@ -52,7 +54,7 @@ impl ModelMenu {
         status: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let highlighted_settings = self.selected == self.choices.len();
+        let highlighted_settings = self.settings_highlighted;
         let highlighted_target = self
             .choices
             .get(self.selected)
@@ -92,6 +94,7 @@ impl ModelMenu {
         let current = indices.iter().position(|index| *index == self.selected);
         if let Some(next) = crate::list_nav::step_wrapping(current, indices.len(), forward) {
             self.selected = indices[next];
+            self.settings_highlighted = self.selected == self.choices.len();
             cx.notify();
         }
     }
