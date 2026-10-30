@@ -677,8 +677,8 @@ impl Provider for ConfigurableToolProvider {
                 Ok(ProviderEvent::Usage(TokenUsage {
                     input: 5,
                     output: 2,
-                    cache_read: 0,
-                    cache_write: 0,
+                    cache_read: Some(0),
+                    cache_write: Some(0),
                     cache_write_details: None,
                 })),
                 Ok(ProviderEvent::Completed),
@@ -725,8 +725,8 @@ impl Provider for ToolLoopProvider {
                     Ok(ProviderEvent::Usage(TokenUsage {
                         input: 3,
                         output: 1,
-                        cache_read: 0,
-                        cache_write: 0,
+                        cache_read: Some(0),
+                        cache_write: Some(0),
                         cache_write_details: None,
                     })),
                     Ok(ProviderEvent::Completed),
@@ -931,8 +931,8 @@ impl Provider for ScriptedProvider {
                 Ok(ProviderEvent::Usage(TokenUsage {
                     input: 4,
                     output: 2,
-                    cache_read: 0,
-                    cache_write: 0,
+                    cache_read: Some(0),
+                    cache_write: Some(0),
                     cache_write_details: None,
                 })),
                 Ok(ProviderEvent::Completed),
@@ -1069,8 +1069,8 @@ impl Provider for IncompleteProvider {
                 Ok(ProviderEvent::Usage(TokenUsage {
                     input: 7,
                     output: 3,
-                    cache_read: 0,
-                    cache_write: 0,
+                    cache_read: Some(0),
+                    cache_write: Some(0),
                     cache_write_details: None,
                 })),
                 Ok(ProviderEvent::Incomplete),

@@ -1,7 +1,7 @@
 //! Bounded recorded usage inspection. The journal watermark rejects changed snapshots.
 
-use crate::{Store, StoreError};
-use hull_core::{ProjectId, SeatId, UsageRecord};
+use crate::{Store, StoreError, seat_view::aggregate_usage};
+use hull_core::{ProjectId, SeatId, SeatUsage, UsageRecord};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +23,10 @@ pub struct SeatUsagePage {
     pub seat: SeatId,
     pub revision: i64,
     pub records: Vec<UsageRecord>,
+    /// Greatest completed report by the generated run/attempt/report key ordering.
+    pub latest_completed: Option<UsageRecord>,
+    /// Aggregate usage computed from the same snapshot as this page.
+    pub summary: SeatUsage,
     pub next_cursor: Option<SeatUsageCursor>,
 }
 
@@ -66,6 +70,19 @@ impl Store {
             if after.is_some_and(|cursor| cursor.revision != revision) {
                 return Err(StoreError::StaleUsageCursor);
             }
+            let summary = aggregate_usage(&transaction, project, seat)?;
+            let latest_completed = transaction
+                .query_row(
+                    "SELECT u.payload_json FROM usage_records u JOIN runs r ON r.id=u.run_id
+                     WHERE r.project_id=?1 AND r.owner_seat=?2
+                       AND json_extract(u.payload_json,'$.terminal_reason')='completed'
+                     ORDER BY u.run_id DESC,u.attempt_id DESC,u.report_key DESC LIMIT 1",
+                    params![project.to_string(), seat.to_string()],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+                .map(|payload| serde_json::from_str::<UsageRecord>(&payload))
+                .transpose()?;
             let mut statement = transaction.prepare(
                 "SELECT u.payload_json FROM usage_records u JOIN runs r ON r.id=u.run_id
                  WHERE r.project_id=?1 AND r.owner_seat=?2
@@ -107,6 +124,8 @@ impl Store {
                 seat,
                 revision,
                 records,
+                latest_completed,
+                summary,
                 next_cursor,
             })
         })
