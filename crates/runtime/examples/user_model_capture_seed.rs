@@ -157,16 +157,15 @@ async fn seed(root: &Path, many: bool, empty: bool) -> Result<(), Box<dyn std::e
         "Capture sample",
         "capture-only",
     )?;
-    let operation = store.begin_project_operation(project)?;
-    let fence = store
+    let fence = runtime
         .acquire_owner(
+            project,
             worker,
-            "user-model-capture-seed",
+            "user-model-capture-seed".to_owned(),
             Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(5)),
-            &operation.as_ref(),
-        )?
+        )
+        .await?
         .fence;
-    operation.complete_without_generation(&store)?;
     seed_answer(
         &store,
         project,
@@ -614,6 +613,7 @@ fn seed_completed_generation(
         &operation.as_ref(),
     )?;
     let attempt = AttemptId::new();
+    operation.bind_generation(run, attempt)?;
     store.start_attempt(
         CommandId::new(),
         run,

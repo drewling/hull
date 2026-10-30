@@ -1,11 +1,19 @@
+#[path = "bootstrap/compact.rs"]
+mod compact;
 #[path = "decisions.rs"]
 mod decisions;
+#[path = "model_picker.rs"]
+pub(crate) mod model_picker;
 #[path = "new_work.rs"]
 pub(crate) mod new_work;
+#[path = "bootstrap/portable_project.rs"]
+mod portable_project;
 #[path = "bootstrap/project_contexts.rs"]
 mod project_contexts;
 #[path = "project_home.rs"]
 mod project_home;
+#[path = "prompt_context.rs"]
+mod prompt_context;
 #[path = "bootstrap/provider_connection.rs"]
 mod provider_connection;
 #[path = "routines.rs"]
@@ -13,6 +21,9 @@ pub(crate) mod routines;
 mod runtime_host;
 #[path = "seat_control.rs"]
 mod seat_control;
+#[cfg(test)]
+#[path = "bootstrap/test_support.rs"]
+pub(crate) mod test_support;
 #[path = "todo.rs"]
 pub(crate) mod todo;
 #[path = "transcript.rs"]
@@ -25,6 +36,7 @@ mod wake_consumer;
 #[path = "bootstrap/work_start_error.rs"]
 mod work_start_error;
 pub(crate) use decisions::{AnswerSubmissionError, InboxCountOutcome, ProposalTransitionError};
+pub(crate) use portable_project::PortableProjectFolderOutcome;
 pub(crate) use project_home::{ProjectHomeLoadOutcome, ProjectHomeTodo};
 pub use runtime_host::RuntimeHost;
 pub(crate) use seat_control::SeatControlRequest;
@@ -79,6 +91,7 @@ pub(crate) struct StartedRun {
     pub owner: SeatId,
     pub run: RunId,
     pub attempt: AttemptId,
+    pub tool_activity: Option<hull_runtime::ToolActivitySubscription>,
     pub provisional: broadcast::Receiver<ProvisionalOutput>,
     pub completion: oneshot::Receiver<Result<CommandReceipt, RuntimeError>>,
 }
@@ -86,6 +99,7 @@ pub(crate) struct StartedRun {
 pub(crate) enum SeatMessageResult {
     Started(StartedRun),
     Compacted,
+    LocalNotice(String),
     Held,
 }
 
@@ -399,7 +413,6 @@ pub struct RuntimeProjectData {
 }
 
 pub(crate) struct DefaultRoutePresentation {
-    pub model: Option<String>,
     pub disabled_reason: Option<String>,
 }
 
@@ -621,41 +634,6 @@ impl RuntimeProjectData {
             .ok_or(ProjectLoadError::ExecutorStopped)?
     }
 
-    async fn compact_seat_context(
-        &self,
-        seat: RuntimeSeatView,
-        compact: hull_runtime::commands::CompactCommand,
-    ) -> Result<(), String> {
-        let ViewAvailability::Available(Some(generation)) = seat.generation else {
-            return Err("Seat generation is unavailable. Refresh and try again.".to_owned());
-        };
-        let route = self.resolve_start_route()?;
-        let guard = self.tracker.begin_operation().ok_or_else(|| {
-            "The Runtime is shutting down. Reopen the project to compact context.".to_owned()
-        })?;
-        let runtime = self.runtime.clone();
-        let compact_input = hull_runtime::CompactContextInput {
-            command_id: CommandId::new(),
-            project: self.project,
-            seat: seat.seat,
-            owner: hull_core::OwnerFence::new(seat.seat, generation),
-            route: route.route,
-            what_to_keep: compact.what_to_keep,
-            effort: route.defaults.effort,
-            max_output_tokens: route.defaults.max_output_tokens,
-            cancellation: tokio_util::sync::CancellationToken::new(),
-        };
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime.compact_context(compact_input).await
-            })
-            .await
-            .map_err(|_| "The Runtime stopped before compaction could start.".to_owned())?
-            .map_err(|error| format!("Conversation compaction failed: {error}"))?;
-        Ok(())
-    }
-
     pub(crate) async fn send_seat_message(
         &self,
         seat: RuntimeSeatView,
@@ -755,6 +733,18 @@ impl RuntimeProjectData {
         if text.is_empty() || seat.project != self.project {
             return Err("Write a message for the selected seat.".to_owned());
         }
+        if let Some(query) = hull_runtime::commands::parse_saved_compact_query(&text)
+            .map_err(|error| error.to_string())?
+        {
+            let notice = self.saved_compact_notice(seat, query.after).await?;
+            return Ok(SeatMessageResult::LocalNotice(notice));
+        }
+        if let Some(command) = hull_runtime::commands::parse_compact_retry_command(&text)
+            .map_err(|error| error.to_string())?
+        {
+            self.retry_compact_seat_context(seat, command).await?;
+            return Ok(SeatMessageResult::Compacted);
+        }
         let compact = hull_runtime::commands::parse_compact_command(&text)
             .map_err(|error| error.to_string())?;
         if let Some(compact) = compact {
@@ -796,6 +786,7 @@ impl RuntimeProjectData {
         })?;
         let run = RunId::new();
         let attempt = AttemptId::new();
+        let tool_activity = self.runtime.prepare_tool_activity(run, attempt).ok();
         let provisional = self.runtime.subscribe_provisional();
         let runtime = self.runtime.clone();
         let input = DeliverSeatMessageInput {
@@ -840,6 +831,7 @@ impl RuntimeProjectData {
             owner: seat.seat,
             run,
             attempt,
+            tool_activity,
             provisional,
             completion,
         }))
@@ -960,12 +952,10 @@ impl RuntimeProjectData {
         let settings = self.current_route_settings();
         match settings.and_then(|settings| Self::resolve_default_route_with_settings(&settings)) {
             Ok(route) => DefaultRoutePresentation {
-                model: Some(route.model),
                 disabled_reason: (!route.has_credential_metadata)
                     .then(|| sign_in_reason(route.provider_name)),
             },
             Err(reason) => DefaultRoutePresentation {
-                model: None,
                 disabled_reason: Some(reason),
             },
         }
@@ -1202,6 +1192,21 @@ impl RuntimeProjectData {
         self.run_on_executor(async move {
             runtime
                 .project_list_changes_after(cursor)
+                .await
+                .map_err(ProjectLoadError::from)
+        })
+        .await
+    }
+
+    pub(crate) async fn project_list_changes_through(
+        &self,
+        cursor: EventCursor,
+        high_water: EventCursor,
+    ) -> Result<ProjectListChangePage, ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        self.run_on_executor(async move {
+            runtime
+                .project_list_changes_through(cursor, high_water)
                 .await
                 .map_err(ProjectLoadError::from)
         })
@@ -1519,6 +1524,7 @@ impl RuntimeProjectData {
         let owner = plan.create.owner;
         let run = plan.run;
         let attempt = plan.attempt;
+        let tool_activity = runtime.prepare_tool_activity(run, attempt).ok();
         let message = plan.authored_message.clone();
         let (completion_tx, mut completion) = oneshot::channel();
         let generate = RuntimeCommand::Generate {
@@ -1543,7 +1549,7 @@ impl RuntimeProjectData {
             tokio::select! {
                 event = admitted.recv() => match event {
                     Ok(event) if event.project == project && event.task == task && event.run == run && event.attempt == attempt && event.owner == owner => {
-                        return Ok(StartedRun { project, task, owner, run, attempt, provisional, completion });
+                        return Ok(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion });
                     }
                     Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
                     Err(broadcast::error::RecvError::Closed) => return Err(WorkStartError::safe(
@@ -1566,7 +1572,7 @@ impl RuntimeProjectData {
                     if receipt_confirms_run || has_matching_admission(&mut admitted, project, task, run, attempt, owner) {
                         let (completion_tx, completion) = oneshot::channel();
                         let _ = completion_tx.send(result);
-                        return Ok(StartedRun { project, task, owner, run, attempt, provisional, completion });
+                        return Ok(StartedRun { project, task, owner, run, attempt, tool_activity, provisional, completion });
                     }
                     match result {
                         Err(error) => return Err(WorkStartError::runtime(

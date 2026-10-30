@@ -1,6 +1,9 @@
+#[path = "hull/pipe.rs"]
+mod pipe;
+use pipe::run_pipe;
+
 use std::{
     env,
-    io::{IsTerminal, Read},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -75,8 +78,6 @@ async fn run() -> Result<(), (String, bool)> {
     if request.command == CliCommand::VoiceInstall {
         return install_voice_model(&data_dir, json_output).await;
     }
-    let _headless_keychain_guard = cli::suppress_keychain_prompts_for_command(&request.command)
-        .map_err(|error| (error.to_string(), json_output))?;
     if let CliCommand::Pipe {
         prompt,
         output_format,
@@ -84,13 +85,12 @@ async fn run() -> Result<(), (String, bool)> {
     {
         return run_pipe(&data_dir, prompt.as_deref(), *output_format).await;
     }
+    let _headless_keychain_guard = cli::suppress_keychain_prompts_for_command(&request.command)
+        .map_err(|error| (error.to_string(), json_output))?;
     let artifact_root = data_dir.join("artifacts");
-    let opened = if matches!(&request.command, CliCommand::WorkCreate { .. }) {
-        cli::open_runtime_for_work_create(&data_dir).await
-    } else {
-        cli::open_runtime(&data_dir).await
-    };
-    let (runtime, project) = opened.map_err(|error| (error.to_string(), json_output))?;
+    let (runtime, project) = open_command_runtime(&data_dir, &request.command)
+        .await
+        .map_err(|error| (error.to_string(), json_output))?;
 
     if let CliCommand::Run { idle_after_seconds } = request.command {
         cli::run_foreground(&runtime, project, &data_dir, idle_after_seconds)
@@ -142,6 +142,24 @@ async fn run() -> Result<(), (String, bool)> {
     Ok(())
 }
 
+async fn open_command_runtime(
+    data_dir: &Path,
+    command: &CliCommand,
+) -> Result<(hull_runtime::Runtime, hull_core::ProjectId), cli::CliError> {
+    match command {
+        CliCommand::SeatUsage { .. } => cli::open_help_runtime(data_dir).await,
+        CliCommand::SeatSend { text, .. }
+            if cli::is_help_request(text)
+                || cli::is_init_request(text)
+                || hull_runtime::commands::is_saved_compact_request(text) =>
+        {
+            cli::open_help_runtime(data_dir).await
+        }
+        CliCommand::WorkCreate { .. } => cli::open_runtime_for_work_create(data_dir).await,
+        _ => cli::open_runtime(data_dir).await,
+    }
+}
+
 async fn install_voice_model(data_dir: &Path, json_output: bool) -> Result<(), (String, bool)> {
     let cancellation = CancellationToken::new();
     let artifact_root = data_dir.join("artifacts");
@@ -171,56 +189,6 @@ async fn install_voice_model(data_dir: &Path, json_output: bool) -> Result<(), (
         cli::render_output(&value, json_output)
             .map_err(|error| (error.to_string(), json_output))?
     );
-    Ok(())
-}
-
-async fn run_pipe(
-    data_dir: &Path,
-    prompt: Option<&str>,
-    output_format: cli::PipeOutputFormat,
-) -> Result<(), (String, bool)> {
-    let json_output = false;
-    let _lock =
-        cli::PipeRunLock::acquire(data_dir).map_err(|error| (error.to_string(), json_output))?;
-    let mut stdin = String::new();
-    if prompt.is_none() && !std::io::stdin().is_terminal() {
-        std::io::stdin()
-            .read_to_string(&mut stdin)
-            .map_err(|error| (format!("read pipe input: {error}"), json_output))?;
-    }
-    let prompt = cli::resolve_pipe_input(prompt, &stdin)
-        .map_err(|error| (error.to_string(), json_output))?;
-    let artifact_root = data_dir.join("artifacts");
-    let (runtime, project) = cli::open_runtime(data_dir)
-        .await
-        .map_err(|error| (error.to_string(), json_output))?;
-    eprintln!("Running one task on the Hull CLI seat...");
-    let result = cli::run_pipe_prompt(&runtime, project, data_dir, &artifact_root, &prompt)
-        .await
-        .map_err(|error| (error.to_string(), json_output));
-    let shutdown = runtime.shutdown(hull_runtime::ShutdownMode::Drain).await;
-    let result = result?;
-    shutdown.map_err(|error| (error.to_string(), json_output))?;
-    if output_format == cli::PipeOutputFormat::StreamJson {
-        for event in result["events"].as_array().into_iter().flatten() {
-            println!(
-                "{}",
-                cli::render_stream_event(event)
-                    .map_err(|error| (error.to_string(), json_output))?
-            );
-        }
-    } else {
-        for event in result["events"].as_array().into_iter().flatten() {
-            if event["type"] == "tool_call" {
-                eprintln!(
-                    "{}",
-                    cli::render_stream_event(event)
-                        .map_err(|error| (error.to_string(), json_output))?
-                );
-            }
-        }
-        println!("{}", result["answer"].as_str().unwrap_or_default());
-    }
     Ok(())
 }
 
@@ -256,15 +224,38 @@ async fn execute_auth(
                     continue;
                 }
                 for profile in provider_profiles {
-                    let status = auth::status(data_dir, profile.provider, &profile.route_id)
-                        .await
-                        .map_err(|error| error.to_string())?;
+                    let observation = auth::observe_oauth_profile_credentials(
+                        data_dir,
+                        profile.provider,
+                        &profile.route_id,
+                    )
+                    .await;
+                    let has_saved_session = match observation.state {
+                        auth::OAuthCredentialObservationState::NoSavedSession => false,
+                        auth::OAuthCredentialObservationState::SavedSession { .. } => true,
+                        auth::OAuthCredentialObservationState::LookupUnavailable { .. }
+                        | auth::OAuthCredentialObservationState::Uninspectable { .. } => {
+                            return Err("could not inspect OAuth credential status".to_owned());
+                        }
+                    };
                     statuses.push(json!({
-                        "provider": provider_name(status.provider),
-                        "route": profile.route_id,
+                        "provider": provider_name(observation.provider),
+                        "route": observation.route_id,
                         "configured": true,
-                        "signed_in": status.signed_in,
-                        "expires_at_unix_seconds": status.expires_at_unix_seconds,
+                        // Preserve the legacy boolean only when local inspection produced a known result.
+                        "signed_in": has_saved_session,
+                        "has_saved_session": has_saved_session,
+                        "expires_at_unix_seconds": match observation.state {
+                            auth::OAuthCredentialObservationState::SavedSession {
+                                access_token_expires_at_unix_seconds,
+                                ..
+                            } => Some(access_token_expires_at_unix_seconds),
+                            _ => None,
+                        },
+                        "credential_observation": {
+                            "observed_at_unix_seconds": observation.observed_at_unix_seconds,
+                            "result": observation.state,
+                        },
                     }));
                 }
             }

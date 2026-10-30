@@ -12,6 +12,10 @@ use tokio_util::sync::CancellationToken;
 const MAX_READ_LEDGER_ENTRIES: usize = 4096;
 type ReadReceiptKey = (ProjectId, SeatId, RunId, u64, String);
 
+#[cfg(test)]
+#[path = "project_edit_read_pages_tests.rs"]
+mod read_pages_tests;
+
 #[derive(Default)]
 pub(super) struct ReadLedger {
     receipts: HashMap<ReadReceiptKey, ContentHash>,
@@ -220,14 +224,21 @@ pub(super) async fn edit(
         )
         .await
     {
-        Ok(Some(record)) if record.status == hull_core::FileWriteStatus::Installed => {
+        Ok(Some(result)) if result.record.status == hull_core::FileWriteStatus::Installed => {
             invalidate_read(runtime, project, run.owner.seat, run.run, path.as_str());
             ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
-                    text: format!(
-                        "edited {path} ({count} match{})",
-                        if count == 1 { "" } else { "es" }
-                    ),
+                    text: if result.undo_unavailable {
+                        format!(
+                            "edited {path} ({count} match{}); undo is unavailable for this tool round because a complete before-image was not retained",
+                            if count == 1 { "" } else { "es" }
+                        )
+                    } else {
+                        format!(
+                            "edited {path} ({count} match{})",
+                            if count == 1 { "" } else { "es" }
+                        )
+                    },
                 }],
             }
         }

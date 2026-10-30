@@ -8,6 +8,7 @@ use super::{
     save_receipt, validate_fence, validate_run_owner, validate_unblocked_pending_obligation,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -115,9 +116,7 @@ pub(super) fn hash_file_if_present(path: &Path) -> Result<Option<ContentHash>, S
         }
         Ok(_) => {
             let mut file = File::open(path)?;
-            let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes)?;
-            Ok(Some(ContentHash::sha256(&bytes)))
+            Ok(Some(hash_reader(&mut file)?))
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
@@ -168,20 +167,78 @@ pub(super) fn preserve_original(
         return Ok(&backup_hash == expected_hash);
     }
     let directory = stage_directory(root, false)?;
-    let mut source = File::open(target)?;
-    let mut bytes = Vec::new();
-    source.read_to_end(&mut bytes)?;
-    if ContentHash::sha256(&bytes) != *expected_hash {
-        return Ok(false);
+    let mut created_backup = false;
+    let copy_result = (|| {
+        let mut source = File::open(target)?;
+        let mut destination = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&backup)?;
+        created_backup = true;
+        let hash = copy_and_hash(&mut source, &mut destination)?;
+        destination.sync_all()?;
+        Ok(hash)
+    })();
+    match copy_result {
+        Ok(hash) if hash == *expected_hash => {}
+        Ok(_) => {
+            fs::remove_file(&backup)?;
+            return Ok(false);
+        }
+        Err(error) => {
+            if created_backup {
+                match fs::remove_file(&backup) {
+                    Ok(()) => {}
+                    Err(cleanup) if cleanup.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(cleanup) => return Err(cleanup.into()),
+                }
+            }
+            return Err(error);
+        }
     }
-    let mut destination = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(backup)?;
-    destination.write_all(&bytes)?;
-    destination.sync_all()?;
     File::open(directory)?.sync_all()?;
     Ok(true)
+}
+
+fn hash_reader(reader: &mut impl Read) -> Result<ContentHash, StoreError> {
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0_u8; 64 * 1024];
+    loop {
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        digest.update(&buffer[..read]);
+    }
+    content_hash(digest.finalize())
+}
+
+fn copy_and_hash(
+    reader: &mut impl Read,
+    writer: &mut impl Write,
+) -> Result<ContentHash, StoreError> {
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0_u8; 64 * 1024];
+    loop {
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        writer.write_all(&buffer[..read])?;
+        digest.update(&buffer[..read]);
+    }
+    content_hash(digest.finalize())
+}
+
+fn content_hash(digest: impl AsRef<[u8]>) -> Result<ContentHash, StoreError> {
+    const HEX: &[u8] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(64);
+    for byte in digest.as_ref() {
+        encoded.push(char::from(HEX[usize::from(*byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(*byte & 0x0f)]));
+    }
+    ContentHash::new(encoded)
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
 
 pub(super) fn staged_write_record(
@@ -283,6 +340,7 @@ struct StagedWriteIntent {
     new_hash: ContentHash,
     scope: Scope,
     owner_fence: OwnerFence,
+    undo_unavailable_round_id: Option<i64>,
     settled: Option<StagedWriteRecord>,
 }
 
@@ -306,6 +364,7 @@ type StagedWriteIntentRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<i64>,
 );
 
 impl Store {
@@ -331,6 +390,69 @@ impl Store {
         fence: OwnerFence,
         operation: &ProjectOperationRef,
     ) -> Result<FileWriteReceipt, StoreError> {
+        self.prepare_staged_write_inner(
+            command_id,
+            project_root,
+            project,
+            run,
+            path,
+            expected_hash,
+            bytes,
+            fence,
+            operation,
+            None,
+        )
+    }
+
+    /// Prepares a staged write whose successful installation invalidates this mutation round's
+    /// undo snapshots. The marker is bound to the staged-write receipt and only applied when the
+    /// durable write settlement records `Installed`.
+    ///
+    /// # Errors
+    /// Returns the same authorization, validation, persistence, and filesystem errors as
+    /// [`Store::prepare_staged_write`], including when the referenced mutation round is missing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_staged_write_for_mutation_round(
+        &self,
+        command_id: CommandId,
+        project_root: impl AsRef<Path>,
+        project: ProjectId,
+        run: RunId,
+        path: ProjectRelativePath,
+        expected_hash: Option<ContentHash>,
+        bytes: &[u8],
+        fence: OwnerFence,
+        operation: &ProjectOperationRef,
+        tool_round: u64,
+    ) -> Result<FileWriteReceipt, StoreError> {
+        self.prepare_staged_write_inner(
+            command_id,
+            project_root,
+            project,
+            run,
+            path,
+            expected_hash,
+            bytes,
+            fence,
+            operation,
+            Some(tool_round),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_staged_write_inner(
+        &self,
+        command_id: CommandId,
+        project_root: impl AsRef<Path>,
+        project: ProjectId,
+        run: RunId,
+        path: ProjectRelativePath,
+        expected_hash: Option<ContentHash>,
+        bytes: &[u8],
+        fence: OwnerFence,
+        operation: &ProjectOperationRef,
+        undo_unavailable_tool_round: Option<u64>,
+    ) -> Result<FileWriteReceipt, StoreError> {
         let _operation_use = operation.enter_run(self, run)?;
         if operation.project() != project {
             return Err(StoreError::InvalidOperationPermit);
@@ -348,6 +470,7 @@ impl Store {
                 &expected_hash,
                 &new_hash,
                 fence,
+                undo_unavailable_tool_round,
             ),
         )?;
         let receipt = self.with_connection(|connection| {
@@ -374,8 +497,25 @@ impl Store {
             let context: RunContext = serde_json::from_str(&context_json)?;
             let record_scope = context.scope;
             validate_unblocked_pending_obligation(&transaction, context.task, fence.seat)?;
+            let undo_unavailable_round_id = match undo_unavailable_tool_round {
+                Some(tool_round) => {
+                    let tool_round = i64::try_from(tool_round)
+                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+                    let round_id: Option<i64> = transaction
+                        .query_row(
+                            "SELECT id FROM project_mutation_rounds
+                              WHERE project_id=?1 AND run_id=?2 AND seat_id=?3 AND tool_round=?4
+                                AND state='available'",
+                            params![project.to_string(), run.to_string(), fence.seat.to_string(), tool_round],
+                            |row| row.get(0),
+                        )
+                        .optional()?;
+                    Some(round_id.ok_or(StoreError::InvalidProjectMutation)?)
+                }
+                None => None,
+            };
             transaction.execute(
-                "INSERT INTO staged_writes(command_id,project_id,root_identity,run_id,path,expected_hash,new_hash,state) VALUES(?1,?2,?3,?4,?5,?6,?7,'pending')",
+                "INSERT INTO staged_writes(command_id,project_id,root_identity,run_id,path,expected_hash,new_hash,state,undo_unavailable_round_id) VALUES(?1,?2,?3,?4,?5,?6,?7,'pending',?8)",
                 params![
                     command_id.to_string(),
                     project.to_string(),
@@ -384,6 +524,7 @@ impl Store {
                     path.as_str(),
                     expected_hash.as_ref().map(ContentHash::as_str),
                     new_hash.as_str(),
+                    undo_unavailable_round_id,
                 ],
             )?;
             append_event(
@@ -734,17 +875,17 @@ impl Store {
         self.with_connection(|connection| {
             let row: Option<StagedWriteIntentRow> = connection
                 .query_row(
-                    "SELECT project_id,root_identity,run_id,path,expected_hash,new_hash,state,status,observed_hash,conflict_reason FROM staged_writes WHERE command_id=?1",
+                    "SELECT project_id,root_identity,run_id,path,expected_hash,new_hash,state,status,observed_hash,conflict_reason,undo_unavailable_round_id FROM staged_writes WHERE command_id=?1",
                     [command_id.to_string()],
                     |row| {
                         Ok((
                             row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?,
-                            row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?,
+                            row.get(5)?, row.get(6)?, row.get(7)?, row.get(8)?, row.get(9)?, row.get(10)?,
                         ))
                     },
                 )
                 .optional()?;
-            let Some((project, root_identity, run, path, expected, new, state, status, observed, reason)) = row else {
+            let Some((project, root_identity, run, path, expected, new, state, status, observed, reason, undo_unavailable_round_id)) = row else {
                 return Err(StoreError::StagedWriteNotFound);
             };
             let context_json: String = connection.query_row(
@@ -790,6 +931,7 @@ impl Store {
                 new_hash,
                 scope: context.scope,
                 owner_fence: context.owner,
+                undo_unavailable_round_id,
                 settled,
             })
         })
@@ -814,7 +956,8 @@ impl Store {
             return Err(StoreError::MalformedRecord);
         }
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let state: Option<String> = transaction
                 .query_row(
                     "SELECT state FROM staged_writes WHERE command_id=?1",
@@ -834,11 +977,7 @@ impl Store {
                 if fence != intent.owner_fence {
                     return Err(StoreError::WrongOwner);
                 }
-                ensure_no_project_human_control(
-                    &transaction,
-                    intent.project,
-                    Timestamp::now(),
-                )?;
+                ensure_no_project_human_control(&transaction, intent.project, Timestamp::now())?;
             } else {
                 validate_fence(&transaction, fence)?;
             }
@@ -851,7 +990,10 @@ impl Store {
                 conflict_reason,
             );
             transaction.execute(
-                "UPDATE staged_writes SET state='settled',status=?2,observed_hash=?3,conflict_reason=?4 WHERE command_id=?1 AND state='pending'",
+                "UPDATE staged_writes
+                    SET state='settled',status=?2,observed_hash=?3,conflict_reason=?4,
+                        undo_unavailable_round_id=NULL
+                  WHERE command_id=?1 AND state='pending'",
                 params![
                     intent.command_id.to_string(),
                     file_write_status_text(status),
@@ -859,6 +1001,22 @@ impl Store {
                     conflict_reason.map(file_write_conflict_reason_text),
                 ],
             )?;
+            if status == FileWriteStatus::Installed
+                && let Some(round_id) = intent.undo_unavailable_round_id
+            {
+                let updated = transaction.execute(
+                    "UPDATE project_mutation_rounds SET state='unavailable'
+                      WHERE id=?1 AND project_id=?2 AND run_id=?3",
+                    params![round_id, intent.project.to_string(), intent.run.to_string()],
+                )?;
+                if updated != 1 {
+                    return Err(StoreError::MalformedRecord);
+                }
+                transaction.execute(
+                    "DELETE FROM project_mutation_snapshots WHERE round_id=?1",
+                    [round_id],
+                )?;
+            }
             append_event(
                 &transaction,
                 &intent.scope,

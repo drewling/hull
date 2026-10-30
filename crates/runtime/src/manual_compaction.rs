@@ -63,6 +63,9 @@ impl Runtime {
     /// Summarizes a completed transcript prefix and durably admits the checkpoint.
     ///
     /// The caller must retain and reuse the command ID when retrying the same user command.
+    /// A receipt replay does not call the provider again, but the absence of a receipt does not
+    /// establish that a prior provider call was never dispatched. Retrying without a receipt can
+    /// therefore call the provider again.
     ///
     /// # Errors
     /// Returns an error if the seat is active or controlled, its source or checkpoint lineage
@@ -186,6 +189,12 @@ impl Runtime {
         let history = self
             .load_transcript_records(source.transcript_records().to_vec())
             .await?;
+        let hook_calls = crate::hook_runtime::hook_audit_call_ids(&history);
+        let history = history
+            .into_iter()
+            .filter(|message| !crate::prompt_context::is_instruction_warning(message))
+            .filter(|message| !crate::hook_runtime::is_hook_audit_message(message, &hook_calls))
+            .collect::<Vec<_>>();
         if history.is_empty() {
             return Err(RuntimeError::ContextCompactionUnavailable);
         }

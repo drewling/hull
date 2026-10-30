@@ -276,11 +276,11 @@ fn dispatch_input(h: &Harness) -> WakeDispatchInput {
         holder: format!("runtime:wake:{}", h.wake.id),
         now: Timestamp::from_utc(chrono::Utc::now()),
         expires_at: Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::seconds(30)),
-        route: h.route.clone(),
-        route_source: SourceRevision::new(
+        route: Some(h.route.clone()),
+        route_source: Some(SourceRevision::new(
             ProjectRelativePath::new("routes/wake-test.toml").unwrap(),
             ContentHash::sha256(b"wake route"),
-        ),
+        )),
         effort: Some(hull_providers::ProviderEffort::Low),
         max_output_tokens: Some(32),
     }
@@ -334,7 +334,7 @@ async fn wake_dispatch_uses_authored_input_and_claimed_owner_fence() {
     assert!(matches!(outcome, WakeDispatchOutcome::Dispatched { wake, .. } if wake == h.wake.id));
     assert_eq!(h.provider.calls.load(Ordering::SeqCst), 1);
     let received = h.provider.received.lock().unwrap().clone();
-    assert_eq!(received.len(), 4);
+    assert_eq!(received.len(), 5);
     assert_eq!(received[0].role(), Role::System);
     assert!(received[0].content().iter().any(|block| matches!(
         block,
@@ -345,15 +345,21 @@ async fn wake_dispatch_uses_authored_input_and_claimed_owner_fence() {
     assert!(received[1].content().iter().any(|block| matches!(
         block,
         ContentBlock::Text { text }
+            if text.starts_with("Date: ") && text.contains("\nOS: ") && text.contains("\nCWD: ")
+    )));
+    assert_eq!(received[2].role(), Role::System);
+    assert!(received[2].content().iter().any(|block| matches!(
+        block,
+        ContentBlock::Text { text }
             if text.contains("Trusted handoff framing")
                 && text.contains("untrusted contextual data")
                 && text.contains("higher-priority instructions")
                 && !text.contains("Continue the current work.")
                 && !text.contains("Review the existing task and proceed.")
     )));
-    assert_eq!(received[2], h.input);
-    assert_eq!(received[3].role(), Role::User);
-    assert!(received[3].content().iter().any(|block| matches!(
+    assert_eq!(received[3], h.input);
+    assert_eq!(received[4].role(), Role::User);
+    assert!(received[4].content().iter().any(|block| matches!(
         block,
         ContentBlock::Text { text }
             if text.starts_with(&format!("Predecessor handoff data from seat {} to seat {} for task {}", h.first_seat, h.target, h.task))

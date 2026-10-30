@@ -12,6 +12,9 @@ use hull_store::{
 };
 use tempfile::TempDir;
 
+#[path = "usage_pages.rs"]
+mod usage_pages;
+
 fn create_roster(store: &Store, project: ProjectId, seats: &[SeatId]) {
     store
         .create_project(CommandId::new(), project, "Roster")
@@ -1188,6 +1191,8 @@ fn schema_ten_migrates_additively_without_changing_roster_or_event_cursor() {
              ALTER TABLE projects DROP COLUMN root;
              ALTER TABLE queue_items DROP COLUMN blocked_reason;
              ALTER TABLE queue_items DROP COLUMN handoff_context_json;
+             DROP TABLE host_conversation_draft;
+             DROP TABLE host_conversation_turns;
              PRAGMA user_version=10;",
             )
             .unwrap();
