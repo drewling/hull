@@ -101,11 +101,11 @@ impl Runtime {
     ) -> Result<ProjectListSnapshot, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let started = std::time::Instant::now();
-        tracing::info!(offset, limit, "project list Store call dispatched");
+        tracing::debug!(offset, limit, "project list Store call dispatched");
         let result = self
             .store_call(move |store| store.project_list_snapshot(offset, limit))
             .await;
-        tracing::info!(
+        tracing::debug!(
             offset,
             limit,
             elapsed_ms = started.elapsed().as_millis(),

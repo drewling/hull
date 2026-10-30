@@ -53,7 +53,7 @@ Each row's count is the sum of the open questions at or below it, so a collapsed
 
 ## Keyboard (tree pattern)
 
-Up and Down move between visible rows. Right opens a closed row, or moves to its first child when open. Left closes an open row, or moves to the parent. Enter opens the row in the main area. Home and End go to the first and last row. Typing a letter jumps to the next row starting with it. Focus and selection look different: focus is the ring, selection is the fill.
+Up and Down move between visible rows. Right opens a closed row, or moves to its first child when open. Left closes an open row, or moves to the parent. At the project root, Right opens the narrow flyout tree or enters the first visible child; Left collapses that tree or returns to the project rail. In the wide sidebar, the project root has no parent, so Left stays there. Enter opens the row in the main area. Home and End go to the first and last row. Typing a letter jumps to the next row starting with it. Focus and selection look different: focus is the ring, selection is the fill.
 
 ## States
 

@@ -31,6 +31,9 @@ pub(super) struct AwayUiState {
     open_after_return: bool,
     snapshot_high_water: Option<(AwayIntervalId, EventCursor)>,
     seen_snapshot: Option<(AwayIntervalId, EventCursor)>,
+    policy_request_id: u64,
+    returned_interval_request_id: u64,
+    briefing_request_id: u64,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -58,10 +61,52 @@ fn has_unseen_return_activity(
 }
 
 impl AwayUiState {
-    fn record_presence_change(&mut self, requested_mode: PresenceMode, succeeded: bool) {
-        if requested_mode == PresenceMode::Present && succeeded {
-            self.open_after_return = true;
+    fn begin_policy_request(&mut self) -> u64 {
+        self.policy_request_id = self.policy_request_id.wrapping_add(1);
+        self.policy_request_id
+    }
+
+    fn begin_returned_interval_request(&mut self) -> u64 {
+        self.returned_interval_request_id = self.returned_interval_request_id.wrapping_add(1);
+        self.returned_interval_request_id
+    }
+
+    fn invalidate_returned_interval_request(&mut self) {
+        self.returned_interval_request_id = self.returned_interval_request_id.wrapping_add(1);
+        if self.returned_interval == ReturnedIntervalState::Loading {
+            self.returned_interval = ReturnedIntervalState::Unchecked;
         }
+    }
+
+    fn begin_briefing_request(&mut self) -> u64 {
+        self.briefing_request_id = self.briefing_request_id.wrapping_add(1);
+        self.page_loading = true;
+        self.briefing_request_id
+    }
+
+    fn invalidate_briefing_request(&mut self) {
+        self.briefing_request_id = self.briefing_request_id.wrapping_add(1);
+        self.page_loading = false;
+    }
+
+    fn is_current_policy_request(&self, request_id: u64) -> bool {
+        self.policy_request_id == request_id
+    }
+
+    fn is_current_returned_interval_request(&self, request_id: u64) -> bool {
+        self.returned_interval_request_id == request_id
+    }
+
+    fn is_current_briefing_request(&self, request_id: u64) -> bool {
+        self.briefing_request_id == request_id
+    }
+
+    fn clear_return_intent(&mut self) {
+        self.open_after_return = false;
+    }
+
+    fn record_presence_change(&mut self, requested_mode: PresenceMode, succeeded: bool) {
+        self.open_after_return = requested_mode == PresenceMode::Present && succeeded;
     }
 
     fn finish_return_briefing_load(
@@ -136,7 +181,7 @@ impl AppShell {
             cx.notify();
             return;
         };
-        Self::fetch_away_policy(data, true, cx);
+        self.fetch_away_policy(data, true, cx);
     }
 
     pub(crate) fn request_away_mode(
@@ -202,7 +247,7 @@ impl AppShell {
                 }
                 shell.away.record_presence_change(requested_mode, succeeded);
                 shell.away.presence_work = PresenceWorkState::LoadingPolicy;
-                Self::fetch_away_policy(data.clone(), true, cx);
+                shell.fetch_away_policy(data.clone(), true, cx);
                 cx.notify();
             });
         })
@@ -210,14 +255,21 @@ impl AppShell {
     }
 
     fn fetch_away_policy(
+        &mut self,
         data: RuntimeProjectData,
         load_returned_interval: bool,
         cx: &mut Context<Self>,
     ) {
+        let request_id = self.away.begin_policy_request();
+        self.away.invalidate_returned_interval_request();
+        self.away.invalidate_briefing_request();
         let weak = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
             let result = data.load_away_policy().await;
             let _ = weak.update(cx, |shell, cx| {
+                if !shell.away.is_current_policy_request(request_id) {
+                    return;
+                }
                 shell.away.presence_work = PresenceWorkState::Idle;
                 match result {
                     Ok(policy) => {
@@ -232,6 +284,7 @@ impl AppShell {
                             shell.away.snapshot_high_water = None;
                             shell.load_latest_returned_interval(data.clone(), cx);
                         } else if !is_present {
+                            shell.away.clear_return_intent();
                             shell.away.interval = None;
                             shell.away.context = None;
                             shell.away.items.clear();
@@ -239,6 +292,7 @@ impl AppShell {
                         }
                     }
                     Err(error) => {
+                        shell.away.clear_return_intent();
                         shell.away.policy = None;
                         shell.away.status_error =
                             Some(format!("Away status is unavailable: {error}"));
@@ -251,18 +305,22 @@ impl AppShell {
     }
 
     fn load_latest_returned_interval(&mut self, data: RuntimeProjectData, cx: &mut Context<Self>) {
-        if self.away.returned_interval != ReturnedIntervalState::Unchecked {
-            return;
-        }
+        let request_id = self.away.begin_returned_interval_request();
+        self.away.invalidate_briefing_request();
         self.away.returned_interval = ReturnedIntervalState::Loading;
         self.away.briefing_error = None;
         let weak = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
             let result = data.load_latest_returned_away_interval().await;
             let _ = weak.update(cx, |shell, cx| {
+                if !shell.away.is_current_returned_interval_request(request_id) {
+                    return;
+                }
                 shell.away.returned_interval = ReturnedIntervalState::Checked;
                 match result {
                     Ok(Some(interval)) => {
+                        // The Present transition is committed before this read, so its latest
+                        // returned interval is the one created by that transition.
                         shell.away.interval = Some(interval.clone());
                         shell.load_away_briefing(data.clone(), interval.id, None, false, cx);
                     }
@@ -275,6 +333,7 @@ impl AppShell {
                     }
                     Err(error) => {
                         shell.away.interval = None;
+                        shell.away.clear_return_intent();
                         shell.away.briefing_error = Some(format!(
                             "The latest returned interval could not be recovered: {error}"
                         ));
@@ -294,10 +353,7 @@ impl AppShell {
         append: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.away.page_loading {
-            return;
-        }
-        self.away.page_loading = true;
+        let request_id = self.away.begin_briefing_request();
         self.away.briefing_error = None;
         let context = self.away.context.clone();
         let weak = cx.entity().downgrade();
@@ -318,6 +374,15 @@ impl AppShell {
                 },
             };
             let _ = weak.update(cx, |shell, cx| {
+                if !shell.away.is_current_briefing_request(request_id)
+                    || shell
+                        .away
+                        .interval
+                        .as_ref()
+                        .is_none_or(|current| current.id != interval)
+                {
+                    return;
+                }
                 shell.away.page_loading = false;
                 match result {
                     Ok((context, page)) => {
@@ -344,6 +409,9 @@ impl AppShell {
                         }
                     }
                     Err(error) => {
+                        if !append {
+                            shell.away.clear_return_intent();
+                        }
                         shell.away.briefing_error = Some(format!(
                             "The briefing is incomplete because its event page could not be loaded: {error}"
                         ));
@@ -450,7 +518,7 @@ impl AppShell {
             && self.away.next.is_none()
         {
             content = content.child("Nothing happened while you were away.");
-        } else if let Some(interval) = &self.away.interval {
+        } else if self.away.interval.is_some() {
             for item in &self.away.items {
                 content = content.child(briefing_item(item, theme));
             }
@@ -465,7 +533,7 @@ impl AppShell {
                 );
             }
             if self.away.items.is_empty() && !self.away.page_loading {
-                content = content.child(format!("Events from interval {}", interval.id));
+                content = content.child("No event references are available.");
             }
         } else if self.away.returned_interval == ReturnedIntervalState::Checked
             && self.away.briefing_error.is_none()
@@ -530,6 +598,47 @@ mod tests {
         state.record_presence_change(PresenceMode::Present, true);
 
         assert!(!state.finish_return_briefing_load(snapshot, false, false));
+        assert!(!state.open_after_return);
+    }
+
+    #[test]
+    fn newer_away_requests_supersede_stale_results() {
+        let mut state = AwayUiState::default();
+
+        let old_policy_request = state.begin_policy_request();
+        let new_policy_request = state.begin_policy_request();
+        assert!(!state.is_current_policy_request(old_policy_request));
+        assert!(state.is_current_policy_request(new_policy_request));
+
+        let old_interval_request = state.begin_returned_interval_request();
+        let new_interval_request = state.begin_returned_interval_request();
+        assert!(!state.is_current_returned_interval_request(old_interval_request));
+        assert!(state.is_current_returned_interval_request(new_interval_request));
+        state.returned_interval = super::ReturnedIntervalState::Loading;
+        state.invalidate_returned_interval_request();
+        assert_eq!(
+            state.returned_interval,
+            super::ReturnedIntervalState::Unchecked
+        );
+
+        let old_page_request = state.begin_briefing_request();
+        let new_page_request = state.begin_briefing_request();
+        assert!(!state.is_current_briefing_request(old_page_request));
+        assert!(state.is_current_briefing_request(new_page_request));
+        state.invalidate_briefing_request();
+        assert!(!state.is_current_briefing_request(new_page_request));
+        assert!(!state.page_loading);
+    }
+
+    #[test]
+    fn failed_return_or_policy_refresh_clears_one_shot_navigation() {
+        let mut state = AwayUiState::default();
+        state.record_presence_change(PresenceMode::Present, true);
+        state.record_presence_change(PresenceMode::Present, false);
+        assert!(!state.open_after_return);
+
+        state.record_presence_change(PresenceMode::Present, true);
+        state.clear_return_intent();
         assert!(!state.open_after_return);
     }
 }

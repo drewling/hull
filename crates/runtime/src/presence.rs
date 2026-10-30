@@ -6,10 +6,12 @@ use hull_store::CommitReceipt;
 use crate::{DecisionReadContext, Runtime, RuntimeError};
 
 impl Runtime {
-    /// Reads the latest ended Away interval from the validated durable owner journal.
+    /// Reads a validated snapshot of the latest ended Away interval from the owner journal.
     ///
     /// Returns `None` before the first return. A newer active interval does not replace the
-    /// previous returned interval, so its briefing remains available after a restart.
+    /// previous returned interval, so its briefing remains available after a restart. This is a
+    /// one-shot snapshot read, not a polling API. Call after startup or a successful return when
+    /// the current returned interval is needed.
     ///
     /// # Errors
     /// Returns [`RuntimeError::ShuttingDown`] if Runtime is shutting down, or

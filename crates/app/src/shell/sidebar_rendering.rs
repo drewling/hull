@@ -69,7 +69,7 @@ pub(super) fn project_list_rows(
                             .group_hover("projects-header", |style| style.opacity(1.))
                             .focus(|style| style.opacity(1.))
                             .accessibility_label("New project")
-                            .tooltip("New project. Press Tab to focus.")
+                            .tooltip("New project")
                             .disabled(command_busy)
                             .on_key_down(move |event, window, cx| {
                                 if event.is_held || event.keystroke.key != "down" {
@@ -271,10 +271,6 @@ pub(super) fn project_list_rows(
                         let _ = weak_keyboard.update(cx, AppShell::clear_keyboard_navigation);
                     }
                     match event.keystroke.key.as_str() {
-                        "up" if active && project_overlay_open => {
-                            window.focus_prev(cx);
-                            row_scroll_handle.scroll_to_item(row_scroll_index);
-                        }
                         "up" => {
                             window.focus_prev(cx);
                             row_scroll_handle.scroll_to_item(row_scroll_index);
@@ -297,31 +293,33 @@ pub(super) fn project_list_rows(
                                 row_scroll_handle.scroll_to_item(row_scroll_index + 1);
                             }
                         }
-                        "right" => {
-                            if active && project_overlay_open {
-                                let _ = weak_keyboard.update(cx, |shell, cx| {
-                                    if shell.project_tree_expanded {
-                                        window.focus_next(cx);
-                                    } else {
-                                        shell.project_tree_expanded = true;
-                                        cx.notify();
+                        "right" if active => {
+                            let _ = weak_keyboard.update(cx, |shell, cx| {
+                                if project_overlay_open && !shell.project_tree_expanded {
+                                    shell.project_tree_expanded = true;
+                                    cx.notify();
+                                } else if let Some(child) = keyboard_traversal_for_key.first() {
+                                    child.focus(window, cx);
+                                    if let Some(scroll_index) =
+                                        keyboard_traversal_for_key.first_scroll_index()
+                                    {
+                                        row_scroll_handle.scroll_to_item(scroll_index);
                                     }
-                                });
-                            } else {
-                                window.focus_next(cx);
-                            }
+                                }
+                            });
                         }
-                        "left" => {
-                            if active && project_overlay_open {
-                                let _ = weak_keyboard.update(cx, |shell, cx| {
-                                    if shell.project_tree_expanded {
-                                        shell.project_tree_expanded = false;
-                                        cx.notify();
-                                    } else {
-                                        rail_focus.focus(window, cx);
-                                    }
-                                });
-                            }
+                        "left" if active && project_overlay_open => {
+                            let _ = weak_keyboard.update(cx, |shell, cx| {
+                                if shell.project_tree_expanded {
+                                    shell.project_tree_expanded = false;
+                                    cx.notify();
+                                } else {
+                                    rail_focus.focus(window, cx);
+                                }
+                            });
+                        }
+                        "left" if active => {
+                            // The wide tree's project row is its root and has no parent.
                         }
                         "enter" | "return" if active => {
                             let name = project_name.clone();
@@ -989,16 +987,6 @@ fn mission_sidebar_section(
                     .use_keyed_state(mission_element_id.clone(), cx, |_, cx| cx.focus_handle())
                     .read(cx)
                     .clone();
-                let first_slice_focus = mission.slices.first().map(|slice| {
-                    window
-                        .use_keyed_state(
-                            format!("sidebar-slice-focus-{}", slice.id),
-                            cx,
-                            |_, cx| cx.focus_handle(),
-                        )
-                        .read(cx)
-                        .clone()
-                });
                 let mission_selected = matches!(
                     selection.destination,
                     super::AppDestination::ProjectScope(scope)
@@ -1010,16 +998,15 @@ fn mission_sidebar_section(
                     mission_index,
                     format!("mission:{}", mission.id),
                 );
+                traversal.set_parent(mission_position, parent_focus.clone());
                 rows.push(
                     mission_sidebar_row(
                         home.project,
                         mission.id,
                         &mission.name,
                         mission.needs_you_count,
-                        !mission.slices.is_empty(),
                         mission_selected,
                         &mission_focus,
-                        first_slice_focus,
                         theme,
                         shell,
                         scroll_handle,
@@ -1051,6 +1038,7 @@ fn mission_sidebar_section(
                         slice_index,
                         format!("slice:{}", slice.id),
                     );
+                    traversal.set_parent(slice_position, mission_focus.clone());
                     rows.push(
                         slice_sidebar_row(
                             home.project,
@@ -1064,8 +1052,7 @@ fn mission_sidebar_section(
                             theme,
                             shell,
                             scroll_handle,
-                            parent_focus,
-                            parent_scroll_index,
+                            mission_index,
                             traversal,
                             slice_position,
                         )
@@ -1085,10 +1072,8 @@ fn mission_sidebar_row(
     mission: hull_core::MissionId,
     name: &str,
     needs_you_count: u64,
-    has_slices: bool,
     selected: bool,
     focus: &gpui::FocusHandle,
-    first_slice_focus: Option<gpui::FocusHandle>,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     scroll_handle: &gpui::ScrollHandle,
@@ -1099,10 +1084,6 @@ fn mission_sidebar_row(
 ) -> impl IntoElement {
     let scope = hull_core::Scope::new(project, Some(mission), None).ok();
     let weak = shell.clone();
-    let weak_keyboard = shell.clone();
-    let row_scroll_handle = scroll_handle.clone();
-    let project_parent_focus = (*parent_focus).clone();
-    let traversal = (*traversal).clone();
     let button_focus = (*focus).clone();
     let button = Button::new(format!("sidebar-mission-{mission}"))
         .ghost()
@@ -1133,51 +1114,29 @@ fn mission_sidebar_row(
                 let _ = weak.update(cx, |shell, cx| shell.open_project_scope(scope, cx));
             })
         });
-    div()
+    let row = div()
         .track_focus(focus)
         .tab_stop(true)
         .w_full()
         .focus_visible(|style| style.shadow(vec![crate::hull_row::keyboard_focus_ring(theme)]))
         .on_key_down(move |event, window, cx| {
-            if event.is_held {
+            if event.is_held || !matches!(event.keystroke.key.as_str(), "enter" | "return") {
                 return;
             }
-            match event.keystroke.key.as_str() {
-                "up" => {
-                    if !traversal.move_to(position, false, window, cx, &row_scroll_handle) {
-                        project_parent_focus.focus(window, cx);
-                        row_scroll_handle.scroll_to_item(parent_scroll_index);
-                    }
-                }
-                "down" => {
-                    if !traversal.move_to(position, true, window, cx, &row_scroll_handle) {
-                        window.focus_next(cx);
-                    }
-                }
-                "left" => {
-                    project_parent_focus.focus(window, cx);
-                    row_scroll_handle.scroll_to_item(parent_scroll_index);
-                }
-                "right" if has_slices => {
-                    if let Some(first_slice_focus) = &first_slice_focus {
-                        first_slice_focus.focus(window, cx);
-                    }
-                }
-                "enter" | "return" => {
-                    if let Ok(scope) = hull_core::Scope::new(project, Some(mission), None) {
-                        let _ = weak_keyboard
-                            .update(cx, |shell, cx| shell.open_project_scope(scope, cx));
-                    }
-                }
-                _ => return,
-            }
-            if matches!(event.keystroke.key.as_str(), "up" | "down" | "left") {
-                let _ = weak_keyboard.update(cx, AppShell::clear_keyboard_navigation);
+            if let Ok(scope) = hull_core::Scope::new(project, Some(mission), None) {
+                let _ = weak.update(cx, |shell, cx| shell.open_project_scope(scope, cx));
             }
             window.prevent_default();
             cx.stop_propagation();
         })
-        .child(button)
+        .child(button);
+    sidebar_keyboard::traversal_wrapper(
+        row,
+        position,
+        scroll_handle,
+        traversal,
+        (parent_focus, parent_scroll_index),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1193,17 +1152,12 @@ fn slice_sidebar_row(
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     scroll_handle: &gpui::ScrollHandle,
-    project_parent_focus: &gpui::FocusHandle,
     parent_scroll_index: usize,
     traversal: &SidebarKeyboardTraversal,
     position: usize,
 ) -> impl IntoElement {
     let scope = hull_core::Scope::new(project, Some(mission), Some(slice)).ok();
     let weak = shell.clone();
-    let weak_keyboard = shell.clone();
-    let row_scroll_handle = scroll_handle.clone();
-    let traversal = (*traversal).clone();
-    let project_parent_focus = project_parent_focus.clone();
     let button_focus = (*focus).clone();
     let button = Button::new(format!("sidebar-slice-{slice}"))
         .ghost()
@@ -1234,43 +1188,29 @@ fn slice_sidebar_row(
                 let _ = weak.update(cx, |shell, cx| shell.open_project_scope(scope, cx));
             })
         });
-    div()
+    let row = div()
         .track_focus(focus)
         .tab_stop(true)
         .w_full()
         .focus_visible(|style| style.shadow(vec![crate::hull_row::keyboard_focus_ring(theme)]))
         .on_key_down(move |event, window, cx| {
-            if event.is_held {
+            if event.is_held || !matches!(event.keystroke.key.as_str(), "enter" | "return") {
                 return;
             }
-            match event.keystroke.key.as_str() {
-                "up" => {
-                    if !traversal.move_to(position, false, window, cx, &row_scroll_handle) {
-                        project_parent_focus.focus(window, cx);
-                        row_scroll_handle.scroll_to_item(parent_scroll_index);
-                    }
-                }
-                "down" => {
-                    if !traversal.move_to(position, true, window, cx, &row_scroll_handle) {
-                        window.focus_next(cx);
-                    }
-                }
-                "left" => parent_focus.focus(window, cx),
-                "enter" | "return" => {
-                    if let Ok(scope) = hull_core::Scope::new(project, Some(mission), Some(slice)) {
-                        let _ = weak_keyboard
-                            .update(cx, |shell, cx| shell.open_project_scope(scope, cx));
-                    }
-                }
-                _ => return,
-            }
-            if matches!(event.keystroke.key.as_str(), "up" | "down" | "left") {
-                let _ = weak_keyboard.update(cx, AppShell::clear_keyboard_navigation);
+            if let Ok(scope) = hull_core::Scope::new(project, Some(mission), Some(slice)) {
+                let _ = weak.update(cx, |shell, cx| shell.open_project_scope(scope, cx));
             }
             window.prevent_default();
             cx.stop_propagation();
         })
-        .child(button)
+        .child(button);
+    sidebar_keyboard::traversal_wrapper(
+        row,
+        position,
+        scroll_handle,
+        traversal,
+        (parent_focus, parent_scroll_index),
+    )
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
