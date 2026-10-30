@@ -1323,7 +1323,9 @@ fn schema_seventeen_migrates_user_model_tables_without_changing_journal_high_wat
         )
         .unwrap();
     connection
-        .execute_batch("DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns;")
+        .execute_batch(
+            "DROP INDEX manual_compact_caller_requests_by_seat; DROP TABLE manual_compact_caller_requests; DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns;",
+        )
         .unwrap();
     connection.pragma_update(None, "user_version", 17).unwrap();
     drop(connection);
@@ -1376,6 +1378,8 @@ fn schema_v37_with_seat_model_columns_gains_missing_undo_marker_before_v38() {
             "ALTER TABLE staged_writes DROP COLUMN undo_unavailable_round_id;
              DROP TABLE host_conversation_draft;
              DROP TABLE host_conversation_turns;
+             DROP INDEX manual_compact_caller_requests_by_seat;
+             DROP TABLE manual_compact_caller_requests;
              PRAGMA user_version=37;",
         )
         .unwrap();
