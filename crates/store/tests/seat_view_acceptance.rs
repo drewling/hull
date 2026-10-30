@@ -1166,8 +1166,6 @@ fn schema_ten_migrates_additively_without_changing_roster_or_event_cursor() {
              DROP TABLE seat_delivery_controls;
              DROP TABLE seat_control_sessions;
              DROP TABLE work_outcomes;
-             DROP INDEX manual_compact_caller_requests_by_seat;
-             DROP TABLE manual_compact_caller_requests;
              DROP TABLE work_acceptances;
              DROP TABLE work_evidence;
              DROP TABLE work_intents;
@@ -1196,6 +1194,8 @@ fn schema_ten_migrates_additively_without_changing_roster_or_event_cursor() {
              ALTER TABLE queue_items DROP COLUMN handoff_context_json;
              DROP TABLE host_conversation_draft;
              DROP TABLE host_conversation_turns;
+             DROP INDEX manual_compact_caller_requests_by_seat;
+             DROP TABLE manual_compact_caller_requests;
              PRAGMA user_version=10;",
             )
             .unwrap();
