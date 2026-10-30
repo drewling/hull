@@ -17,6 +17,7 @@ impl NewWorkComposer {
             self.voice_target_id = hull_core::VoiceTargetId::new();
             self.draft_revision = hull_core::DraftRevision::default();
         }
+        self.data = self.data.for_project(project, project_name);
         self.status.selected_project = Some(project);
         let draft = self.drafts.entry(project).or_insert_with(|| WorkDraft {
             project: Some(project),
@@ -32,7 +33,7 @@ impl NewWorkComposer {
         self.status.seat_ready_for_pending = false;
         self.status.progress = None;
         self.submit_attempted = false;
-        let data = self.data.for_project(project, project_name);
+        let data = self.data.clone();
         let selection =
             crate::shell::runtime_data::ProjectSelection::new(project, CommandId::new());
         self.status.seat_selection = Some(selection);

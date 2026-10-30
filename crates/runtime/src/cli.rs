@@ -76,6 +76,11 @@ pub enum CliCommand {
     SeatTranscript {
         seat: String,
     },
+    SeatUsage {
+        seat: String,
+        limit: usize,
+        after: Option<hull_store::SeatUsageCursor>,
+    },
     SeatContext {
         seat: String,
         system_prompt: Option<String>,
@@ -149,6 +154,11 @@ pub enum CliCommand {
 
 mod args;
 pub use args::{parse_args, usage};
+mod compact;
+mod help;
+pub use help::{is_help_request, open_help_runtime};
+mod init;
+pub use init::is_init_request;
 mod headless_keychain;
 mod mission_history;
 mod pipe;
@@ -156,6 +166,7 @@ mod pipe;
 #[path = "cli/pipe_foreground_tests.rs"]
 mod pipe_foreground_tests;
 mod seat_send;
+mod seat_usage;
 pub use headless_keychain::{
     HeadlessKeychainGuard, suppress_keychain_prompts, suppress_keychain_prompts_for_command,
 };
@@ -359,6 +370,7 @@ pub async fn execute_with_cancellation(
         CliCommand::Status => status(runtime, project).await,
         command @ (CliCommand::Seats
         | CliCommand::SeatTranscript { .. }
+        | CliCommand::SeatUsage { .. }
         | CliCommand::SeatContext { .. }) => {
             execute_seat_read(runtime, project, command, cancellation).await
         }
@@ -457,6 +469,9 @@ async fn execute_seat_read(
         }
         CliCommand::SeatTranscript { seat } => {
             transcript::transcript(runtime, project, seat, cancellation).await
+        }
+        CliCommand::SeatUsage { seat, limit, after } => {
+            seat_usage::inspect(runtime, project, seat, *limit, after.clone()).await
         }
         CliCommand::SeatContext {
             seat,

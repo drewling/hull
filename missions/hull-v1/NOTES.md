@@ -11,8 +11,14 @@ Reset 2026-10-23 21:23Z: every order, PR, branch, queue item, deadline or plan i
 
 ## Open nits
 
+- Prompt context (`a1ad853c`, core-app-split, UI): reduce empty error-panel space without position jumps; improve Copy alignment/code weight, scroll-edge clipping and middle-truncated path tooltips. Designer approved corrected scrolling/error hierarchy in scoped native frames. Native slash typing, Copy/Retry activation and small-window proof remain open.
+
+- Portable import notice (#838): designer accepted the native import outcome on October 29. On the next notice-component touch, align its edges with the content column or use a flush banner; make Dismiss a compact right-aligned ghost button with hover/focus styling rather than a separate loose text row. Light-mode observation only, not a dark verdict.
+
 Parked review and design follow-ups. One line each: item, PR it came from, owner, UI or not. UI items go to slice 11. Non-UI items fold into the next PR that touches the file. Delete the line in the PR that fixes it. The reviewer keeps this list current.
 
+- Reuse the shared ComposerPill when host Hull chat gains authorized project routing; the initial chat-only composer intentionally has no project chips or microphone. Host conversation increment, core-impl-3 and ui-impl, UI.
+- Hull chat: align example chevrons, capture example hover/focus, and add inline Settings recovery for no-provider errors. Designer accepted light/dark empty and failed states at a05e21fb; these are nonblocking polish follow-ups, not proof of a real reply. core-impl-3, UI.
 - Separate the project-home Recently done accepted-work subset from other finished outcomes until Runtime has truthful durable status and result evidence. #800, design-architect, not UI.
 - Define a typed Runtime credential-resolution outcome before Project Home distinguishes credential blockers from other recovery states. Follow-up to #828, main-lead, not UI.
 - Shortcuts: native-window confirmation of click-away cancellation is still pending; the rendered GPUI regression now covers the pointer path. #672, ui-impl-2, UI.
@@ -24,13 +30,13 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Project shell uses the project cwd and preserves allowlisted host HOME; isolated CLI child HOME propagation is verified. Retain this policy absent a product reason to change it; this is not a sandbox. #521/#569, core-impl-3, not UI.
 - Unattended turn cap still has no app screen or CLI command to set it (docs say so). Landing now persists a note when the final response requests undispatched tools. #525, core-impl-3, not UI.
 
-- CLI authentication errors should distinguish missing saved sign-in from expired credentials (Slice 09 Open nits). #569, core-impl-3, not UI.
 - Clarify small-cap Anthropic truncation and thinking-budget diagnostics (Slice 09 Open nits). #569, core-impl-3, not UI.
 - Determine whether the Luna proof needed token refresh or persisted it elsewhere; unchanged metadata is not refresh proof, and no new live auth run is authorized by this nit. #569, core-qa, not UI.
 - Separate the project-home working/idle separator from the next status dot (comment 6406982407; also in PROGRESS item 5). #581, ui-impl-2, UI.
 - Capture or manually verify the project-home status-chip tooltip (comment 6406982407). #581, ui-impl-2, UI.
 - Replace the project-home role-first Seats list with the task-title-led wrapping chip strip (comment 6406982407; PROGRESS item 5). #581, ui-impl-2, UI.
-- Inbox reverse Tab wrap and Refresh keyboard activation remain unverified. Native light/dark captures at `261b0aed` show forward Tab reaching options and the answer editor; retain the remaining keyboard acceptance scope (comment 6407780079). #589, ui-impl-2, UI.
+- Inbox Refresh keyboard activation remains unverified. Native light/dark captures at `261b0aed` show forward Tab reaching options and the answer editor; the bounded `11552ec3` native sequence shows Shift-Tab from the selected row reaching choices. Retain the unreached Refresh acceptance scope (comment 6407780079). #589, ui-impl-2, UI.
+- Model picker unavailable saved row: consider normal text ink for the saved disabled row and shorten its explanation to "No host default route configured". Designer accepted the visual fit at `11552ec3`; these are non-blocking follow-ups for the picker PR. ui-impl-2, UI.
 - Match the Routines Run now pill and adjacent overflow button heights at 900 wide (comment 6408005105). #596, ui-impl-2, UI.
 - Finish remaining raw Routines sizes, including editor widths; the page-frame 64/24/32 token fixes are already closed by #623. #596, ui-impl, UI.
 - Resume catalog integration after the quality pass: uncapped Anthropic still defaults to 4096; document unknown-model fallback/logging, OpenAI no-cap coverage and the separately authorized Haiku proof. #597, core-qa, not UI.

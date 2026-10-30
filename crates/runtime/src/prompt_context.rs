@@ -6,7 +6,9 @@ use hull_store::{PortableDefinitionEntity, ProjectRecord};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+mod generation;
 mod instruction_file;
+pub(super) use generation::{is_instruction_warning, prepare_generation_instructions};
 use instruction_file::read_instruction_file;
 
 pub const MAX_INSTRUCTION_BYTES: usize = 32 * 1024;
@@ -143,7 +145,7 @@ impl Runtime {
         project: ProjectId,
         seat: SeatId,
         include_skills: bool,
-    ) -> Result<Vec<Message>, RuntimeError> {
+    ) -> Result<(Vec<Message>, Vec<String>), RuntimeError> {
         let roster = self.project_roster(project, 1).await?;
         let project_root = optional_project_root(&roster.project).await?;
         let seat_source = self.seat_instruction_source(project, seat).await?;
@@ -152,18 +154,12 @@ impl Runtime {
         let instructions =
             load_prompt_instructions(project_root.as_deref(), data_dir, seat_source.as_ref())
                 .await?;
-        let truncated = instructions
+        let warnings = instructions
             .layers
             .iter()
             .filter(|layer| layer.truncated)
-            .filter_map(|layer| layer.source.as_deref())
-            .map(truncation_diagnostic)
+            .map(generation::truncation_warning)
             .collect::<Vec<_>>();
-        if !truncated.is_empty() {
-            return Err(RuntimeError::PromptInstructionsTruncated(
-                truncated.join(" "),
-            ));
-        }
         let skill_index = if include_skills {
             self.skill_model_index(project)
                 .await
@@ -177,11 +173,14 @@ impl Runtime {
             skill_index,
             Some(environment_layer(project_root.as_deref())),
         );
-        Ok(system_messages(
-            &layers
-                .into_iter()
-                .filter(|item| item.kind != PromptLayerKind::Base)
-                .collect::<Vec<_>>(),
+        Ok((
+            system_messages(
+                &layers
+                    .into_iter()
+                    .filter(|item| item.kind != PromptLayerKind::Base)
+                    .collect::<Vec<_>>(),
+            ),
+            warnings,
         ))
     }
 

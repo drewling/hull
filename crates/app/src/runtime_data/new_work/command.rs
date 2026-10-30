@@ -170,6 +170,11 @@ impl NewWorkComposer {
         if self.status.submitting {
             return;
         }
+        if let Some(reason) = self.model_picker.read(cx).submission_blocker() {
+            self.status.error = Some(reason.to_owned());
+            cx.notify();
+            return;
+        }
         self.submit_attempted = true;
         let Some(project) = self.status.selected_project else {
             self.status.error = Some("Choose a project before starting work.".to_owned());
@@ -203,7 +208,9 @@ impl NewWorkComposer {
             cx.notify();
             return;
         }
-        if let Some(reason) = self.data.default_route_presentation().disabled_reason {
+        if self.model_picker_seat().is_none()
+            && let Some(reason) = self.data.default_route_presentation().disabled_reason
+        {
             self.status.error = Some(reason);
             cx.notify();
             return;
@@ -292,6 +299,7 @@ impl NewWorkComposer {
                             Ok((_, SeatMessageResult::Compacted)) => format!(
                                 "Project lead context compacted in {project_name}. Your routine request was not sent."
                             ),
+                            Ok((_, SeatMessageResult::LocalNotice(notice))) => notice.clone(),
                             Ok((_, SeatMessageResult::Held)) => format!(
                                 "Routine request queued for the project lead in {project_name}."
                             ),
@@ -321,6 +329,9 @@ impl NewWorkComposer {
                                 "Project lead context was compacted in {project_name}; your routine request was not sent. Review the draft and try again."
                             ));
                             this.submit_attempted = true;
+                        }
+                        Ok((_, SeatMessageResult::LocalNotice(notice))) => {
+                            this.status.routine_notice = Some(notice);
                         }
                         Ok((owner, SeatMessageResult::Held)) => {
                             draft.ask.clear();

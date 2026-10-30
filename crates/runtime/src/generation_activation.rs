@@ -239,6 +239,7 @@ pub(super) fn transcript_without_builtin_prompt(transcript_history: &[Message]) 
     transcript_history
         .iter()
         .filter(|message| !is_default_seat_system_message(message))
+        .filter(|message| !crate::prompt_context::is_instruction_warning(message))
         .cloned()
         .collect()
 }
@@ -479,7 +480,20 @@ mod tests {
             }],
         );
 
-        let history = [legacy.clone(), mixed_system.clone(), mixed_user.clone()];
+        let warning = Message::new(
+            MessageId::new(),
+            Role::System,
+            vec![ContentBlock::Text {
+                text: "Hull instruction warning: project instructions (AGENTS.md) was truncated."
+                    .into(),
+            }],
+        );
+        let history = [
+            legacy.clone(),
+            mixed_system.clone(),
+            mixed_user.clone(),
+            warning,
+        ];
         let (current, persisted) = default_system_message(&history);
         let projected = transcript_without_builtin_prompt(&history);
 

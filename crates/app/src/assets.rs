@@ -2,6 +2,8 @@ use std::borrow::Cow;
 
 use gpui::{AssetSource, SharedString};
 
+gpui_kit::assets::icon_assets!(HullIcons, [MessageCircle]);
+
 pub struct AppAssets;
 
 impl AssetSource for AppAssets {
@@ -15,7 +17,12 @@ impl AssetSource for AppAssets {
             "status/you.svg" => include_bytes!("../assets/status/you.svg").as_slice(),
             // gpui-component widgets ask for their Lucide icons under
             // `icons/`. Serve the kit's default set so Inbox and chevrons draw.
-            path if path.starts_with("icons/") => return gpui_kit::assets::Assets.load(path),
+            path if path.starts_with("icons/") => {
+                if let Some(asset) = HullIcons.load(path)? {
+                    return Ok(Some(asset));
+                }
+                return gpui_kit::assets::Assets.load(path);
+            }
             _ => return Ok(None),
         };
         Ok(Some(Cow::Borrowed(asset)))
@@ -35,7 +42,9 @@ impl AssetSource for AppAssets {
             .map(SharedString::from)
             .collect())
         } else if path.starts_with("icons") {
-            gpui_kit::assets::Assets.list(path)
+            let mut icons = gpui_kit::assets::Assets.list(path)?;
+            icons.extend(HullIcons.list(path)?);
+            Ok(icons)
         } else {
             Ok(Vec::new())
         }
@@ -67,7 +76,11 @@ mod tests {
     #[test]
     fn kit_icons_used_by_the_sidebar_are_served() {
         let assets = AppAssets;
-        for path in ["icons/inbox.svg", "icons/chevron-down.svg"] {
+        for path in [
+            "icons/inbox.svg",
+            "icons/chevron-down.svg",
+            "icons/message-circle.svg",
+        ] {
             assert!(assets.load(path).unwrap().is_some(), "{path}");
         }
     }

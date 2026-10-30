@@ -26,6 +26,7 @@ use crate::theme::{
 };
 use gpui::{
     AppContext as _, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Styled,
+    px, size,
 };
 
 #[path = "tests/focus_navigation.rs"]
@@ -33,6 +34,9 @@ mod focus_navigation;
 
 #[path = "tests/keymap_dispatch.rs"]
 mod keymap_dispatch;
+
+#[path = "tests/hull_navigation.rs"]
+mod hull_navigation;
 
 struct PaletteActivationHarness {
     shell: gpui::Entity<super::AppShell>,
@@ -116,6 +120,210 @@ fn new_work_focus_restoration_returns_to_its_opener(test_cx: &mut gpui::TestAppC
             shell.restore_focus_after_new_work(window, cx);
         });
         assert!(opener.contains_focused(window, cx));
+    });
+}
+
+#[gpui::test]
+fn escape_dismisses_import_notice_after_palette_and_sidebar_overlay(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(gpui_kit::init);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::Populated)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        });
+        PaletteActivationHarness { shell }
+    });
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.run_until_parked();
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.portable_import_notice = Some(super::PortableImportNotice {
+                message: "Could not import this folder".to_owned(),
+                choose_folder: true,
+            });
+            shell.palette.open();
+            shell.focus_handle.focus(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(!shell.palette.is_open());
+        assert!(shell.portable_import_notice.is_some());
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.toggle_sidebar_overlay(window, true, cx);
+        });
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(shell.overlay_focus_handle.is_focused(window));
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(!shell.ui.roster.sidebar_overlay);
+        assert!(shell.portable_import_notice.is_some());
+    });
+
+    window.simulate_keystrokes("escape");
+    window.update(|_, cx| {
+        assert!(
+            harness
+                .read(cx)
+                .shell
+                .read(cx)
+                .portable_import_notice
+                .is_none()
+        );
+    });
+
+    for destination in [
+        super::AppDestination::Inbox,
+        super::AppDestination::HullConversation,
+    ] {
+        window.update(|window, cx| {
+            let shell = harness.read(cx).shell.clone();
+            shell.update(cx, |shell, cx| {
+                shell.destination = destination;
+                shell.portable_import_notice = Some(super::PortableImportNotice {
+                    message: "Could not import this folder".to_owned(),
+                    choose_folder: true,
+                });
+                shell.focus_handle.focus(window, cx);
+            });
+        });
+        window.simulate_keystrokes("escape");
+        window.update(|_, cx| {
+            assert!(
+                harness
+                    .read(cx)
+                    .shell
+                    .read(cx)
+                    .portable_import_notice
+                    .is_none()
+            );
+        });
+    }
+}
+
+#[gpui::test]
+fn inbox_detail_consumes_escape_before_import_notice(test_cx: &mut gpui::TestAppContext) {
+    use crate::shell::runtime_data::RuntimeProjectData;
+    use hull_core::{CommandId, ProjectId};
+    use hull_runtime::{DecisionInboxFilter, Runtime, RuntimeCommand, Store};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+
+    let root = tempfile::tempdir().expect("test data directory");
+    let project = ProjectId::new();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("inbox-import-notice.sqlite")).expect("test store"),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test executor");
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Inbox import notice test".into(),
+            root: Some(root.path().to_owned()),
+        }))
+        .expect("test project");
+    let data = RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Inbox import notice test",
+    );
+    let (harness, window) = test_cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        });
+        let inbox = cx.new(|cx| {
+            crate::decisions_view::DecisionsView::new(
+                data,
+                DecisionInboxFilter::WaitingOnYou,
+                false,
+                window,
+                cx,
+            )
+        });
+        inbox.update(cx, |inbox, cx| inbox.open_detail_for_test(window, cx));
+        shell.update(cx, |shell, _| {
+            shell.destination = super::AppDestination::Inbox;
+            shell.inbox = Some(inbox.clone());
+            shell.portable_import_notice = Some(super::PortableImportNotice {
+                message: "Could not import this folder".to_owned(),
+                choose_folder: true,
+            });
+        });
+        PaletteActivationHarness { shell }
+    });
+
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_keystrokes("escape");
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(
+            !shell
+                .inbox
+                .as_ref()
+                .expect("mounted inbox")
+                .read(cx)
+                .shell_should_defer_escape()
+        );
+        assert!(shell.portable_import_notice.is_some());
+    });
+
+    window.simulate_keystrokes("escape");
+    window.update(|_, cx| {
+        assert!(
+            harness
+                .read(cx)
+                .shell
+                .read(cx)
+                .portable_import_notice
+                .is_none()
+        );
     });
 }
 
@@ -206,6 +414,138 @@ fn add_project_picker_selection_handles_the_selected_folder_without_a_runtime(
         assert_eq!(
             shell.project_notice.as_deref(),
             Some("Runtime is not connected")
+        );
+    });
+}
+
+fn write_portable_project_fixture(
+    folder: &std::path::Path,
+    project: hull_core::ProjectId,
+    lead: hull_core::SeatId,
+) {
+    let manifest_dir = folder.join(".hull");
+    let instruction_dir = folder.join("roles");
+    std::fs::create_dir_all(&manifest_dir).expect("create portable manifest directory");
+    std::fs::create_dir_all(&instruction_dir).expect("create portable instructions directory");
+    let manifest = serde_json::json!({
+        "version": 1,
+        "project": {"id": project.to_string(), "name": "Imported Portable Project"},
+        "project_lead_seat_id": lead.to_string(),
+        "seats": [{
+            "id": lead.to_string(),
+            "name": "Builder",
+            "role": "implementer",
+            "instructions": "roles/builder.md"
+        }],
+        "pods": [],
+        "missions": []
+    });
+    std::fs::write(
+        manifest_dir.join("project.json"),
+        serde_json::to_vec(&manifest).expect("serialize portable manifest"),
+    )
+    .expect("write portable manifest");
+    std::fs::write(
+        instruction_dir.join("builder.md"),
+        "Implement the project carefully and verify the result.",
+    )
+    .expect("write portable seat instructions");
+}
+
+#[gpui::test]
+fn opening_portable_folder_selects_and_lists_imported_project(test_cx: &mut gpui::TestAppContext) {
+    use crate::shell::runtime_data::RuntimeProjectData;
+    use hull_core::{ProjectId, SeatId};
+    use hull_runtime::{Runtime, Store};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+
+    let data_root = tempfile::tempdir().expect("test data directory");
+    let folder = tempfile::tempdir().expect("portable project folder");
+    let project = ProjectId::new();
+    let lead = SeatId::new();
+    write_portable_project_fixture(folder.path(), project, lead);
+    let runtime = Runtime::new(
+        Store::open(data_root.path().join("portable-import.sqlite")).expect("test store"),
+        data_root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test runtime");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test executor");
+    let data = RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        ProjectId::new(),
+        "Before import",
+    );
+    let (harness, window) = test_cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        });
+        shell.update(cx, |shell, _| shell.runtime_data = Some(data));
+        PaletteActivationHarness { shell }
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.create_project_from_root(folder.path().to_path_buf(), cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        window.run_until_parked();
+        let finished = window.update(|_, cx| {
+            let shell = harness.read(cx).shell.read(cx);
+            shell.project_command_task.is_none()
+                && shell.project_list_task.is_none()
+                && !shell.project_list_loading
+        });
+        if finished {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "portable project import did not finish in time"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        assert!(shell.project_command_task.is_none());
+        assert_eq!(
+            shell.runtime_data.as_ref().map(RuntimeProjectData::project),
+            Some(project)
+        );
+        assert!(shell.project_items.iter().any(|item| item.id == project));
+        assert!(matches!(
+            shell.destination,
+            super::AppDestination::ProjectHome
+        ));
+        assert_eq!(
+            shell
+                .portable_import_notice
+                .as_ref()
+                .map(|notice| notice.message.as_str()),
+            Some("Imported Portable Project and its team were imported.")
         );
     });
 }
@@ -345,7 +685,7 @@ async fn seat_detail_shift_tab_reaches_work_plan_from_the_composer(
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(gpui_kit::init);
-    let (_root, _executor, data, runtime_seat, fixture) = seat_detail_focus_fixture();
+    let (_root, executor, data, runtime_seat, fixture) = seat_detail_focus_fixture();
     let (harness, test_cx) = test_cx.add_window_view(|window, cx| {
         let shell = cx.new(|cx| {
             super::AppShell::new(
@@ -388,16 +728,19 @@ async fn seat_detail_shift_tab_reaches_work_plan_from_the_composer(
         assert!(seat_view.composer_contains_focus(window, cx));
     });
 
-    assert_work_plan_native_focus_traversal(test_cx, &harness);
+    assert_work_plan_native_focus_traversal(test_cx, &harness, &executor);
 }
 
 fn assert_work_plan_native_focus_traversal(
     test_cx: &mut gpui::VisualTestContext,
     harness: &gpui::Entity<PaletteActivationHarness>,
+    executor: &tokio::runtime::Runtime,
 ) {
-    let mut plan_controls_ready = false;
-    for _ in 0..24 {
-        plan_controls_ready = test_cx.update(|window, _| {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        test_cx.run_until_parked();
+        test_cx.update(|window, cx| window.draw(cx).clear(cx));
+        let plan_controls_ready = test_cx.update(|window, _| {
             gpui_kit::base::test_support::snapshots(window)
                 .into_iter()
                 .any(|snapshot| {
@@ -408,13 +751,21 @@ fn assert_work_plan_native_focus_traversal(
         if plan_controls_ready {
             break;
         }
-        test_cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Work plan controls finish loading"
+        );
+        // Yield to the real Runtime load instead of racing it with fixed draw counts.
+        executor.block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        });
     }
-    assert!(plan_controls_ready, "Work plan controls finish loading");
 
     test_cx.simulate_keystrokes("shift-tab");
     assert_focused_control(test_cx, "Refresh provider settings");
     test_cx.simulate_keystrokes("shift-tab");
+    assert_focused_control(test_cx, "Context");
+    test_cx.simulate_keystrokes("shift-tab");
     assert_focused_control(test_cx, "Retry");
     test_cx.simulate_keystrokes("shift-tab");
     assert_focused_control(test_cx, "Collapse work plan");
@@ -430,6 +781,8 @@ fn assert_work_plan_native_focus_traversal(
 
     test_cx.simulate_keystrokes("tab");
     assert_focused_control(test_cx, "Retry");
+    test_cx.simulate_keystrokes("tab");
+    assert_focused_control(test_cx, "Context");
     test_cx.simulate_keystrokes("tab");
     test_cx.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();

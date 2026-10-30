@@ -10,6 +10,7 @@ mod bounded_process;
 pub mod cli;
 mod command_submission;
 pub mod commands;
+mod compact_caller_recovery;
 mod context_compaction;
 mod delegation;
 pub mod diagnostics;
@@ -22,6 +23,7 @@ mod generation_setup;
 mod hook_runtime;
 mod hooks;
 pub mod host_config;
+mod host_conversation;
 pub mod lifecycle;
 mod loop_stop;
 mod loop_stop_retry;
@@ -31,6 +33,7 @@ mod presence;
 mod project_active_work;
 mod project_active_work_from_snapshot;
 mod project_apply_patch;
+mod project_definition;
 mod project_edit;
 mod project_events;
 mod project_file_read;
@@ -50,6 +53,7 @@ mod provider_error_class;
 mod provider_stream;
 mod provider_tool_call;
 mod provider_usage;
+mod route_access;
 mod routine_scheduler;
 mod routine_scheduler_task;
 mod routines;
@@ -61,8 +65,10 @@ mod runtime_lifecycle;
 mod runtime_read;
 mod seat_credentials;
 pub mod seat_model;
+pub mod seat_usage;
 mod seat_view;
 mod shell;
+mod skill_preparation;
 mod skill_tool;
 pub mod skills;
 mod startup_reconciliation;
@@ -91,6 +97,7 @@ pub use host_config::{
     ProviderRequestDefaults, configured_oauth_profiles, host_provider_routes_path,
     initialize_host_provider_routes, load_host_provider_routes, open_host_runtime,
 };
+pub use host_conversation::HostConversationSubmission;
 pub use hull_core::{
     AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingCursor, BriefingPage, CommandId,
     EventCursor, LearningControls, ModelScope, ModelStateRevision, PodId, PresenceMode,
@@ -104,6 +111,9 @@ pub use hull_providers::{
 };
 pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
+};
+pub use project_definition::{
+    ProjectDefinitionError, ProjectFolderImport, ProjectFolderImportError,
 };
 pub use project_events::ProjectEventSubscription;
 pub use project_list_events::ProjectListEventSubscription;
@@ -151,6 +161,7 @@ pub use user_model::{
 pub use voice::VoiceOperationError;
 mod tools;
 mod wake_runtime;
+pub use compact_caller_recovery::CompactCallerRequestPage;
 pub use hull_store::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, AdoptImportedEvidenceInput,
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CommitReceipt,
@@ -161,18 +172,19 @@ pub use hull_store::{
     DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
     DecisionOutboxPage, DeleteRoutineInput, DueWakePage, EditRoutineInput, EnsureNativeSeatReceipt,
     EventPage, EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput,
-    HeldDeliveryPage, ImportedEvidenceSource, MAX_DUE_WAKE_PAGE_SIZE,
-    MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ModelSourcePage, ModelSourcePageCursor,
-    PendingWorkObligations, PodRecord, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
-    ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, ProjectListChangePage,
-    ProjectListItem, ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot,
-    ProjectOperationRef, ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind,
-    ProjectRecentlyDonePage, ProjectRecord, ProjectRoster, ProposalTerminalTransition,
-    RecoveryStart, RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput,
-    RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
-    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt,
-    SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store, StoreError,
-    UserModelSnapshot, WakeFailure, WakeIntent, WorkSnapshot,
+    HeldDeliveryPage, HostConversationDraft, HostConversationTurn, HostConversationTurnState,
+    ImportedEvidenceSource, MAX_DUE_WAKE_PAGE_SIZE, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE,
+    ModelSourcePage, ModelSourcePageCursor, PendingWorkObligations, PodRecord,
+    ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadDesignation,
+    ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
+    ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectOperationRef,
+    ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind, ProjectRecentlyDonePage,
+    ProjectRecord, ProjectRoster, ProposalTerminalTransition, RecoveryStart,
+    RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput,
+    RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage, RoutineSchedulerPage,
+    RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt, SeatRecord, SeatTurnLimit,
+    SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure,
+    WakeIntent, WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
@@ -672,32 +684,6 @@ impl Runtime {
             .prepare(run, attempt)
             .ok_or(RuntimeError::ToolActivityAlreadyObserved)
     }
-
-    pub(crate) fn route_registry_snapshot(&self) -> Result<RouteRegistry, RuntimeError> {
-        self.inner
-            .route_registry
-            .read()
-            .map(|registry| registry.clone())
-            .map_err(|_| RuntimeError::UnknownRoute)
-    }
-
-    pub(crate) fn route_provider_snapshot(
-        &self,
-        route_id: &RouteId,
-    ) -> Result<(Route, ProviderRegistration), RuntimeError> {
-        let registry = self.route_registry_snapshot()?;
-        let route = registry
-            .routes
-            .get(route_id)
-            .cloned()
-            .ok_or(RuntimeError::UnknownRoute)?;
-        let provider = registry
-            .providers
-            .get(&route.provider)
-            .cloned()
-            .ok_or(RuntimeError::UnknownRoute)?;
-        Ok((route, provider))
-    }
 }
 
 #[derive(Clone)]
@@ -970,10 +956,12 @@ impl Runtime {
         &self,
         input: generation_payload::GenerateInnerInput,
     ) -> Result<GenerateOutcome, RuntimeError> {
-        let activation = match generation_activation::activate(self, input).await? {
+        let mut activation = match generation_activation::activate(self, input).await? {
             generation_activation::ActivationResult::Handled(outcome) => return Ok(outcome),
             generation_activation::ActivationResult::Started(activation) => *activation,
         };
+        let prompt_messages =
+            prompt_context::prepare_generation_instructions(self, &mut activation).await?;
         let generation_activation::GenerationActivation {
             _tool_activity,
             run,
@@ -1008,13 +996,6 @@ impl Runtime {
             operation: operation_owner,
         } = activation;
         let operation_ref = operation_owner.reference();
-        let prompt_messages = self
-            .prompt_instruction_messages(
-                scope.project(),
-                owner,
-                has_tools && tool_dispatch != ToolDispatchMode::Disabled,
-            )
-            .await?;
 
         let prior_hook_calls = hook_runtime::hook_audit_call_ids(&transcript_history);
         let hooks_already_ran = !prior_hook_calls.is_empty();
@@ -1189,6 +1170,7 @@ impl Runtime {
                     .collect::<Vec<_>>();
             conversation.extend(projected_transcript.iter().cloned());
             let mut transcript_sequence = prior_transcript_sequence;
+            let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
             let configured_limit = if seat_message.is_some() {
                 SeatTurnLimit::Unlimited
             } else {
@@ -1421,6 +1403,10 @@ impl Runtime {
                             }
                             let mut summary_source = source_prefix.clone();
                             context_compaction::prune_old_tool_outputs(&mut summary_source);
+                            let what_to_keep = compaction_hooks.prepare(
+                                self, &context, attempt, &source_prefix,
+                                &mut transcript_sequence, cancellation.clone(), operation_ref.clone(),
+                            ).await?;
                             let summary_result = self
                                 .summarize_history_prefix(context_compaction::SummaryRequest {
                                     run,
@@ -1430,7 +1416,7 @@ impl Runtime {
                                     older: summary_source,
                                     limits: compaction_limits,
                                     effort,
-                                    what_to_keep: None,
+                                    what_to_keep,
                                     cancellation: cancellation.clone(),
                                 })
                                 .await;
@@ -2262,80 +2248,6 @@ impl Runtime {
             }));
         }
         Err(RuntimeError::Provider(ProviderError::Transient))
-    }
-
-    async fn project_skill_registration(&self, project: ProjectId) -> Option<ToolRegistration> {
-        let registration = self
-            .inner
-            .project_host_contexts
-            .read()
-            .ok()
-            .and_then(|contexts| {
-                contexts
-                    .get(&project)
-                    .and_then(|context| context.tools.get("skill").cloned())
-            })
-            .or_else(|| {
-                self.inner
-                    .tools
-                    .get(&(Some(project), "skill".to_owned()))
-                    .cloned()
-            })
-            .or_else(|| self.inner.tools.get(&(None, "skill".to_owned())).cloned())
-            .or_else(|| {
-                self.inner
-                    .tools
-                    .values()
-                    .find(|registration| matches!(registration.backend, ToolBackend::Skill { .. }))
-                    .cloned()
-            })?;
-        if self
-            .inner
-            .project_host_contexts
-            .read()
-            .is_ok_and(|contexts| contexts.contains_key(&project))
-            || self
-                .inner
-                .tools
-                .contains_key(&(Some(project), "skill".to_owned()))
-            || self.inner.tools.contains_key(&(None, "skill".to_owned()))
-        {
-            return Some(registration);
-        }
-        let ToolBackend::Skill { user_root, .. } = &registration.backend else {
-            return None;
-        };
-        let root = self.project_roster(project, 1).await.ok()?.project.root?;
-        let root = std::fs::canonicalize(root).ok()?;
-        Some(ToolRegistration::skill_for_project(
-            project,
-            &root,
-            user_root.clone(),
-        ))
-    }
-
-    async fn skill_model_index(&self, project: ProjectId) -> Option<String> {
-        let registration = self.project_skill_registration(project).await?;
-        let ToolBackend::Skill {
-            project_root: registered_project_root,
-            user_root,
-        } = &registration.backend
-        else {
-            return None;
-        };
-        let roster = self.project_roster(project, 1).await.ok()?;
-        let project_root = registered_project_root
-            .as_ref()
-            .filter(|(registered_project, _)| *registered_project == project)
-            .map(|(_, root)| root.as_path())
-            .or(roster.project.root.as_deref().map(Path::new));
-        let mut index = SkillRegistry::discover(project_root, user_root.as_deref()).model_index();
-        if user_root.is_none() {
-            index.push_str(
-                "\nUser-level skills are unavailable because HOME is not set. Set HOME to enable them.\n",
-            );
-        }
-        Some(index)
     }
 
     async fn cleanup_failed_attempt_admission(
