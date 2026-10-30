@@ -15,11 +15,11 @@ List on the left, detail on the right at wide widths. Below the compact breakpoi
 
 ## List row
 
-36 px minimum, grows with wrapped question text. Status dot in a fixed 16 px slot, then two lines: who asks and the question title (`BODY_SIZE`, truncating to two lines), then meta at `META_SIZE` `text_muted`: project, "Waiting on you 3h" in words. Full-row hover, selected and focus fill from `Theme::list_row`. Group headers are small-caps muted with a count.
+`min_h(INBOX_DECISION_ROW_HEIGHT)` (68 px, kept as a minimum so larger text sizes can grow it, accepted for accessibility). Status dot in a fixed 16 px slot, then two lines: question title (`BODY_SIZE`, one line, truncating) and subtitle at `META_SIZE` `text_muted`: project, "Waiting on you 3h" in words. Full-row hover, selected and focus fill from `Theme::list_row`. Group headers are small-caps muted with a count.
 
 ## Detail
 
-Question, context and source, Hull's suggestion block (label HULL'S SUGGESTION, proposal, Accept suggestion Enter, Reject X), then CHOOSE AN ANSWER choice rows, then OR ANSWER YOURSELF editor with the primary action at the right, Snooze H beside it. One primary button only. Draft and status stay on switching questions.
+Question, context and source, then the answer choice rows ("Choose an answer"), then Hull's suggestion block (Accept suggestion Enter, Reject X), then the "Or answer yourself" editor (see I4) with the primary action at the right, Snooze H beside it. One primary button only. Draft and status stay on switching questions.
 
 ## Review links
 
@@ -57,8 +57,8 @@ Source read at origin/main: `decisions_view/detail.rs` (`render_decision_row`, `
 - Subtitle line unchanged (`requester · summary`, `META_SIZE`, `text_muted`, `truncate`).
 - Answered tab rows: question and subtitle `text_muted`, age `text_faint`, so answered reads quieter than waiting.
 
-**I3. One fixed row height.** Today `min_h(INBOX_DECISION_ROW_HEIGHT)` (68) and the Suggested pill adds a third line, so rows grow.
-- Make the height exact: `.h(px(INBOX_DECISION_ROW_HEIGHT))` for every row, 2 lines (question, subtitle). Keep the token at 68.
+**I3. One consistent row height (68 px minimum).** Today `min_h(INBOX_DECISION_ROW_HEIGHT)` (68) and the Suggested pill adds a third line, so rows grow.
+- Every row is at least 68 px and always 2 lines (question, subtitle), as `min_h(INBOX_DECISION_ROW_HEIGHT)`. Decision: keep `min_h`, not an exact `h`, so larger accessible text is never clipped. Keep the token at 68.
 - Move the "✦ Suggested" pill onto the subtitle line, right aligned, `flex_shrink_0`: subtitle is `flex_1 min_w_0 truncate`, pill after it with `ml(spacing::SM)`. Pill unchanged (`px_1`, `CONTROL_RADIUS`, 1 px `accent` border, `LABEL_SIZE`, `accent` text).
 - Vertical padding `py_2` (8) so two lines (BODY 13 plus META 12 at about 18 and 16 line heights) sit centred in 68. Selected and unselected rows have the same height. Do not add an outline on select.
 - The faint status line used in other proposal states (`text_faint`, `LABEL_SIZE`) also goes on the subtitle line, never a third line.
