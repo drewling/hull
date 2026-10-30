@@ -25,7 +25,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::super::{ReadTracker, Reads, RuntimeProjectData, WorkStartPlan};
+use super::super::{ReadTracker, RuntimeProjectData, WorkStartPlan};
 
 pub(super) struct StartProofProvider {
     requested: Arc<std::sync::Mutex<Option<String>>>,
@@ -143,14 +143,7 @@ impl ComposerStartFixture {
             runtime: runtime.clone(),
             project_contexts: project_context_registry(project, runtime.clone()),
             executor: executor.handle().clone(),
-            tracker: Arc::new(ReadTracker {
-                reads: std::sync::Mutex::new(Reads {
-                    accepting: true,
-                    active: 0,
-                    foreground: 0,
-                }),
-                changed: tokio::sync::Notify::new(),
-            }),
+            tracker: Arc::new(ReadTracker::new()),
             event_page_wait_started: Arc::new(std::sync::Mutex::new(None)),
             event_subscribed_cursor: Arc::new(std::sync::Mutex::new(None)),
             fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),

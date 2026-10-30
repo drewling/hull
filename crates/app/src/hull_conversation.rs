@@ -5,6 +5,7 @@ mod stream;
 
 use stream::{
     HistoryAction, StreamAction, StreamSnapshot, reduce_event, reduce_history, reduce_lag,
+    submission_error_needs_reconciliation,
 };
 
 use std::{
@@ -282,7 +283,7 @@ impl HullConversationView {
         self.send_task = Some(cx.spawn(async move |this, cx| {
             let result = controller.send(command, text, cancellation).await;
             let _ = this.update(cx, |this, cx| {
-                this.apply_submission(result, command, &submitted_draft, cx);
+                this.apply_submission(result, command, generation, &submitted_draft, cx);
             });
         }));
         cx.notify();
@@ -489,9 +490,13 @@ impl HullConversationView {
         &mut self,
         result: Result<HostConversationSubmission, hull_runtime::RuntimeError>,
         command: CommandId,
+        generation: u64,
         submitted_draft: &str,
         cx: &mut Context<Self>,
     ) {
+        if generation != self.stream_generation {
+            return;
+        }
         self.sending = false;
         self.cancellation = None;
         match result {
@@ -519,6 +524,23 @@ impl HullConversationView {
                 }
             }
             Err(error) => {
+                let durable_turn = self
+                    .turns
+                    .iter()
+                    .find(|turn| turn.command_id == command);
+                if !submission_error_needs_reconciliation(
+                    command,
+                    generation,
+                    self.streaming_command,
+                    self.stream_generation,
+                    durable_turn,
+                ) {
+                    // A stream/history terminal is durable authority, even if the send future
+                    // reports an error after that terminal has already reached the view. Stale
+                    // command results are ignored for the same reason.
+                    cx.notify();
+                    return;
+                }
                 if !self.streaming_text.is_empty() {
                     self.partial_text
                         .insert(command, std::mem::take(&mut self.streaming_text));

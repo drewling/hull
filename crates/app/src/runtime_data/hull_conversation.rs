@@ -1,7 +1,9 @@
+use super::bootstrap::{ReadGuard, ReadTracker};
 use hull_runtime::{
     CommandId, HostConversationDraft, HostConversationStreamEvent, HostConversationSubmission,
     HostConversationTurn, Runtime, RuntimeError,
 };
+use std::sync::Arc;
 use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
 
@@ -10,11 +12,28 @@ use tokio_util::sync::CancellationToken;
 pub(crate) struct HullConversationController {
     runtime: Runtime,
     executor: Handle,
+    tracker: Option<Arc<ReadTracker>>,
 }
 
 impl HullConversationController {
     pub(crate) fn new(runtime: Runtime, executor: Handle) -> Self {
-        Self { runtime, executor }
+        Self {
+            runtime,
+            executor,
+            tracker: None,
+        }
+    }
+
+    pub(super) fn from_host(
+        runtime: Runtime,
+        executor: Handle,
+        tracker: Arc<ReadTracker>,
+    ) -> Self {
+        Self {
+            runtime,
+            executor,
+            tracker: Some(tracker),
+        }
     }
 
     pub(crate) async fn load(&self) -> Result<Vec<HostConversationTurn>, RuntimeError> {
@@ -61,8 +80,18 @@ impl HullConversationController {
         cancellation: CancellationToken,
     ) -> Result<HostConversationSubmission, RuntimeError> {
         let runtime = self.runtime.clone();
+        let guard = self
+            .tracker
+            .as_ref()
+            .map(|tracker| {
+                tracker
+                    .begin_cancellable_operation(cancellation.clone())
+                    .ok_or(RuntimeError::ShuttingDown)
+            })
+            .transpose()?;
         self.executor
             .spawn(async move {
+                let _guard: Option<ReadGuard> = guard;
                 runtime
                     .send_host_conversation_message(command_id, text, cancellation)
                     .await

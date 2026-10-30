@@ -61,9 +61,13 @@ use hull_runtime::{CreateWorkInput, StoreError};
 pub(crate) use project_contexts::ProjectRecoveryIssue;
 use project_contexts::{ProjectRuntimeContext, ProjectRuntimeContexts};
 use std::{
+    collections::HashMap,
     future::Future,
     path::PathBuf,
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex, mpsc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use tokio::{
     runtime::Handle,
@@ -71,6 +75,7 @@ use tokio::{
     task::{JoinError, JoinSet},
 };
 use work_start_error::WorkStartError;
+use tokio_util::sync::CancellationToken;
 
 pub const PROJECT_SEAT_LIMIT: usize = 500;
 pub const MAX_ACTIVE_READS: usize = 4;
@@ -280,12 +285,27 @@ enum ReadAdmission {
     Closed,
 }
 
-struct ReadTracker {
+pub(super) struct ReadTracker {
     reads: Mutex<Reads>,
     changed: Notify,
+    cancellable: Mutex<HashMap<u64, CancellationToken>>,
+    next_cancellable_id: AtomicU64,
 }
 
 impl ReadTracker {
+    fn new() -> Self {
+        Self {
+            reads: Mutex::new(Reads {
+                accepting: true,
+                active: 0,
+                foreground: 0,
+            }),
+            changed: Notify::new(),
+            cancellable: Mutex::new(HashMap::new()),
+            next_cancellable_id: AtomicU64::new(0),
+        }
+    }
+
     fn begin(self: &Arc<Self>) -> ReadAdmission {
         let mut reads = self
             .reads
@@ -302,10 +322,11 @@ impl ReadTracker {
         ReadAdmission::Acquired(ReadGuard {
             tracker: self.clone(),
             foreground: true,
+            cancellable_id: None,
         })
     }
 
-    fn begin_operation(self: &Arc<Self>) -> Option<ReadGuard> {
+    pub(super) fn begin_operation(self: &Arc<Self>) -> Option<ReadGuard> {
         let mut reads = self
             .reads
             .lock()
@@ -317,6 +338,31 @@ impl ReadTracker {
         Some(ReadGuard {
             tracker: self.clone(),
             foreground: false,
+            cancellable_id: None,
+        })
+    }
+
+    pub(super) fn begin_cancellable_operation(
+        self: &Arc<Self>,
+        cancellation: CancellationToken,
+    ) -> Option<ReadGuard> {
+        let mut reads = self
+            .reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !reads.accepting {
+            return None;
+        }
+        reads.active += 1;
+        let id = self.next_cancellable_id.fetch_add(1, Ordering::Relaxed);
+        self.cancellable
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id, cancellation);
+        Some(ReadGuard {
+            tracker: self.clone(),
+            foreground: false,
+            cancellable_id: Some(id),
         })
     }
 
@@ -343,12 +389,21 @@ impl ReadTracker {
     }
 
     async fn close_and_drain(&self) {
-        {
+        let cancellations = {
             let mut reads = self
                 .reads
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reads.accepting = false;
+            self.cancellable
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .values()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        for cancellation in cancellations {
+            cancellation.cancel();
         }
         self.changed.notify_waiters();
         loop {
@@ -370,9 +425,10 @@ impl ReadTracker {
     }
 }
 
-struct ReadGuard {
+pub(super) struct ReadGuard {
     tracker: Arc<ReadTracker>,
     foreground: bool,
+    cancellable_id: Option<u64>,
 }
 
 impl Drop for ReadGuard {
@@ -382,6 +438,13 @@ impl Drop for ReadGuard {
             .reads
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(id) = self.cancellable_id {
+            self.tracker
+                .cancellable
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&id);
+        }
         reads.active -= 1;
         if self.foreground {
             reads.foreground -= 1;
@@ -455,14 +518,7 @@ impl RuntimeProjectData {
             event_projection_barrier: Arc::new(Mutex::new(None)),
             #[cfg(test)]
             event_apply_result: Arc::new(Mutex::new(None)),
-            tracker: Arc::new(ReadTracker {
-                reads: Mutex::new(Reads {
-                    accepting: true,
-                    active: 0,
-                    foreground: 0,
-                }),
-                changed: Notify::new(),
-            }),
+            tracker: Arc::new(ReadTracker::new()),
             project,
             project_name: project_name.into(),
         }

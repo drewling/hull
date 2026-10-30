@@ -1,7 +1,7 @@
 use self::fixtures::ComposerStartFixture;
 use super::{
     MAX_ACTIVE_READS, ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome,
-    ProjectSelection, ProjectSelectionEpoch, ReadAdmission, ReadTracker, Reads, RuntimeHost,
+    ProjectSelection, ProjectSelectionEpoch, ReadAdmission, ReadTracker, RuntimeHost,
     routine_target_guidance,
 };
 use hull_core::{
@@ -12,6 +12,7 @@ use hull_core::{
 };
 use hull_runtime::{AdoptImportedEvidenceInput, ImportedEvidenceSource};
 use hull_runtime::{RuntimeCommand, ShutdownMode};
+use tokio_util::sync::CancellationToken;
 use std::{
     fs,
     future::Future,
@@ -916,14 +917,7 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
 
 #[test]
 fn shared_read_admission_is_bounded_under_concurrent_callers() {
-    let tracker = Arc::new(ReadTracker {
-        reads: std::sync::Mutex::new(Reads {
-            accepting: true,
-            active: 0,
-            foreground: 0,
-        }),
-        changed: tokio::sync::Notify::new(),
-    });
+    let tracker = Arc::new(ReadTracker::new());
     let guards = Arc::new(std::sync::Mutex::new(Vec::new()));
     let ready = Arc::new(std::sync::Barrier::new(16));
     let mut threads = Vec::new();
@@ -996,14 +990,7 @@ fn busy_read_keeps_the_original_selection_token() {
 
 #[test]
 fn capacity_waiter_wakes_and_shutdown_closes_before_drain() {
-    let tracker = Arc::new(ReadTracker {
-        reads: std::sync::Mutex::new(Reads {
-            accepting: true,
-            active: 0,
-            foreground: 0,
-        }),
-        changed: tokio::sync::Notify::new(),
-    });
+    let tracker = Arc::new(ReadTracker::new());
     let mut guards: Vec<_> = (0..MAX_ACTIVE_READS)
         .map(|_| match tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
@@ -1023,17 +1010,27 @@ fn capacity_waiter_wakes_and_shutdown_closes_before_drain() {
         drop(guards.pop());
         assert!(waiter.await.expect("capacity waiter completes"));
 
-        let ReadAdmission::Acquired(guard) = tracker.begin() else {
-            panic!("read slot should be available after release");
-        };
+        let cancellation = CancellationToken::new();
+        let guard = tracker
+            .begin_cancellable_operation(cancellation.clone())
+            .expect("host send is admitted before shutdown");
         let closing_tracker = tracker.clone();
         let closer = tokio::spawn(async move { closing_tracker.close_and_drain().await });
         tokio::task::yield_now().await;
         assert!(matches!(tracker.begin(), ReadAdmission::Closed));
+        assert!(cancellation.is_cancelled());
+        assert!(tracker
+            .begin_cancellable_operation(CancellationToken::new())
+            .is_none());
         assert!(!closer.is_finished());
         drop(guard);
         drop(guards);
         closer.await.expect("shutdown drain completes");
+        assert!(tracker
+            .cancellable
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty());
     });
 }
 
