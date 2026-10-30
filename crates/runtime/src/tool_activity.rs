@@ -141,8 +141,9 @@ impl ActivitySession {
         effect: Option<EffectId>,
         stage: ToolCallActivityStage,
     ) {
-        let state = lock_state(&self.state);
-        if state.snapshot.phase == ToolActivityPhase::Finished || state.snapshot.attempt != attempt
+        let activity_state = lock_state(&self.state);
+        if activity_state.snapshot.phase == ToolActivityPhase::Finished
+            || activity_state.snapshot.attempt != attempt
         {
             return;
         }

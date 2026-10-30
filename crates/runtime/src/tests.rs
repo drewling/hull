@@ -2305,6 +2305,65 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+async fn next_tool_activity_event(
+    activity: &mut ToolActivitySubscription,
+) -> ToolCallActivityEvent {
+    tokio::time::timeout(Duration::from_secs(2), activity.call_events_mut().recv())
+        .await
+        .expect("tool activity event arrives")
+        .expect("activity feed remains open")
+}
+
+async fn wait_for_tool_activity_phase(
+    activity: &mut ToolActivitySubscription,
+    phase: ToolActivityPhase,
+) {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while activity.snapshot().phase != phase {
+            activity
+                .receiver_mut()
+                .changed()
+                .await
+                .expect("activity producer remains live");
+        }
+    })
+    .await
+    .expect("requested activity phase is published");
+}
+
+async fn assert_activity_replay_is_silent(
+    runtime: &Runtime,
+    activity: &mut ToolActivitySubscription,
+    replay: RuntimeCommand,
+) {
+    runtime
+        .submit(replay)
+        .await
+        .expect("concurrent exact replay returns the admitted receipt");
+    assert_eq!(activity.snapshot().phase, ToolActivityPhase::Active);
+    assert_eq!(activity.snapshot().active_call_count, 1);
+    assert!(matches!(
+        activity.call_events_mut().try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+}
+
+async fn assert_tool_activity_settled(
+    activity: &mut ToolActivitySubscription,
+    call: ToolCallId,
+    effect: Option<EffectId>,
+    after_sequence: u64,
+) {
+    let settled = next_tool_activity_event(activity).await;
+    assert_eq!(
+        settled.stage,
+        ToolCallActivityStage::Settled(ToolCallActivityOutcome::Success)
+    );
+    assert_eq!(settled.call, call);
+    assert_eq!(settled.effect, effect);
+    assert!(settled.sequence > after_sequence);
+}
+
 #[tokio::test]
 async fn tool_activity_is_pending_until_authorized_dispatch_and_finishes_with_run() {
     let root = tempfile::tempdir().unwrap();
@@ -2368,13 +2427,7 @@ async fn tool_activity_is_pending_until_authorized_dispatch_and_finishes_with_ru
                 .await
         })
     };
-    let proposed = tokio::time::timeout(
-        std::time::Duration::from_secs(2),
-        activity.call_events_mut().recv(),
-    )
-    .await
-    .expect("persisted proposal event arrives")
-    .expect("activity feed remains open");
+    let proposed = next_tool_activity_event(&mut activity).await;
     assert_eq!(proposed.stage, ToolCallActivityStage::Proposed);
     assert_eq!(proposed.run, run);
     assert_eq!(proposed.attempt, attempt);
@@ -2383,32 +2436,18 @@ async fn tool_activity_is_pending_until_authorized_dispatch_and_finishes_with_ru
     tokio::time::timeout(std::time::Duration::from_secs(2), tool_started.notified())
         .await
         .expect("authorized tool invocation started");
-    let admitted = tokio::time::timeout(
-        std::time::Duration::from_secs(2),
-        activity.call_events_mut().recv(),
-    )
-    .await
-    .expect("fenced dispatch admission event arrives")
-    .expect("activity feed remains open");
+    let admitted = next_tool_activity_event(&mut activity).await;
     assert_eq!(admitted.stage, ToolCallActivityStage::DispatchAdmitted);
     assert_eq!(admitted.call, proposed.call);
     assert!(admitted.effect.is_some());
     assert!(admitted.sequence > proposed.sequence);
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        while activity.snapshot().phase != ToolActivityPhase::Active {
-            activity
-                .receiver_mut()
-                .changed()
-                .await
-                .expect("activity producer remains live");
-        }
-    })
-    .await
-    .expect("active tool state published");
+    wait_for_tool_activity_phase(&mut activity, ToolActivityPhase::Active).await;
     assert_eq!(activity.snapshot().active_call_count, 1);
 
-    runtime
-        .submit(generate_command(
+    assert_activity_replay_is_silent(
+        &runtime,
+        &mut activity,
+        generate_command(
             command_id,
             run,
             attempt,
@@ -2418,15 +2457,9 @@ async fn tool_activity_is_pending_until_authorized_dispatch_and_finishes_with_ru
             message_id,
             "run the tool",
             Some(64),
-        ))
-        .await
-        .expect("concurrent exact replay returns the admitted receipt");
-    assert_eq!(activity.snapshot().phase, ToolActivityPhase::Active);
-    assert_eq!(activity.snapshot().active_call_count, 1);
-    assert!(matches!(
-        activity.call_events_mut().try_recv(),
-        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-    ));
+        ),
+    )
+    .await;
 
     release_tool.notify_one();
     generation
@@ -2435,18 +2468,13 @@ async fn tool_activity_is_pending_until_authorized_dispatch_and_finishes_with_ru
         .expect("generation succeeds");
     assert_eq!(activity.snapshot().phase, ToolActivityPhase::Finished);
     assert_eq!(activity.snapshot().active_call_count, 0);
-    let settled = activity
-        .call_events_mut()
-        .recv()
-        .await
-        .expect("durable settlement event arrives");
-    assert_eq!(
-        settled.stage,
-        ToolCallActivityStage::Settled(ToolCallActivityOutcome::Success)
-    );
-    assert_eq!(settled.call, proposed.call);
-    assert_eq!(settled.effect, admitted.effect);
-    assert!(settled.sequence > admitted.sequence);
+    assert_tool_activity_settled(
+        &mut activity,
+        proposed.call,
+        admitted.effect,
+        admitted.sequence,
+    )
+    .await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
