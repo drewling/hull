@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 pub(crate) mod delegation;
 pub(crate) mod handoff;
 pub(crate) mod routine;
+pub(crate) mod work_outcome;
 
 /// Boxed future for an immutable Runtime-owned tool implementation.
 pub type ToolFuture<'a> =
@@ -198,6 +199,9 @@ pub(crate) enum ToolBackend {
     ProjectHandoffWork {
         project: ProjectId,
     },
+    ProjectCompleteWork {
+        project: ProjectId,
+    },
     ProjectListSeats {
         project: ProjectId,
     },
@@ -269,6 +273,7 @@ impl ToolRegistration {
             | ToolBackend::ProjectSetSeatPod { project }
             | ToolBackend::ProjectDelegateWork { project }
             | ToolBackend::ProjectHandoffWork { project }
+            | ToolBackend::ProjectCompleteWork { project }
             | ToolBackend::ProjectListSeats { project }
             | ToolBackend::ProjectCreateRoutine { project }
             | ToolBackend::BoundedProcess { project, .. }
