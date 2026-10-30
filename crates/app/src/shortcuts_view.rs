@@ -607,6 +607,7 @@ fn render_shortcut_groups(
                         .as_ref()
                         .filter(|(notice_id, _)| *notice_id == binding.id)
                         .map(|(_, notice)| notice.as_str()),
+                    separator_before,
                 },
                 keymap,
                 theme,
@@ -614,7 +615,6 @@ fn render_shortcut_groups(
                 window,
                 &view.swap_focus,
                 &view.cancel_focus,
-                separator_before,
             )
             .into_any_element(),
         );
@@ -820,6 +820,7 @@ struct ShortcutRow<'a> {
     selected: bool,
     undo: bool,
     notice: Option<&'a str>,
+    separator_before: bool,
 }
 
 fn render_row(
@@ -830,7 +831,6 @@ fn render_row(
     window: &Window,
     swap_focus: &FocusHandle,
     cancel_focus: &FocusHandle,
-    separator_before: bool,
 ) -> impl IntoElement {
     let ShortcutRow {
         binding,
@@ -841,6 +841,7 @@ fn render_row(
         selected,
         undo,
         notice,
+        separator_before,
     } = row;
     let id = binding.id;
     let customized = state.is_customized(id);
