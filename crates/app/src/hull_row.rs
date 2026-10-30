@@ -126,7 +126,7 @@ impl RenderOnce for HullRow {
         if self.keyboard_focused {
             row = row.shadow(vec![keyboard_focus_ring(&theme)]);
         }
-        row = row.test_support();
+        let mut row = row.test_support();
         if self.focusable || self.focus_handle.is_some() {
             row = row.focusable().tab_stop(true);
             if let Some(focus_handle) = self.focus_handle {
