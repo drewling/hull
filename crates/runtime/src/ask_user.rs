@@ -649,7 +649,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn trusted_ask_user_replay_records_one_inbox_decision() {
+    async fn trusted_ask_user_host_tool_replay_records_one_inbox_decision() {
         let directory = TempDir::new().unwrap();
         let (store, project, run, attempt, operation) = authorized_run_fixture(&directory);
 
@@ -712,6 +712,5 @@ mod tests {
             )
             .unwrap();
         assert_eq!(inbox.decisions.len(), 1);
-        operation.complete_without_generation(&store).unwrap();
     }
 }
