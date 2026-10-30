@@ -71,7 +71,30 @@ pub(super) fn save_receipt<T: Serialize>(
     payload_hash: &ContentHash,
     receipt: &T,
 ) -> Result<(), StoreError> {
+    save_receipt_with_routine_reservation(transaction, payload_hash, receipt, None)
+}
+
+pub(super) fn save_routine_receipt<T: Serialize>(
+    transaction: &Transaction<'_>,
+    payload_hash: &ContentHash,
+    receipt: &T,
+    operation_id: CommandId,
+) -> Result<(), StoreError> {
+    save_receipt_with_routine_reservation(transaction, payload_hash, receipt, Some(operation_id))
+}
+
+fn save_receipt_with_routine_reservation<T: Serialize>(
+    transaction: &Transaction<'_>,
+    payload_hash: &ContentHash,
+    receipt: &T,
+    routine_operation: Option<CommandId>,
+) -> Result<(), StoreError> {
     let command_id = receipt_command_id(receipt)?;
+    super::routine_send::validate_receipt_command_reservation(
+        transaction,
+        command_id,
+        routine_operation,
+    )?;
     transaction.execute(
         "INSERT INTO receipts(command_id,payload_hash,receipt_json) VALUES(?1,?2,?3)",
         params![
