@@ -1,0 +1,43 @@
+# Fixed-corpus voice benchmark
+
+This benchmark measures the local Parakeet transcriber against a fixed, speaker-stratified set of 100 short utterances from LibriSpeech test-clean. Selection is deterministic: exclude references longer than 12 whitespace-delimited words, sort by speaker ID then utterance ID, and take one utterance per speaker in repeated passes until 100 are selected. The checked-in TSV pins utterance IDs, speaker IDs, reference text, and the SHA-256 of decoded 16 kHz mono PCM. The metadata comes from `openslr/librispeech_asr` at revision `71cacbfb7e2354c4226d01e70d77d5fca3d04ba1`.
+
+Sources: [OpenSLR LibriSpeech](https://www.openslr.org/12/) and the pinned [dataset metadata revision](https://huggingface.co/datasets/openslr/librispeech_asr/tree/71cacbfb7e2354c4226d01e70d77d5fca3d04ba1).
+
+The clip list and harness are small. Audio is not checked in. Review the dataset's current terms on OpenSLR before redistributing any prepared clips.
+
+## Validate the fixed list without downloads
+
+From the repository root:
+
+```sh
+python3 scripts/voice-benchmark.py dry-run
+```
+
+This validates the checked-in manifest and reports the pinned dataset revision, sample and speaker counts, and provisional targets. It does not access the network, audio, or a model.
+
+## Prepare the selected audio
+
+```sh
+python3 scripts/voice-benchmark.py prepare --output-dir "$HOME/voice-benchmark/audio"
+```
+
+Preparation fetches pinned metadata, verifies each ID, speaker and reference, downloads only those 100 FLAC clips, converts them with `ffmpeg` to 16 kHz mono signed PCM16 WAV, and verifies each PCM hash. This does not fetch a recognition model.
+
+## Run against an installed local model
+
+Install the Parakeet model separately and pass its directory containing `encoder.int8.onnx`, `decoder.int8.onnx`, `joiner.int8.onnx`, and `tokens.txt`:
+
+```sh
+scripts/cargo-gate cargo run --release -p hull-voice --example fixed_corpus_benchmark -- \
+  --manifest crates/voice/benchmark/librispeech-test-clean-100.tsv \
+  --audio-dir "$HOME/voice-benchmark/audio" \
+  --model-dir "$HOME/Library/Application Support/Hull/models/parakeet" \
+  --hardware-label "Apple Silicon, model and OS details" \
+  --threads 2 \
+  --output "$HOME/voice-benchmark/result.json"
+```
+
+The runner verifies every PCM hash again. It reports cold recognizer load separately, warms the recognizer once, then runs all 100 clips. Warm final-text latency starts when the final 100 ms PCM chunk is submitted and ends when the final transcript returns. It includes the offline decode/finalization step but excludes capture, VAD endpointing, and insertion into an app draft. VAD is not used. Latency percentiles use nearest rank. JSON includes per-clip hypotheses, raw and normalized pooled WER counts/rates, p50/p95 latency, hardware label, and whether the provisional targets were met.
+
+The proposed targets are warm final-text p50 <= 1.0 s, p95 <= 2.0 s, and normalized pooled WER <= 10%. They are measurement targets, not previously established product guarantees. Do not report them as results until the model run is completed on named hardware.
