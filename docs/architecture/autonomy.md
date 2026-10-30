@@ -38,6 +38,17 @@ After a successful Away-to-Present transition the App reloads presence, reads th
 
 Build order: UI1's small Store and Runtime PR publishes the read first. The App owner then integrates that exact merged seam and the fencing in its own code PR. The existing CLI owner can consume the same API once available. Keep the contract with the App code PR, not a standalone docs PR. Regression checks must exercise delayed old policy, interval and page completions after a newer return, Away or context change; superseding an in-flight first page; error then retry without surprise navigation; empty and paginated activity; and exactly-once auto-open. Native return proof is separate.
 
+### Returned briefing: user-facing acceptance
+
+This is the target for the existing App flow, not evidence that it has shipped. The recorded away-period proof remains in Slice 07.
+
+- After the user changes Away to Present successfully, open “While you were away” once only if the matching returned interval has recorded activity or waiting items. Show a concise, event-linked briefing card for each recorded item: what happened, what is waiting, and a decision and its basis only where recorded. Include failures or uncertain outcomes without calling them success. Links open the relevant recorded work or decision only when available; do not invent one.
+- If a count is shown, count only the items actually loaded and label it “{count} shown” while more pages exist. Never present a partial page as the total or a failed read as zero. Offer “Load more” for an available continuation. Do not count raw activity as finished work.
+- The user can dismiss the briefing and return to the prior destination without losing the selected project or draft. A deliberate action at the Away control reopens the latest returned briefing, including after restart. Dismissal does not delete history or cancel work.
+- No automatic opening on app launch, on a failed return, on an empty returned interval, or after a failed read and later retry. On an explicit open of a successfully loaded empty interval, say “Nothing to show from your time away.” If no returned interval exists, say “No time away recorded yet.” Keep these distinct from errors.
+- On a failed read, say “Could not load what happened while you were away.” Offer **Retry** and keep any already loaded items visible with “Some items could not be loaded.” Do not mark a failed or undisplayed snapshot seen. A successful retry updates the explicitly open view but does not unexpectedly navigate to it.
+- QA checks a return with activity and waiting, empty return, failed read and retry, dismissal and reopen, restart, and a multi-page result. Compare the visible entries with the same interval's recorded history, preserving uncertainty and distinguishing assignment closure from whole-work completion. Verify stale and superseded requests do not reopen an old briefing. This is the existing proof, not a new acceptance gate.
+
 ## Implementation and acceptance status
 
 Presence storage, interval history and an event-derived briefing projection exist. Those features do not establish the finished no-approval app flow. Slice 07 remains in the same numeric position after slice 06. Its proof contract remains honest until the real implementation and recorded away-period flow demonstrate it. This design change adds no tests, gates or interruption to work already in flight.
