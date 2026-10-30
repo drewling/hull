@@ -266,19 +266,8 @@ fn open_model_menu(view: &Entity<ModelMenuHarness>, window: &mut VisualTestConte
     })
 }
 
-#[gpui::test]
-fn model_menu_preserves_keyboard_target_across_refresh_and_falls_back_when_disabled(
-    cx: &mut TestAppContext,
-) {
-    cx.update(gpui_kit::init);
-    let (view, window) = cx.add_window_view(fixture);
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    let menu_id = open_model_menu(&view, window);
-    window.update(|_, cx| {
+fn assert_keyboard_target_survives_loading(view: &Entity<ModelMenuHarness>) {
+    view.update(|_, cx| {
         let menu = view
             .read(cx)
             .props
@@ -295,7 +284,7 @@ fn model_menu_preserves_keyboard_target_across_refresh_and_falls_back_when_disab
                 loading_choices,
                 Some("Loading saved model selection…".to_owned()),
                 cx,
-            );
+            )
         });
         assert_eq!(menu.read(cx).selected, menu.read(cx).choices.len());
         let loaded_choices = view.read(cx).props.model_choices.clone();
@@ -322,7 +311,7 @@ fn model_menu_preserves_keyboard_target_across_refresh_and_falls_back_when_disab
                 loading_choices,
                 Some("Loading saved model selection…".to_owned()),
                 cx,
-            );
+            )
         });
         let loaded_choices = view.read(cx).props.model_choices.clone();
         menu.update(cx, |menu, cx| {
@@ -340,6 +329,21 @@ fn model_menu_preserves_keyboard_target_across_refresh_and_falls_back_when_disab
             "restore saved target for navigation checks"
         );
     });
+}
+
+#[gpui::test]
+fn model_menu_preserves_keyboard_target_across_refresh_and_falls_back_when_disabled(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let (view, window) = cx.add_window_view(fixture);
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let menu_id = open_model_menu(&view, window);
+    assert_keyboard_target_survives_loading(&view);
     assert_navigation_skips_disabled_routes(&view, window);
     refresh_menu_after_credential_timeout(&view, menu_id, window, 1, false, true);
     activate_enabled_route_and_restore_focus(&view, window);
