@@ -1,8 +1,8 @@
 # Hull (app-wide conversation)
 
-User job: "Talk to Hull without choosing a project." Hull is the primary chat and hands work to project leads, who run their teams. The shipped first increment is app-wide and not yet connected to project leads. Inbox remains structured questions. Until routing lands the composer states: "Chat only for now. Hull cannot delegate project work from this conversation yet."
+User job: "Talk to Hull without choosing a project." The first increment is genuine host-only plain-text chat, not project delegation. Inbox remains structured questions, and project-local leads remain seats. The composer always states: "Chat only for now. Hull cannot delegate project work from this conversation yet."
 
-Build target: [seat-view chat](seat-view.md) without seat chrome. References are Codex home chat, Linear Ask and OpenCode desktop chat. The first increment uses a composer matching existing theme tokens and treatment, without fake project chips or a microphone. Shared ComposerPill adoption belongs to the routing increment.
+Build target: [seat-view chat](seat-view.md) without seat chrome. References are Codex home chat, Linear Ask and OpenCode desktop chat. Designer-approved first-increment exception: a host-only composer matches existing theme tokens and the composer treatment, without fake project chips or a microphone. Shared ComposerPill adoption belongs to the later routing increment.
 
 ## Layout and interaction
 
@@ -27,6 +27,6 @@ Unsent drafts and transcript survive the supported restart path. Visual and live
 
 ## Later, when routing exists
 
-Intended, not implemented: authorized routing to project leads, actionable rows linking to the lead's feed with live status and unavailable-target handling, a "Waiting in Inbox" row, a real-step status chip and Loader mark. Reuse existing project authorization, work receipts and Inbox rather than treating a registered project as authority. Cmd-K "Go to Hull" and a View menu item are intended follow-ups, not current behavior.
+Intended, not implemented: authorized project/pod/seat delegation, actionable routing rows with live status and unavailable-target handling, a "Waiting in Inbox" row, a real-step status chip and Loader mark. Reuse existing project authorization, work receipts and Inbox rather than treating a registered project as authority. Cmd-K "Go to Hull" and a View menu item are intended follow-ups, not current behavior.
 
 The single hidden operator is planned Slice 05 machinery, not another visible conversation. Conversational voice is a future mode of this thread and needs its own spec. Neither ships in this increment.
