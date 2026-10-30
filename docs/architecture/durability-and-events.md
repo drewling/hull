@@ -23,13 +23,13 @@ Compaction remains file-first and does not claim an atomic transaction across fi
 
 ### Migration coordination
 
-Snapshot 2026-10-30, main `0d230bb9`. Reservations are hints for coordination, not proof a migration has shipped. The PR that lands claims its actual number; if two PRs use the same number, the later merge forward-merges and renumbers. Optional migrations can be skipped and numbering stays contiguous in landing order, not reservation order. Before registering any migration, check current main and all in-flight migrations; update this table as work lands.
+Snapshot 2026-10-30, main `d5ccd748`. Reservations are hints for coordination, not proof a migration has shipped. The PR that lands claims its actual number; if two PRs use the same number, the later merge forward-merges and renumbers. Optional migrations can be skipped and numbering stays contiguous in landing order, not reservation order. Before registering any migration, check current main and all in-flight migrations; update this table as work lands.
 
 | Version | Change | Owner | PR / status |
 |---|---|---|---|
 | 40 | Current Store schema | Store | On main (`CURRENT_SCHEMA_VERSION = 40`) |
 | 41 | Durable work outcomes | core-store-split | #884 draft head `4f61ddb5`: `CURRENT_SCHEMA_VERSION = 41` in `crates/store/src/lib.rs`; `schema_migration.rs` runs `work_outcome::migrate_schema` from v40 to v41. Cache-token changes add no migration. |
-| 42 | Learning enable cursor and revision | core-lint-and-panics | Candidate in `feat/slice06-learning-cursor-20261030`; follows #884 v41 and remains unvalidated. Forward-merge and renumber if landing order changes. |
+| 42 | Learning enable cursor and revision | core-lint-and-panics | Candidate in `feat/slice06-learning-cursor-20261030`; migration code runs only from schema v41 to v42. Current main remains v40, so this change must land with or after #884 v41. Recheck all in-flight migrations and renumber if landing order changes. No validation or acceptance claim. |
 | 43 | Routine catch-up continuation, if migration needed | core-runtime-split | Planned; PR not yet identified |
 | 44 | Durable tool activity, if migration needed | core-store-split | Planned after #884; PR not yet identified |
 
