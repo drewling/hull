@@ -14,6 +14,11 @@ fn opening_away_briefing_focuses_done(test_cx: &mut gpui::TestAppContext) {
         window.draw(cx).clear(cx);
     });
     window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
 
     window.update(|window, cx| {
         let shell = harness.read(cx).shell.read(cx);
