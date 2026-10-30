@@ -34,7 +34,7 @@ pub(super) fn project_home_recovery_should_restore_focus(
 impl AppShell {
     pub(super) fn retry_project_root_recovery(
         &mut self,
-        window: &mut Window,
+        retry_focus: gpui::FocusHandle,
         cx: &mut Context<Self>,
     ) {
         let Some(data) = self.runtime_data.clone() else {
@@ -50,10 +50,6 @@ impl AppShell {
         let selection = home.selection;
         let project = data.project();
         let destination_generation = self.destination_generation;
-        let retry_focus = window
-            .use_keyed_state("retry-project-root-recovery", cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
         let window_handle = self.window_handle;
         cx.notify();
         let task = cx.spawn(async move |this, cx| {
@@ -118,10 +114,16 @@ pub(super) fn project_root_recovery_notice(
     model: &ProjectHomeModel,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
 ) -> Option<AnyElement> {
     let issue = model.root_recovery_issue?;
     let path = model.root_recovery_path.as_deref()?.display().to_string();
     let checking = model.root_recovery_feedback == ProjectRootRecoveryFeedback::Checking;
+    let retry_focus = window
+        .use_keyed_state("retry-project-root-recovery", cx, |_, cx| cx.focus_handle())
+        .read(cx)
+        .clone();
     let (heading, helper) = match issue {
         runtime_data::ProjectRecoveryIssue::MissingRoot => (
             "Project folder not found",
@@ -169,6 +171,7 @@ pub(super) fn project_root_recovery_notice(
                     )
                     .child(
                         div()
+                            .id("project-root-recovery-path")
                             .min_w_0()
                             .text_size(px(META_SIZE))
                             .font_family("monospace")
@@ -204,9 +207,10 @@ pub(super) fn project_root_recovery_notice(
                     .loading(checking)
                     .on_click({
                         let weak = shell.clone();
-                        move |_, window, cx| {
+                        move |_, _, cx| {
+                            let retry_focus = retry_focus.clone();
                             let _ = weak.update(cx, |shell, cx| {
-                                shell.retry_project_root_recovery(window, cx);
+                                shell.retry_project_root_recovery(retry_focus, cx);
                             });
                         }
                     }),
