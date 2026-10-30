@@ -263,7 +263,14 @@ async fn verify_http_contract(
         2,
         "timed-out HTTP effects must not be replayed"
     );
-    wait_for_stalled_response(stalled_response_marker).await;
+    let response_attempt = wait_for_stalled_response_attempt(stalled_response_marker).await;
+    assert!(
+        matches!(
+            response_attempt.as_str(),
+            "write_returned" | "write_raised" | "send_raised"
+        ),
+        "HTTP fixture should finish its delayed response send attempt, got {response_attempt:?}"
+    );
     updated
 }
 
@@ -277,14 +284,19 @@ async fn wait_for_file(path: &Path) {
     .expect("server process did not exit after session close");
 }
 
-async fn wait_for_stalled_response(path: &Path) {
+async fn wait_for_stalled_response_attempt(path: &Path) -> String {
     tokio::time::timeout(Duration::from_secs(3), async {
-        while !path.exists() {
+        loop {
+            if let Ok(outcome) = fs::read_to_string(path)
+                && !outcome.is_empty()
+            {
+                return outcome;
+            }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("fixture did not send the delayed response after the client deadline");
+    .expect("fixture did not finish attempting the delayed response after the client deadline")
 }
 
 async fn verify_stdio_contract(
@@ -374,7 +386,11 @@ async fn verify_stdio_contract(
         2,
         "timed-out effects must not be replayed"
     );
-    wait_for_stalled_response(stalled_response_marker).await;
+    assert_eq!(
+        wait_for_stalled_response_attempt(stalled_response_marker).await,
+        "write_returned",
+        "stdio fixture should finish writing the delayed response"
+    );
 }
 
 #[cfg_attr(not(has_python3), ignore = "requires python3 on PATH")]
@@ -386,7 +402,7 @@ async fn real_stdio_negotiates_paginates_brokers_and_closes_child() {
     let call_log = root.join("calls.jsonl");
     let schema_change = root.join("schema-change");
     let exit_marker = root.join("server-exited");
-    let stalled_response_marker = root.join("stalled-response-completed");
+    let stalled_response_marker = root.join("stalled-response-attempt");
     let server = StdioServer {
         program: python,
         arguments: vec![fixture().into_os_string(), OsString::from("stdio")],
@@ -405,7 +421,7 @@ async fn real_stdio_negotiates_paginates_brokers_and_closes_child() {
                 exit_marker.clone().into_os_string(),
             ),
             (
-                OsString::from("MCP_STALL_COMPLETED"),
+                OsString::from("MCP_STALL_RESPONSE_ATTEMPT"),
                 stalled_response_marker.clone().into_os_string(),
             ),
         ],
@@ -443,14 +459,14 @@ async fn real_streamable_http_initializes_discovers_and_invokes() {
     let call_log = root.join("http-calls.jsonl");
     let schema_change = root.join("http-schema-change");
     let auth_log = root.join("http-auth.jsonl");
-    let stalled_response_marker = root.join("http-stalled-response-completed");
+    let stalled_response_marker = root.join("http-stalled-response-attempt");
     let bearer_token = "hull-fixture-token";
     let mut server = Command::new(python)
         .arg(fixture())
         .arg("http")
         .env("MCP_CALL_LOG", &call_log)
         .env("MCP_SCHEMA_CHANGE", &schema_change)
-        .env("MCP_STALL_COMPLETED", &stalled_response_marker)
+        .env("MCP_STALL_RESPONSE_ATTEMPT", &stalled_response_marker)
         .env("MCP_EXPECT_BEARER", bearer_token)
         .env("MCP_AUTH_LOG", &auth_log)
         .stdin(Stdio::null())
