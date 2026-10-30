@@ -86,6 +86,26 @@ pub(super) fn model_controls_enabled(
         && model_controls_status(has_snapshot, loading, failed).is_none()
 }
 
+pub(super) fn model_update_state_reason(
+    has_snapshot: bool,
+    loading: bool,
+    failed: bool,
+) -> Option<&'static str> {
+    if failed {
+        Some(if has_snapshot {
+            "Reload to confirm the last loaded settings before rebuilding."
+        } else {
+            "Retry loading before rebuilding the model."
+        })
+    } else if loading {
+        Some("Wait for the model to finish loading before rebuilding.")
+    } else if !has_snapshot {
+        Some("Model status is unavailable.")
+    } else {
+        None
+    }
+}
+
 pub(super) fn update_disabled_reason(
     activity: UserModelActivity,
     scope: &ModelScope,

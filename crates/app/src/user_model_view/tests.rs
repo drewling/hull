@@ -4,9 +4,10 @@ use super::interaction::{
     UserModelTabStop, belief_element_id, belief_escape_target, choice_count_label,
     correction_form_belongs_to_belief, correction_key_action, correction_key_chord,
     forget_confirmation_key_action, model_controls_enabled, model_controls_status,
-    move_belief_selection, next_user_model_tab_stop, schedule_list_focus_restore,
-    selected_belief_action, selected_belief_forget_evidence, toggle_belief_evidence_visibility,
-    toggle_selected_belief_expansion, update_disabled_reason, update_key_action,
+    model_update_state_reason, move_belief_selection, next_user_model_tab_stop,
+    schedule_list_focus_restore, selected_belief_action, selected_belief_forget_evidence,
+    toggle_belief_evidence_visibility, toggle_selected_belief_expansion, update_disabled_reason,
+    update_key_action,
 };
 use gpui::{FocusHandle, IntoElement, Render, Window, div, prelude::*};
 use hull_core::{ModelDimension, ModelScope};
@@ -287,6 +288,20 @@ fn learned_controls_do_not_report_unknown_settings_as_off() {
         false,
         UserModelActivity::Idle
     ));
+
+    assert_eq!(
+        model_update_state_reason(false, false, true),
+        Some("Retry loading before rebuilding the model.")
+    );
+    assert_eq!(
+        model_update_state_reason(true, false, true),
+        Some("Reload to confirm the last loaded settings before rebuilding.")
+    );
+    assert_eq!(
+        model_update_state_reason(false, true, false),
+        Some("Wait for the model to finish loading before rebuilding.")
+    );
+    assert_eq!(model_update_state_reason(true, false, false), None);
 }
 
 #[gpui::test]

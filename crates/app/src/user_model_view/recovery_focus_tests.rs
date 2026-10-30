@@ -99,6 +99,48 @@ fn open_page<'a>(
     })
 }
 
+fn install_one_belief(view: &mut UserModelView) {
+    let snapshot = &view.bundle.as_ref().expect("loaded model").snapshot;
+    let belief = ConditionalBelief::new(ConditionalBeliefInput {
+        dimension: ModelDimension::Priorities,
+        condition: "When answering a project question".to_owned(),
+        belief: "Prefer a concrete next step".to_owned(),
+        supporting: vec![EvidenceEpisodeId::new()],
+        counterexamples: Vec::new(),
+        uncertainty: BeliefUncertainty::Supported,
+    })
+    .expect("valid test belief");
+    let revision = UserModelRevision::new(UserModelRevisionInput {
+        model: snapshot.model,
+        id: UserModelRevisionId::new(),
+        revision: ModelRevision::new(1).expect("positive revision"),
+        previous: None,
+        scope: snapshot.scope.clone(),
+        expected_state: snapshot.state_revision,
+        evidence_cursor: snapshot.evidence_cursor,
+        policy_revision: 1,
+        beliefs: vec![belief],
+        insufficient_dimensions: vec![
+            ModelDimension::Tradeoffs,
+            ModelDimension::Risk,
+            ModelDimension::Taste,
+            ModelDimension::Communication,
+        ],
+        generation_run: RunId::new(),
+        generation_attempt: AttemptId::new(),
+        schema_version: 1,
+        counting_revision: 1,
+        committed_at: Timestamp::now(),
+    })
+    .expect("valid test revision");
+    view.bundle
+        .as_mut()
+        .expect("loaded model")
+        .snapshot
+        .active_revision = Some(revision);
+    view.selected_belief = None;
+}
+
 /// Focuses Update, presses Tab and returns what took focus.
 fn tab_past_update(host: &Entity<PageHost>, window: &mut VisualTestContext) -> FocusHandle {
     window.update(|window, cx| {
@@ -125,45 +167,7 @@ fn tab_into_beliefs_selects_the_first_row_for_a_visible_focus_ring(
     window.update(|window, cx| {
         let view = host.read(cx).view.clone();
         view.update(cx, |view, cx| {
-            let snapshot = &view.bundle.as_ref().expect("loaded model").snapshot;
-            let belief = ConditionalBelief::new(ConditionalBeliefInput {
-                dimension: ModelDimension::Priorities,
-                condition: "When answering a project question".to_owned(),
-                belief: "Prefer a concrete next step".to_owned(),
-                supporting: vec![EvidenceEpisodeId::new()],
-                counterexamples: Vec::new(),
-                uncertainty: BeliefUncertainty::Supported,
-            })
-            .expect("valid test belief");
-            let revision = UserModelRevision::new(UserModelRevisionInput {
-                model: snapshot.model,
-                id: UserModelRevisionId::new(),
-                revision: ModelRevision::new(1).expect("positive revision"),
-                previous: None,
-                scope: snapshot.scope.clone(),
-                expected_state: snapshot.state_revision,
-                evidence_cursor: snapshot.evidence_cursor,
-                policy_revision: 1,
-                beliefs: vec![belief],
-                insufficient_dimensions: vec![
-                    ModelDimension::Tradeoffs,
-                    ModelDimension::Risk,
-                    ModelDimension::Taste,
-                    ModelDimension::Communication,
-                ],
-                generation_run: RunId::new(),
-                generation_attempt: AttemptId::new(),
-                schema_version: 1,
-                counting_revision: 1,
-                committed_at: Timestamp::now(),
-            })
-            .expect("valid test revision");
-            view.bundle
-                .as_mut()
-                .expect("loaded model")
-                .snapshot
-                .active_revision = Some(revision);
-            view.selected_belief = None;
+            install_one_belief(view);
             view.update_focus.focus(window, cx);
             cx.notify();
         });
@@ -491,6 +495,68 @@ fn failed_empty_reload_keeps_retry_before_import_in_both_tab_directions(
             view.selection, previous_selection,
             "Shift-Tab reached Retry"
         );
+        assert!(!view.import_panel.picker_open);
+    });
+}
+
+#[gpui::test]
+fn failed_populated_reload_keeps_retry_between_import_and_beliefs(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            install_one_belief(view);
+            view.failed = true;
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    let previous_selection = window.update(|window, cx| {
+        let view = host.read(cx).view.clone();
+        let previous = view.read(cx).selection;
+        view.update(cx, |view, cx| {
+            view.list_focus.focus(window, cx);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        previous
+    });
+    window.simulate_keystrokes("shift-tab");
+    press_enter(window);
+    wait_until(&host, window, |view| !view.loading && !view.failed);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.read(cx);
+        assert_ne!(
+            view.selection, previous_selection,
+            "Shift-Tab reaches Retry"
+        );
+        assert!(!view.import_panel.picker_open);
+    });
+
+    let previous_selection = window.update(|window, cx| {
+        let view = host.read(cx).view.clone();
+        let previous = view.read(cx).selection;
+        view.update(cx, |view, cx| {
+            install_one_belief(view);
+            assert!(view.shows_import_panel());
+            view.failed = true;
+            view.import_focus.focus(window, cx);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        previous
+    });
+    window.simulate_keystrokes("tab");
+    press_enter(window);
+    wait_until(&host, window, |view| !view.loading && !view.failed);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.read(cx);
+        assert_ne!(view.selection, previous_selection, "Tab reaches Retry");
         assert!(!view.import_panel.picker_open);
     });
 }

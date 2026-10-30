@@ -32,9 +32,9 @@ use interaction::{
     ForgetConfirmationKeyAction, UpdateKeyAction, UpdateReadiness, UserModelActivity,
     UserModelTabStop, belief_escape_target, correction_key_action, correction_key_chord,
     forget_confirmation_key_action, model_controls_enabled, model_controls_status,
-    move_belief_selection, next_user_model_tab_stop, schedule_list_focus_restore,
-    selected_belief_action, selected_belief_source, toggle_selected_belief_expansion,
-    update_disabled_reason, update_key_action,
+    model_update_state_reason, move_belief_selection, next_user_model_tab_stop,
+    schedule_list_focus_restore, selected_belief_action, selected_belief_source,
+    toggle_selected_belief_expansion, update_disabled_reason, update_key_action,
 };
 
 /// Lets native captures show the failed Update now notice without dispatching a provider request.
@@ -246,6 +246,12 @@ impl UserModelView {
             // Import action. Let native traversal visit Retry in both directions.
             return false;
         }
+        if self.failed && current == UserModelTabStop::Beliefs && backwards {
+            // Retry is rendered immediately before the belief list on failed
+            // reloads. Let native reverse traversal visit it before any
+            // control higher in the Learned view.
+            return false;
+        }
         // Loading and initial failure states do not draw an Import control.
         // Let native Tab reach their visible recovery control, or leave this
         // page when there is no body control, instead of focusing a hidden
@@ -411,10 +417,10 @@ impl UserModelView {
     }
 
     fn update_reason(&self) -> Option<&'static str> {
-        if let Some(status) =
-            model_controls_status(self.bundle.is_some(), self.loading, self.failed)
+        if let Some(reason) =
+            model_update_state_reason(self.bundle.is_some(), self.loading, self.failed)
         {
-            return Some(status);
+            return Some(reason);
         }
         let has_route = user_model_update_error_capture_fixture()
             || self

@@ -18,7 +18,7 @@ use super::interaction::{
     UserModelActivity, choice_count_label, choice_word, forget_scope_copy, model_controls_enabled,
     model_controls_status, schedule_list_focus_restore,
 };
-use crate::components::loading_state;
+use crate::components::{error_state, loading_state};
 use crate::theme::{
     BODY_SIZE, CONTROL_RADIUS, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, PROJECT_HOME_MAX_WIDTH,
     SURFACE_RADIUS, Theme, spacing,
@@ -175,6 +175,17 @@ impl UserModelView {
             .rounded(px(SURFACE_RADIUS))
             .overflow_hidden()
             .child(self.render_scope_toggle(theme, window, cx))
+            .when(self.loading && self.bundle.is_some(), |this| {
+                this.child(
+                    div()
+                        .w_full()
+                        .px(px(spacing::MD))
+                        .py(px(spacing::XS))
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Loading…"),
+                )
+            })
             .children(self.render_switches(theme, window, cx))
             .child(self.render_update(theme, window, cx))
             .when(self.shows_import_panel(), |this| {
@@ -183,27 +194,14 @@ impl UserModelView {
     }
 
     fn render_reload_error(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        h_flex()
-            .w_full()
-            .items_center()
-            .gap(px(spacing::SM))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_color(theme.status_error)
-                    .child("Couldn't load what Hull has learned."),
-            )
-            .child(
-                Button::new("user-model-reload-retry")
-                    .label("Retry")
-                    .small()
-                    .outline()
-                    .tab_stop(true)
-                    .disabled(self.loading)
-                    .on_click(cx.listener(|view, _, _, cx| view.reload(cx))),
-            )
-            .into_any_element()
+        error_state(
+            "user-model-reload-retry",
+            "Couldn't load what Hull has learned.",
+            self.loading,
+            cx.listener(|view, _, _, cx| view.reload(cx)),
+            theme,
+        )
+        .into_any_element()
     }
 
     fn render_scope_toggle(
@@ -296,11 +294,7 @@ impl UserModelView {
                       focus: &gpui::FocusHandle,
                       cx: &mut Context<Self>| {
             let weak = cx.entity().downgrade();
-            let description = if snapshot.is_some() {
-                status.map_or_else(|| description.to_owned(), str::to_owned)
-            } else {
-                description.to_owned()
-            };
+            let description = description.to_owned();
             let control = div()
                 .track_focus(focus)
                 .tab_stop(true)
@@ -400,7 +394,6 @@ impl UserModelView {
             })
             .small()
             .ghost()
-            .when(update_disabled, Button::outline)
             .tab_stop(false)
             .disabled(update_disabled)
             .loading(self.activity == UserModelActivity::Updating)
@@ -411,11 +404,13 @@ impl UserModelView {
                 });
             });
         let update_button = div()
-            .when(update_disabled, |this| {
-                this.border_1()
-                    .border_color(theme.border_strong)
-                    .rounded(px(CONTROL_RADIUS))
+            .border_1()
+            .border_color(if update_disabled {
+                theme.border_strong
+            } else {
+                theme.border
             })
+            .rounded(px(CONTROL_RADIUS))
             .child(update_button);
         let update_control = h_flex()
             .min_w_0()
