@@ -16,7 +16,7 @@ The team is managed by agents; the only manual team-setting UI control is changi
 
 1. Own throughput, progress, and quality for the assigned outcome. Take the next step from the slice `PROGRESS.md`; keep independent work moving when blocked.
 2. Work in your own `.worktrees/<seat>` worktree, branched from main. Switch branches inside it. Merge `origin/main` into your branch if it moves.
-3. Main-lead creates and owns one integration branch from `origin/main`, checked out in the main `Hull/` repository checkout (the one exception to one worktree per seat), merges ready seat branches into it, and sets the combined validation slot. Each seat still opens its own PR.
+3. Core-app-split owns the disposable integration preview in its seat worktree. For each pass, reset it to `origin/main` and merge ready PR heads. Never merge integration into main or cherry-pick from it.
 4. Build and check (see Building).
 5. Open one PR (see Pull requests). One reviewer OK, then merge to main.
 6. Delete the merged branch, local and remote. Take the next step.
@@ -36,10 +36,10 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 
 ### Building
 
-- While iterating, use `cargo check -p <crate>` or one targeted test.
-- Each seat runs `cargo fmt` and `cargo check -p <crate>` for the crates it changes before handoff. Before combined validation, the PR shows that seat's formatting and check output, lists Clippy and tests as pending, and includes the seat author's `scripts/ui-capture` screenshots where applicable. Main-lead sets the validation slot and owns the integration branch. At that slot, one owner runs `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate>` through `scripts/cargo-gate` for every touched crate on the integrated head, then adds the combined result to the PR. QA captures from the validated artifact. If a gate fails, name the affected crate and return the fix to its source owner. Run `cargo fmt` without the gate.
+- While iterating and before handoff, use `scripts/cargo-gate cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo fmt`.
+- Seats open reviewed PRs against main. Core-app-split runs one combined build, Clippy and test pass on the integration preview every few ready or merged PRs, or when a seat needs a running build. Run `scripts/integrate-check` and use `scripts/cargo-gate` for the build, Clippy and tests. Share the artifact with QA. If a pass fails, name the affected crate and hold only its PR.
 - Never build or test a branch with no change since its last green run. For combined validation, the integrated head is the branch for this rule.
-- All worktrees share one target directory, `/Users/light/.hull-target` (set in `.cargo/config.toml`). Do not override it or run `cargo clean`. Binaries are in `/Users/light/.hull-target/{debug,release}/`.
+- All worktrees share one target directory, `/Users/light/.hull-target` (set in `.cargo/config.toml`). Apple Silicon uses Xcode's ld-prime linker. Do not override the target directory or run `cargo clean`. Binaries are in `/Users/light/.hull-target/{debug,release}/`.
 - On macOS, the workspace compiler wrapper signs `hull` and `hull-app` after every link with a valid Apple Development identity (`com.hull.desktop.dev`, `com.hull.desktop.app`), so Keychain approval survives rebuilds. `HULL_DEV_SIGN_IDENTITY` selects a certificate fingerprint. Without an identity, builds still succeed. Changing the wrapper forces a one-time workspace rebuild, so coordinate that merge with main-lead.
 - If sccache fails in a worktree, prefix the command with `CARGO_BUILD_RUSTC_WRAPPER=` (for example `CARGO_BUILD_RUSTC_WRAPPER= scripts/cargo-gate cargo build --release -p hull-app`). This only skips sccache, the shared target directory stays the same.
 - The task runner kills commands at 600 seconds. Start a long build detached with `nohup`, send its output to a log file, and poll the log.
