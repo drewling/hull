@@ -1,6 +1,7 @@
 use super::*;
 use crate::components::{empty_state, error_state, loading_state};
 use crate::theme::{CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, spacing};
+use gpui::InteractiveElement;
 use gpui_component::{IconName, kbd::Kbd, tooltip::Tooltip};
 
 impl DecisionsView {
