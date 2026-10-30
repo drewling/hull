@@ -189,7 +189,6 @@ fn record_tooltip(reason: &str, shortcut: Option<&str>, enabled: bool) -> String
 fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyElement> {
     let handler = spec.handler?;
     let id = format!("{}.{}", props.id_prefix, spec.suffix);
-    let tooltip_id = format!("{id}.tooltip");
     let tooltip = if spec.show_shortcut {
         record_tooltip(
             &spec.tooltip,
@@ -247,7 +246,8 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     if let Some(color) = spec.icon_color {
         control = control.text_color(color);
     }
-    let control = if spec.suffix == "voice-record" {
+    let tooltip_id = format!("{id}.tooltip");
+    let control = if spec.suffix == "voice-record" && !props.record_enabled {
         div()
             .id(tooltip_id)
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
