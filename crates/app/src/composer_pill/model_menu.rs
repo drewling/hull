@@ -55,11 +55,13 @@ impl ModelMenu {
         cx: &mut Context<Self>,
     ) {
         let highlighted_settings = self.settings_highlighted;
+        let was_loading = self.status.as_deref() == Some("Loading saved model selection…");
         let highlighted_target = self
             .choices
             .get(self.selected)
-            .filter(|choice| enabled(choice))
+            .filter(|choice| enabled(choice) || was_loading)
             .and_then(|choice| choice.target.clone());
+        let is_loading = status.as_deref() == Some("Loading saved model selection…");
         self.choices = choices;
         self.status = status;
         self.selected = if highlighted_settings {
@@ -69,7 +71,7 @@ impl ModelMenu {
                 .as_ref()
                 .and_then(|target| {
                     self.choices.iter().position(|choice| {
-                        enabled(choice) && choice.target.as_ref() == Some(target)
+                        (enabled(choice) || is_loading) && choice.target.as_ref() == Some(target)
                     })
                 })
                 .or_else(|| {
