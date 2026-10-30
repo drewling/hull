@@ -41,7 +41,7 @@ fn recovery_preserves_original_payload_and_owner_and_rejects_changed_bytes() {
     let root = tempfile::tempdir().unwrap();
     let (input, bytes, binding) = fixture();
     crate::write_private_artifact_beneath(root.path(), &binding.artifact.path, &bytes).unwrap();
-    let recovered = decode_request(root.path(), binding.clone(), CancellationToken::new()).unwrap();
+    let recovered = decode_request(root.path(), &binding, CancellationToken::new()).unwrap();
     assert_eq!(recovered.command_id, input.command_id);
     assert_eq!(recovered.project, input.project);
     assert_eq!(recovered.seat, input.seat);
@@ -51,19 +51,19 @@ fn recovery_preserves_original_payload_and_owner_and_rejects_changed_bytes() {
     assert_eq!(recovered.effort, input.effort);
     assert_eq!(recovered.max_output_tokens, input.max_output_tokens);
     std::fs::write(root.path().join(binding.artifact.path.as_str()), b"changed").unwrap();
-    assert!(decode_request(root.path(), binding, CancellationToken::new()).is_err());
+    assert!(decode_request(root.path(), &binding, CancellationToken::new()).is_err());
 }
 
 #[test]
 fn recovery_rejects_missing_and_cross_scope_request_bindings() {
     let root = tempfile::tempdir().unwrap();
     let (_, bytes, binding) = fixture();
-    assert!(decode_request(root.path(), binding.clone(), CancellationToken::new()).is_err());
+    assert!(decode_request(root.path(), &binding, CancellationToken::new()).is_err());
     crate::write_private_artifact_beneath(root.path(), &binding.artifact.path, &bytes).unwrap();
     let mut foreign = binding.clone();
     foreign.project = ProjectId::new();
-    assert!(decode_request(root.path(), foreign, CancellationToken::new()).is_err());
+    assert!(decode_request(root.path(), &foreign, CancellationToken::new()).is_err());
     let mut foreign = binding;
     foreign.seat = SeatId::new();
-    assert!(decode_request(root.path(), foreign, CancellationToken::new()).is_err());
+    assert!(decode_request(root.path(), &foreign, CancellationToken::new()).is_err());
 }
