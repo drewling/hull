@@ -4,6 +4,7 @@
 //! semaphore so `SQLite` never blocks an async executor thread. Provider output is provisional
 //! until its artifact and transcript reference are committed.
 
+mod ask_user;
 pub mod auth;
 mod auto_seat;
 mod blocked_run_continuity;
