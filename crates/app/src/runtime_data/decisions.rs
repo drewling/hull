@@ -517,6 +517,40 @@ pub(super) mod tests {
         block_on_without_tokio(setup).unwrap()
     }
 
+    fn enable_project_learning(data: &RuntimeProjectData, project: ProjectId) -> UserModelId {
+        let model = block_on_without_tokio(
+            data.runtime
+                .get_or_create_default_user_model(ModelScope::Project(project)),
+        )
+        .unwrap();
+        block_on_without_tokio(data.runtime.set_user_model_controls(
+            CommandId::new(),
+            model.model,
+            ModelScope::Project(project),
+            model.state_revision,
+            hull_core::LearningControls::new(true, true),
+        ))
+        .unwrap();
+        model.model
+    }
+
+    fn assert_manual_answer_was_learned(
+        runtime: &hull_runtime::Runtime,
+        project: ProjectId,
+        model: UserModelId,
+    ) {
+        let evidence = block_on_without_tokio(runtime.user_model_evidence_page(
+            model,
+            ModelScope::Project(project),
+            None,
+            10,
+            16 * 1024,
+        ))
+        .unwrap();
+        assert_eq!(evidence.episodes.len(), 1);
+        assert_eq!(evidence.episodes[0].selection_or_correction(), "Keep");
+    }
+
     #[test]
     fn routed_question_answer_and_replay_use_public_runtime_and_sqlite() {
         let root = std::env::temp_dir().join(format!("hull-answer-{}", uuid::Uuid::now_v7()));
@@ -524,6 +558,7 @@ pub(super) mod tests {
         let data = host.data();
         let project = data.project();
         let answer = create_routed_question(&data);
+        let model = enable_project_learning(&data, project);
         let inbox = block_on_without_tokio(data.load_inbox(
             CommandId::new(),
             vec![project],
@@ -543,6 +578,7 @@ pub(super) mod tests {
         let receipt = block_on_without_tokio(data.answer_decision(answer.clone())).unwrap();
         let replay = block_on_without_tokio(data.answer_decision(answer.clone())).unwrap();
         assert_eq!(receipt, replay);
+        assert_manual_answer_was_learned(&data.runtime, project, model);
         assert_eq!(
             block_on_without_tokio(data.load_inbox(
                 CommandId::new(),
