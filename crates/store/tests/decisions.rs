@@ -489,6 +489,8 @@ fn schema_thirteen_migrates_event_rows_and_sequence_into_nullable_scope_schema()
                  DROP TABLE host_conversation_turns;
                  DROP INDEX manual_compact_caller_requests_by_seat;
                  DROP TABLE manual_compact_caller_requests;
+                 DROP TABLE routine_send_command_reservations;
+                 DROP TABLE routine_send_operations;
                  PRAGMA user_version=13;",
             )
             .unwrap();
