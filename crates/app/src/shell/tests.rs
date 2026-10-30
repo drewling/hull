@@ -77,24 +77,73 @@ fn delayed_root_recovery_does_not_restore_focus_after_navigation_away_and_back(
                 selection,
                 "Project Home focus test",
             ));
+            let home = shell.project_home.as_mut().expect("Project Home model");
+            home.root_recovery_issue =
+                Some(crate::shell::runtime_data::ProjectRecoveryIssue::MissingRoot);
+            home.root_recovery_path = Some(std::path::PathBuf::from("/missing/project"));
             shell.set_destination(super::AppDestination::ProjectHome, cx);
             (project, selection, shell.destination_generation)
         })
     });
 
-    window.update(|_, cx| {
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let retry_bounds = window
+        .debug_bounds("retry-project-root-recovery")
+        .expect("rendered recovery retry button");
+    window.simulate_click(retry_bounds.center(), gpui::Modifiers::default());
+    let retry_focus = window.update(|window, cx| {
+        window
+            .focused(cx)
+            .expect("retry button receives click focus")
+    });
+
+    window.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
-        shell.update(cx, |shell, cx| {
+        shell.update(cx, |shell, _| {
             assert!(
                 super::project_root_recovery::project_home_recovery_focus_context_matches(
                     shell, project, selection, generation,
                 )
             );
+            assert!(retry_focus.is_focused(window));
+            assert!(
+                super::project_root_recovery::project_home_recovery_should_restore_focus(
+                    shell,
+                    project,
+                    selection,
+                    generation,
+                    retry_focus.is_focused(window),
+                )
+            );
+        });
+    });
+
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
             shell.set_destination(super::AppDestination::Inbox, cx);
             shell.set_destination(super::AppDestination::ProjectHome, cx);
             assert!(
-                !super::project_root_recovery::project_home_recovery_focus_context_matches(
-                    shell, project, selection, generation,
+                !super::project_root_recovery::project_home_recovery_should_restore_focus(
+                    shell,
+                    project,
+                    selection,
+                    generation,
+                    retry_focus.is_focused(window),
+                )
+            );
+            shell.focus_handle.focus(window, cx);
+            assert!(
+                !super::project_root_recovery::project_home_recovery_should_restore_focus(
+                    shell,
+                    project,
+                    shell
+                        .project_home
+                        .as_ref()
+                        .expect("Project Home model")
+                        .selection,
+                    shell.destination_generation,
+                    retry_focus.is_focused(window),
                 )
             );
         });
