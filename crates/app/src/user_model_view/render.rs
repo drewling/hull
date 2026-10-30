@@ -547,31 +547,33 @@ impl UserModelView {
                             .text_color(theme.text_muted)
                             .child("Import past decisions to give Hull something to learn from."),
                     )
-                    .child(
-                        div()
-                            .track_focus(&self.import_focus)
-                            .tab_stop(true)
-                            .rounded(px(CONTROL_RADIUS))
-                            .border_1()
-                            .border_color(if self.import_focus.is_focused(window) {
-                                theme.focus
-                            } else {
-                                gpui::transparent_black().into()
-                            })
-                            .on_key_down(open_on_enter)
-                            .child(
-                                Button::new("user-model-empty-import")
-                                    .label("Import decisions…")
-                                    .small()
-                                    .ghost()
-                                    .tab_stop(false)
-                                    .on_click(move |_, _, cx| {
-                                        let _ = import.update(cx, |view, cx| {
-                                            view.open_import_picker(cx);
-                                        });
-                                    }),
-                            ),
-                    )
+                    .when(self.shows_empty_import_action(), |this| {
+                        this.child(
+                            div()
+                                .track_focus(&self.import_focus)
+                                .tab_stop(true)
+                                .rounded(px(CONTROL_RADIUS))
+                                .border_1()
+                                .border_color(if self.import_focus.is_focused(window) {
+                                    theme.focus
+                                } else {
+                                    gpui::transparent_black().into()
+                                })
+                                .on_key_down(open_on_enter)
+                                .child(
+                                    Button::new("user-model-empty-import")
+                                        .label("Import decisions…")
+                                        .small()
+                                        .ghost()
+                                        .tab_stop(false)
+                                        .on_click(move |_, _, cx| {
+                                            let _ = import.update(cx, |view, cx| {
+                                                view.open_import_picker(cx);
+                                            });
+                                        }),
+                                ),
+                        )
+                    })
                     .into_any_element(),
             ];
         };
