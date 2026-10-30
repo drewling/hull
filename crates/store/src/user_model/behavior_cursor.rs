@@ -115,12 +115,13 @@ impl Store {
                     ],
                 )?;
                 transaction.execute(
-                    "INSERT INTO user_behavior_cursors(project_id,model_id,source_id,checkpoint_cursor,enable_cursor,checkpoint_revision,control_revision) VALUES(?1,?2,?3,?4,?4,0,1) ON CONFLICT(project_id,model_id,source_id) DO UPDATE SET checkpoint_cursor=excluded.checkpoint_cursor,enable_cursor=excluded.enable_cursor,checkpoint_revision=0,control_revision=user_behavior_cursors.control_revision+1",
+                    "INSERT INTO user_behavior_cursors(project_id,model_id,source_id,checkpoint_cursor,enable_cursor,checkpoint_revision,control_revision) VALUES(?1,?2,?3,?4,?4,0,?5) ON CONFLICT(project_id,model_id,source_id) DO UPDATE SET checkpoint_cursor=excluded.checkpoint_cursor,enable_cursor=excluded.enable_cursor,checkpoint_revision=0,control_revision=MAX(user_behavior_cursors.control_revision+1,excluded.control_revision)",
                     params![
                         project.to_string(),
                         input.model.to_string(),
                         input.source.id().to_string(),
                         to_i64(head.get())?,
+                        to_i64(next_source_set)?,
                     ],
                 )?;
             } else {
@@ -134,12 +135,13 @@ impl Store {
                     ],
                 )?;
                 transaction.execute(
-                    "INSERT INTO user_behavior_cursors(project_id,model_id,source_id,checkpoint_cursor,enable_cursor,checkpoint_revision,control_revision) VALUES(?1,?2,?3,?4,?4,0,1)",
+                    "INSERT INTO user_behavior_cursors(project_id,model_id,source_id,checkpoint_cursor,enable_cursor,checkpoint_revision,control_revision) VALUES(?1,?2,?3,?4,?4,0,?5)",
                     params![
                         project.to_string(),
                         input.model.to_string(),
                         input.source.id().to_string(),
                         to_i64(head.get())?,
+                        to_i64(next_source_set)?,
                     ],
                 )?;
             }

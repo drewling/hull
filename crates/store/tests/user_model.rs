@@ -407,6 +407,10 @@ fn retry_of_committed_answer_does_not_reactivate_removed_learning_source() {
         .user_model_snapshot(fixture.model, fixture.scope.clone())
         .unwrap()
         .state_revision;
+    let original_cursor = fixture
+        .store
+        .user_behavior_cursor(project, fixture.model, source.id())
+        .unwrap();
     fixture
         .store
         .remove_model_source(RemoveModelSourceInput {
@@ -452,6 +456,20 @@ fn retry_of_committed_answer_does_not_reactivate_removed_learning_source() {
         .next_cursor;
     assert_eq!(cursor.enable_cursor, project_head);
     assert_eq!(cursor.checkpoint_cursor, project_head);
+    assert!(cursor.control_revision > original_cursor.control_revision);
+    assert!(matches!(
+        fixture
+            .store
+            .advance_user_behavior_cursor(AdvanceUserBehaviorCursorInput {
+                project,
+                model: fixture.model,
+                source: source.id(),
+                expected_checkpoint_revision: original_cursor.checkpoint_revision,
+                expected_control_revision: original_cursor.control_revision,
+                checkpoint_cursor: cursor.checkpoint_cursor,
+            }),
+        Err(StoreError::RevisionConflict)
+    ));
 }
 
 #[test]
