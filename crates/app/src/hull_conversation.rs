@@ -878,7 +878,6 @@ fn render_turn(
     local_error: bool,
     response_text: Option<(String, bool)>,
 ) -> gpui::Div {
-    let command = turn.command_id;
     div()
         .w_full()
         .flex()
