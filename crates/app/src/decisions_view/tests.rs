@@ -1048,7 +1048,10 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
         vec![],
     )
     .expect("test runtime");
-    let executor = tokio::runtime::Builder::new_multi_thread()
+    // The approval is intentionally absent from Store, so the original request
+    // will be rejected. Keep that worker parked until the transient confirmation
+    // and pending-submission state has been asserted below.
+    let executor = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("test executor");
@@ -1213,6 +1216,29 @@ fn focused_row_enter_shows_approval_confirmation_before_submission(
         (true, true, true, Some("Saving your answer…".into())),
         "explicit confirmation starts exactly the pending approval"
     );
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        window.run_until_parked();
+        if window.update(|_, cx| !view.read(cx).state.answer_in_flight) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the original approval request did not settle"
+        );
+        executor.block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        });
+    }
+    window.update(|_, cx| {
+        let state = &view.read(cx).state;
+        assert!(state.pending_answer.is_none());
+        assert!(!state.answer_in_flight);
+        assert!(state.answer_status.as_deref().is_some_and(|status| {
+            status.starts_with("Answer rejected: The question is no longer available.")
+        }));
+    });
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
