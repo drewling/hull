@@ -446,9 +446,8 @@ pub async fn execute_with_cancellation(
         | CliCommand::RoutinePause { .. }
         | CliCommand::RoutineRunNow { .. }) => execute_routine(runtime, project, command).await,
         CliCommand::Inbox => inbox(runtime, project).await,
-        CliCommand::PresenceSet { mode } => presence::set(runtime, *mode).await,
-        CliCommand::Briefing { cursor } => {
-            presence::briefing(runtime, project, cursor.as_deref()).await
+        command @ (CliCommand::PresenceSet { .. } | CliCommand::Briefing { .. }) => {
+            execute_presence(runtime, project, command).await
         }
         CliCommand::InboxAnswer {
             decision,
@@ -464,6 +463,20 @@ pub async fn execute_with_cancellation(
             ))
             .await
         }
+    }
+}
+
+async fn execute_presence(
+    runtime: &Runtime,
+    project: ProjectId,
+    command: &CliCommand,
+) -> Result<Value, CliError> {
+    match command {
+        CliCommand::PresenceSet { mode } => presence::set(runtime, *mode).await,
+        CliCommand::Briefing { cursor } => {
+            presence::briefing(runtime, project, cursor.as_deref()).await
+        }
+        _ => Err(CliError("unsupported presence command dispatch".into())),
     }
 }
 
