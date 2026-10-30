@@ -900,7 +900,10 @@ fn render_turn(
         .when_some(response_text, |this, response| {
             this.child(render_response(turn, theme, weak, copied, response))
         })
-        .child(render_turn_status(turn, theme, weak, local_error))
+        .when_some(
+            render_turn_status(turn, theme, weak, local_error),
+            |this, status| this.child(status),
+        )
 }
 
 fn render_response(
@@ -966,69 +969,80 @@ fn render_turn_status(
     theme: &Theme,
     weak: &gpui::WeakEntity<HullConversationView>,
     local_error: bool,
-) -> gpui::Div {
-    div()
-        .when(
-            turn.state == HostConversationTurnState::Pending && !local_error,
-            |this| {
+) -> Option<gpui::Div> {
+    let has_status = (turn.state == HostConversationTurnState::Pending && !local_error)
+        || local_error
+        || turn.state == HostConversationTurnState::Uncertain
+        || turn.state == HostConversationTurnState::Failed;
+    if !has_status {
+        return None;
+    }
+
+    Some(
+        div()
+            .when(
+                turn.state == HostConversationTurnState::Pending && !local_error,
+                |this| {
+                    this.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(spacing::XS))
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(Spinner::new().small().color(theme.text_muted.into()))
+                            .child("Waiting for a reply…"),
+                    )
+                },
+            )
+            .when(local_error, |this| {
                 this.child(
                     div()
                         .flex()
-                        .items_center()
+                        .flex_col()
                         .gap(px(spacing::XS))
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(Spinner::new().small().color(theme.text_muted.into()))
-                        .child("Waiting for a reply…"),
+                        .child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.status_waiting)
+                                .child("Could not confirm the reply. This message was not resent."),
+                        )
+                        .child(
+                            Button::new(format!("hull-refresh-status-{}", turn.command_id))
+                                .label("Retry status check")
+                                .small()
+                                .ghost()
+                                .on_click({
+                                    let weak = weak.clone();
+                                    move |_, _, cx| {
+                                        let _ = weak.update(cx, |view, cx| {
+                                            view.retry_stream_status(cx);
+                                        });
+                                    }
+                                }),
+                        ),
                 )
-            },
-        )
-        .when(local_error, |this| {
-            this.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XS))
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.status_waiting)
-                            .child("Could not confirm the reply. This message was not resent."),
-                    )
-                    .child(
-                        Button::new(format!("hull-refresh-status-{}", turn.command_id))
-                            .label("Retry status check")
-                            .small()
-                            .ghost()
-                            .on_click({
-                                let weak = weak.clone();
-                                move |_, _, cx| {
-                                    let _ = weak.update(cx, |view, cx| {
-                                        view.retry_stream_status(cx);
-                                    });
-                                }
-                            }),
-                    ),
-            )
-        })
-        .when(turn.state == HostConversationTurnState::Uncertain, |this| {
-            this.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.status_waiting)
-                    .child("Could not confirm the reply. This message was not resent."),
-            )
-        })
-        .when(turn.state == HostConversationTurnState::Failed, |this| {
-            this.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.status_error)
-                    .child(turn.failure.clone().unwrap_or_else(|| {
-                        "Hull could not complete this reply. Try sending a new message.".to_owned()
-                    })),
-            )
-        })
+            })
+            .when(turn.state == HostConversationTurnState::Uncertain, |this| {
+                this.child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.status_waiting)
+                        .child("Could not confirm the reply. This message was not resent."),
+                )
+            })
+            .when(turn.state == HostConversationTurnState::Failed, |this| {
+                this.child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.status_error)
+                        .child(turn.failure.clone().unwrap_or_else(|| {
+                            "Hull could not complete this reply. Try sending a new message."
+                                .to_owned()
+                        })),
+                )
+            }),
+    )
 }
 
 #[cfg(test)]
