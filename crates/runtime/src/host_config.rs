@@ -1,5 +1,7 @@
 //! Host-owned provider route configuration loaded from the private Runtime data directory.
 
+mod missing_oauth_profile;
+
 use hull_core::{ContentHash, ProjectId, ProjectRelativePath, SourceRevision};
 use hull_providers::{
     Capability, CredentialRef, ProviderEffort, ProviderId, Route, RouteCapabilities, RouteId,
@@ -845,6 +847,16 @@ fn load_host_provider_routes_with_sources(
                     .collect(),
             },
         );
+        // Only validated local metadata establishes this condition. Generic provider failures
+        // and expired access-token timestamps must not be reclassified as missing sign-in.
+        let adapter = if oauth_provider.is_some() && !has_credential_metadata {
+            Arc::new(missing_oauth_profile::MissingOAuthProfile::new(
+                route.clone(),
+                adapter,
+            )) as Arc<dyn hull_providers::Provider>
+        } else {
+            adapter
+        };
         route_summaries.push(ConfiguredRouteSummary {
             id: route_id.clone(),
             provider_id: entry.provider_id.clone(),

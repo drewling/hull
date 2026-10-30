@@ -1,0 +1,201 @@
+//! Actual CLI inspection works without provider configuration and does not admit work.
+
+use super::cli_help::{command, durable_counts, fixture, succeeded};
+use hull_core::{
+    AttemptId, AttemptRouteSnapshot, CommandId, ContentHash, ProjectId, ProjectRelativePath,
+    QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId, TerminalReason,
+    Timestamp, UsageRecord, UsageRoute, UsageStatus,
+};
+use hull_runtime::{RuntimeCommand, ShutdownMode, cli};
+use hull_store::Store;
+use serde_json::Value;
+use std::path::Path;
+
+fn seed_reports(data: &Path, project: ProjectId, seat: SeatId) {
+    let store = Store::open(data.join("hull.sqlite")).unwrap();
+    if let hull_store::RecoveryStart::Lease(lease) = store.begin_project_recovery(project).unwrap()
+    {
+        store.finish_project_recovery(lease).unwrap();
+    }
+    let operation = store.begin_project_operation(project).unwrap();
+    let fence = store
+        .acquire_owner(
+            seat,
+            "usage-fixture",
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::minutes(1)),
+            &operation.as_ref(),
+        )
+        .unwrap()
+        .fence;
+    let task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Recorded usage fixture",
+            QueueItemId::new(),
+            seat,
+        )
+        .unwrap();
+    let run = RunId::new();
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("AGENTS.md").unwrap(),
+        ContentHash::sha256(b"fixture"),
+    );
+    store
+        .begin_run(
+            CommandId::new(),
+            RunContext::new(
+                run,
+                task,
+                Scope::new(project, None, None).unwrap(),
+                fence,
+                vec![source.clone()],
+            ),
+            &operation.as_ref(),
+        )
+        .unwrap();
+    let attempt = AttemptId::new();
+    store
+        .start_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            AttemptRouteSnapshot {
+                provider: "fixture".into(),
+                model: "fixture-model".into(),
+                route: "fixture-route".into(),
+                source_revision: source,
+                credential_ref: None,
+            },
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+    for key in ["a", "b"] {
+        store
+            .record_usage(
+                CommandId::new(),
+                UsageRecord {
+                    report_key: key.into(),
+                    run,
+                    attempt,
+                    scope: Scope::new(project, None, None).unwrap(),
+                    seat,
+                    route: UsageRoute {
+                        provider: "fixture".into(),
+                        model: "fixture-model".into(),
+                        price_catalog_revision: Some("historical-catalog".into()),
+                    },
+                    tokens: (key == "b").then_some(hull_core::TokenUsage {
+                        input: 10,
+                        output: 2,
+                        cache_read: 0,
+                        cache_write: 0,
+                        cache_write_details: None,
+                    }),
+                    cost: (key == "b").then(|| hull_core::CostAmount {
+                        micros: 100,
+                        currency: hull_core::CurrencyCode::new("USD").unwrap(),
+                    }),
+                    status: if key == "b" {
+                        UsageStatus::Estimated
+                    } else {
+                        UsageStatus::Unknown
+                    },
+                    terminal_reason: TerminalReason::Completed,
+                },
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn recorded_usage_cli_is_local_paginated_truthful_and_project_authorized() {
+    let root = fixture();
+    succeeded(&command(root.path()).args(["-p", "/help"]).output().unwrap());
+    let data = root.path().join("data");
+    let (runtime, project) = cli::open_help_runtime(&data).await.unwrap();
+    let seat = SeatId::new();
+    let foreign_project = ProjectId::new();
+    let foreign = SeatId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project: foreign_project,
+            name: "Other".into(),
+            root: None,
+        })
+        .await
+        .unwrap();
+    for (project, seat) in [(project, seat), (foreign_project, foreign)] {
+        runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat,
+                name: "Reader".into(),
+                role: "worker".into(),
+            })
+            .await
+            .unwrap();
+    }
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let seat_text = seat.to_string();
+    let empty = command(root.path())
+        .args(["seat", &seat_text, "usage", "--json"])
+        .output()
+        .unwrap();
+    let empty: Value = serde_json::from_str(succeeded(&empty)).unwrap();
+    assert_eq!(empty["page"]["records"], serde_json::json!([]));
+    assert_eq!(empty["per_turn_completeness"], "unknown");
+    seed_reports(&data, project, seat);
+    let before = durable_counts(root.path());
+    let output = command(root.path())
+        .args(["seat", &seat_text, "usage", "--limit", "1", "--json"])
+        .output()
+        .unwrap();
+    let first: Value = serde_json::from_str(succeeded(&output)).unwrap();
+    assert_eq!(first["page"]["records"].as_array().unwrap().len(), 1);
+    assert_eq!(first["historical_cache_field_presence"], "unknown");
+    assert!(first["page"]["records"][0]["tokens"].is_null());
+    let cursor = first["page"]["next_cursor"].to_string();
+    let output = command(root.path())
+        .args(["seat", &seat_text, "usage", "--after", &cursor, "--json"])
+        .output()
+        .unwrap();
+    let last: Value = serde_json::from_str(succeeded(&output)).unwrap();
+    assert_eq!(last["page"]["records"][0]["report_key"], "b");
+    assert_eq!(last["page"]["records"][0]["tokens"]["cache_read"], 0);
+    assert_eq!(last["page"]["records"][0]["cost"]["micros"], 100);
+    assert_eq!(last["historical_cache_field_presence"], "unknown");
+    assert!(last["page"]["next_cursor"].is_null());
+    let output = command(root.path())
+        .args(["seat", &seat_text, "usage", "--limit", "1"])
+        .output()
+        .unwrap();
+    let text = succeeded(&output);
+    for expected in [
+        "Historical cache-field presence is unknown",
+        "not an invoice",
+        "historical-catalog",
+        "Recorded tokens: null",
+        "More records. Continue with --after",
+    ] {
+        assert!(text.contains(expected), "missing {expected}: {text}");
+    }
+    let denied = command(root.path())
+        .args(["seat", &foreign.to_string(), "usage", "--json"])
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("seat does not belong"));
+    assert_eq!(
+        before,
+        durable_counts(root.path()),
+        "inspection must not create work or journal events"
+    );
+}

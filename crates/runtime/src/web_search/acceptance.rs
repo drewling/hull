@@ -128,8 +128,8 @@ fn loopback_search_tool(providers: Vec<SearchProvider>) -> WebSearchTool {
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(5))
-        .build()
-        .unwrap();
+        .build();
+    assert!(tool.client.is_ok());
     tool
 }
 
