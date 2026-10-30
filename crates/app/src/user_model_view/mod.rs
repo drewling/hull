@@ -207,7 +207,7 @@ impl UserModelView {
     }
 
     pub(crate) fn focus_tab_stop(
-        &self,
+        &mut self,
         backwards: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -245,11 +245,6 @@ impl UserModelView {
             // Import action. Let native traversal visit Retry in both directions.
             return false;
         }
-        if current == UserModelTabStop::Import && !backwards {
-            window.focus_next(cx);
-            cx.notify();
-            return true;
-        }
         // Loading and initial failure states do not draw an Import control.
         // Let native Tab reach their visible recovery control, or leave this
         // page when there is no body control, instead of focusing a hidden
@@ -261,6 +256,21 @@ impl UserModelView {
         // (Retry or Import). Move to the next stop actually drawn so
         // focus never lands on a list that is not on screen.
         if next == UserModelTabStop::Beliefs && !self.shows_belief_list() {
+            window.focus_next(cx);
+            cx.notify();
+            return true;
+        }
+        if next == UserModelTabStop::Beliefs {
+            let rows = self.belief_rows();
+            if !self
+                .selected_belief
+                .as_ref()
+                .is_some_and(|selected| rows.contains(selected))
+            {
+                self.selected_belief = rows.first().cloned();
+            }
+        }
+        if current == UserModelTabStop::Import && !backwards {
             window.focus_next(cx);
             cx.notify();
             return true;

@@ -9,6 +9,11 @@ use gpui::{
 
 use super::{ImportPanelState, ModelScope, UserModelView};
 use crate::shell::runtime_data::RuntimeProjectData;
+use hull_core::{
+    AttemptId, BeliefUncertainty, ConditionalBelief, ConditionalBeliefInput, EvidenceEpisodeId,
+    ModelDimension, ModelRevision, RunId, Timestamp, UserModelRevision, UserModelRevisionId,
+    UserModelRevisionInput,
+};
 
 /// Stands in for the shell around the page: it falls back to native window
 /// tab order when the page does not route Tab itself, as `AppShell` does.
@@ -107,6 +112,81 @@ fn tab_past_update(host: &Entity<PageHost>, window: &mut VisualTestContext) -> F
             .focused(cx)
             .expect("Tab from Update keeps focus in the window")
     })
+}
+
+#[gpui::test]
+fn tab_into_beliefs_selects_the_first_row_for_a_visible_focus_ring(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+
+    window.update(|window, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            let snapshot = &view.bundle.as_ref().expect("loaded model").snapshot;
+            let belief = ConditionalBelief::new(ConditionalBeliefInput {
+                dimension: ModelDimension::Priorities,
+                condition: "When answering a project question".to_owned(),
+                belief: "Prefer a concrete next step".to_owned(),
+                supporting: vec![EvidenceEpisodeId::new()],
+                counterexamples: Vec::new(),
+                uncertainty: BeliefUncertainty::Supported,
+            })
+            .expect("valid test belief");
+            let revision = UserModelRevision::new(UserModelRevisionInput {
+                model: snapshot.model,
+                id: UserModelRevisionId::new(),
+                revision: ModelRevision::new(1).expect("positive revision"),
+                previous: None,
+                scope: snapshot.scope.clone(),
+                expected_state: snapshot.state_revision,
+                evidence_cursor: snapshot.evidence_cursor,
+                policy_revision: 1,
+                beliefs: vec![belief],
+                insufficient_dimensions: vec![
+                    ModelDimension::Tradeoffs,
+                    ModelDimension::Risk,
+                    ModelDimension::Taste,
+                    ModelDimension::Communication,
+                ],
+                generation_run: RunId::new(),
+                generation_attempt: AttemptId::new(),
+                schema_version: 1,
+                counting_revision: 1,
+                committed_at: Timestamp::now(),
+            })
+            .expect("valid test revision");
+            view.bundle
+                .as_mut()
+                .expect("loaded model")
+                .snapshot
+                .active_revision = Some(revision);
+            view.selected_belief = None;
+            view.update_focus.focus(window, cx);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    window.simulate_keystrokes("tab");
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| {
+        let view = host.read(cx).view.read(cx);
+        let first = view
+            .bundle
+            .as_ref()
+            .and_then(|bundle| bundle.snapshot.active_revision.as_ref())
+            .and_then(|revision| revision.beliefs().first())
+            .expect("first belief row");
+        assert!(view.list_focus.is_focused(window));
+        assert_eq!(
+            view.selected_belief,
+            Some(BeliefRowId::from_belief(first)),
+            "entering the list selects the row whose focus ring is rendered"
+        );
+    });
 }
 
 fn assert_import_focused(host: &Entity<PageHost>, window: &mut VisualTestContext) {

@@ -369,7 +369,7 @@ impl UserModelView {
             })
             .small()
             .ghost()
-            .when(update_disabled, |button| button.outline())
+            .when(update_disabled, Button::outline)
             .tab_stop(false)
             .disabled(update_disabled)
             .loading(self.activity == UserModelActivity::Updating)
