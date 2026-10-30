@@ -450,6 +450,11 @@ fn generation_cli_error(error: crate::RuntimeError, task: TaskId, seat: SeatId) 
         | crate::RuntimeError::ProviderRouteSettingsChanged => CliError(format!(
             "task {task} was created with the full request saved. Its route changed or became unavailable before generation admission, so no provider request was sent. Inspect it with `task input {task}` and retry this same task with `seat {seat} retry {task}` after correcting the route."
         )),
+        crate::RuntimeError::ProviderRoutePreflight(
+            hull_providers::ProviderError::MissingOAuthProfile,
+        ) => CliError(format!(
+            "task {task} was created with the full request saved, but there is no saved sign-in profile for this OAuth route. No provider request was sent. Sign in with `hull auth login`, inspect the saved input with `task input {task}` before deciding whether to retry, then retry this same task with `seat {seat} retry {task}`."
+        )),
         error => CliError(format!(
             "task {task} was created with the full request saved, but its execution outcome is unknown: {error}. Inspect it with `task input {task}` before deciding whether to retry."
         )),
@@ -578,5 +583,21 @@ mod tests {
         assert!(message.contains("execution outcome is unknown"));
         assert!(!message.contains("no provider request was sent"));
         assert!(!message.contains("remains pending"));
+    }
+
+    #[test]
+    fn provider_errors_without_preflight_provenance_keep_unknown_outcome_guidance() {
+        let task = TaskId::new();
+        let seat = super::super::SeatId::new();
+        for error in [
+            crate::RuntimeError::Provider(hull_providers::ProviderError::Authentication),
+            crate::RuntimeError::Provider(hull_providers::ProviderError::MissingOAuthProfile),
+        ] {
+            let message = generation_cli_error(error, task, seat).to_string();
+
+            assert!(message.contains("execution outcome is unknown"));
+            assert!(message.contains("before deciding whether to retry"));
+            assert!(!message.contains("no provider request was sent"));
+        }
     }
 }
