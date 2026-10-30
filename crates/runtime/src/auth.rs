@@ -5,7 +5,7 @@
 
 use hull_providers::{
     CredentialRef,
-    adapters::{AnthropicOAuthSessionManager, OpenAiSiwcSessionManager},
+    adapters::{AnthropicOAuthSessionManager, OpenAiSiwcSessionManager, RevocationOutcome},
 };
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -717,13 +717,16 @@ pub async fn logout(
         move |reference| async move {
             match provider {
                 AuthProvider::OpenAi => {
-                    OpenAiSiwcSessionManager::new_with_lock_root(
+                    let outcome = OpenAiSiwcSessionManager::new_with_lock_root(
                         sign_out_data_dir.join("oauth-refresh-locks"),
                     )
                     .map_err(|_| AuthError::Provider)?
                     .sign_out(&reference)
                     .await
                     .map_err(|_| AuthError::Provider)?;
+                    if outcome == RevocationOutcome::NotConfirmed {
+                        return Err(AuthError::LogoutIncomplete);
+                    }
                 }
                 AuthProvider::Anthropic => {
                     AnthropicOAuthSessionManager::new_with_lock_root(
@@ -901,14 +904,10 @@ mod tests {
 
         tokio::time::timeout(std::time::Duration::from_secs(2), async {
             loop {
-                if credential_for_async(
-                    directory.path().to_owned(),
-                    AuthProvider::Anthropic,
-                    "route-a".to_owned(),
-                )
-                .await
-                .unwrap()
-                .is_none()
+                if credential_for_async(directory.path(), AuthProvider::Anthropic, "route-a")
+                    .await
+                    .unwrap()
+                    .is_none()
                 {
                     break;
                 }
