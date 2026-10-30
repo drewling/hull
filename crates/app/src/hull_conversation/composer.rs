@@ -25,7 +25,9 @@ impl HullConversationView {
             .flex()
             .flex_col()
             .gap(px(spacing::SM))
-            .child(self.render_composer_status(theme, cx))
+            .when_some(self.render_composer_status(theme, cx), |content, status| {
+                content.child(status)
+            })
             .child(
                 div()
                     .w_full()
@@ -47,38 +49,42 @@ impl HullConversationView {
             .child(self.render_composer_actions(theme, action_disabled, cx))
     }
 
-    fn render_composer_status(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XS))
-            .when_some(self.error.clone(), |this, text| {
-                this.child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.status_error)
-                        .child(text),
-                )
-            })
-            .when(self.history_load == HistoryLoad::Failed, |content| {
-                content.child(
-                    Button::new("hull-chat-retry-load")
-                        .label("Retry loading")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.history_load = HistoryLoad::Loading;
-                            this.error = None;
-                            this.load_task = Some(this.startup_load(cx));
-                            cx.notify();
-                        })),
-                )
-            })
-            .when(
-                self.streaming_command.is_some_and(|command| {
-                    self.stream_reconciling.contains(&command)
-                        && !self.local_errors.contains(&command)
-                }) && self.error.is_some(),
-                |content| {
+    fn render_composer_status(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let has_retry_status = self.streaming_command.is_some_and(|command| {
+            self.stream_reconciling.contains(&command) && !self.local_errors.contains(&command)
+        }) && self.error.is_some();
+        let has_load_retry = self.history_load == HistoryLoad::Failed;
+        if self.error.is_none() && !has_retry_status && !has_load_retry {
+            return None;
+        }
+
+        Some(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::SM))
+                .when_some(self.error.clone(), |this, text| {
+                    this.child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.status_error)
+                            .child(text),
+                    )
+                })
+                .when(self.history_load == HistoryLoad::Failed, |content| {
+                    content.child(
+                        Button::new("hull-chat-retry-load")
+                            .label("Retry loading")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.history_load = HistoryLoad::Loading;
+                                this.error = None;
+                                this.load_task = Some(this.startup_load(cx));
+                                cx.notify();
+                            })),
+                    )
+                })
+                .when(has_retry_status, |content| {
                     content.child(
                         Button::new("hull-chat-retry-status")
                             .label("Retry status check")
@@ -88,8 +94,8 @@ impl HullConversationView {
                                 this.retry_stream_status(cx);
                             })),
                     )
-                },
-            )
+                }),
+        )
     }
 
     fn render_composer_actions(
