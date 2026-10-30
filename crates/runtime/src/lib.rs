@@ -151,12 +151,12 @@ pub use terminal::{
 };
 pub use tool_activity::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription};
 pub use user_model::{
-    BehaviorIngestionProgress, BehaviorPair, ConversationMessage, GenerateDecisionProposalInput,
-    ImportAdoptionSelection, ImportCandidate, ImportCandidateState, ImportParseError,
-    ImportPreview, ImportSourcePreview, ManualAnswerLearningRegistration, MessageRole,
-    RewriteUserModelInput, RewriteUserModelOutcome, TransitionDecisionProposalInput,
-    extract_behavior_pairs, is_decision_proposal, parse_import_bytes, preview_selected_files,
-    read_selected_file,
+    AnswerDecisionSubmission, BehaviorIngestionProgress, BehaviorPair, ConversationMessage,
+    GenerateDecisionProposalInput, ImportAdoptionSelection, ImportCandidate, ImportCandidateState,
+    ImportParseError, ImportPreview, ImportSourcePreview, ManualAnswerLearningRegistration,
+    ManualAnswerLearningStatus, MessageRole, RewriteUserModelInput, RewriteUserModelOutcome,
+    TransitionDecisionProposalInput, extract_behavior_pairs, is_decision_proposal,
+    parse_import_bytes, preview_selected_files, read_selected_file,
 };
 #[cfg(target_os = "macos")]
 pub use voice::VoiceOperationError;
@@ -847,8 +847,11 @@ impl Runtime {
             | RuntimeCommand::SetWorkExecutionInput { .. }
             | RuntimeCommand::CreateDecision(_)
             | RuntimeCommand::AdvanceDecisionRoute(_)
-            | RuntimeCommand::AnswerDecision(_)
             | RuntimeCommand::CancelDecision(_)) => self.submit_store_command(command).await,
+            RuntimeCommand::AnswerDecision(input) => self
+                .submit_answer_decision_inner(input)
+                .await
+                .map(|submission| submission.receipt),
             command @ (RuntimeCommand::CreateMission { .. }
             | RuntimeCommand::CreateSlice { .. }
             | RuntimeCommand::CreateWork { .. }

@@ -1,11 +1,114 @@
 use super::{
-    Actor, ArtifactRef, CommandId, CommandReceipt, CommitReceipt, CreatePodInput, OwnerFence,
-    ProjectId, RenamePodInput, RunId, Runtime, RuntimeCommand, RuntimeError, SetSeatPodInput,
-    StoreError, TaskId, workflows,
+    Actor, AnswerDecisionInput, AnswerDecisionSubmission, ArtifactRef, CommandId, CommandReceipt,
+    CommitReceipt, CreatePodInput, ManualAnswerLearningStatus, OwnerFence, ProjectId,
+    RenamePodInput, RunId, Runtime, RuntimeCommand, RuntimeError, SetSeatPodInput, StoreError,
+    TaskId, workflows,
 };
+use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue};
 use std::{fs, path::PathBuf};
 
 impl Runtime {
+    /// Commits a decision answer and performs bounded, best-effort learning around it.
+    ///
+    /// Eligible manual text answers register their journal source before the answer command, then
+    /// drain one bounded page after commit. Learning failures never prevent the answer from being
+    /// submitted and are reported in the returned status.
+    ///
+    /// # Errors
+    /// Returns the authoritative answer error, or a Runtime error when the operation cannot start.
+    pub async fn answer_decision_with_learning(
+        &self,
+        input: AnswerDecisionInput,
+    ) -> Result<AnswerDecisionSubmission, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let result = self.submit_answer_decision_inner(input).await;
+        if result.is_ok() {
+            self.inner.routine_scheduler_changed.notify_one();
+        }
+        result
+    }
+
+    pub(super) async fn submit_answer_decision_inner(
+        &self,
+        input: AnswerDecisionInput,
+    ) -> Result<AnswerDecisionSubmission, RuntimeError> {
+        let eligible = input.answer.actor == Actor::User
+            && input.answer.origin == AnswerOrigin::Manual
+            && matches!(
+                &input.answer.payload,
+                DecisionResponsePayload::Choose {
+                    value: DecisionValue::Text(_)
+                }
+            );
+        let decision = input.answer.decision;
+        let answer_command = input.answer.command;
+        let mut learning = if eligible {
+            ManualAnswerLearningStatus::Unavailable
+        } else {
+            ManualAnswerLearningStatus::NotApplicable
+        };
+        let registration = if eligible {
+            match self
+                .store_call({ move |store| store.decision_project_for_answer(decision) })
+                .await
+            {
+                Ok(project) => match self
+                    .prepare_manual_answer_learning(project, answer_command)
+                    .await
+                {
+                    Ok(Some(registration)) => Some(registration),
+                    Ok(None) => {
+                        learning = ManualAnswerLearningStatus::Disabled;
+                        None
+                    }
+                    Err(_) => {
+                        tracing::warn!(
+                            stage = "pre_answer_registration",
+                            "manual-answer learning unavailable"
+                        );
+                        None
+                    }
+                },
+                Err(_) => {
+                    tracing::warn!(
+                        stage = "pre_answer_project_lookup",
+                        "manual-answer learning unavailable"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        let receipt = self
+            .submit_store_command(RuntimeCommand::AnswerDecision(input))
+            .await?;
+        if let Some(registration) = registration {
+            match self
+                .ingest_user_behavior_from_cursor(
+                    CommandId::new(),
+                    registration.model,
+                    registration.scope,
+                    registration.source,
+                    registration.expected_state,
+                    100,
+                )
+                .await
+            {
+                Ok(_) => learning = ManualAnswerLearningStatus::Drained,
+                Err(_) => {
+                    learning = ManualAnswerLearningStatus::Unavailable;
+                    tracing::warn!(
+                        stage = "post_answer_drain",
+                        "manual-answer learning unavailable"
+                    );
+                }
+            }
+        }
+        Ok(AnswerDecisionSubmission { receipt, learning })
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "This exhaustively routes direct Store commands; task-input validation is delegated below."
@@ -119,10 +222,6 @@ impl Runtime {
             }
             RuntimeCommand::AdvanceDecisionRoute(input) => {
                 self.store_call(move |store| store.advance_decision_route(input))
-                    .await
-            }
-            RuntimeCommand::AnswerDecision(input) => {
-                self.store_call(move |store| store.answer_decision(input))
                     .await
             }
             RuntimeCommand::CancelDecision(input) => {

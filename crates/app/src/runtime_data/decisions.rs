@@ -2,12 +2,11 @@
 use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
 use crate::decisions::AnswerRejection;
 use hull_core::{
-    Actor, AnswerOrigin, CommandId, DecisionId, DecisionResponsePayload, DecisionSnapshot,
-    DecisionValue, EventCursor, EvidenceEpisode, EvidenceEpisodeId, ModelScope, ProjectId,
-    UserModelId,
+    Actor, CommandId, DecisionId, DecisionSnapshot, EventCursor, EvidenceEpisode,
+    EvidenceEpisodeId, ModelScope, ProjectId, UserModelId,
 };
 use hull_runtime::{
-    AnswerDecisionInput, CommitReceipt, DecisionHistoryCursor, DecisionHistoryPage,
+    AnswerDecisionInput, AnswerDecisionSubmission, DecisionHistoryCursor, DecisionHistoryPage,
     DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor,
     DecisionOutboxPage,
 };
@@ -310,17 +309,7 @@ impl RuntimeProjectData {
     pub async fn answer_decision(
         &self,
         input: AnswerDecisionInput,
-    ) -> Result<CommitReceipt, AnswerSubmissionError> {
-        let learn_manual_choice = input.answer.actor == Actor::User
-            && input.answer.origin == AnswerOrigin::Manual
-            && matches!(
-                &input.answer.payload,
-                DecisionResponsePayload::Choose {
-                    value: DecisionValue::Text(_)
-                }
-            );
-        let project = self.project();
-        let answer_command = input.answer.command;
+    ) -> Result<AnswerDecisionSubmission, AnswerSubmissionError> {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(g) => g,
             ReadAdmission::Busy => {
@@ -338,31 +327,7 @@ impl RuntimeProjectData {
         self.executor
             .spawn(async move {
                 let _guard = guard;
-                let registration = if learn_manual_choice {
-                    runtime
-                        .prepare_manual_answer_learning(project, answer_command)
-                        .await
-                        .ok()
-                        .flatten()
-                } else {
-                    None
-                };
-                let answer = runtime.submit(RuntimeCommand::AnswerDecision(input)).await;
-                if answer.is_ok()
-                    && let Some(registration) = registration
-                {
-                    let _ = runtime
-                        .ingest_user_behavior_from_cursor(
-                            CommandId::new(),
-                            registration.model,
-                            registration.scope,
-                            registration.source,
-                            registration.expected_state,
-                            100,
-                        )
-                        .await;
-                }
-                answer
+                runtime.answer_decision_with_learning(input).await
             })
             .await
             .map_err(|error| AnswerSubmissionError::RetrySameCommand(super::map_join_error(error)))?

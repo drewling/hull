@@ -14,8 +14,9 @@ use hull_providers::{
     ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
 };
 use hull_runtime::{
-    DecisionReadContext, GenerateDecisionProposalInput, ImportCandidateState, ProviderRegistration,
-    RewriteUserModelInput, Runtime, RuntimeCommand, RuntimeError, TransitionDecisionProposalInput,
+    DecisionReadContext, GenerateDecisionProposalInput, ImportCandidateState,
+    ManualAnswerLearningStatus, ProviderRegistration, RewriteUserModelInput, Runtime,
+    RuntimeCommand, RuntimeError, TransitionDecisionProposalInput,
 };
 use hull_store::{
     AdoptImportedEvidenceInput, AdvanceDecisionRouteInput, AnswerDecisionInput,
@@ -791,6 +792,126 @@ async fn durable_cursor_ingests_only_answers_committed_after_source_registration
         .unwrap();
     assert_eq!(evidence.episodes.len(), 1);
     assert_eq!(evidence.episodes[0].selection_or_correction(), "keep");
+}
+
+#[tokio::test]
+async fn direct_runtime_answer_registers_before_commit_and_replay_does_not_duplicate_learning() {
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = Box::pin(ingestion_fixture(&directory)).await;
+    let default_model = fixture
+        .runtime
+        .get_or_create_default_user_model(fixture.scope.clone())
+        .await
+        .unwrap();
+    fixture
+        .runtime
+        .set_user_model_controls(
+            CommandId::new(),
+            default_model.model,
+            default_model.scope.clone(),
+            default_model.state_revision,
+            LearningControls::new(true, false),
+        )
+        .await
+        .unwrap();
+
+    let answer = answer_payload(
+        &fixture.manual,
+        Actor::User,
+        hull_core::AnswerOrigin::Manual,
+    );
+    fixture
+        .runtime
+        .submit(RuntimeCommand::AnswerDecision(answer.clone()))
+        .await
+        .unwrap();
+
+    let sources = fixture
+        .runtime
+        .user_model_sources_page(default_model.model, fixture.scope.clone(), None, 10)
+        .await
+        .unwrap();
+    assert_eq!(sources.sources.len(), 1);
+    let evidence = fixture
+        .runtime
+        .user_model_evidence_page(
+            default_model.model,
+            fixture.scope.clone(),
+            None,
+            10,
+            16 * 1024,
+        )
+        .await
+        .unwrap();
+    assert_eq!(evidence.episodes.len(), 1);
+
+    let replay = fixture
+        .runtime
+        .answer_decision_with_learning(answer)
+        .await
+        .unwrap();
+    assert_eq!(replay.learning, ManualAnswerLearningStatus::Drained);
+    let replayed_evidence = fixture
+        .runtime
+        .user_model_evidence_page(default_model.model, fixture.scope, None, 10, 16 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(replayed_evidence.episodes.len(), 1);
+}
+
+#[tokio::test]
+async fn failed_learning_registration_is_reported_without_blocking_manual_answer() {
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = Box::pin(ingestion_fixture(&directory)).await;
+    let default_model = fixture
+        .runtime
+        .get_or_create_default_user_model(fixture.scope.clone())
+        .await
+        .unwrap();
+    fixture
+        .runtime
+        .set_user_model_controls(
+            CommandId::new(),
+            default_model.model,
+            default_model.scope.clone(),
+            default_model.state_revision,
+            LearningControls::new(true, false),
+        )
+        .await
+        .unwrap();
+
+    let connection =
+        rusqlite::Connection::open(directory.path().join("user-model.sqlite3")).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER reject_learning_source
+             BEFORE INSERT ON user_model_sources
+             BEGIN SELECT RAISE(FAIL, 'fixture rejects learning registration'); END;",
+        )
+        .unwrap();
+    drop(connection);
+
+    let answer = answer_payload(
+        &fixture.manual,
+        Actor::User,
+        hull_core::AnswerOrigin::Manual,
+    );
+    let submission = fixture
+        .runtime
+        .answer_decision_with_learning(answer)
+        .await
+        .unwrap();
+    assert_eq!(submission.learning, ManualAnswerLearningStatus::Unavailable);
+
+    let project = fixture.manual.scope.project();
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let decision = fixture
+        .runtime
+        .get_decision(&context, project, fixture.manual.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(decision.request.state, DecisionState::Answered);
 }
 
 #[tokio::test]
