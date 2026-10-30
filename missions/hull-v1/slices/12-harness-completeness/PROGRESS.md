@@ -6,6 +6,15 @@ Planned on 2026-10-25, after slice 11. The [harness gap report](../../../../docs
 
 Build seams checked against main `0420620c` on 2026-10-25. Steps below are seat-sized capability handoffs, not assignments to particular people. The lead assigns owners. Paths marked new are proposed modules, not existing APIs. Keep the same SOP, one capability PR with its tests and progress update, and the existing review/designer process. Do not add gates or duplicate in-flight shell work.
 
+## Current-main follow-ons, ranked
+
+Source recheck on 2026-10-30 at `436d9a99`. These are label-free work items, not a reason to erase the existing proof or to add a new acceptance gate. Owners below are proposed; main-lead assigns and sequences work.
+
+1. **Lead reads another seat's plan** (proposed `core-runtime-split`): the current `todo` tool derives its target from the calling seat, and Store `get_seat_todo_plan` authorizes a seat only for its own plan. The host user can read authorized seats, but that is not an agent lead tool. First step: add a project-scoped, trusted-lead read path through the existing Runtime and Store authority, with own-project membership and non-lead/foreign-project rejection tests. Do not let arguments grant lead identity or create a second list.
+2. **Real compaction with a saved plan** (proposed `core-runtime-split`, coordinate the existing Slice 10 compaction owner): unlike the older text below, current main has automatic and manual compaction. Projection code separately appends the saved todo nudge, but the older history-replacement test is not proof of a real compaction round trip. First step: extend existing Runtime compaction tests with an unfinished saved plan, verify stable IDs/statuses are read from Store after compaction and restart rather than trusted from the summary, and verify cancellation and turn limits still prevent extra dispatch. No live model needed for this regression; do not duplicate Slice 10's existing live proof.
+3. **Actual app tool journey and seat oversight** (proposed `core-qa`, coordinate app and Runtime owners): the current app tool flow uses a fake provider, while the real Luna proof is CLI-only. First step: reuse an existing disposable Runtime-backed app fixture to verify the same saved plan and lead/user projection across a seat update and restart; exercise a configured MCP success and unavailable outcome if the fixture safely supports them. A separately authorized tiny real-model app turn adds confidence, but fake evidence and prior CLI evidence must not be described as a live app result.
+4. **Todo keyboard path in the running app** (proposed `ui-impl-2` with `core-qa`): the older note says Tab focus is open; current `seat_todo_view.rs` has a GPUI test for Tab, Shift-Tab, Enter and Space, but that alone is not a native user walkthrough. First step: use the existing focused test and request a Terminal-owned window-only keyboard check of expand, refresh and scroll in populated, empty and error states. Do not repeat the previously passed designer review unless current changes warrant it.
+
 ## Next, in order
 
 1. **Todo Store and Runtime tool.**
