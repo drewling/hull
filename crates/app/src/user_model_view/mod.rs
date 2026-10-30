@@ -202,7 +202,8 @@ impl UserModelView {
     }
 
     fn has_import_tab_stop(&self) -> bool {
-        self.shows_import_panel() || self.shows_empty_import_action()
+        (self.shows_import_panel() || self.shows_empty_import_action())
+            && !self.import_action_disabled()
     }
 
     pub(crate) fn focus_tab_stop(

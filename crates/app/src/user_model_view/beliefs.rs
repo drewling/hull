@@ -10,8 +10,8 @@ use gpui_component::input::Input;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::{Disableable, IconName, Sizable, h_flex};
 use hull_core::{
-    BeliefUncertainty, ConditionalBelief, EvidenceEpisode, EvidenceEpisodeId, EvidenceTrust,
-    ModelDimension, UserModelRevision,
+    ConditionalBelief, EvidenceEpisode, EvidenceEpisodeId, EvidenceTrust, ModelDimension,
+    UserModelRevision,
 };
 
 use super::UserModelView;
@@ -46,8 +46,8 @@ struct EvidenceLine {
     date: String,
 }
 
-pub(super) fn confidence_label(_uncertainty: BeliefUncertainty) -> &'static str {
-    "Not yet checked"
+pub(super) fn confidence_note() -> &'static str {
+    "Confidence is not yet checked."
 }
 
 pub(super) fn trust_label(trust: EvidenceTrust) -> &'static str {
@@ -115,6 +115,14 @@ impl UserModelView {
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 this.handle_belief_key(event, window, cx);
             }));
+        if !revision.beliefs().is_empty() {
+            list = list.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(confidence_note()),
+            );
+        }
         for dimension in DIMENSIONS {
             let beliefs = revision
                 .beliefs()
@@ -174,7 +182,6 @@ impl UserModelView {
         let row_id = BeliefRowId::from_belief(belief);
         let choices = belief.supporting().len() + belief.counterexamples().len();
         let selected = self.selected_belief.as_ref() == Some(&row_id);
-        let uncertainty = confidence_label(belief.uncertainty());
         let focused = selected && self.list_focus.is_focused(window);
         let mut row = theme
             .list_row(
@@ -219,14 +226,6 @@ impl UserModelView {
                                     .gap(px(spacing::XS))
                                     .text_size(px(META_SIZE))
                                     .text_color(theme.text_muted)
-                                    .child(
-                                        div()
-                                            .px(px(spacing::XS))
-                                            .py(px(spacing::XXXS))
-                                            .rounded(px(CONTROL_RADIUS))
-                                            .bg(theme.surface)
-                                            .child(uncertainty),
-                                    )
                                     .child(choice_count_label(choices))
                                     .child(
                                         self.render_belief_menu(bundle, belief, &row_id, index, cx),
@@ -402,18 +401,20 @@ impl UserModelView {
                     .gap(px(spacing::XXXS))
                     .child(
                         h_flex()
+                            .w_full()
                             .min_w_0()
-                            .items_center()
+                            .items_start()
                             .gap(px(spacing::XS))
                             .child(
                                 div()
-                                    .shrink_0()
+                                    .min_w_0()
                                     .px(px(spacing::XS))
                                     .py(px(spacing::XXXS))
                                     .rounded(px(CONTROL_RADIUS))
                                     .bg(theme.surface)
                                     .text_size(px(META_SIZE))
                                     .text_color(theme.text_muted)
+                                    .truncate()
                                     .child(line.origin),
                             )
                             .child(
@@ -430,6 +431,7 @@ impl UserModelView {
                                     .shrink_0()
                                     .text_size(px(META_SIZE))
                                     .text_color(theme.text_faint)
+                                    .whitespace_nowrap()
                                     .child(line.date),
                             ),
                     )

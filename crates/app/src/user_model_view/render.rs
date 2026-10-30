@@ -180,6 +180,17 @@ impl UserModelView {
             })
     }
 
+    fn render_reload_error(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        error_state(
+            "user-model-reload-retry",
+            "Couldn't load what Hull has learned.",
+            self.loading,
+            cx.listener(|view, _, _, cx| view.reload(cx)),
+            theme,
+        )
+        .into_any_element()
+    }
+
     fn render_scope_toggle(
         &self,
         theme: &Theme,
@@ -507,16 +518,7 @@ impl UserModelView {
     ) -> Vec<AnyElement> {
         let Some(bundle) = self.bundle.as_ref() else {
             if self.failed {
-                return vec![
-                    error_state(
-                        "user-model-retry",
-                        "Couldn't load what Hull has learned.",
-                        self.loading,
-                        cx.listener(|view, _, _, cx| view.reload(cx)),
-                        theme,
-                    )
-                    .into_any_element(),
-                ];
+                return vec![self.render_reload_error(theme, cx)];
             }
             if self.loading {
                 return vec![
@@ -526,15 +528,11 @@ impl UserModelView {
             return Vec::new();
         };
         let Some(revision) = bundle.snapshot.active_revision.as_ref() else {
-            let import = cx.entity().downgrade();
-            let open_on_enter = cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
-                if matches!(event.keystroke.key.as_str(), "enter" | "space") && !event.is_held {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    view.open_import_picker(cx);
-                }
-            });
-            return vec![
+            let mut body = Vec::with_capacity(2);
+            if self.failed {
+                body.push(self.render_reload_error(theme, cx));
+            }
+            body.push(
                 div()
                     .flex()
                     .flex_col()
@@ -548,36 +546,23 @@ impl UserModelView {
                             .child("Import past decisions to give Hull something to learn from."),
                     )
                     .when(self.shows_empty_import_action(), |this| {
-                        this.child(
-                            div()
-                                .track_focus(&self.import_focus)
-                                .tab_stop(true)
-                                .rounded(px(CONTROL_RADIUS))
-                                .border_1()
-                                .border_color(if self.import_focus.is_focused(window) {
-                                    theme.focus
-                                } else {
-                                    gpui::transparent_black().into()
-                                })
-                                .on_key_down(open_on_enter)
-                                .child(
-                                    Button::new("user-model-empty-import")
-                                        .label("Import decisions…")
-                                        .small()
-                                        .ghost()
-                                        .tab_stop(false)
-                                        .on_click(move |_, _, cx| {
-                                            let _ = import.update(cx, |view, cx| {
-                                                view.open_import_picker(cx);
-                                            });
-                                        }),
-                                ),
-                        )
+                        this.child(self.render_import_action(
+                            "user-model-empty-import",
+                            "Import decisions…".to_owned(),
+                            theme,
+                            window,
+                            cx,
+                        ))
                     })
                     .into_any_element(),
-            ];
+            );
+            return body;
         };
-        let mut body = vec![self.render_belief_list(bundle, revision, theme, window, cx)];
+        let mut body = Vec::with_capacity(2 + bundle.evidence.episodes.len());
+        if self.failed {
+            body.push(self.render_reload_error(theme, cx));
+        }
+        body.push(self.render_belief_list(bundle, revision, theme, window, cx));
         body.extend(self.render_evidence_list(bundle, theme, cx));
         body
     }

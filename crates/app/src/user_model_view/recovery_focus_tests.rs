@@ -327,6 +327,37 @@ fn first_import_error_has_one_keyboard_import_target(test_cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+fn tab_skips_disabled_import_while_files_are_loading(test_cx: &mut gpui::TestAppContext) {
+    let fixture = fixture();
+    let (host, window) = open_page(test_cx, &fixture.data);
+    wait_until(&host, window, |view| !view.loading);
+    window.update(|_, cx| {
+        let view = host.read(cx).view.clone();
+        view.update(cx, |view, cx| {
+            view.import_panel.loading = true;
+            assert!(view.shows_import_panel());
+            assert!(view.import_action_disabled());
+            assert!(
+                !view.has_import_tab_stop(),
+                "a disabled Import control is not a page tab stop"
+            );
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    tab_past_update(&host, window);
+    window.update(|window, cx| {
+        let view = host.read(cx).view.read(cx);
+        assert!(!view.import_focus.is_focused(window));
+        assert!(
+            host.read(cx).after_view.is_focused(window),
+            "Tab skips the disabled Import wrapper while files are loading"
+        );
+    });
+}
+
+#[gpui::test]
 fn tab_skips_unmounted_import_and_leaves_loading_state(test_cx: &mut gpui::TestAppContext) {
     let fixture = fixture();
     let (host, window) = open_page(test_cx, &fixture.data);
