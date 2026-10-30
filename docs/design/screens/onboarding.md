@@ -19,7 +19,7 @@ Crop: `~/.jcode/scratch/onb3/onboarding-vs-zeron.png`. Left is Zeron's real uned
 
 ## Layout, top to bottom
 
-1. **Title.** "Start your first team" at `PAGE_TITLE_SIZE`, semibold. One line under it at `BODY_SIZE` muted: "Add a project, connect a model provider, then ask for work. Agents set up the seats."
+1. **Title.** "Start your first team" at `PAGE_TITLE_SIZE`, semibold. One line under it at `BODY_SIZE` muted: "Add a project, connect a model provider, then ask for work."
 2. **(Superseded, see Calmer layout.) Three step rows** at `PROJECT_HOME_ROW_HEIGHT`, full width, square, one hairline between. Each row: state icon (14 px: `Circle` muted next, `CircleCheck` muted done), step name at `BODY_SIZE`, one muted `META_SIZE` result or hint, and on the right one control. Same shape as the Plan item pattern.
 3. **(Superseded for Skip setup, see Calmer layout.) Footer line** at `META_SIZE` muted: "You can do any of this later from the sidebar or Settings." Right side: a ghost "Skip setup" button.
 
@@ -30,10 +30,10 @@ No illustrations, no hero art, no carousel, no progress bar.
 | Step | Row text | Control | Done when |
 |---|---|---|---|
 | 1 Add a project | "Pick the folder your team will work in." | Primary "Add project" (folder picker, same action as the sidebar). One primary on the screen, so it moves to step 2 once step 1 is done. | A project exists. Row shows the folder name and path (middle-truncated). |
-| 2 Connect a provider | "Agents need a model provider to run." (proposal awaiting Tayo) | "Connect" opens an existing supported provider connection flow inline; do not link to unbuilt Settings pages. | A connection outcome confirms a provider is connected. Row shows its name. |
+| 2 Connect a provider | "Agents need a model provider to run." | "Connect" opens an existing supported provider connection flow inline; do not link to unbuilt Settings pages. | A connection outcome confirms a provider is connected. Row shows its name. |
 | 3 Ask for work | "Tell Hull what you want done." | Composer-style field inline: placeholder "What should the team do?". Enter sends the message to the Hull conversation. | First message sent to Hull. Onboarding closes and the Hull conversation opens with that turn. |
 
-Seat choice is not a step. Agents create and size the seats the work needs ([sidebar.md](sidebar.md) Display only). Show it as one muted line under step 3 once a project exists: "Seats are set up for you based on the work." No picker, no generate button. If a later slice adds seat templates, it adds a row here.
+Seat choice is not an onboarding step. Do not promise that agents create or size a team automatically: the current work-start path can prepare a seat, but that does not establish the broader promise. If a later slice adds seat templates, it adds a row here.
 
 Steps may be done in any order, but only the first undone step has the primary button. Step 3 stays disabled with the hint "Add a project first" until step 1 is done. Provider is not required to send: if none is connected, sending shows the Provider-needed error below instead of failing silently.
 
@@ -66,7 +66,7 @@ Project, provider, seat, team. Not "workspace", "repo", "onboarding" or "wizard"
 
 ## Interaction wording decision
 
-These are labels and state messages, not evidence that the screen or Settings provider surface exists. Keep the existing proposed product-description copy separately subject to Tayo's approval below.
+These are labels and state messages, not evidence that the screen or Settings provider surface exists. The product-description copy is recorded below.
 
 - Steps: "Add a project", "Connect a provider", "Ask for work". Actions: "Add project", "Connect", "Skip", "Skip setup", "Do now", "Retry". Folder picker failure: "Could not open the folder picker." Offer Retry. Picker cancellation leaves the step unchanged.
 - Provider not connected: "Not connected" with "Connect" when a supported connect action is actually available. Connecting: "Connecting…". Offer Cancel only if cancellation is supported.
@@ -75,9 +75,9 @@ These are labels and state messages, not evidence that the screen or Settings pr
 - Missing or expired sign-in, only when established: "Sign in to {provider} again." Action: "Sign in" when supported. If connection succeeds but settings refresh fails, say "{provider} connected, but provider settings could not refresh." Offer "Refresh settings" when that action exists; do not claim ready or change the selected route silently.
 - Keep the unsent draft through failures and route changes. Do not direct a user to Settings > Providers until that destination is actually implemented.
 
-### Product-description copy awaiting Tayo
+### Product-description copy
 
-The proposed title "Start your first team", introduction "Add a project, connect a model provider, then ask for work. Agents set up the seats.", provider explanation "Agents need a model provider to run.", and seat promise "Seats are set up for you based on the work." describe Hull or its behavior. They are design proposals, not product-partner-approved replacement copy. Preserve current visible product wording until Tayo decides; do not assert automatic seat creation before it is implemented.
+Use "Start your first team" and "Add a project, connect a model provider, then ask for work." The provider explanation is "Agents need a model provider to run." These are intended screen copy, not evidence that onboarding has shipped. Do not promise automatic team sizing or seat creation beyond the supported work-start behavior.
 
 ## Keyboard and a11y
 
