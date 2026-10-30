@@ -165,6 +165,8 @@ pub enum AuthError {
     Provider,
     #[error("could not confirm provider sign-out; the route remains saved for retry")]
     LogoutIncomplete,
+    #[error("OpenAI local sign-out completed, but remote revocation could not be confirmed")]
+    RevocationUnconfirmed,
     #[error("could not open the system browser")]
     Browser,
     #[error("could not open the system browser")]
@@ -725,7 +727,7 @@ pub async fn logout(
                     .await
                     .map_err(|_| AuthError::Provider)?;
                     if outcome == RevocationOutcome::NotConfirmed {
-                        return Err(AuthError::LogoutIncomplete);
+                        return Err(AuthError::RevocationUnconfirmed);
                     }
                 }
                 AuthProvider::Anthropic => {
@@ -781,20 +783,36 @@ where
         return Ok(());
     };
     let sign_out_result = sign_out(reference.clone()).await;
-    if sign_out_result.is_err() {
-        return Err(AuthError::LogoutIncomplete);
+    match sign_out_result {
+        Err(AuthError::RevocationUnconfirmed) => {
+            metadata_worker(move || {
+                let _lock = lock;
+                remove_credential_locked(
+                    &data_dir,
+                    provider,
+                    &route_profile,
+                    &reference,
+                    expected_revision,
+                )
+            })
+            .await?;
+            Err(AuthError::RevocationUnconfirmed)
+        }
+        Err(_) => Err(AuthError::LogoutIncomplete),
+        Ok(()) => {
+            metadata_worker(move || {
+                let _lock = lock;
+                remove_credential_locked(
+                    &data_dir,
+                    provider,
+                    &route_profile,
+                    &reference,
+                    expected_revision,
+                )
+            })
+            .await
+        }
     }
-    metadata_worker(move || {
-        let _lock = lock;
-        remove_credential_locked(
-            &data_dir,
-            provider,
-            &route_profile,
-            &reference,
-            expected_revision,
-        )
-    })
-    .await
 }
 
 async fn open_browser(url: &str) -> Result<(), AuthError> {
@@ -945,6 +963,35 @@ mod tests {
         assert_eq!(
             credential_for(directory.path(), AuthProvider::Anthropic, "route-a").unwrap(),
             Some(reference)
+        );
+    }
+
+    #[tokio::test]
+    async fn unconfirmed_openai_revocation_clears_route_and_reports_uncertainty() {
+        let directory = tempfile::tempdir().unwrap();
+        let reference = CredentialRef::from("revocation-unconfirmed-reference");
+        set_credential(
+            directory.path(),
+            AuthProvider::OpenAi,
+            "route-a",
+            &reference,
+        )
+        .unwrap();
+
+        let result = spawn_logout_operation(
+            directory.path().to_owned(),
+            AuthProvider::OpenAi,
+            "route-a".to_owned(),
+            |_| async { Err(AuthError::RevocationUnconfirmed) },
+        )
+        .await
+        .unwrap();
+
+        assert!(matches!(result, Err(AuthError::RevocationUnconfirmed)));
+        assert!(
+            credential_for(directory.path(), AuthProvider::OpenAi, "route-a")
+                .unwrap()
+                .is_none()
         );
     }
 
