@@ -289,6 +289,7 @@ mod tests {
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
+    use tokio::sync::broadcast;
 
     struct FailingProvider(Arc<AtomicUsize>);
 
