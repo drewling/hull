@@ -1,7 +1,7 @@
 use super::*;
 use crate::components::{empty_state, error_state, loading_state};
 use crate::theme::{CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, spacing};
-use gpui_component::{IconName, kbd::Kbd};
+use gpui_component::{IconName, kbd::Kbd, tooltip::Tooltip};
 
 impl DecisionsView {
     pub(super) fn list_load_message(&self) -> Option<&'static str> {
@@ -623,6 +623,11 @@ impl DecisionsView {
                 choice_selected,
             )
         });
+        let answer_tooltip = if can_answer {
+            inbox_action_tooltip(crate::keymap::ActionId::AnswerInbox, "⌘↵", cx)
+        } else {
+            "Choose an answer first".to_owned()
+        };
         div()
             .w_full()
             .flex_shrink_0()
@@ -659,10 +664,8 @@ impl DecisionsView {
             )
             .child(
                 div()
-                    .tooltip(if can_answer {
-                        inbox_action_tooltip(crate::keymap::ActionId::AnswerInbox, "⌘↵", cx)
-                    } else {
-                        "Choose an answer first".to_owned()
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(answer_tooltip.clone()).build(window, cx)
                     })
                     .child(
                         Button::new("answer-decision-footer")
@@ -781,7 +784,7 @@ fn inbox_keyboard_hint_for(
 ) -> String {
     use crate::keymap::{ActionId, display_state_chord};
 
-    let chord = |action, fallback| match keymap {
+    let chord = |action: ActionId, fallback: &str| match keymap {
         Some(state) => display_state_chord(action, state),
         None => Some(fallback.to_owned()),
     };
