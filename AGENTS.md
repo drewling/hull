@@ -43,6 +43,8 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 - If sccache fails in a worktree, prefix the command with `CARGO_BUILD_RUSTC_WRAPPER=` (for example `CARGO_BUILD_RUSTC_WRAPPER= scripts/cargo-gate cargo build --release -p hull-app`). This only skips sccache, the shared target directory stays the same.
 - The task runner kills commands at 600 seconds. Start a long build detached with `nohup`, send its output to a log file, and poll the log.
 
+During integration, each seat runs `cargo fmt` and `cargo check -p <crate>` for the crates it changes before handing off. Main-lead owns merging ready changes into the integration branch. At the agreed validation slot, one owner runs the combined build, strict Clippy, and full tests on that exact integrated head. QA owns the native capture of the validated artifact. If a gate fails, name the affected crate and return the fix to its source owner, then rerun the relevant gate and integrated acceptance as needed.
+
 ### Tests
 
 - Name tests for the behavior they protect (`routine_wakes_dormant_seat`), never for a slice or work package (`slice05_*`, `f5a2_*`, `w2a_*`).
