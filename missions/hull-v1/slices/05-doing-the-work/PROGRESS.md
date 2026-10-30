@@ -1,9 +1,9 @@
 # Progress: Doing the work
 
-State 2026-10-28: in progress.
+State 2026-10-30: in progress.
 
 ## Current state
-Release-app takeover and handback follow-up waits on ui-impl's Take control/Hand back palette dispatch, then core-qa's re-proof; PR #795 includes project-lead Routine intent routing, stable target discovery, and crash-safe payload/schema fixes in the current local branch. Post-merge Runtime and App strict checks and full suites pass; the updated branch is ready to push and await exact-head CI. Full model-backed acceptance and scheduler catch-up remain separate gaps.
+Release-app takeover and handback follow-up waits on ui-impl's Take control/Hand back palette dispatch, then core-qa's re-proof; PR #795 includes project-lead Routine intent routing, stable target discovery, and crash-safe payload/schema fixes in the current local branch. Post-merge Runtime and App strict checks and full suites pass; the updated branch is ready to push and await exact-head CI. Full model-backed acceptance and scheduler catch-up remain separate gaps. Store routine-send persistence is in PR #930 at `7e549ec6`: strict all-target Store Clippy and the targeted routine tests (10 passed) are green. The full Store suite has not run on this head and is queued after the serialized #843/#922 Cargo train. Runtime typed send-outcome provenance and draft preservation remain a separate follow-on owned by core-impl-3.
 
 ## Built
 
