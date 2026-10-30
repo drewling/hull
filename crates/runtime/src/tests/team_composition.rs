@@ -123,8 +123,11 @@ fn has_tool_result(request: &ProviderRequest) -> bool {
 }
 
 fn has_saved_plan_data(request: &ProviderRequest) -> bool {
-    request.messages().iter().flat_map(hull_core::Message::content).any(
-        |block| match block {
+    request
+        .messages()
+        .iter()
+        .flat_map(hull_core::Message::content)
+        .any(|block| match block {
             ContentBlock::ToolResult(result) => match result.outcome() {
                 ToolOutcome::Success { content } => content.iter().any(|block| match block {
                     ContentBlock::Text { text } => serde_json::from_str::<serde_json::Value>(text)
@@ -137,8 +140,7 @@ fn has_saved_plan_data(request: &ProviderRequest) -> bool {
                 _ => false,
             },
             _ => false,
-        },
-    )
+        })
 }
 
 fn created_pod_ids(request: &ProviderRequest) -> Vec<String> {
@@ -205,8 +207,13 @@ fn tool_response(
             .tools()
             .iter()
             .any(|tool| tool.name == "project.list_seats");
-    let (name, arguments) = if listing_seats || worker_turn {
+    let (name, arguments) = if listing_seats {
         ("project.list_seats", serde_json::json!({}))
+    } else if worker_turn {
+        (
+            "project.read_seat_plan",
+            serde_json::json!({"seat_id": seat.to_string()}),
+        )
     } else {
         match invocation {
             1 => (
@@ -428,6 +435,27 @@ async fn worker_cannot_dispatch_project_seat_lookup() {
         other_project_seat: None,
     });
     let runtime = test_runtime_with_tools(root.path(), provider, team_tools(project));
+    let mut cancellation = CancellationToken::new();
+    cancellation.cancel();
+    let call = ToolCall::new(
+        ToolCallId::new(),
+        "project.read_seat_plan",
+        serde_json::json!({"seat_id": worker.to_string()}),
+    )
+    .unwrap();
+    assert!(matches!(
+        team_composition::read_project_seat_plan(
+            &runtime,
+            project,
+            worker,
+            RunId::new(),
+            1,
+            &call,
+            cancellation,
+        )
+        .await,
+        ToolOutcome::Cancelled
+    ));
     assert!(
         runtime
             .submit(RuntimeCommand::CreatePod(CreatePodInput {
