@@ -109,6 +109,113 @@ fn replace(
 }
 
 #[test]
+fn project_lead_plan_read_is_fenced_and_hides_foreign_target_existence() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path().join("lead-plan.sqlite")).unwrap();
+    let project = ProjectId::new();
+    let foreign_project = ProjectId::new();
+    let worker = SeatId::new();
+    let foreign_seat = SeatId::new();
+    let lead = SeatId::new();
+    store
+        .create_project(CommandId::new(), project, "Lead plan")
+        .unwrap();
+    store
+        .create_project(CommandId::new(), foreign_project, "Foreign plan")
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, worker, "Worker", "worker")
+        .unwrap();
+    store
+        .create_seat(
+            CommandId::new(),
+            foreign_project,
+            foreign_seat,
+            "Foreign worker",
+            "worker",
+        )
+        .unwrap();
+    store
+        .ensure_project_lead(CommandId::new(), project, lead)
+        .unwrap();
+
+    let (lead_run, lead_fence, lead_operation) =
+        active_run(&store, project, lead, "lead-plan-test", "Read team plan");
+
+    let plan = store
+        .get_seat_todo_plan_for_project_lead(lead_run, lead_fence, project, worker)
+        .unwrap();
+    assert_eq!(plan.project, project);
+    assert_eq!(plan.seat, worker);
+    assert!(plan.items.is_empty());
+
+    let foreign_error = store
+        .get_seat_todo_plan_for_project_lead(lead_run, lead_fence, project, foreign_seat)
+        .unwrap_err();
+    let missing_error = store
+        .get_seat_todo_plan_for_project_lead(lead_run, lead_fence, project, SeatId::new())
+        .unwrap_err();
+    assert!(matches!(foreign_error, StoreError::SeatNotFound));
+    assert!(matches!(missing_error, StoreError::SeatNotFound));
+
+    drop(lead_operation);
+    let (worker_run, worker_fence, _worker_operation) =
+        active_run(&store, project, worker, "worker-plan-test", "Attempt lead read");
+    assert!(matches!(
+        store.get_seat_todo_plan_for_project_lead(worker_run, worker_fence, project, worker),
+        Err(StoreError::TodoNotAuthorized)
+    ));
+}
+
+fn active_run(
+    store: &Store,
+    project: ProjectId,
+    seat: SeatId,
+    owner: &str,
+    title: &str,
+) -> (RunId, OwnerFence, hull_store::ProjectOperationPermit) {
+    let operation = store.begin_project_operation(project).unwrap();
+    let fence = store
+        .acquire_owner(
+            seat,
+            owner,
+            Timestamp::from_utc(chrono::Utc::now() + chrono::Duration::hours(1)),
+            &operation.as_ref(),
+        )
+        .unwrap()
+        .fence;
+    let task = TaskId::new();
+    store
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            title,
+            hull_core::QueueItemId::new(),
+            seat,
+        )
+        .unwrap();
+    let run = RunId::new();
+    store
+        .begin_run(
+            CommandId::new(),
+            RunContext::new(
+                run,
+                task,
+                Scope::new(project, None, None).unwrap(),
+                fence,
+                vec![SourceRevision::new(
+                    ProjectRelativePath::new("instructions.md").unwrap(),
+                    ContentHash::sha256(title.as_bytes()),
+                )],
+            ),
+            &operation.as_ref(),
+        )
+        .unwrap();
+    (run, fence, operation)
+}
+
+#[test]
 fn store_rejects_unfinished_todo_plan_without_exactly_one_active_item() {
     let fixture = fixture();
     let initial = fixture
