@@ -26,6 +26,8 @@ pub mod host_config;
 mod host_conversation;
 pub mod lifecycle;
 mod loop_stop;
+mod loop_stop_retry;
+pub use loop_stop_retry::{InterruptedRunDecisionLink, RetryStoppedDecision};
 mod manual_compaction;
 mod presence;
 mod project_active_work;
@@ -125,7 +127,7 @@ pub use prompt_context::{
 };
 pub use provider_connection::{
     ProviderConnectOutcome, ProviderConnectionError, ProviderConnectionOption,
-    ProviderRecoveryStatus, ProviderRouteSelectionOutcome,
+    ProviderReconnectOutcome, ProviderRecoveryStatus, ProviderRouteSelectionOutcome,
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub(crate) use provider_usage::{merge_usage, usage_counts_overflow};
