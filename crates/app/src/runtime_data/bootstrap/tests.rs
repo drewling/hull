@@ -1039,6 +1039,52 @@ fn capacity_waiter_wakes_and_shutdown_closes_before_drain() {
 }
 
 #[test]
+fn host_shutdown_cancels_active_sends_before_joining_wake_consumer() {
+    let tracker = Arc::new(ReadTracker::new());
+    let cancellation = CancellationToken::new();
+    let guard = tracker
+        .begin_cancellable_operation(cancellation.clone())
+        .expect("host send is admitted before shutdown");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test executor starts");
+
+    runtime.block_on(async {
+        let (wake_started, wake_started_rx) = tokio::sync::oneshot::channel();
+        let (wake_release, wake_release_rx) = tokio::sync::oneshot::channel();
+        let wake_consumer = tokio::spawn(async move {
+            let _ = wake_started.send(());
+            let _ = wake_release_rx.await;
+        });
+        wake_started_rx
+            .await
+            .expect("wake consumer starts before shutdown");
+
+        let closing_tracker = tracker.clone();
+        let closer = tokio::spawn(async move {
+            super::runtime_host::close_before_wake_consumer(&closing_tracker, wake_consumer).await;
+        });
+        tokio::time::timeout(Duration::from_secs(1), cancellation.cancelled())
+            .await
+            .expect("host shutdown cancels active sends before joining the consumer");
+        drop(guard);
+        tokio::task::yield_now().await;
+        assert!(
+            !closer.is_finished(),
+            "shutdown must wait for the wake consumer after the send drain"
+        );
+
+        wake_release
+            .send(())
+            .expect("wake consumer is released by the test");
+        closer
+            .await
+            .expect("host shutdown completes after consumer exits");
+    });
+}
+
+#[test]
 fn old_project_reads_are_stale_after_switch_and_reselect() {
     let mut selections = ProjectSelectionEpoch::default();
     let project = ProjectId::new();

@@ -1,10 +1,12 @@
 use super::{
-    Arc, CommandId, HostProviderRouteSettings, Mutex, PathBuf, ProjectId, ReadTracker, Runtime,
-    RuntimeCommand, RuntimeError, RuntimeProjectData, StoreError, mpsc, oneshot, open_host_runtime,
+    Arc, CommandId, HostProviderRouteSettings, JoinError, Mutex, PathBuf, ProjectId, ReadTracker,
+    Runtime, RuntimeCommand, RuntimeError, RuntimeProjectData, StoreError, mpsc, oneshot,
+    open_host_runtime,
 };
 use super::{ProjectRecoveryIssue, ProjectRuntimeContexts};
 use std::{
     fs,
+    future::Future,
     path::Path,
     sync::{OnceLock, Weak},
     thread,
@@ -119,10 +121,7 @@ impl RuntimeHost {
                     return;
                 }
                 tokio.block_on(async move {
-                    if let Err(error) = wake_consumer.await {
-                        tracing::error!(%error, "app wake consumer stopped unexpectedly");
-                    }
-                    tracker.close_and_drain().await;
+                    close_before_wake_consumer(&tracker, wake_consumer).await;
                     project_contexts.shutdown().await;
                 });
             })
@@ -158,6 +157,16 @@ impl RuntimeHost {
         if let Some(driver) = self.driver.take() {
             let _ = driver.join();
         }
+    }
+}
+
+pub(super) async fn close_before_wake_consumer<F>(tracker: &ReadTracker, wake_consumer: F)
+where
+    F: Future<Output = Result<(), JoinError>>,
+{
+    tracker.close_and_drain().await;
+    if let Err(error) = wake_consumer.await {
+        tracing::error!(%error, "app wake consumer stopped unexpectedly");
     }
 }
 
