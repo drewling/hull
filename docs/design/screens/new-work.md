@@ -22,11 +22,11 @@ The ask area becomes two stacked fields in the same sheet, `spacing::XS` apart (
 1. **Goal.** The existing ask textarea, same size, placeholder changes from "Describe the work…" to "What should this mission achieve?". It is the main field and keeps focus on open.
 2. **Done condition.** A second textarea under it, 2 lines tall (`min_h` 56), same border and radius, `COMPOSER_INPUT_SIZE`, placeholder "How will you know it is done?". Label above it is not needed, the placeholder carries it. The accessible names are "Goal" and "Done condition".
 3. **Open-ended helper.** Only for Open-ended, one `META_SIZE` `text_muted` line under the Done condition: "The project lead can add slices as work grows. Hull does not mark it done by itself." (new copy, product-partner to confirm, and it states contract behaviour: neither a finished run nor an empty slice list completes a mission).
-4. **Mission name.** Not a field. Derive it from the first line of the goal, trimmed to 60 characters, and show it as the first part of the confirmation toast. Contract question for design-architect: the create input needs a name, confirm derivation is acceptable, otherwise add a one-line "Name" input above Goal.
+4. **Mission name (design-architect: editable, not silently derived).** A one-line "Name" input above Goal, `BODY_SIZE`, same border and radius, placeholder "Mission name", 1 line. It is prefilled as the user types the Goal (first line, trimmed to 60 characters) until the user edits Name, after which it stays theirs. Blank Name blocks Send with "Name the mission" (new copy). Tab order starts at Name.
 
 Mode switch keeps what was typed: Ad-hoc to mission moves the ask text into Goal. Mission back to Ad-hoc keeps Goal as the ask and discards nothing until Send. The Done text is held, not lost, until the sheet closes.
 
-Seat chip: for a mission it reads "Project lead" and is not a picker (the lead is designated, never chosen here, per the contract). Schedule button: hidden for missions, because a routine from a mission is a separate action. Model chip unchanged. Both of these are proposals for design-architect to confirm.
+Seat chip and Schedule button: the contract does not decide these. Proposal for product-partner, not a constraint: for a mission the Seat chip reads "Project lead" and is not a picker, and Schedule is hidden. If product-partner declines, both stay as in ad-hoc. Model chip unchanged.
 
 ## Send, validation and states
 
@@ -34,7 +34,7 @@ Seat chip: for a mission it reads "Project lead" and is not a picker (the lead i
 |---|---|
 | Ad-hoc | Unchanged. |
 | Mission, Goal and Done both filled | Send enabled, tooltip "Start mission (⌘↵)". |
-| Goal or Done blank | Send disabled, tooltip names the first missing one: "Add a goal" or "Say when it is done" (new copy). Inline `status_error` line appears under the field only after the user tried to send or left the field, never on open. |
+| Name, Goal or Done blank | Send disabled, tooltip names the first missing one: "Name the mission", "Add a goal" or "Say when it is done" (new copy). Inline `status_error` line appears under the field only after the user tried to send or left the field, never on open. |
 | Starting | Send becomes the waiting mark, fields read-only, same as an ad-hoc send. |
 | Created | Sheet closes, the mission appears in the sidebar tree and the toast reads "Mission started: {name}". Focus goes to the new mission row. |
 | Create failed | Sheet stays open with every field kept. A `status_error` line above the chip row: "Could not start the mission. Try again." plus the safe reason when known. Retry is the Send button. Never close on failure. |
@@ -44,7 +44,7 @@ Seat chip: for a mission it reads "Project lead" and is not a picker (the lead i
 
 ## Keyboard
 
-Tab order: Goal, Done condition (mission only), Mode chip, Project, Seat, Model, Schedule, Send. The mode chip opens on Enter or Space, Up and Down move, Enter selects, Esc closes the menu only. Cmd-Enter sends from either field, Enter in the Done field adds a line, same as the ask field today. Choosing a mode returns focus to Goal. Tooltip on the chip: "Choose how to start this work". Accessible label "Work type, {current}".
+Tab order: Name, Goal, Done condition (mission only), Mode chip, Project, Seat, Model, Schedule, Send. The mode chip opens on Enter or Space, Up and Down move, Enter selects, Esc closes the menu only. Cmd-Enter sends from either field, Enter in the Done field adds a line, same as the ask field today. Choosing a mode returns focus to Goal. Tooltip on the chip: "Choose how to start this work". Accessible label "Work type, {current}".
 
 ## Narrow and long content
 
@@ -55,7 +55,7 @@ Tab order: Goal, Done condition (mission only), Mode chip, Project, Seat, Model,
 
 ## Words
 
-Mission, goal, done condition (placeholder wording only), slice, project lead. Not "workspace" or "autopilot". "Defined" and "Open-ended" are Tayo's names. All strings in this file are proposals until product-partner confirms: "Ad-hoc", "Defined", "Open-ended", the three menu lines, both placeholders, the open-ended helper, "Add a goal", "Say when it is done", "Start mission (⌘↵)", "Mission started: {name}", "Could not start the mission. Try again.", "Project lead", "Choose how to start this work".
+Mission, goal, done condition (placeholder wording only), slice, project lead. Not "workspace" or "autopilot". "Defined" and "Open-ended" are Tayo's names. All strings in this file are proposals until product-partner confirms: "Ad-hoc", "Defined", "Open-ended", the three menu lines, both placeholders, the open-ended helper, "Mission name", "Name the mission", "Add a goal", "Say when it is done", "Start mission (⌘↵)", "Mission started: {name}", "Could not start the mission. Try again.", "Project lead", "Choose how to start this work".
 
 ## Frames needed (core-qa or ui-impl-2 only)
 
