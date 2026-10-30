@@ -93,6 +93,44 @@ Crops (kept out of git per the repo rule, paths on the designer's machine): `~/.
 
 Not judged: hover and motion.
 
+## #843 PTT voice UI, source review at 15719ebd (source only, app not run, no frame graded)
+
+Read `voice_controls.rs`, `seat_view/voice.rs` and the shared strings. States present: Ready, Starting, Recording, Transcribing, Cancelling, Draft, DraftEdited, Failed, plus model missing.
+
+Works: Dictate is an icon button with tooltip and accessible label, Space and Enter activate it through the focus wrapper, Record disables when the model is missing and re-enables when the assets appear (2 s poll, error cleared), Recording has an accent-bordered mic indicator, "Listening. Release to insert." and a 5 s countdown, Stop and Cancel are separate labelled buttons with tooltips, Failed leaves Record enabled.
+
+| # | Where | Defect | Fix | Owner |
+|---|---|---|---|---|
+| P1 | `seat_view/voice.rs:15-18` | Both missing-model strings put `hull voice install` in literal backticks, which render as backtick characters in the UI. | Drop the backticks, or render the command in the mono face. | core-impl-2 |
+| P2 | `voice_controls.rs` render_button | Disabled Record builds its tooltip as "reason · chord" when a shortcut exists, so the tooltip advertises a shortcut that does not work. | When record is disabled show the reason only. | core-impl-2 |
+| P3 | `voice_controls.rs` render_button | The tooltip rides on a disabled kit Button. Not verified that a disabled button shows it. | QA frame of the hover on the disabled mic. If it does not show, wrap in a div that owns the tooltip. | core-qa then core-impl-2 |
+| P4 | `voice_controls.rs` Transcribing | Only a Cancel X and the text "Transcribing locally…", no motion mark, so it can look frozen. | Add the shared Loader mark before the text. | core-impl-2 |
+| P5 | `seat_view/voice.rs` Draft | "Voice draft · editable. Send remains a separate action." is long, `flex_shrink_0` at `META_SIZE`, so it can push the composer chips off a narrow window. | Allow shrink with end-ellipsis and move the full text into the tooltip. | core-impl-2 |
+| P6 | Recording | Four items in the pill at once (indicator, Cancel, status, Stop) with Cancel and Stop equal weight. | Make Stop the accent-filled primary, Cancel ghost. | core-impl-2 |
+| P7 | Hold press | `on_mouse_down` is on the whole control wrapper and the button also has `on_click`. Not verified that a quick press-and-release does not start and stop twice. | QA check: tap Dictate once, expect one recording. | core-qa |
+| P8 | Copy | Stop tooltip "Stop and transcribe" and Cancel have no Esc hint. | Add the shortcut once it is bound, only if it works. | core-impl-2 |
+
+Not judged: the shipped frames, motion, and the real microphone path.
+
+## Slice 11 acceptance checklist (grade the whole capture set in one pass)
+
+Rule: one head sha for every frame, window-only, light and dark, stated in the filename. A frame from another head is not graded. For each screen below mark Pass or Gap, and for a Gap name the item in this file.
+
+| # | Screen | Closest reference | Pass when |
+|---|---|---|---|
+| 1 | Hull chat (empty, with turns, running) | ChatGPT, Claude Code, Zeron composer | Greeting and composer centred with outline chips, Send becomes Stop while running, Copy on code blocks, no stray notices, mic states per #843 list |
+| 2 | Project Home | Linear project overview | One line per work item, status in a fixed leading column, seat chips in an equal grid, "Scope unavailable" said once, counts agree |
+| 3 | Sidebar | Linear, Zed, Zeron | Settings gear a real icon, Add project row, no left-clipped titles, one count per place, popover project menu, tooltips on icon buttons |
+| 4 | Onboarding | Zeron project selector | One step at a time, wide primary, quiet Skip, 560 px column |
+| 5 | Inbox | Linear Inbox | Two tabs only, fixed row height with age, question first in detail, quiet disabled primary |
+| 6 | Learned | Zeron Settings | One card style, one setting per row, no trailing breadcrumb, quiet selection, quiet labels |
+| 7 | Routines (with data) | Codex automations | Real rows, enabled and paused clearly different, empty state with one action |
+| 8 | Seat view (populated) | Zeron transcript | Header says each fact once, one state, Control is the one bordered item, transcript text plain with user bubbles |
+| 9 | Settings | Zeron Settings | Page title matches the sidebar item, keycaps, one row height, quiet group labels |
+| 10 | Palette and New Work | Zed, Linear Cmd-K | Open Hull present, grouped results, one selected row, keyboard path shown |
+
+Each screen also checks: hover, selected and focus ring present on rows (stills cannot show hover, so QA records one hovered frame per screen), long and short text, and that dark has no contrast below the token fixes already queued.
+
 ## Interaction states audit, sidebar and seat view (source read at origin/main, not run)
 
 `HullRow` gives hover, selected and pressed (`Theme::list_row`), and focus ring plus tab stop only when `.focusable()` or `.track_focus()` is set. `Button` brings its own states. Gaps:
