@@ -1,7 +1,8 @@
 use crate::{
-    Actor, CommandId, ContentBlock, CreatePodInput, OwnerFence, PodId, ProjectId, RenamePodInput,
-    RunId, Runtime, RuntimeError, SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
+    Actor, CommandId, CreatePodInput, OwnerFence, PodId, ProjectId, RenamePodInput, RunId, Runtime,
+    RuntimeError, SeatId, SetSeatPodInput, ToolCall, ToolOutcome,
 };
+use hull_core::ContentBlock;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -65,12 +66,12 @@ struct ReadSeatPlanArguments {
     seat_id: crate::SeatId,
 }
 
-pub(super) async fn read_project_seat_plan(
+pub(crate) async fn read_project_seat_plan(
     runtime: &Runtime,
     project: ProjectId,
     actor: SeatId,
     run: RunId,
-    generation: u64,
+    generation: hull_core::Generation,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
@@ -108,11 +109,13 @@ fn project_seat_plan_result(plan: Result<hull_core::TodoPlan, RuntimeError>) -> 
                 message: "seat not found in your project".into(),
             };
         }
-        Err(RuntimeError::Store(crate::StoreError::TodoNotAuthorized))
-        | Err(RuntimeError::Store(crate::StoreError::WrongOwner))
-        | Err(RuntimeError::Store(crate::StoreError::StaleFence))
-        | Err(RuntimeError::Store(crate::StoreError::RunNotFound))
-        | Err(RuntimeError::Store(crate::StoreError::InvalidTransition)) => {
+        Err(RuntimeError::Store(
+            crate::StoreError::TodoNotAuthorized
+            | crate::StoreError::WrongOwner
+            | crate::StoreError::StaleFence
+            | crate::StoreError::RunNotFound
+            | crate::StoreError::InvalidTransition,
+        )) => {
             return ToolOutcome::Error {
                 code: "not_authorized_as_lead".into(),
                 message: "not authorized as lead".into(),
@@ -158,8 +161,9 @@ fn project_seat_plan_result(plan: Result<hull_core::TodoPlan, RuntimeError>) -> 
 
 #[cfg(test)]
 mod lead_plan_tests {
-    use super::project_seat_plan_result;
+    use super::{PROJECT_SEAT_PLAN_RESULT_LIMIT_BYTES, project_seat_plan_result};
     use crate::{RuntimeError, StoreError, ToolOutcome};
+    use hull_core::{ContentBlock, ProjectId, SeatId, TodoItem, TodoItemId, TodoPlan, TodoStatus};
 
     #[test]
     fn seat_not_found_maps_to_non_disclosing_tool_error() {
@@ -189,8 +193,6 @@ mod lead_plan_tests {
 
     #[test]
     fn oversized_saved_plan_returns_ordered_items_and_omission_count() {
-        use crate::{ProjectId, SeatId, TodoItem, TodoItemId, TodoPlan, TodoStatus};
-
         let plan = TodoPlan {
             project: ProjectId::new(),
             seat: SeatId::new(),
