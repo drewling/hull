@@ -353,7 +353,7 @@ pub(super) async fn send(
         .await
     {
         return Err(CliError(format!(
-            "task creation outcome for {task} is unknown: {error}. Check `task input {task}` before resubmitting the message."
+            "task creation outcome for {task} is unknown: {error}. Check `hull task input {task}` before resubmitting the message."
         )));
     }
     let scope = Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?;
