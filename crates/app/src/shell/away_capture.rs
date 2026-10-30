@@ -1,6 +1,6 @@
 use hull_core::{
-    AwayInterval, AwayIntervalEnd, AwayIntervalId, AwayPolicyRevision, BriefingItem, BriefingKind,
-    EventCursor, EventId, ProjectId, Timestamp,
+    ArtifactRef, AwayInterval, AwayIntervalEnd, AwayIntervalId, AwayPolicyRevision, BriefingItem,
+    BriefingKind, ContentHash, EventCursor, EventId, ProjectId, ProjectRelativePath, Timestamp,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +31,7 @@ impl AwayCaptureScenario {
     }
 
     pub(super) const fn has_interval(self) -> bool {
-        !matches!(self, Self::Loading | Self::None)
+        !matches!(self, Self::Loading | Self::None | Self::Failed)
     }
 
     pub(super) const fn has_long_reference(self) -> bool {
@@ -97,6 +97,21 @@ fn capture_item(index: usize, project: ProjectId) -> BriefingItem {
         2 => BriefingKind::Uncertain,
         _ => BriefingKind::Waiting,
     };
+    let evidence = if index == 0 {
+        match (
+            ProjectRelativePath::new("docs/capture-evidence.md"),
+            ContentHash::new("0".repeat(64)),
+        ) {
+            (Ok(path), Ok(content_hash)) => vec![ArtifactRef {
+                path,
+                content_hash,
+                media_type: Some("text/markdown".to_owned()),
+            }],
+            _ => Vec::new(),
+        }
+    } else {
+        Vec::new()
+    };
     BriefingItem {
         event: EventId::new(),
         cursor: EventCursor::new(u64::try_from(index + 1).unwrap_or(u64::MAX)),
@@ -105,7 +120,7 @@ fn capture_item(index: usize, project: ProjectId) -> BriefingItem {
         task: (index != 0).then(hull_core::TaskId::new),
         decision: (index == 3).then(hull_core::DecisionId::new),
         run: (index <= 1).then(hull_core::RunId::new),
-        evidence: Vec::new(),
+        evidence,
     }
 }
 
@@ -117,8 +132,7 @@ mod tests {
     #[test]
     fn away_capture_rows_cover_the_review_states_without_runtime_data() {
         let rows = AwayCaptureData::new(AwayCaptureScenario::Rows)
-            .map(|fixture| fixture.items)
-            .unwrap_or_default();
+            .map_or_else(Vec::new, |fixture| fixture.items);
         assert_eq!(rows.len(), 4);
         assert!(rows.iter().any(|item| item.kind == BriefingKind::Failure));
         assert!(rows.iter().any(|item| item.kind == BriefingKind::Uncertain));
@@ -127,15 +141,15 @@ mod tests {
             rows.iter()
                 .any(|item| item.kind == BriefingKind::WorkCompleted)
         );
+        assert!(rows.iter().any(|item| !item.evidence.is_empty()));
 
         let long = AwayCaptureData::new(AwayCaptureScenario::Long)
-            .map(|fixture| fixture.items.len())
-            .unwrap_or_default();
+            .map_or(0, |fixture| fixture.items.len());
         assert_eq!(long, 30);
 
         let empty = AwayCaptureData::new(AwayCaptureScenario::Empty)
-            .map(|fixture| fixture.items.len())
-            .unwrap_or(usize::MAX);
+            .map_or(usize::MAX, |fixture| fixture.items.len());
         assert_eq!(empty, 0);
+        assert!(!AwayCaptureScenario::Failed.has_interval());
     }
 }

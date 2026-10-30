@@ -48,6 +48,7 @@ pub(super) struct AwayUiState {
     briefing_request_id: u64,
     capture_scenario: Option<AwayCaptureScenario>,
     capture_project: Option<hull_core::ProjectId>,
+    capture_interval: Option<AwayInterval>,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -219,12 +220,15 @@ impl AppShell {
             self.away.focus_done_pending = true;
             self.away.capture_scenario = Some(scenario);
             self.away.capture_project = Some(fixture.project);
+            self.away.capture_interval = Some(fixture.interval.clone());
             if scenario.has_interval() {
                 self.away.context =
                     hull_runtime::DecisionReadContext::for_local_user(vec![fixture.project]).ok();
                 self.away.interval = Some(fixture.interval);
                 self.away.items = fixture.items;
             } else if scenario == AwayCaptureScenario::None {
+                self.away.returned_interval = ReturnedIntervalState::Checked;
+            } else if scenario == AwayCaptureScenario::Failed {
                 self.away.returned_interval = ReturnedIntervalState::Checked;
             } else {
                 self.away.returned_interval = ReturnedIntervalState::Loading;
@@ -599,6 +603,7 @@ impl AppShell {
                 Some(AwayCaptureScenario::Failed) => {
                     self.away.capture_scenario = Some(AwayCaptureScenario::Rows);
                     self.away.briefing_error = None;
+                    self.away.interval = self.away.capture_interval.clone();
                     if let Some(project) = self.away.capture_project {
                         self.away.items = away_capture::rows(project, 0..4);
                     }
