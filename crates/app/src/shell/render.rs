@@ -280,6 +280,7 @@ impl AppShell {
                 self.inbox_count,
                 self.away_footer_status(),
                 self.away_footer_busy(),
+                self.away_briefing_available(),
                 theme,
                 &SidebarSelection {
                     rail_index: self.rail_index,
@@ -517,6 +518,14 @@ impl AppShell {
             return self.render_routines_content(theme);
         }
         if self.destination == AppDestination::AwayBriefing {
+            if !self.away.page_loading
+                && self.away.briefing_error.is_none()
+                && self.away.context.is_some()
+            {
+                if let Some(snapshot) = self.away.snapshot_high_water {
+                    self.away.seen_snapshot = Some(snapshot);
+                }
+            }
             return self.render_away_content(theme, &cx.entity().downgrade());
         }
         if self.destination == AppDestination::UserModel {

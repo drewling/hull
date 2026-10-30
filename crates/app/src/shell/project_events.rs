@@ -121,7 +121,7 @@ impl AppShell {
 
     fn load_project_home(&mut self, preserve_sections: bool, cx: &mut Context<Self>) {
         let Some(data) = self.runtime_data.clone() else {
-            tracing::info!("project home load skipped without selected project data");
+            tracing::debug!("project home load skipped without selected project data");
             return;
         };
         let scope = self
@@ -143,13 +143,13 @@ impl AppShell {
         }
         let project_name = data.project_name().to_owned();
         let event_generation = self.project_event_generation;
-        tracing::info!(preserve_sections, "project home load scheduled");
+        tracing::debug!(preserve_sections, "project home load scheduled");
         let task = cx.spawn(async move |this, cx| {
-            tracing::info!("project home load task started");
+            tracing::debug!("project home load task started");
             let outcome = data.load_project_home(selection).await;
             let roster_loaded = outcome.roster.is_ok();
             let seat_view_loaded = outcome.seat_view.is_ok();
-            tracing::info!(
+            tracing::debug!(
                 roster_loaded,
                 seat_view_loaded,
                 "project home Runtime load resolved"
@@ -204,7 +204,7 @@ impl AppShell {
                 .project_home
                 .as_mut()
                 .is_some_and(|model| model.apply_sections(outcome, apply_home_projection));
-        tracing::info!(
+        tracing::debug!(
             selection_is_current,
             completion_applied,
             apply_home_projection,

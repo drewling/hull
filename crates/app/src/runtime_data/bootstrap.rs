@@ -1063,35 +1063,35 @@ impl RuntimeHostData {
         limit: usize,
     ) -> ProjectListSnapshotLoadOutcome {
         let started = std::time::Instant::now();
-        tracing::info!(offset, limit, "project list snapshot admission requested");
+        tracing::debug!(offset, limit, "project list snapshot admission requested");
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
             ReadAdmission::Busy => {
-                tracing::info!(offset, limit, "project list snapshot admission busy");
+                tracing::debug!(offset, limit, "project list snapshot admission busy");
                 return ProjectListSnapshotLoadOutcome {
                     offset,
                     result: Err(ProjectLoadError::Busy),
                 };
             }
             ReadAdmission::Closed => {
-                tracing::info!(offset, limit, "project list snapshot admission closed");
+                tracing::debug!(offset, limit, "project list snapshot admission closed");
                 return ProjectListSnapshotLoadOutcome {
                     offset,
                     result: Err(ProjectLoadError::ExecutorStopped),
                 };
             }
         };
-        tracing::info!(offset, limit, "project list snapshot admitted");
+        tracing::debug!(offset, limit, "project list snapshot admitted");
         let runtime = self.runtime.clone();
         let task = self.executor.spawn(async move {
             let _guard = guard;
             let runtime_started = std::time::Instant::now();
-            tracing::info!(offset, limit, "project list runtime query started");
+            tracing::debug!(offset, limit, "project list runtime query started");
             runtime
                 .project_list_snapshot(offset, limit)
                 .await
                 .inspect(|_| {
-                    tracing::info!(
+                    tracing::debug!(
                         offset,
                         limit,
                         elapsed_ms = runtime_started.elapsed().as_millis(),
@@ -1099,7 +1099,7 @@ impl RuntimeHostData {
                     );
                 })
                 .inspect_err(|_| {
-                    tracing::info!(
+                    tracing::debug!(
                         offset,
                         limit,
                         elapsed_ms = runtime_started.elapsed().as_millis(),
@@ -1111,7 +1111,7 @@ impl RuntimeHostData {
             .await
             .map_err(map_join_error)
             .and_then(|result| result.map_err(ProjectLoadError::from));
-        tracing::info!(
+        tracing::debug!(
             offset,
             limit,
             elapsed_ms = started.elapsed().as_millis(),

@@ -166,8 +166,16 @@ mod tests {
         }]);
         assert!(project_home_is_ready_for_launch(project, &home));
         assert!(!project_home_is_ready_for_launch(ProjectId::new(), &home));
+        let settings = tempfile::tempdir().expect("temporary settings directory");
         assert!(command_palette_shortcut_is_enabled(
-            &KeymapState::with_path(std::path::PathBuf::new(),)
+            &KeymapState::with_path(settings.path().join("keymap.json"))
         ));
+    }
+
+    #[test]
+    fn empty_keymap_path_keeps_sidebar_state_out_of_the_working_directory() {
+        let path = super::super::sidebar_tree_state_path(std::path::Path::new(""));
+        assert!(path.starts_with(std::env::temp_dir()));
+        assert_ne!(path, std::path::PathBuf::from("sidebar.json"));
     }
 }

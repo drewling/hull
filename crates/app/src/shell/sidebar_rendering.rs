@@ -151,7 +151,7 @@ pub(super) fn project_list_rows(
         let project_overlay_open = selection.project_overlay_open;
         let row = crate::hull_row::HullRow::new(("project-row-container", index), &theme)
             .selected(selected)
-            .rounded(px(CONTROL_RADIUS))
+            .rounded_none()
             .group(format!("project-row-group-{index}"))
             .w(px(sidebar_width))
             .h(px(PROJECT_LIST_ROW_HEIGHT))
@@ -583,9 +583,7 @@ pub(super) fn project_navigation_rows(
         routines_position,
         scroll_handle,
         traversal,
-        parent_focus,
-        parent_scroll_index,
-        shell,
+        (parent_focus, parent_scroll_index),
     );
     let user_model_focus = window
         .use_keyed_state("sidebar-project-user-model-focus", cx, |_, cx| {
@@ -630,9 +628,7 @@ pub(super) fn project_navigation_rows(
         user_model_position,
         scroll_handle,
         traversal,
-        parent_focus,
-        parent_scroll_index,
-        shell,
+        (parent_focus, parent_scroll_index),
     );
     div()
         .w_full()
@@ -732,9 +728,7 @@ fn project_sidebar_tree(
                 position,
                 scroll_handle,
                 traversal,
-                &selection.project_tree_focus,
-                parent_scroll_index,
-                shell,
+                (&selection.project_tree_focus, parent_scroll_index),
             ));
         } else {
             rows.push(seat_row);
@@ -809,22 +803,14 @@ fn needs_you_sidebar_section(
                     row_scroll_index,
                     format!("needs-you:{}", row.decision.request.id),
                 );
-                rows.push(
-                    needs_you_sidebar_row(
-                        window,
-                        cx,
-                        index,
-                        row,
-                        theme,
-                        shell,
-                        (scroll_handle, row_scroll_index),
-                        parent_focus,
-                        parent_scroll_index,
-                        traversal,
-                        position,
-                    )
-                    .into_any_element(),
-                );
+                let needs_you_row = needs_you_sidebar_row(index, row, theme, shell, &focus);
+                rows.push(sidebar_keyboard::traversal_wrapper(
+                    needs_you_row,
+                    position,
+                    scroll_handle,
+                    traversal,
+                    (parent_focus, parent_scroll_index),
+                ));
             }
             if needs_you.rows.len() > 5 || needs_you.next.is_some() {
                 let show_all_index = scroll_index + rows.len();
@@ -855,9 +841,7 @@ fn needs_you_sidebar_section(
                     show_all_position,
                     scroll_handle,
                     traversal,
-                    parent_focus,
-                    parent_scroll_index,
-                    shell,
+                    (parent_focus, parent_scroll_index),
                 ));
             }
         }
@@ -865,60 +849,60 @@ fn needs_you_sidebar_section(
     rows
 }
 
-#[allow(clippy::too_many_arguments)]
 fn needs_you_sidebar_row(
-    window: &mut Window,
-    cx: &mut Context<AppShell>,
     index: usize,
     row: &crate::project_home::NeedsYouRow,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
-    scroll: (&gpui::ScrollHandle, usize),
-    parent_focus: &gpui::FocusHandle,
-    parent_scroll_index: usize,
-    traversal: &SidebarKeyboardTraversal,
-    position: usize,
+    focus: &gpui::FocusHandle,
 ) -> impl IntoElement {
     let decision = row.decision.request.id;
     let title = row.decision.request.question.clone();
     let weak = shell.clone();
     let weak_keyboard = shell.clone();
-    let focus = window
-        .use_keyed_state(
-            format!("sidebar-needs-you-focus-{decision}"),
-            cx,
-            |_, cx| cx.focus_handle(),
-        )
-        .read(cx)
-        .clone();
-    let parent_focus = (*parent_focus).clone();
-    let traversal = traversal.clone();
-    let (scroll_handle, _) = scroll;
-    let scroll_handle = scroll_handle.clone();
-    div()
+    crate::hull_row::HullRow::new(("sidebar-needs-you-row", index), theme)
+        .track_focus(focus)
+        .focusable()
+        .rounded_none()
         .w_full()
+        .h(px(SEAT_ROW_HEIGHT))
         .on_key_down(move |event, window, cx| {
-            if event.is_held {
+            if event.is_held || !matches!(event.keystroke.key.as_str(), "enter" | "return") {
                 return;
             }
-            match event.keystroke.key.as_str() {
-                "up" => {
-                    if !traversal.move_to(position, false, window, cx, &scroll_handle) {
-                        parent_focus.focus(window, cx);
-                        scroll_handle.scroll_to_item(parent_scroll_index);
-                    }
+            let _ = weak_keyboard.update(cx, |shell, cx| {
+                shell.open_inbox_decision(decision, window, cx);
+                if let Some(trigger_focus) = shell.project_overlay_return_focus.take() {
+                    shell.project_overlay_open = false;
+                    trigger_focus.focus(window, cx);
+                    cx.notify();
                 }
-                "left" => {
-                    parent_focus.focus(window, cx);
-                    scroll_handle.scroll_to_item(parent_scroll_index);
-                }
-                "down" => {
-                    if !traversal.move_to(position, true, window, cx, &scroll_handle) {
-                        window.focus_next(cx);
-                    }
-                }
-                "enter" | "return" => {
-                    let _ = weak_keyboard.update(cx, |shell, cx| {
+            });
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .child(
+            Button::new(("sidebar-needs-you", index))
+                .ghost()
+                .tab_stop(false)
+                .w_full()
+                .min_w_0()
+                .px(px(36.))
+                .justify_start()
+                .text_size(px(META_SIZE))
+                .accessibility_label(title.clone())
+                .tooltip(title.clone())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .truncate()
+                        .text_left()
+                        .child(title),
+                )
+                .on_click(move |_, window, cx| {
+                    let _ = weak.update(cx, |shell, cx| {
                         shell.open_inbox_decision(decision, window, cx);
                         if let Some(trigger_focus) = shell.project_overlay_return_focus.take() {
                             shell.project_overlay_open = false;
@@ -926,45 +910,8 @@ fn needs_you_sidebar_row(
                             cx.notify();
                         }
                     });
-                }
-                _ => return,
-            }
-            window.prevent_default();
-            cx.stop_propagation();
-        })
-        .child(
-            crate::hull_row::HullRow::new(("sidebar-needs-you-row", index), theme)
-                .track_focus(&focus)
-                .focusable()
-                .rounded(px(CONTROL_RADIUS))
-                .w_full()
-                .h(px(SEAT_ROW_HEIGHT))
-                .child(
-                    Button::new(("sidebar-needs-you", index))
-                        .ghost()
-                        .tab_stop(false)
-                        .w_full()
-                        .min_w_0()
-                        .px(px(36.))
-                        .justify_start()
-                        .text_size(px(META_SIZE))
-                        .truncate()
-                        .child(div().flex_1().min_w_0().truncate().text_left().child(title))
-                        .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |shell, cx| {
-                                shell.open_inbox_decision(decision, window, cx);
-                                if let Some(trigger_focus) =
-                                    shell.project_overlay_return_focus.take()
-                                {
-                                    shell.project_overlay_open = false;
-                                    trigger_focus.focus(window, cx);
-                                    cx.notify();
-                                }
-                            });
-                        }),
-                ),
+                }),
         )
-        .into_any_element()
 }
 
 fn needs_you_show_all_button(

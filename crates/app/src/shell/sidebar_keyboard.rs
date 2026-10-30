@@ -2,7 +2,7 @@ use super::{
     AnyElement, AppShell, FocusHandle, IntoElement, ParentElement, ScrollHandle, Styled, Window,
     div,
 };
-use gpui::{InteractiveElement, WeakEntity};
+use gpui::InteractiveElement;
 use std::{cell::RefCell, rc::Rc};
 
 impl AppShell {
@@ -126,35 +126,16 @@ impl SidebarKeyboardTraversal {
         } else {
             position.checked_sub(1)
         };
-        let Some((focus, scroll_index, element_id)) =
-            target_position.and_then(|next| targets.get(next))
+        let Some((focus, scroll_index, _)) = target_position.and_then(|next| targets.get(next))
         else {
             return false;
         };
-        if std::env::var_os("HULL_SIDEBAR_FOCUS_TRACE").is_some() {
-            let focused = window.focused(cx);
-            let focused_target = focused.as_ref().and_then(|focused| {
-                targets
-                    .iter()
-                    .position(|(candidate, _, _)| candidate == focused)
-            });
-            let focused_element = focused_target
-                .and_then(|position| targets.get(position))
-                .map_or("outside-sidebar-traversal", |(_, _, element_id)| {
-                    element_id.as_str()
-                });
-            eprintln!(
-                "sidebar-focus current={focused_target:?}:{focused_element} target={} element={element_id} scroll_index={scroll_index}",
-                target_position.unwrap_or_default()
-            );
-        }
         focus.focus(window, cx);
         scroll_handle.scroll_to_item(*scroll_index);
         true
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn handle_key(
     event: &gpui::KeyDownEvent,
     window: &mut Window,
@@ -162,35 +143,16 @@ pub(super) fn handle_key(
     traversal: &SidebarKeyboardTraversal,
     position: usize,
     scroll_handle: &ScrollHandle,
-    parent_focus: &FocusHandle,
-    parent_scroll_index: usize,
-    _shell: &WeakEntity<AppShell>,
+    parent: (&FocusHandle, usize),
 ) {
     if event.is_held {
         return;
     }
-    if std::env::var_os("HULL_SIDEBAR_FOCUS_TRACE").is_some() {
-        let focused = window.focused(cx);
-        let focused_target = focused.as_ref().and_then(|focused| {
-            traversal
-                .0
-                .borrow()
-                .iter()
-                .position(|(candidate, _, _)| candidate == focused)
-        });
-        let focused_element = focused_target
-            .and_then(|position| traversal.0.borrow().get(position).cloned())
-            .map_or("outside-sidebar-traversal".to_owned(), |(_, _, id)| id);
-        eprintln!(
-            "sidebar-key key={} handler_position={position} current={focused_target:?}:{focused_element}",
-            event.keystroke.key
-        );
-    }
     let handled = match event.keystroke.key.as_str() {
         "up" => {
             if !traversal.move_to(position, false, window, cx, scroll_handle) {
-                parent_focus.focus(window, cx);
-                scroll_handle.scroll_to_item(parent_scroll_index);
+                parent.0.focus(window, cx);
+                scroll_handle.scroll_to_item(parent.1);
             }
             true
         }
@@ -202,8 +164,8 @@ pub(super) fn handle_key(
             if let Some(target) = traversal.tree_target(position, &event.keystroke.key) {
                 traversal.focus_position(target, window, cx, scroll_handle);
             } else if event.keystroke.key == "left" {
-                parent_focus.focus(window, cx);
-                scroll_handle.scroll_to_item(parent_scroll_index);
+                parent.0.focus(window, cx);
+                scroll_handle.scroll_to_item(parent.1);
             }
             true
         }
@@ -222,14 +184,12 @@ pub(super) fn traversal_wrapper(
     position: usize,
     scroll_handle: &ScrollHandle,
     traversal: &SidebarKeyboardTraversal,
-    parent_focus: &FocusHandle,
-    parent_scroll_index: usize,
-    shell: &WeakEntity<AppShell>,
+    parent: (&FocusHandle, usize),
 ) -> AnyElement {
     let traversal = traversal.clone();
     let scroll_handle = scroll_handle.clone();
-    let parent_focus = parent_focus.clone();
-    let shell = shell.clone();
+    let parent_focus = parent.0.clone();
+    let parent_scroll_index = parent.1;
     div()
         .w_full()
         .on_key_down(move |event, window, cx| {
@@ -240,9 +200,7 @@ pub(super) fn traversal_wrapper(
                 &traversal,
                 position,
                 &scroll_handle,
-                &parent_focus,
-                parent_scroll_index,
-                &shell,
+                (&parent_focus, parent_scroll_index),
             );
         })
         .child(row)

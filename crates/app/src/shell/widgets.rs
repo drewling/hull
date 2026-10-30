@@ -291,6 +291,7 @@ pub(super) fn sidebar(
     inbox_count: crate::decisions::InboxCountState,
     away_status: crate::away_footer::AwayFooterStatus,
     away_busy: bool,
+    away_briefing_available: bool,
     theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
@@ -322,7 +323,7 @@ pub(super) fn sidebar(
         return narrow_sidebar(
             snapshot,
             project_home,
-            (away_status, away_busy),
+            (away_status, away_busy, away_briefing_available),
             theme,
             selection,
             shell,
@@ -429,6 +430,7 @@ pub(super) fn sidebar(
             theme,
             away_status,
             away_busy,
+            away_briefing_available,
             false,
             shell.clone(),
         ));
@@ -445,6 +447,7 @@ fn away_sidebar_row(
     theme: &Theme,
     status: crate::away_footer::AwayFooterStatus,
     busy: bool,
+    has_briefing: bool,
     compact: bool,
     shell: gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
@@ -453,10 +456,17 @@ fn away_sidebar_row(
         status,
         compact,
         busy,
+        has_briefing,
         move |requested, window, cx| {
             let _ = shell.update(cx, |shell, cx| {
                 shell.request_away_mode(*requested, window, cx);
             });
+        },
+        {
+            let shell = shell.clone();
+            move |_, cx| {
+                let _ = shell.update(cx, |shell, cx| shell.open_away_briefing(cx));
+            }
         },
     )
 }
@@ -739,7 +749,7 @@ pub(super) fn inbox_count_is_unknown(count: crate::decisions::InboxCountState) -
 pub(super) fn narrow_sidebar(
     snapshot: &AppSnapshot,
     project_home: Option<&crate::project_home::ProjectHomeModel>,
-    away: (crate::away_footer::AwayFooterStatus, bool),
+    away: (crate::away_footer::AwayFooterStatus, bool, bool),
     theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
@@ -812,6 +822,7 @@ pub(super) fn narrow_sidebar(
             &theme,
             away.0,
             away.1,
+            away.2,
             true,
             shell.clone(),
         ))

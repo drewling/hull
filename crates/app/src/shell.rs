@@ -88,6 +88,15 @@ mod sidebar_overlay_rendering;
 mod sidebar_rendering;
 mod sidebar_rows;
 mod sidebar_tree_state;
+
+fn sidebar_tree_state_path(keymap_path: &std::path::Path) -> std::path::PathBuf {
+    if keymap_path.as_os_str().is_empty() {
+        std::env::temp_dir().join(format!("hull-sidebar-{}.json", std::process::id()))
+    } else {
+        keymap_path.with_file_name("sidebar.json")
+    }
+}
+
 use crate::routines_view::RoutinesView;
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
 use crate::user_model_view::UserModelView;
@@ -323,10 +332,8 @@ impl AppShell {
             .try_global::<sidebar_tree_state::SidebarTreeState>()
             .is_none()
         {
-            let path = cx
-                .global::<KeymapState>()
-                .file_path
-                .with_file_name("sidebar.json");
+            let keymap_path = cx.global::<KeymapState>().file_path.clone();
+            let path = sidebar_tree_state_path(&keymap_path);
             cx.set_global(sidebar_tree_state::SidebarTreeState::load(path));
         }
         let snapshot = launch

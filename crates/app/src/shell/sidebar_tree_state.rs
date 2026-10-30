@@ -32,18 +32,24 @@ impl SidebarTreeState {
     }
 
     pub(super) fn set_open(&mut self, key: String, open: bool) -> Result<(), String> {
-        self.choices.insert(key, open);
+        let choices = {
+            let mut choices = self.choices.clone();
+            choices.insert(key, open);
+            choices
+        };
         // Keep a corrupt or unreadable owner file intact rather than replacing it.
         if let Some(error) = &self.load_error {
             return Err(format!("Couldn't remember sidebar expansion: {error}"));
         }
-        let bytes = serde_json::to_vec_pretty(&self.choices).map_err(|error| error.to_string())?;
+        let bytes = serde_json::to_vec_pretty(&choices).map_err(|error| error.to_string())?;
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
         let pending = self.path.with_extension("json.pending");
         fs::write(&pending, bytes).map_err(|error| error.to_string())?;
-        fs::rename(&pending, &self.path).map_err(|error| error.to_string())
+        fs::rename(&pending, &self.path).map_err(|error| error.to_string())?;
+        self.choices = choices;
+        Ok(())
     }
 }
 
@@ -81,6 +87,6 @@ mod tests {
             std::fs::read(path).expect("preserved file"),
             b"unfinished owner content"
         );
-        assert!(!state.is_open("project-a/seats", true));
+        assert!(state.is_open("project-a/seats", true));
     }
 }

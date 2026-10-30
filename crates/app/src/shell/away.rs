@@ -2,7 +2,7 @@ use gpui::{Context, FontWeight, IntoElement, Window, div, prelude::*, px};
 use gpui_component::button::Button;
 use hull_core::{
     AwayInterval, AwayIntervalId, AwayPolicy, BriefingCursor, BriefingItem, BriefingKind,
-    PresenceMode, SetPresenceInput,
+    EventCursor, PresenceMode, SetPresenceInput,
 };
 use hull_runtime::DecisionReadContext;
 
@@ -28,6 +28,9 @@ pub(super) struct AwayUiState {
     next: Option<BriefingCursor>,
     page_loading: bool,
     briefing_error: Option<String>,
+    open_after_return: bool,
+    snapshot_high_water: Option<(AwayIntervalId, EventCursor)>,
+    seen_snapshot: Option<(AwayIntervalId, EventCursor)>,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -44,6 +47,14 @@ enum ReturnedIntervalState {
     Unchecked,
     Loading,
     Checked,
+}
+
+fn has_unseen_return_activity(
+    snapshot: (AwayIntervalId, EventCursor),
+    seen_snapshot: Option<(AwayIntervalId, EventCursor)>,
+    has_activity: bool,
+) -> bool {
+    has_activity && seen_snapshot != Some(snapshot)
 }
 
 impl AwayUiState {
@@ -70,6 +81,21 @@ impl AppShell {
 
     pub(crate) fn away_footer_busy(&self) -> bool {
         self.away.presence_work != PresenceWorkState::Idle
+    }
+
+    pub(crate) fn away_briefing_available(&self) -> bool {
+        self.away.interval.is_some()
+            || self.away.returned_interval == ReturnedIntervalState::Checked
+                && self.away.briefing_error.is_some()
+    }
+
+    pub(crate) fn open_away_briefing(&mut self, cx: &mut Context<Self>) {
+        self.set_destination(AppDestination::AwayBriefing, cx);
+        if self.away.interval.is_none()
+            && self.away.returned_interval != ReturnedIntervalState::Loading
+        {
+            self.retry_away_briefing(cx);
+        }
     }
 
     pub(crate) fn initialize_away(&mut self, cx: &mut Context<Self>) {
@@ -153,7 +179,7 @@ impl AppShell {
                     ));
                 }
                 if requested_mode == PresenceMode::Present && succeeded {
-                    shell.set_destination(AppDestination::AwayBriefing, cx);
+                    shell.away.open_after_return = true;
                 }
                 shell.away.presence_work = PresenceWorkState::LoadingPolicy;
                 Self::fetch_away_policy(data.clone(), true, cx);
@@ -183,6 +209,7 @@ impl AppShell {
                             shell.away.context = None;
                             shell.away.items.clear();
                             shell.away.next = None;
+                            shell.away.snapshot_high_water = None;
                             shell.load_latest_returned_interval(data.clone(), cx);
                         } else if !is_present {
                             shell.away.interval = None;
@@ -217,9 +244,6 @@ impl AppShell {
                 match result {
                     Ok(Some(interval)) => {
                         shell.away.interval = Some(interval.clone());
-                        if shell.destination == AppDestination::ProjectHome {
-                            shell.set_destination(AppDestination::AwayBriefing, cx);
-                        }
                         shell.load_away_briefing(data.clone(), interval.id, None, false, cx);
                     }
                     Ok(None) => {
@@ -227,6 +251,7 @@ impl AppShell {
                         shell.away.context = None;
                         shell.away.items.clear();
                         shell.away.next = None;
+                        shell.away.open_after_return = false;
                     }
                     Err(error) => {
                         shell.away.interval = None;
@@ -276,15 +301,30 @@ impl AppShell {
                 shell.away.page_loading = false;
                 match result {
                     Ok((context, page)) => {
+                        let snapshot = (page.interval, page.high_water);
+                        let has_activity = !page.items.is_empty() || page.next.is_some();
                         if let Some(context) = context {
                             shell.away.context = Some(context);
                         }
                         if !append {
                             shell.away.items.clear();
+                            shell.away.snapshot_high_water = Some(snapshot);
                         }
                         shell.away.items.extend(page.items);
                         shell.away.next = page.next;
                         shell.away.briefing_error = None;
+                        if shell.away.open_after_return {
+                            if has_unseen_return_activity(
+                                snapshot,
+                                shell.away.seen_snapshot,
+                                has_activity,
+                            ) {
+                                shell.set_destination(AppDestination::AwayBriefing, cx);
+                            }
+                            if has_activity || !append {
+                                shell.away.open_after_return = false;
+                            }
+                        }
                     }
                     Err(error) => {
                         shell.away.briefing_error = Some(format!(
@@ -432,6 +472,20 @@ impl AppShell {
                 ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_unseen_return_activity;
+    use hull_core::{AwayIntervalId, EventCursor};
+
+    #[test]
+    fn only_unseen_activity_opens_after_return() {
+        let snapshot = (AwayIntervalId::new(), EventCursor::new(7));
+        assert!(has_unseen_return_activity(snapshot, None, true));
+        assert!(!has_unseen_return_activity(snapshot, Some(snapshot), true));
+        assert!(!has_unseen_return_activity(snapshot, None, false));
     }
 }
 
