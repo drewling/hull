@@ -3,16 +3,18 @@ use gpui::{
     div, prelude::*, px,
 };
 use gpui_component::{
+    IconName,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
+    kbd::Kbd,
     tooltip::Tooltip,
 };
 
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
     theme::{
-        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, LABEL_SIZE, META_SIZE, PAGE_TITLE_SIZE,
-        SHORTCUT_ROW_HEIGHT, Theme, spacing,
+        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
+        SHORTCUT_ROW_HEIGHT, TITLE_SIZE, Theme, spacing,
     },
 };
 use std::process::Command;
@@ -518,7 +520,7 @@ impl Render for ShortcutsView {
                             .tab_stop(true)
                             .flex()
                             .flex_col()
-                            .gap(px(spacing::MD))
+                            .gap(px(spacing::LG))
                             .children(groups),
                     )
                     .when(keymap.customized(), |page| {
@@ -565,6 +567,11 @@ fn render_shortcut_groups(
             Some(ShortcutEdit::Conflict { display, .. }) => display.clone(),
             _ => current_display.clone(),
         };
+        let chord = match &edit {
+            Some(ShortcutEdit::Conflict { chord, .. }) => Some(chord.as_str()),
+            _ => keymap.chord(binding.id),
+        };
+        let keystroke = chord.and_then(|chord| Keystroke::parse(chord).ok());
         let matching_conflict = conflicts
             .iter()
             .find(|(first, second)| *first == binding.id || *second == binding.id)
@@ -590,6 +597,7 @@ fn render_shortcut_groups(
                 ShortcutRow {
                     binding,
                     display,
+                    keystroke,
                     conflict: matching_conflict,
                     edit,
                     selected: view.selected == Some(binding.id),
@@ -625,35 +633,54 @@ fn render_shortcut_header(
 ) -> impl IntoElement {
     div()
         .flex()
-        .items_start()
-        .justify_between()
-        .gap(px(spacing::MD))
+        .flex_col()
+        .gap(px(spacing::LG))
+        .child(
+            div()
+                .text_size(px(PAGE_TITLE_SIZE))
+                .line_height(px(PAGE_TITLE_LINE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.text)
+                .child("Settings"),
+        )
         .child(
             div()
                 .flex()
-                .flex_col()
-                .gap(px(spacing::ICON_GAP))
+                .items_start()
+                .justify_between()
+                .gap(px(spacing::MD))
                 .child(
                     div()
-                        .text_size(px(PAGE_TITLE_SIZE))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .child("Shortcuts"),
+                        .flex()
+                        .flex_col()
+                        .gap(px(spacing::XXS))
+                        .child(
+                            div()
+                                .text_size(px(TITLE_SIZE))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(theme.text)
+                                .child("Shortcuts"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(BODY_SIZE))
+                                .text_color(theme.text_muted)
+                                .child("Select a shortcut, then press the new keys."),
+                        ),
                 )
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Click a shortcut, then press the new keys."),
-                ),
+                .when(show_open_file, |header| {
+                    header.child(open_keymap_file_button(cx, "open-keymap-file"))
+                }),
         )
-        .when(show_open_file, |header| {
-            header.child(
-                Button::new("open-keymap-file")
-                    .label("Open keymap file")
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| this.reveal_keymap_file(cx))),
-            )
-        })
+}
+
+fn open_keymap_file_button(cx: &mut Context<ShortcutsView>, id: &'static str) -> impl IntoElement {
+    Button::new(id)
+        .icon(IconName::FileText)
+        .label("Open keymap file")
+        .tooltip("Reveal the keymap file")
+        .ghost()
+        .on_click(cx.listener(|this, _, _, cx| this.reveal_keymap_file(cx)))
 }
 
 fn render_keymap_file_error(
@@ -673,12 +700,7 @@ fn render_keymap_file_error(
         .child(format!(
             "Your keymap file has an error on line {line}. Hull is using the default shortcuts."
         ))
-        .child(
-            Button::new("open-keymap-file-error")
-                .label("Open keymap file")
-                .ghost()
-                .on_click(cx.listener(|this, _, _, cx| this.reveal_keymap_file(cx))),
-        )
+        .child(open_keymap_file_button(cx, "open-keymap-file-error"))
 }
 
 fn render_shortcut_filter(
@@ -776,12 +798,12 @@ fn render_group(title: &str, rows: Vec<gpui::AnyElement>, theme: &Theme) -> gpui
     div()
         .flex()
         .flex_col()
-        .gap(px(spacing::MD))
+        .gap(px(spacing::XS))
         .child(
             div()
-                .text_size(px(LABEL_SIZE))
+                .text_size(px(META_SIZE))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(theme.text)
+                .text_color(theme.text_muted)
                 .child(title.to_owned()),
         )
         .child(div().border_1().border_color(theme.border).children(rows))
@@ -790,6 +812,7 @@ fn render_group(title: &str, rows: Vec<gpui::AnyElement>, theme: &Theme) -> gpui
 struct ShortcutRow<'a> {
     binding: &'static ActionBinding,
     display: String,
+    keystroke: Option<Keystroke>,
     conflict: Option<(ActionId, ActionId)>,
     edit: Option<ShortcutEdit>,
     selected: bool,
@@ -809,6 +832,7 @@ fn render_row(
     let ShortcutRow {
         binding,
         display,
+        keystroke,
         conflict,
         edit,
         selected,
@@ -890,6 +914,7 @@ fn render_row(
         ShortcutRow {
             binding,
             display,
+            keystroke,
             conflict,
             edit,
             selected,
@@ -953,6 +978,7 @@ fn render_row_actions(
     result = result.child(render_shortcut_chip(
         row.binding,
         row.display,
+        row.keystroke,
         recording,
         theme,
         weak,
@@ -1037,16 +1063,13 @@ fn render_conflict_detail(
 fn render_shortcut_chip(
     binding: &ActionBinding,
     display: String,
+    keystroke: Option<Keystroke>,
     recording: bool,
     theme: &Theme,
     weak: &gpui::WeakEntity<ShortcutsView>,
 ) -> impl IntoElement {
     let id = binding.id;
-    let label = if recording {
-        "Type shortcut".to_owned()
-    } else {
-        display
-    };
+    let label = recording.then_some("Type shortcut");
     let click = {
         let weak = (*weak).clone();
         move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut gpui::App| {
@@ -1054,7 +1077,19 @@ fn render_shortcut_chip(
         }
     };
     let button = Button::new(format!("shortcut-chip-{}", binding.id.key()))
-        .label(label)
+        .when_some(label, |button, label| button.label(label))
+        .when_some(
+            keystroke.clone().filter(|_| !recording),
+            |button, stroke| button.child(Kbd::new(stroke)),
+        )
+        .when(keystroke.is_none() && !recording, |button| {
+            button.label(display.clone())
+        })
+        .accessibility_label(if recording {
+            format!("Recording shortcut for {}", binding.label)
+        } else {
+            format!("Change shortcut for {}: {display}", binding.label)
+        })
         .tooltip(format!("Change shortcut for {}", binding.label));
     let button = if recording {
         button.primary().on_click(click)
