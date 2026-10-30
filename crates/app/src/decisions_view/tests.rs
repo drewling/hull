@@ -697,9 +697,9 @@ fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui:
     let mut saw_dictate = false;
     let mut saw_editor = false;
     let mut reached_undo = false;
-    for _ in 0..24 {
+    for tab_step in 0..24 {
         window.simulate_keystrokes("tab");
-        let (focused, is_undo) = window.update(|window, cx| {
+        let (focused, is_undo, focus_target) = window.update(|window, cx| {
             window.draw(cx).clear(cx);
             let view = view.read(cx);
             assert!(!view.detail_open, "Tab changed narrow navigation state");
@@ -707,18 +707,34 @@ fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui:
                 view.notices.toast.is_some(),
                 "Undo expired during traversal"
             );
-            saw_choices |= view.choice_focus_handle.is_focused(window);
-            saw_dictate |= view.voice_focus_handle.is_focused(window);
-            saw_editor |= view.editor.read(cx).focus_handle(cx).is_focused(window);
+            let choices_focused = view.choice_focus_handle.is_focused(window);
+            let dictate_focused = view.voice_focus_handle.is_focused(window);
+            let editor_focused = view.editor.read(cx).focus_handle(cx).is_focused(window);
+            let row_focused = view.row_focus_handle.is_focused(window);
             let is_undo = view.snooze_undo_focus_handle.is_focused(window);
+            saw_choices |= choices_focused;
+            saw_dictate |= dictate_focused;
+            saw_editor |= editor_focused;
+            let focus_target = if is_undo {
+                "Undo"
+            } else if editor_focused {
+                "editor"
+            } else if choices_focused {
+                "choices"
+            } else if row_focused {
+                "row"
+            } else {
+                "other control"
+            };
             (
                 window.focused(cx).expect("Tab retains native focus"),
                 is_undo,
+                focus_target,
             )
         });
         assert!(
             !visited.contains(&focused),
-            "Tab cycled before reaching Undo"
+            "Tab cycled before reaching Undo at step {tab_step}; focused {focus_target}, Undo focus matched: {is_undo}"
         );
         window.simulate_keystrokes("shift-tab");
         window.update(|window, cx| {
