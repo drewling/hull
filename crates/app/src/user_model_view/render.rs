@@ -68,6 +68,14 @@ impl Render for UserModelView {
             crate::theme::effective_appearance(window.appearance()),
             false,
         );
+        let notice = self.notice.as_ref().map(|_| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XS))
+                .child(self.render_notice(&theme))
+                .into_any_element()
+        });
         let content = div()
             .w_full()
             .max_w(px(PROJECT_HOME_MAX_WIDTH))
@@ -78,13 +86,7 @@ impl Render for UserModelView {
             .gap(px(spacing::LG))
             .child(Self::render_header(&theme))
             .child(self.render_control_bar(&theme, window, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XS))
-                    .child(self.render_notice(&theme)),
-            )
+            .children(notice)
             .children(self.render_forget_confirmation(&theme, cx))
             .children(self.render_body(&theme, window, cx));
         div()
@@ -358,10 +360,44 @@ impl UserModelView {
                     "{count} new {} since the last update.",
                     choice_word(new_choices)
                 ))
-            })
-            .when_some(update_reason, |this, reason| {
-                this.child(div().text_color(theme.text_muted).child(reason))
             });
+        let update_button = Button::new("user-model-update")
+            .label(if self.activity == UserModelActivity::Updating {
+                "Updating…"
+            } else {
+                "Update now"
+            })
+            .small()
+            .ghost()
+            .when(update_disabled, |button| button.outline())
+            .tab_stop(false)
+            .disabled(update_disabled)
+            .loading(self.activity == UserModelActivity::Updating)
+            .tooltip(update_reason.unwrap_or("Rebuild the project model from active sources."))
+            .on_click(move |_, _, cx| {
+                let _ = weak.update(cx, |view, cx| {
+                    view.update_user_model(cx);
+                });
+            });
+        let update_control = h_flex()
+            .min_w_0()
+            .max_w(px(320.0))
+            .items_center()
+            .justify_end()
+            .gap(px(spacing::SM))
+            .when_some(update_reason, |this, reason| {
+                this.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .max_w(px(240.0))
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .text_right()
+                        .child(reason),
+                )
+            })
+            .child(update_button);
         setting_row(
             "Model".to_owned(),
             detail,
@@ -378,34 +414,13 @@ impl UserModelView {
                 .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
                     view.handle_update_key(event, window, cx);
                 }))
-                .child(
-                    Button::new("user-model-update")
-                        .label(if self.activity == UserModelActivity::Updating {
-                            "Updating…"
-                        } else {
-                            "Update now"
-                        })
-                        .small()
-                        .ghost()
-                        .tab_stop(false)
-                        .disabled(update_disabled)
-                        .loading(self.activity == UserModelActivity::Updating)
-                        .tooltip(
-                            update_reason
-                                .unwrap_or("Rebuild the project model from active sources."),
-                        )
-                        .on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, |view, cx| {
-                                view.update_user_model(cx);
-                            });
-                        }),
-                ),
+                .child(update_control),
             theme,
         )
     }
 
-    /// One reserved line for the saved or failed notice, so the list below
-    /// does not jump when it appears. The saved notice fades out.
+    /// Saved or failed notice, shown only while it has content. The saved
+    /// notice fades out when it is replaced by the next interaction.
     fn render_notice(&self, theme: &Theme) -> AnyElement {
         let line = div()
             .w_full()
