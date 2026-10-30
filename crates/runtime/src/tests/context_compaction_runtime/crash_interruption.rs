@@ -6,38 +6,41 @@ const CHILD_SEAT: &str = "HULL_TEST_COMPACTION_CRASH_SEAT";
 const CHILD_TASK: &str = "HULL_TEST_COMPACTION_CRASH_TASK";
 const CHILD_RUN: &str = "HULL_TEST_COMPACTION_CRASH_RUN";
 
+async fn run_crash_child_if_requested() {
+    let Some(root) = std::env::var_os(CHILD_ROOT) else {
+        return;
+    };
+    let project: ProjectId =
+        serde_json::from_str(&std::env::var(CHILD_PROJECT).expect("child project id is supplied"))
+            .unwrap();
+    let seat: SeatId =
+        serde_json::from_str(&std::env::var(CHILD_SEAT).expect("child seat id is supplied"))
+            .unwrap();
+    let task: TaskId =
+        serde_json::from_str(&std::env::var(CHILD_TASK).expect("child task id is supplied"))
+            .unwrap();
+    let run: RunId =
+        serde_json::from_str(&std::env::var(CHILD_RUN).expect("child run id is supplied")).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (runtime, _tool_calls, _count_mode) = compaction_runtime_with_tool(
+        Path::new(&root),
+        calls,
+        Arc::new(Mutex::new(Vec::new())),
+        None,
+        None,
+        false,
+    );
+    // Exit without unwinding immediately after publication, before Store admission.
+    *runtime.inner.checkpoint_after_write_hook.lock().unwrap() =
+        Some(Box::new(|| std::process::exit(86)));
+
+    let _ = generate_with_compaction_fixture_for_run(&runtime, project, seat, task, run).await;
+    panic!("child generation returned without reaching the post-write crash point");
+}
+
 #[tokio::test]
 async fn checkpoint_written_before_admission_is_ignored_after_process_restart() {
-    if let Some(root) = std::env::var_os(CHILD_ROOT) {
-        let project: ProjectId = serde_json::from_str(
-            &std::env::var(CHILD_PROJECT).expect("child project id is supplied"),
-        )
-        .unwrap();
-        let seat: SeatId =
-            serde_json::from_str(&std::env::var(CHILD_SEAT).expect("child seat id is supplied"))
-                .unwrap();
-        let task: TaskId =
-            serde_json::from_str(&std::env::var(CHILD_TASK).expect("child task id is supplied"))
-                .unwrap();
-        let run: RunId =
-            serde_json::from_str(&std::env::var(CHILD_RUN).expect("child run id is supplied"))
-                .unwrap();
-        let calls = Arc::new(AtomicUsize::new(0));
-        let (runtime, _tool_calls, _count_mode) = compaction_runtime_with_tool(
-            Path::new(&root),
-            calls,
-            Arc::new(Mutex::new(Vec::new())),
-            None,
-            None,
-            false,
-        );
-        // Exit without unwinding immediately after publication, before Store admission.
-        *runtime.inner.checkpoint_after_write_hook.lock().unwrap() =
-            Some(Box::new(|| std::process::exit(86)));
-
-        let _ = generate_with_compaction_fixture_for_run(&runtime, project, seat, task, run).await;
-        panic!("child generation returned without reaching the post-write crash point");
-    }
+    run_crash_child_if_requested().await;
 
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
