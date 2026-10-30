@@ -186,17 +186,6 @@ impl UserModelView {
                         .child("Loading…"),
                 )
             })
-            .when(self.failed && self.bundle.is_some(), |this| {
-                this.child(
-                    div()
-                        .w_full()
-                        .px(px(spacing::MD))
-                        .py(px(spacing::XS))
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Showing last loaded data."),
-                )
-            })
             .children(self.render_switches(theme, window, cx))
             .child(self.render_update(theme, window, cx))
             .when(self.shows_import_panel(), |this| {
