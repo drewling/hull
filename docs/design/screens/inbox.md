@@ -21,6 +21,10 @@ List on the left, detail on the right at wide widths. Below the compact breakpoi
 
 Question, context and source, Hull's suggestion block (label HULL'S SUGGESTION, proposal, Accept suggestion Enter, Reject X), then CHOOSE AN ANSWER choice rows, then OR ANSWER YOURSELF editor with the primary action at the right, Snooze H beside it. One primary button only. Draft and status stay on switching questions.
 
+## Review links
+
+Planned Slice 05 follow-on, not a shipped capability: an Inbox question may include optional review links alongside who asked, why and what is waiting. The asking seat supplies durable project-root files or Hull-managed artifacts, or HTTP(S) URLs; no scratch worktree paths, arbitrary local paths or other URL schemes. Render each as a named, keyboard-accessible link with its type and destination visible, without fetching or opening it automatically. On activation, validate local targets against the authorized project root or artifact store at open time, including symlinks, and show a clear unavailable error if missing or out of scope. Before opening an external URL, show its destination and ask for confirmation; never execute files as a side effect. Keep the existing answer, draft and continuation flow unchanged. File preview is later. Acceptance: a seat asks for review with one durable file and one URL, the user sees the context and links in the same Inbox question, opens each explicitly with the appropriate checks, then answers and the existing continuation resumes. Restart retains the links. No preview or automatic navigation is implied.
+
 ## States
 
 - **Loading.** Skeleton rows, header and tabs real. "Loading questions…" only as the accessible label.
