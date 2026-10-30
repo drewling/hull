@@ -58,7 +58,22 @@ Annotated crop on real Zeron frames: `~/.jcode/scratch/sbs/chat-running-annotate
 | Error | Keep the partial text and the input. Under the answer, `status_error` line with the cause (existing failure copy) and a ghost Retry. Retry resends the same user message as a new turn, and says so only if the earlier one is known not delivered. For the Uncertain case keep today's no-resend wording and no Retry button. |
 | Copy | User turn: muted Copy icon under the bubble, right aligned. Assistant turn: Copy appears once complete or stopped, not while streaming. Code block: header strip, language label left, Copy icon right, tooltip "Copy", becomes a check and "Copied" for 1.5 s. |
 
-"Stopped" is final copy from product-partner. Every other word already exists.
+“Stopped” is final copy from product-partner. Retry and failure copy is specified below.
+
+## Retry and interrupted turns
+
+Product decision for the streaming follow-on, not a claim that these controls or retry classifications already exist. Keep partial reply and any newer composer draft in every case. Put status under the affected reply and announce changes accessibly. Never infer retry safety from an error string.
+
+| Situation | Copy and action |
+|---|---|
+| A safe automatic retry is actually underway | Show the known reason and real attempt count, for example “Connection interrupted. Retrying (2 of 3)…”. Do not display a count or retry status the Runtime has not supplied. Never auto-retry after a committed turn, cancellation, or uncertain effects. |
+| Retryable failure, with a safe retry established | “Could not complete the reply. Try again.” Show **Retry** on that turn. It sends the same message as a new turn only when the earlier request is known not to have been delivered and there are no uncertain effects. Preserve the current draft. If that safety cannot be established, use the uncertain state instead. |
+| Non-retryable failure | Show the known, safe reason and next step, for example “Could not connect. Check your provider settings.” Do not show Retry until the underlying issue can actually be retried. Do not expose raw provider errors or offer a settings link unless that destination works. |
+| Outcome uncertain | “Could not confirm the reply. This message was not resent.” No Retry or automatic replay. Keep the original message and any partial reply visible so the user can review and choose what to do next. Do not imply the provider did or did not receive it. |
+| User stopped | “Stopped”. Preserve any partial reply and draft. Do not silently resend. If the dispatched outcome is uncertain, show the uncertain explanation rather than claiming cancellation prevented effects. |
+| Slice 10 loop-protection stop | Show the actual stop reason and a separate **Retry** only when the explicit Runtime interrupted-run retry is available for that exact run and is safe. Acknowledging the Inbox item is not retrying. Preserve the prior transcript and distinguish this operation from sending a new Hull chat turn. |
+
+Reference checked 2026-10-30: [OpenAI troubleshooting](https://help.openai.com/en/articles/7996703-troubleshooting-chatgpt-error-messages) suggests Stop then Regenerate for a stuck ChatGPT response. Hull's stricter no-replay rule for uncertain effects follows its own runtime contract, not a claim about ChatGPT.
 
 ## User journey acceptance
 
