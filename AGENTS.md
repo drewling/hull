@@ -36,14 +36,12 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 ### Building
 
 - While iterating, use `cargo check -p <crate>` or one targeted test.
-- Once per PR, just before opening it, run `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate>` through `scripts/cargo-gate` for every crate the PR touches, not only the primary crate. Run `cargo fmt` without the gate.
+- Each seat runs `cargo fmt` and `cargo check -p <crate>` for the crates it changes before handing off. Main-lead owns merging ready changes into the integration branch. At the agreed validation slot, one owner runs `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate>` through `scripts/cargo-gate` for every crate the PR touches, on that exact integrated head. QA owns the native capture of the validated artifact. If a gate fails, name the affected crate and return the fix to its source owner, then rerun the relevant gate and integrated acceptance as needed. Run `cargo fmt` without the gate.
 - Never build or test a branch with no change since its last green run.
 - All worktrees share one target directory, `/Users/light/.hull-target` (set in `.cargo/config.toml`). Do not override it or run `cargo clean`. Binaries are in `/Users/light/.hull-target/{debug,release}/`.
 - On macOS, the workspace compiler wrapper signs `hull` and `hull-app` after every link with a valid Apple Development identity (`com.hull.desktop.dev`, `com.hull.desktop.app`), so Keychain approval survives rebuilds. `HULL_DEV_SIGN_IDENTITY` selects a certificate fingerprint. Without an identity, builds still succeed. Changing the wrapper forces a one-time workspace rebuild, so coordinate that merge with main-lead.
 - If sccache fails in a worktree, prefix the command with `CARGO_BUILD_RUSTC_WRAPPER=` (for example `CARGO_BUILD_RUSTC_WRAPPER= scripts/cargo-gate cargo build --release -p hull-app`). This only skips sccache, the shared target directory stays the same.
 - The task runner kills commands at 600 seconds. Start a long build detached with `nohup`, send its output to a log file, and poll the log.
-
-During integration, each seat runs `cargo fmt` and `cargo check -p <crate>` for the crates it changes before handing off. Main-lead owns merging ready changes into the integration branch. At the agreed validation slot, one owner runs the combined build, strict Clippy, and full tests on that exact integrated head. QA owns the native capture of the validated artifact. If a gate fails, name the affected crate and return the fix to its source owner, then rerun the relevant gate and integrated acceptance as needed.
 
 ### Tests
 
