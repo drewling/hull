@@ -472,7 +472,9 @@ impl SeatView {
         .voice_disabled_reason(
             voice_unavailable.then(|| super::voice::MODEL_MISSING_TOOLTIP.to_owned()),
         )
-        .voice_record_enabled(!voice_unavailable)
+        .voice_record_enabled(crate::voice_controls::voice_record_enabled(
+            voice_unavailable,
+        ))
         .handlers(ComposerPillHandlers {
             voice_record: Some(Rc::new(cx.listener(|this, _, _, cx| {
                 this.begin_voice_capture(cx);

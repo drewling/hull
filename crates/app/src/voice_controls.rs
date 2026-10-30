@@ -22,6 +22,10 @@ pub(crate) enum DictateKeyPhase {
 pub(crate) const HOLD_TO_TALK_THRESHOLD: std::time::Duration =
     std::time::Duration::from_millis(250);
 
+pub(crate) const fn voice_record_enabled(model_missing: bool) -> bool {
+    !model_missing
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum VoiceControlState {
     #[default]
@@ -412,5 +416,11 @@ mod tests {
         ] {
             assert_eq!(voice_toggle_action(state), expected, "{state:?}");
         }
+    }
+
+    #[test]
+    fn missing_voice_model_disables_record_control() {
+        assert!(voice_record_enabled(false));
+        assert!(!voice_record_enabled(true));
     }
 }

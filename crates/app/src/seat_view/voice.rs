@@ -130,7 +130,9 @@ impl SeatView {
     }
 
     pub(super) fn begin_voice_capture(&mut self, cx: &mut Context<Self>) {
-        if self.voice_model_missing {
+        if !crate::voice_controls::voice_record_enabled(self.voice_model_missing) {
+            self.composer_error = Some(MODEL_MISSING_MESSAGE.to_owned());
+            cx.notify();
             return;
         }
         if !matches!(
