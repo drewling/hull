@@ -163,7 +163,7 @@ impl DecisionsView {
             ),
             VoiceState::CancellingStart => (
                 VoiceControlState::Cancelling,
-                Some("Stopping microphone startup…".to_owned()),
+                Some("Cancelling…".to_owned()),
             ),
             VoiceState::Recording { started, .. } => {
                 let seconds = started.elapsed().as_secs().min(MAX_RECORDING.as_secs());
@@ -181,7 +181,7 @@ impl DecisionsView {
             }
             VoiceState::Transcribing { .. } => (
                 VoiceControlState::Transcribing,
-                Some("Transcribing locally…".to_owned()),
+                Some("Transcribing…".to_owned()),
             ),
         }
     }
@@ -193,6 +193,9 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let can_record = self.state.can_answer() && self.editor_decision == self.state.selected;
+        let hold_to_talk_enabled = cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .is_none_or(|preferences| preferences.hold_to_talk);
         let (state, status) = self.answer_voice_control_status();
         let handlers = VoiceControlHandlers {
             record: Some(Rc::new(
@@ -205,33 +208,35 @@ impl DecisionsView {
                 this.cancel_answer_recording(cx);
             }))),
             discard: None,
-            hold_press: Some(Rc::new(cx.listener(|this, _, _, cx| {
-                if cx
-                    .try_global::<crate::voice_preferences::VoicePreferences>()
-                    .is_none_or(|preferences| preferences.hold_to_talk)
-                    && !this.inbox_voice.dictate_pending
-                {
-                    this.inbox_voice.dictate_pending = true;
-                    this.inbox_voice.dictate_generation =
-                        this.inbox_voice.dictate_generation.wrapping_add(1);
-                    let generation = this.inbox_voice.dictate_generation;
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor()
-                            .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
-                            .await;
-                        let _ = this.update(cx, |this, cx| {
-                            if this.inbox_voice.dictate_pending
-                                && this.inbox_voice.dictate_generation == generation
-                            {
-                                this.inbox_voice.dictate_pending = false;
-                                this.inbox_voice.dictate_hold_active = true;
-                                this.record_answer(cx);
-                            }
-                        });
-                    })
-                    .detach();
-                }
-            }))),
+            hold_press: hold_to_talk_enabled.then(|| {
+                Rc::new(cx.listener(|this, _, _, cx| {
+                    if cx
+                        .try_global::<crate::voice_preferences::VoicePreferences>()
+                        .is_none_or(|preferences| preferences.hold_to_talk)
+                        && !this.inbox_voice.dictate_pending
+                    {
+                        this.inbox_voice.dictate_pending = true;
+                        this.inbox_voice.dictate_generation =
+                            this.inbox_voice.dictate_generation.wrapping_add(1);
+                        let generation = this.inbox_voice.dictate_generation;
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor()
+                                .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
+                                .await;
+                            let _ = this.update(cx, |this, cx| {
+                                if this.inbox_voice.dictate_pending
+                                    && this.inbox_voice.dictate_generation == generation
+                                {
+                                    this.inbox_voice.dictate_pending = false;
+                                    this.inbox_voice.dictate_hold_active = true;
+                                    this.record_answer(cx);
+                                }
+                            });
+                        })
+                        .detach();
+                    }
+                }))
+            }),
             hold_release: Some(Rc::new(cx.listener(|this, _, _, cx| {
                 if this.inbox_voice.dictate_pending {
                     this.inbox_voice.dictate_pending = false;
@@ -620,7 +625,7 @@ fn replace_at_selection(
 fn voice_error_message(error: &crate::shell::runtime_data::VoiceTaskError) -> String {
     use crate::shell::runtime_data::VoiceTaskError;
     match error {
-        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelMissing) => "The local voice model is not installed. Install it before recording.".to_owned(),
+        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelMissing) => crate::voice_controls::MODEL_MISSING_MESSAGE.to_owned(),
         VoiceTaskError::Operation(hull_runtime::VoiceOperationError::MicrophoneUnavailable) => "Microphone access or the input device is unavailable. Check system permission and try again.".to_owned(),
         VoiceTaskError::Operation(hull_runtime::VoiceOperationError::Busy) => "Another voice session is already active. Cancel it before recording again.".to_owned(),
         _ => "Voice capture or local transcription failed. Your answer draft is unchanged.".to_owned(),

@@ -12,10 +12,8 @@ use crate::{shell::runtime_data::VoiceTaskError, voice_controls::VoiceControlSta
 const MAX_RECORDING: Duration = Duration::from_secs(30);
 const MONITOR_INTERVAL: Duration = Duration::from_millis(250);
 const MODEL_AVAILABILITY_POLL_INTERVAL: Duration = Duration::from_secs(2);
-const MODEL_MISSING_MESSAGE: &str =
-    "The local voice model is not installed. Install it with `hull voice install`.";
-pub(super) const MODEL_MISSING_TOOLTIP: &str =
-    "No voice model installed. Install it with `hull voice install`.";
+const MODEL_MISSING_MESSAGE: &str = crate::voice_controls::MODEL_MISSING_MESSAGE;
+pub(super) const MODEL_MISSING_TOOLTIP: &str = crate::voice_controls::MODEL_MISSING_TOOLTIP;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum SeatVoiceState {
@@ -85,7 +83,7 @@ impl SeatView {
             ),
             SeatVoiceState::CancellingStart => (
                 VoiceControlState::Cancelling,
-                Some("Stopping microphone startup…".to_owned()),
+                Some("Cancelling…".to_owned()),
             ),
             SeatVoiceState::Recording { started, .. } => {
                 let seconds = started.elapsed().as_secs().min(MAX_RECORDING.as_secs());
@@ -104,7 +102,7 @@ impl SeatView {
             }
             SeatVoiceState::Transcribing { .. } => (
                 VoiceControlState::Transcribing,
-                Some("Transcribing locally…".to_owned()),
+                Some("Transcribing…".to_owned()),
             ),
             SeatVoiceState::Draft => {
                 let edited = self
