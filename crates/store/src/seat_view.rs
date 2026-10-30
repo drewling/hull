@@ -1033,10 +1033,14 @@ struct UsageAccumulator {
     cost_complete: bool,
     status: UsageStatus,
     token_record_count: usize,
-    cache_read_complete: bool,
-    cache_write_complete: bool,
+    cache_completeness: CacheUsageCompleteness,
     cache_write_details: Option<CacheWriteDetails>,
-    cache_write_details_complete: bool,
+}
+
+struct CacheUsageCompleteness {
+    read: bool,
+    write: bool,
+    write_details: bool,
 }
 
 impl UsageAccumulator {
@@ -1050,10 +1054,12 @@ impl UsageAccumulator {
             cost_complete: true,
             status: UsageStatus::ProviderReported,
             token_record_count: 0,
-            cache_read_complete: true,
-            cache_write_complete: true,
+            cache_completeness: CacheUsageCompleteness {
+                read: true,
+                write: true,
+                write_details: true,
+            },
             cache_write_details: None,
-            cache_write_details_complete: true,
         }
     }
 
@@ -1080,7 +1086,7 @@ impl UsageAccumulator {
                         .ok_or(StoreError::MalformedRecord)?,
                 );
             } else {
-                self.cache_read_complete = false;
+                self.cache_completeness.read = false;
             }
             if let Some(cache_write) = tokens.cache_write {
                 let total = self.token_total.cache_write.unwrap_or_default();
@@ -1090,30 +1096,30 @@ impl UsageAccumulator {
                         .ok_or(StoreError::MalformedRecord)?,
                 );
             } else {
-                self.cache_write_complete = false;
+                self.cache_completeness.write = false;
             }
             self.token_record_count += 1;
             self.cache_write_details = match (self.cache_write_details, tokens.cache_write_details)
             {
-                (None, Some(details)) if self.cache_write_details_complete => Some(details),
-                (Some(current), Some(details)) if self.cache_write_details_complete => {
+                (None, Some(details)) if self.cache_completeness.write_details => Some(details),
+                (Some(current), Some(details)) if self.cache_completeness.write_details => {
                     if let Some(total) = add_cache_write_details(current, details)? {
                         Some(total)
                     } else {
-                        self.cache_write_details_complete = false;
+                        self.cache_completeness.write_details = false;
                         None
                     }
                 }
                 _ => {
-                    self.cache_write_details_complete = false;
+                    self.cache_completeness.write_details = false;
                     None
                 }
             };
         } else {
             self.token_complete = false;
-            self.cache_read_complete = false;
-            self.cache_write_complete = false;
-            self.cache_write_details_complete = false;
+            self.cache_completeness.read = false;
+            self.cache_completeness.write = false;
+            self.cache_completeness.write_details = false;
         }
         if let Some(cost) = &record.cost {
             let amount = self
@@ -1136,9 +1142,9 @@ impl UsageAccumulator {
         if self.attempts_with_usage.len() != attempt_count {
             self.token_complete = false;
             self.cost_complete = false;
-            self.cache_read_complete = false;
-            self.cache_write_complete = false;
-            self.cache_write_details_complete = false;
+            self.cache_completeness.read = false;
+            self.cache_completeness.write = false;
+            self.cache_completeness.write_details = false;
         }
         let coverage = |complete| {
             if has_records && complete {
@@ -1160,13 +1166,14 @@ impl UsageAccumulator {
             })
             .collect::<Result<Vec<_>, StoreError>>()?;
         self.token_total.cache_write_details = self
-            .cache_write_details_complete
+            .cache_completeness
+            .write_details
             .then_some(self.cache_write_details)
             .flatten();
-        if !self.cache_read_complete {
+        if !self.cache_completeness.read {
             self.token_total.cache_read = None;
         }
-        if !self.cache_write_complete {
+        if !self.cache_completeness.write {
             self.token_total.cache_write = None;
         }
         if !has_records {
