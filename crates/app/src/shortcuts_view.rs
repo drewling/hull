@@ -902,7 +902,7 @@ fn render_row_description(
     binding: &'static ActionBinding,
     id: ActionId,
     conflict: Option<(ActionId, ActionId)>,
-    pending_conflict: Option<(ActionId, ActionId)>,
+    pending_conflict: Option<ActionId>,
     notice: Option<&str>,
     theme: &Theme,
 ) -> gpui::Div {
