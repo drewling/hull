@@ -15,10 +15,10 @@ use hull_core::ModelScope;
 
 use super::UserModelView;
 use super::interaction::{
-    UserModelActivity, choice_count_label, choice_word, forget_scope_copy,
-    schedule_list_focus_restore,
+    UserModelActivity, choice_count_label, choice_word, forget_scope_copy, model_controls_enabled,
+    model_controls_status, schedule_list_focus_restore,
 };
-use crate::components::{error_state, loading_state};
+use crate::components::loading_state;
 use crate::theme::{
     BODY_SIZE, CONTROL_RADIUS, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE, PROJECT_HOME_MAX_WIDTH,
     SURFACE_RADIUS, Theme, spacing,
@@ -183,14 +183,27 @@ impl UserModelView {
     }
 
     fn render_reload_error(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        error_state(
-            "user-model-reload-retry",
-            "Couldn't load what Hull has learned.",
-            self.loading,
-            cx.listener(|view, _, _, cx| view.reload(cx)),
-            theme,
-        )
-        .into_any_element()
+        h_flex()
+            .w_full()
+            .items_center()
+            .gap(px(spacing::SM))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_color(theme.status_error)
+                    .child("Couldn't load what Hull has learned."),
+            )
+            .child(
+                Button::new("user-model-reload-retry")
+                    .label("Retry")
+                    .small()
+                    .outline()
+                    .tab_stop(true)
+                    .disabled(self.loading)
+                    .on_click(cx.listener(|view, _, _, cx| view.reload(cx))),
+            )
+            .into_any_element()
     }
 
     fn render_scope_toggle(
@@ -273,15 +286,21 @@ impl UserModelView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let snapshot = self.bundle.as_ref().map(|bundle| &bundle.snapshot);
-        let disabled = self.activity.is_busy() || snapshot.is_none();
+        let status = model_controls_status(snapshot.is_some(), self.loading, self.failed);
+        let disabled =
+            !model_controls_enabled(snapshot.is_some(), self.loading, self.failed, self.activity);
         let switch = |id: &'static str,
                       label: &'static str,
                       description: &'static str,
-                      checked: bool,
                       learning: bool,
                       focus: &gpui::FocusHandle,
                       cx: &mut Context<Self>| {
             let weak = cx.entity().downgrade();
+            let description = if snapshot.is_some() {
+                status.map_or_else(|| description.to_owned(), str::to_owned)
+            } else {
+                description.to_owned()
+            };
             let control = div()
                 .track_focus(focus)
                 .tab_stop(true)
@@ -290,28 +309,41 @@ impl UserModelView {
                         .border_1()
                         .border_color(theme.focus)
                 })
-                .child(
-                    Switch::new(id)
-                        .checked(checked)
-                        .disabled(disabled)
-                        .tab_stop(false)
-                        .accessibility_label(label)
-                        .on_change(move |_, _, cx| {
-                            let _ = weak.update(cx, |view, cx| {
-                                view.toggle_control(learning, cx);
-                            });
-                        }),
-                );
+                .when_some(snapshot, |this, snapshot| {
+                    this.child(
+                        Switch::new(id)
+                            .checked(if learning {
+                                snapshot.controls.learn_enabled()
+                            } else {
+                                snapshot.controls.use_enabled()
+                            })
+                            .disabled(disabled)
+                            .tab_stop(false)
+                            .accessibility_label(label)
+                            .on_change(move |_, _, cx| {
+                                let _ = weak.update(cx, |view, cx| {
+                                    view.toggle_control(learning, cx);
+                                });
+                            }),
+                    )
+                })
+                .when(snapshot.is_none(), |this| {
+                    let state = status.unwrap_or("Status unavailable");
+                    this.child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .accessibility_label(format!("{label}: {state}"))
+                            .child(state),
+                    )
+                });
             setting_row(label.to_owned(), description, control, theme).into_any_element()
         };
-        let learning = snapshot.is_some_and(|snapshot| snapshot.controls.learn_enabled());
-        let use_model = snapshot.is_some_and(|snapshot| snapshot.controls.use_enabled());
         vec![
             switch(
                 "user-model-learn",
                 "Learn",
                 "Add choices and corrections to what Hull has learned.",
-                learning,
                 true,
                 &self.learn_focus,
                 cx,
@@ -320,7 +352,6 @@ impl UserModelView {
                 "user-model-suggest",
                 "Suggest answers",
                 "Use this model to suggest Inbox answers.",
-                use_model,
                 false,
                 &self.suggest_focus,
                 cx,
@@ -379,6 +410,13 @@ impl UserModelView {
                     view.update_user_model(cx);
                 });
             });
+        let update_button = div()
+            .when(update_disabled, |this| {
+                this.border_1()
+                    .border_color(theme.border_strong)
+                    .rounded(px(CONTROL_RADIUS))
+            })
+            .child(update_button);
         let update_control = h_flex()
             .min_w_0()
             .max_w(px(320.0))

@@ -3,10 +3,10 @@ use super::interaction::{
     ForgetConfirmationKeyAction, UpdateKeyAction, UpdateReadiness, UserModelActivity,
     UserModelTabStop, belief_element_id, belief_escape_target, choice_count_label,
     correction_form_belongs_to_belief, correction_key_action, correction_key_chord,
-    forget_confirmation_key_action, move_belief_selection, next_user_model_tab_stop,
-    schedule_list_focus_restore, selected_belief_action, selected_belief_forget_evidence,
-    toggle_belief_evidence_visibility, toggle_selected_belief_expansion, update_disabled_reason,
-    update_key_action,
+    forget_confirmation_key_action, model_controls_enabled, model_controls_status,
+    move_belief_selection, next_user_model_tab_stop, schedule_list_focus_restore,
+    selected_belief_action, selected_belief_forget_evidence, toggle_belief_evidence_visibility,
+    toggle_selected_belief_expansion, update_disabled_reason, update_key_action,
 };
 use gpui::{FocusHandle, IntoElement, Render, Window, div, prelude::*};
 use hull_core::{ModelDimension, ModelScope};
@@ -237,6 +237,56 @@ fn disabled_update_reason_is_specific_to_scope_controls_and_route() {
         ),
         None
     );
+}
+
+#[test]
+fn learned_controls_do_not_report_unknown_settings_as_off() {
+    assert_eq!(model_controls_status(false, true, false), Some("Loading…"));
+    assert_eq!(model_controls_status(true, true, false), Some("Loading…"));
+    assert_eq!(
+        model_controls_status(false, false, false),
+        Some("Status unavailable")
+    );
+    assert_eq!(
+        model_controls_status(false, false, true),
+        Some("Status unavailable")
+    );
+    assert_eq!(
+        model_controls_status(true, false, true),
+        Some("Showing last loaded data.")
+    );
+    assert_eq!(model_controls_status(true, false, false), None);
+
+    assert!(!model_controls_enabled(
+        true,
+        false,
+        true,
+        UserModelActivity::Idle
+    ));
+    assert!(!model_controls_enabled(
+        false,
+        false,
+        true,
+        UserModelActivity::Idle
+    ));
+    assert!(!model_controls_enabled(
+        true,
+        true,
+        false,
+        UserModelActivity::Idle
+    ));
+    assert!(!model_controls_enabled(
+        true,
+        false,
+        false,
+        UserModelActivity::Mutating
+    ));
+    assert!(model_controls_enabled(
+        true,
+        false,
+        false,
+        UserModelActivity::Idle
+    ));
 }
 
 #[gpui::test]
