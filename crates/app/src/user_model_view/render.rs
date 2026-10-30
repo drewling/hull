@@ -10,7 +10,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::switch::Switch;
-use gpui_component::{Disableable, IconName, Selectable, Sizable, h_flex};
+use gpui_component::{Disableable, Selectable, Sizable, h_flex};
 use hull_core::ModelScope;
 
 use super::UserModelView;
@@ -269,7 +269,7 @@ impl UserModelView {
         theme: &Theme,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Vec<AnyElement> {
         let snapshot = self.bundle.as_ref().map(|bundle| &bundle.snapshot);
         let disabled = self.activity.is_busy() || snapshot.is_none();
         let switch = |id: &'static str,

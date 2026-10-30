@@ -428,7 +428,7 @@ impl UserModelView {
                             )
                             .child(
                                 div()
-                                    .shrink_0()
+                                    .flex_shrink_0()
                                     .text_size(px(META_SIZE))
                                     .text_color(theme.text_faint)
                                     .whitespace_nowrap()
