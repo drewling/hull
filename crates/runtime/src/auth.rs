@@ -170,6 +170,8 @@ pub enum AuthError {
     ProfileNotConfigured,
     #[error("provider authentication metadata is invalid")]
     InvalidMetadata,
+    #[error("provider settings changed during sign-in; review the selected route")]
+    CredentialChanged,
     #[error("provider authentication metadata is invalid")]
     InvalidMetadataJson(#[source] serde_json::Error),
     #[error("provider authentication metadata is invalid")]
@@ -284,6 +286,8 @@ fn set_credential(
     route_profile: &str,
     credential_ref: &CredentialRef,
 ) -> Result<(), AuthError> {
+    let _lock = crate::provider_connection::lock_provider_routes(data_dir)
+        .map_err(AuthError::MetadataIoCause)?;
     let key = profile_key(route_profile)?.to_owned();
     let mut metadata = read_metadata(data_dir)?;
     metadata.profiles.insert(
@@ -323,38 +327,39 @@ fn set_credential(
     write_result
 }
 
-async fn set_credential_async(
+fn set_credential_if_unchanged(
     data_dir: &Path,
     provider: AuthProvider,
     route_profile: &str,
+    expected: Option<&CredentialRef>,
     credential_ref: &CredentialRef,
 ) -> Result<(), AuthError> {
-    let data_dir = data_dir.to_owned();
-    let route_profile = route_profile.to_owned();
-    let credential_ref = credential_ref.as_str().to_owned();
-    metadata_worker(move || {
-        let credential_ref = CredentialRef::from(credential_ref.as_str());
-        set_credential(&data_dir, provider, &route_profile, &credential_ref)
-    })
-    .await
-}
-
-fn remove_credential(
-    data_dir: &Path,
-    provider: AuthProvider,
-    route_profile: &str,
-) -> Result<(), AuthError> {
+    let _lock = crate::provider_connection::lock_provider_routes(data_dir)
+        .map_err(AuthError::MetadataIoCause)?;
     let key = profile_key(route_profile)?.to_owned();
     let mut metadata = read_metadata(data_dir)?;
-    if metadata
-        .profiles
-        .get(&key)
-        .is_some_and(|profile| profile.provider != provider.key())
-    {
-        return Err(AuthError::InvalidMetadata);
+    let matches_expected = match (metadata.profiles.get(&key), expected) {
+        (None, None) => true,
+        (Some(profile), Some(expected)) => {
+            profile.provider == provider.key() && profile.credential_ref == expected.as_str()
+        }
+        _ => false,
+    };
+    if !matches_expected {
+        return Err(AuthError::CredentialChanged);
     }
-    metadata.profiles.remove(&key);
-    let bytes = serde_json::to_vec(&metadata).map_err(AuthError::SerializeMetadata)?;
+    metadata.profiles.insert(
+        key,
+        AuthProfile {
+            provider: provider.key().to_owned(),
+            credential_ref: credential_ref.as_str().to_owned(),
+        },
+    );
+    write_metadata(data_dir, &metadata)
+}
+
+fn write_metadata(data_dir: &Path, metadata: &AuthMetadata) -> Result<(), AuthError> {
+    let bytes = serde_json::to_vec(metadata).map_err(AuthError::SerializeMetadata)?;
     fs::create_dir_all(data_dir).map_err(AuthError::MetadataIoCause)?;
     let destination = metadata_path(data_dir);
     let temporary = data_dir.join(format!(
@@ -383,6 +388,64 @@ fn remove_credential(
     result
 }
 
+async fn set_credential_async(
+    data_dir: &Path,
+    provider: AuthProvider,
+    route_profile: &str,
+    credential_ref: &CredentialRef,
+) -> Result<(), AuthError> {
+    let data_dir = data_dir.to_owned();
+    let route_profile = route_profile.to_owned();
+    let credential_ref = credential_ref.as_str().to_owned();
+    metadata_worker(move || {
+        let credential_ref = CredentialRef::from(credential_ref.as_str());
+        set_credential(&data_dir, provider, &route_profile, &credential_ref)
+    })
+    .await
+}
+
+async fn set_credential_if_unchanged_async(
+    data_dir: &Path,
+    provider: AuthProvider,
+    route_profile: &str,
+    expected: Option<CredentialRef>,
+    credential_ref: &CredentialRef,
+) -> Result<(), AuthError> {
+    let data_dir = data_dir.to_owned();
+    let route_profile = route_profile.to_owned();
+    let credential_ref = credential_ref.as_str().to_owned();
+    metadata_worker(move || {
+        let credential_ref = CredentialRef::from(credential_ref.as_str());
+        set_credential_if_unchanged(
+            &data_dir,
+            provider,
+            &route_profile,
+            expected.as_ref(),
+            &credential_ref,
+        )
+    })
+    .await
+}
+
+fn remove_credential(
+    data_dir: &Path,
+    provider: AuthProvider,
+    route_profile: &str,
+    expected: &CredentialRef,
+) -> Result<(), AuthError> {
+    let _lock = crate::provider_connection::lock_provider_routes(data_dir)
+        .map_err(AuthError::MetadataIoCause)?;
+    let key = profile_key(route_profile)?.to_owned();
+    let mut metadata = read_metadata(data_dir)?;
+    if !metadata.profiles.get(&key).is_some_and(|profile| {
+        profile.provider == provider.key() && profile.credential_ref == expected.as_str()
+    }) {
+        return Err(AuthError::CredentialChanged);
+    }
+    metadata.profiles.remove(&key);
+    write_metadata(data_dir, &metadata)
+}
+
 async fn remove_credential_async(
     data_dir: &Path,
     provider: AuthProvider,
@@ -390,7 +453,9 @@ async fn remove_credential_async(
 ) -> Result<(), AuthError> {
     let data_dir = data_dir.to_owned();
     let route_profile = route_profile.to_owned();
-    metadata_worker(move || remove_credential(&data_dir, provider, &route_profile)).await
+    let credential_ref = credential_ref.to_owned();
+    metadata_worker(move || remove_credential(&data_dir, provider, &route_profile, &credential_ref))
+        .await
 }
 
 /// Run the provider-owned OAuth browser flow, then atomically bind the resulting reference to a
@@ -440,7 +505,18 @@ pub async fn login(
             reference
         }
     };
-    set_credential_async(data_dir, provider, route_profile, &credential).await
+    match set_credential_if_unchanged_async(
+        data_dir,
+        provider,
+        route_profile,
+        existing,
+        &credential,
+    )
+    .await
+    {
+        Ok(()) => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 /// Read local session expiry without refreshing or printing account/token data.
@@ -653,6 +729,7 @@ mod tests {
         classify_lookup_error, credential_for, credential_for_async, metadata_worker,
         observe_oauth_profile_credentials, open_browser_with, parse_args, read_metadata,
         remove_credential_async, session_state, set_credential, set_credential_async,
+        set_credential_if_unchanged,
     };
     use hull_providers::CredentialRef;
 
@@ -804,6 +881,45 @@ mod tests {
         let text = String::from_utf8(bytes).unwrap();
         assert!(!text.contains("access_token"));
         assert!(!text.contains("refresh_token"));
+    }
+
+    #[test]
+    fn stale_oauth_completion_cannot_replace_a_newer_route_reference() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = CredentialRef::from("first-reference");
+        let newer = CredentialRef::from("newer-reference");
+        let stale_completion = CredentialRef::from("stale-completion-reference");
+        let other_profile = CredentialRef::from("other-profile-reference");
+        set_credential(directory.path(), AuthProvider::OpenAi, "route-a", &newer).unwrap();
+        set_credential(
+            directory.path(),
+            AuthProvider::Anthropic,
+            "route-b",
+            &other_profile,
+        )
+        .unwrap();
+
+        let result = set_credential_if_unchanged(
+            directory.path(),
+            AuthProvider::OpenAi,
+            "route-a",
+            Some(&first),
+            &stale_completion,
+        );
+
+        assert!(matches!(result, Err(AuthError::CredentialChanged)));
+        assert_eq!(
+            credential_for(directory.path(), AuthProvider::OpenAi, "route-a")
+                .unwrap()
+                .as_ref(),
+            Some(&newer)
+        );
+        assert_eq!(
+            credential_for(directory.path(), AuthProvider::Anthropic, "route-b")
+                .unwrap()
+                .as_ref(),
+            Some(&other_profile)
+        );
     }
 
     #[test]
