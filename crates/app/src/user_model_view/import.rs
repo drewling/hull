@@ -34,6 +34,59 @@ pub(super) struct ImportPanelState {
 }
 
 impl UserModelView {
+    pub(super) fn import_action_disabled(&self) -> bool {
+        self.activity.is_busy() || self.import_panel.loading || self.import_panel.picker_open
+    }
+
+    pub(super) fn render_import_action(
+        &self,
+        id: &'static str,
+        label: String,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let disabled = self.import_action_disabled();
+        let open = cx.entity().downgrade();
+        let mut control = div().rounded(px(CONTROL_RADIUS)).border_1().border_color(
+            if !disabled && self.import_focus.is_focused(window) {
+                theme.focus
+            } else {
+                gpui::transparent_black().into()
+            },
+        );
+        if disabled {
+            // The explicit FocusHandle carries its own tab-stop setting, so a
+            // div-level `.tab_stop(false)` cannot disable that tracked handle.
+            // Leave it untracked while the action cannot be activated.
+            control = control.tab_stop(false);
+        } else {
+            control = control
+                .track_focus(&self.import_focus)
+                .tab_stop(true)
+                .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") && !event.is_held {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        view.open_import_picker(cx);
+                    }
+                }));
+        }
+        let control = control.child(
+            Button::new(id)
+                .label(label)
+                .small()
+                .ghost()
+                .tab_stop(false)
+                .disabled(disabled)
+                .loading(self.import_panel.loading || self.import_panel.picker_open)
+                .on_click(move |_, _, cx| {
+                    let _ = open.update(cx, UserModelView::open_import_picker);
+                }),
+        );
+        control
+    }
+
     pub(super) fn open_import_picker(&mut self, cx: &mut Context<Self>) {
         if self.activity.is_busy() || self.import_panel.loading || self.import_panel.picker_open {
             return;
@@ -232,49 +285,18 @@ impl UserModelView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let weak = cx.entity().downgrade();
-        let open = weak.clone();
-        let control = div()
-            .track_focus(&self.import_focus)
-            .tab_stop(true)
-            .rounded(px(CONTROL_RADIUS))
-            .border_1()
-            .border_color(if self.import_focus.is_focused(window) {
-                theme.focus
-            } else {
-                gpui::transparent_black().into()
-            })
-            .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
-                if matches!(event.keystroke.key.as_str(), "enter" | "space") && !event.is_held {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    view.open_import_picker(cx);
-                }
-            }))
-            .child(
-                Button::new("user-model-import-open")
-                    .label(
-                        if self.import_panel.preview.is_some()
-                            || !self.import_panel.paths.is_empty()
-                        {
-                            "Choose files…"
-                        } else {
-                            "Import decisions…"
-                        },
-                    )
-                    .small()
-                    .ghost()
-                    .tab_stop(false)
-                    .disabled(
-                        self.activity.is_busy()
-                            || self.import_panel.loading
-                            || self.import_panel.picker_open,
-                    )
-                    .loading(self.import_panel.loading || self.import_panel.picker_open)
-                    .on_click(move |_, _, cx| {
-                        let _ = open.update(cx, UserModelView::open_import_picker);
-                    }),
-            );
+        let label = if self.import_panel.preview.is_some() || !self.import_panel.paths.is_empty() {
+            "Choose files…"
+        } else {
+            "Import decisions…"
+        };
+        let control = self.render_import_action(
+            "user-model-import-open",
+            label.to_owned(),
+            theme,
+            window,
+            cx,
+        );
         let mut section = div().w_full().flex().flex_col().child(setting_row(
             "Import decisions".to_owned(),
             "Preview stays on this device until you adopt selected decisions.",
