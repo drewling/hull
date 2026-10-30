@@ -4,8 +4,9 @@ use super::{
     RecoverySnapshot, RunContext, RunId, RunRecord, RunState, Store, StoreError, Timestamp,
     append_event, current_cursor, load_run_context, load_unsettled_effects, next_aggregate_version,
     parse_attempt_state, parse_id, parse_run_state, payload_hash, pending_queue_item_id,
-    replay_receipt, run_state_text, save_receipt, start_attempt_in_transaction, validate_fence,
-    validate_run_attempt_fence, validate_run_recovery_fence, validate_run_terminal_fence,
+    replay_receipt, run_state_text, save_receipt, start_attempt_in_transaction,
+    validate_completed_outcome_attempt_fence, validate_fence, validate_run_attempt_fence,
+    validate_run_recovery_fence, validate_run_terminal_fence,
     validate_unblocked_pending_obligation,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -243,7 +244,18 @@ impl Store {
             if recovery_authorized {
                 let _ = validate_run_recovery_fence(&transaction, run, Some(attempt), fence)?;
             } else {
-                let _ = validate_run_attempt_fence(&transaction, run, attempt, fence)?;
+                match validate_run_attempt_fence(&transaction, run, attempt, fence) {
+                    Ok(_) => {}
+                    Err(StoreError::WrongOwner) if state != AttemptState::Running => {
+                        let _ = validate_completed_outcome_attempt_fence(
+                            &transaction,
+                            run,
+                            attempt,
+                            fence,
+                        )?;
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             let context = load_run_context(&transaction, run)?;
             let current: Option<(String, String, i64)> = transaction
@@ -329,7 +341,9 @@ impl Store {
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
                 return Ok(receipt);
             }
-            let (_, handed_off_source) = validate_run_attempt_fence(&transaction, run, attempt, fence)?;
+            let closed_source = super::run_state::validate_cancel_run_attempt_fence(
+                &transaction, run, attempt, fence,
+            )?;
             let attempt_row: Option<(String, String, i64)> = transaction
                 .query_row(
                     "SELECT state,owner_seat,owner_generation FROM attempts WHERE run_id=?1 AND attempt_id=?2",
@@ -351,7 +365,7 @@ impl Store {
             {
                 return Err(StoreError::InvalidTransition);
             }
-            if handed_off_source {
+            if closed_source {
                 let another_running_attempt: bool = transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND attempt_id!=?2 AND state='running')",
                     params![run.to_string(), attempt.to_string()],
