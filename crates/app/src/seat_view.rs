@@ -117,6 +117,7 @@ pub(crate) struct SeatView {
     model_picker: Entity<crate::shell::runtime_data::model_picker::ModelPicker>,
     composer_sending: bool,
     voice_state: voice::SeatVoiceState,
+    voice_model_missing: bool,
     dictate_key_phase: crate::voice_controls::DictateKeyPhase,
     dictate_key_generation: u64,
     voice_attempt: u64,
@@ -313,6 +314,7 @@ impl SeatView {
             model_picker,
             composer_sending: false,
             voice_state: voice::SeatVoiceState::Idle,
+            voice_model_missing: false,
             dictate_key_phase: crate::voice_controls::DictateKeyPhase::Idle,
             dictate_key_generation: 0,
             voice_attempt: 0,
@@ -858,51 +860,58 @@ impl SeatView {
                 if this.target != target {
                     return;
                 }
-                this.composer_sending = false;
-                match result {
-                    Ok(crate::shell::runtime_data::SeatMessageResult::LocalNotice(notice)) => {
-                        this.composer_notice = Some(notice);
-                    }
-                    Ok(crate::shell::runtime_data::SeatMessageResult::Started(started)) => {
-                        let editor = this.editor.clone();
-                        let window_handle = this.window_handle;
-                        let _ = window_handle.update(cx, |_, window, cx| {
-                            editor.update(cx, |editor, editor_cx| {
-                                editor.set_value(String::new(), window, editor_cx);
-                            });
-                        });
-                        this.attach_started_run(started, cx);
-                    }
-                    Ok(crate::shell::runtime_data::SeatMessageResult::Compacted) => {
-                        let editor = this.editor.clone();
-                        let window_handle = this.window_handle;
-                        let _ = window_handle.update(cx, |_, window, cx| {
-                            editor.update(cx, |editor, editor_cx| {
-                                editor.set_value(String::new(), window, editor_cx);
-                            });
-                        });
-                        this.composer_notice = Some(
-                            "Context compacted. Future responses will use the saved summary."
-                                .to_owned(),
-                        );
-                    }
-                    Ok(crate::shell::runtime_data::SeatMessageResult::Held) => {
-                        let editor = this.editor.clone();
-                        let window_handle = this.window_handle;
-                        let _ = window_handle.update(cx, |_, window, cx| {
-                            editor.update(cx, |editor, editor_cx| {
-                                editor.set_value(String::new(), window, editor_cx);
-                            });
-                        });
-                        this.composer_error =
-                            Some("Message saved and waiting for delivery to resume.".to_owned());
-                    }
-                    Err(error) => this.composer_error = Some(error),
-                }
-                cx.notify();
+                this.apply_send_result(result, cx);
             });
         }));
         cx.notify();
+    }
+
+    fn apply_send_result(
+        &mut self,
+        result: Result<crate::shell::runtime_data::SeatMessageResult, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.composer_sending = false;
+        match result {
+            Ok(crate::shell::runtime_data::SeatMessageResult::LocalNotice(notice)) => {
+                self.composer_notice = Some(notice);
+            }
+            Ok(crate::shell::runtime_data::SeatMessageResult::Started(started)) => {
+                self.clear_sent_editor(cx);
+                self.attach_started_run(started, cx);
+            }
+            Ok(crate::shell::runtime_data::SeatMessageResult::Compacted) => {
+                self.clear_sent_editor(cx);
+                self.composer_notice = Some(
+                    "Context compacted. Future responses will use the saved summary.".to_owned(),
+                );
+            }
+            Ok(crate::shell::runtime_data::SeatMessageResult::Held) => {
+                self.clear_sent_editor(cx);
+                self.composer_error =
+                    Some("Message saved and waiting for delivery to resume.".to_owned());
+            }
+            Err(error) => self.composer_error = Some(error),
+        }
+        cx.notify();
+    }
+
+    fn clear_sent_editor(&mut self, cx: &mut Context<Self>) {
+        let editor = self.editor.clone();
+        let window_handle = self.window_handle;
+        let _ = window_handle.update(cx, |_, window, cx| {
+            editor.update(cx, |editor, editor_cx| {
+                editor.set_value(String::new(), window, editor_cx);
+            });
+        });
+        self.clear_voice_draft_after_send();
+    }
+
+    fn clear_voice_draft_after_send(&mut self) {
+        self.voice_state = voice::SeatVoiceState::Idle;
+        self.voice_context = None;
+        self.voice_previous_text = None;
+        self.voice_inserted_text = None;
     }
 }
 

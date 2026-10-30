@@ -179,3 +179,71 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
 }
+
+#[gpui::test]
+async fn successful_send_clears_voice_draft_and_allows_dictation_again(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, target, seat) = preview_fixture(root.path(), &executor);
+    let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        SeatHarness(
+            cx.new(|cx| SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx)),
+        )
+    });
+    let view = window.update(|_, cx| harness.read(cx).0.clone());
+
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.update(cx, |editor, editor_cx| {
+                editor.set_value("spoken words", window, editor_cx);
+            });
+            view.composer_sending = true;
+            view.voice_state = crate::seat_view::voice::SeatVoiceState::Draft;
+            view.voice_previous_text = Some("prior draft".to_owned());
+            view.voice_inserted_text = Some("spoken words".to_owned());
+            view.apply_send_result(Err("temporary send failure".to_owned()), cx);
+            assert!(matches!(
+                view.voice_state,
+                crate::seat_view::voice::SeatVoiceState::Draft
+            ));
+            assert_eq!(view.editor.read(cx).value(), "spoken words");
+            assert_eq!(view.voice_previous_text.as_deref(), Some("prior draft"));
+            assert_eq!(view.voice_inserted_text.as_deref(), Some("spoken words"));
+
+            view.composer_sending = true;
+            view.apply_send_result(
+                Ok(crate::shell::runtime_data::SeatMessageResult::Compacted),
+                cx,
+            );
+
+            assert_eq!(view.editor.read(cx).value(), "");
+            assert!(!view.composer_sending);
+            assert!(matches!(
+                view.voice_state,
+                crate::seat_view::voice::SeatVoiceState::Idle
+            ));
+            assert!(view.voice_previous_text.is_none());
+            assert!(view.voice_inserted_text.is_none());
+            assert!(view.voice_context.is_none());
+
+            view.begin_voice_capture(cx);
+            assert!(matches!(
+                view.voice_state,
+                crate::seat_view::voice::SeatVoiceState::Starting
+            ));
+            view.cancel_voice_capture(cx);
+        });
+    });
+
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}

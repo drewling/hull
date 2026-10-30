@@ -205,6 +205,8 @@ pub(crate) struct ComposerPill {
     handlers: ComposerPillHandlers,
     voice_state: VoiceControlState,
     voice_status: Option<String>,
+    voice_disabled_reason: Option<String>,
+    voice_record_enabled: bool,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -257,6 +259,8 @@ impl ComposerPill {
             handlers: ComposerPillHandlers::default(),
             voice_state: VoiceControlState::Hidden,
             voice_status: None,
+            voice_disabled_reason: None,
+            voice_record_enabled: true,
         }
     }
 
@@ -272,6 +276,16 @@ impl ComposerPill {
     ) -> Self {
         self.voice_state = state;
         self.voice_status = status;
+        self
+    }
+
+    pub(crate) fn voice_disabled_reason(mut self, reason: Option<String>) -> Self {
+        self.voice_disabled_reason = reason;
+        self
+    }
+
+    pub(crate) fn voice_record_enabled(mut self, enabled: bool) -> Self {
+        self.voice_record_enabled = enabled;
         self
     }
 
@@ -668,10 +682,10 @@ impl ComposerPill {
             status: (self.voice_state == VoiceControlState::Recording)
                 .then(|| self.voice_status.clone())
                 .flatten(),
-            disabled_reason: None,
+            disabled_reason: self.voice_disabled_reason.clone(),
             shortcut,
             handlers: &handlers,
-            record_enabled: true,
+            record_enabled: self.voice_record_enabled,
             focus_handles: Some(&self.props.focus_handles),
             action_focus: None,
             stop_focus: None,
@@ -714,7 +728,7 @@ impl ComposerPill {
         match self.voice_state {
             VoiceControlState::Hidden | VoiceControlState::Cancelling => {}
             VoiceControlState::Ready | VoiceControlState::Failed => {
-                if self.handlers.voice_record.is_some() {
+                if self.voice_record_enabled && self.handlers.voice_record.is_some() {
                     order.push(self.props.focus_handles.voice.clone());
                 }
             }

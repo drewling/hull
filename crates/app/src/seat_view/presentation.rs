@@ -406,6 +406,7 @@ impl SeatView {
         let recovery_notice = self.recovery_notice(cx);
         self.sync_recovery_focus(recovery_notice.as_ref(), window, cx);
         let (voice_state, voice_status) = self.voice_presentation(cx);
+        let voice_unavailable = self.voice_model_missing;
         self.model_picker.update(cx, |picker, cx| {
             picker.set_target(self.data.clone(), Some(self.target.seat), cx);
         });
@@ -468,6 +469,10 @@ impl SeatView {
             focus_mode: ComposerFocusMode::Inline,
         })
         .voice_controls(voice_state, voice_status)
+        .voice_disabled_reason(
+            voice_unavailable.then(|| super::voice::MODEL_MISSING_TOOLTIP.to_owned()),
+        )
+        .voice_record_enabled(!voice_unavailable)
         .handlers(ComposerPillHandlers {
             voice_record: Some(Rc::new(cx.listener(|this, _, _, cx| {
                 this.begin_voice_capture(cx);
