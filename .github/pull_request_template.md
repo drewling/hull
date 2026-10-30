@@ -15,7 +15,7 @@ Which ia.md job this serves and the reference pattern it follows.
 In a few lines: what you compared against, what awkward cases you tried (long text, empty, error, small window, light and dark), and what you fixed because of it. See the polish bar in AGENTS.md.
 
 ## Checked
-- [ ] clippy -D warnings and tests on touched crates (fmt is the only CI)
+- [ ] Clippy and tests on touched crates (pending until the combined validation run; add its result here when complete. Fmt is the only CI.)
 - [ ] Slice PROGRESS.md updated
 
 <details><summary>Details for reviewers</summary>
