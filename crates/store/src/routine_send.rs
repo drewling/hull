@@ -1867,7 +1867,12 @@ mod tests {
     }
 
     fn switch_routine_fixture_to_automatic(fixture: &mut RoutineTaskProjectFixture) {
-        drop(fixture.permit.take().expect("fixture permit"));
+        fixture
+            .permit
+            .take()
+            .expect("fixture permit")
+            .complete_without_generation(&fixture.store)
+            .unwrap();
         fixture
             .store
             .set_seat_delivery_policy(
