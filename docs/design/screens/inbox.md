@@ -75,3 +75,37 @@ Source read at origin/main: `decisions_view/detail.rs` (`render_decision_row`, `
 - Snooze stays `Snooze · H` ghost small. The footer hint from I1 sits between them on the left, so layout is hint left, Snooze, Answer right. Footer height unchanged (`py_2`).
 
 Check list for the PR frames: wide dark and light with 7 rows including 2 Suggested, one selected, one Answered tab frame, one narrow frame. Rows must be the same height in all of them.
+
+## Review links on a question (UI spec, planned)
+
+Contract: `decision-runtime.md` "Review links on questions". Kinds are `url`, `project_file` and `artifact`. Nothing is fetched, previewed or opened on render. The answer flow is unchanged.
+
+**Placement.** In the detail, after the meta line and before "Choose an answer", a section "Review before answering" (sentence case, `META_SIZE`, semibold, `text_muted`, same spacing as the other section labels). Hidden when the question has no links. Hull evidence (`artifact`) rows share this list, in the order given.
+
+**Link row.** Full-width HullRow, `CONTROL_HEIGHT` tall, two parts:
+- Left: 14 px type icon in `text_muted` (globe for url, file for project_file, the existing artifact icon for artifact), then the label (`BODY_SIZE`, `text`, one line, truncate).
+- Right: destination, `META_SIZE`, `text_faint`, truncate from the start (`min_w_0`). Url shows the host only, project_file shows the project-relative path, artifact shows its short id. Url also gets a 12 px external-arrow icon after the host so it reads as leaving Hull.
+- The label is plain text from the asker. Never render it as a link or as markup, and never colour it as a link. The destination is the trusted part, so it is always visible and the label never replaces it.
+- Hover, selected, pressed and focus use the shared HullRow states. Tooltip is the full destination: full URL, full relative path, or artifact id. Accessibility label "Open {label}, {destination}".
+- Cap at 5 rows. More shows a ghost row "Show {n} more" that expands in place.
+
+**Keyboard.** Rows are in the Tab order after the meta line and before the answer choices. Up and Down move between link rows, Enter or Space opens the confirm (url) or the opener (others). Esc in the confirm returns focus to the row. The existing 1 and 2 answer shortcuts and Cmd-Enter stay global and are not captured by link rows.
+
+**Confirm step (url only).** A small modal over the Inbox, `SURFACE_RADIUS`, 420 px wide, focus starts on "Open in browser" only when the host is plain ASCII, otherwise on Cancel.
+- Title: "Open this link?" (new copy, product-partner to confirm).
+- Body: label on one line, `text_muted`. Under it a bordered block with "Host" and the full host in `BODY_SIZE` monospace, then "Address" and the full URL wrapped, never truncated, `META_SIZE`.
+- Internationalised host: show both lines, "Host" (Unicode form) and "Punycode" (xn-- form), and a one-line warning in `status_waiting`: "This address uses non-English characters. Check the second line." (new copy, product-partner to confirm).
+- Buttons right aligned: ghost "Cancel", primary "Open in browser". Confirmation is not remembered, so there is no "don't ask again".
+- Opening closes the modal and returns focus to the row. The question stays open and unanswered.
+
+**project_file.** Opens through the contract's safe opener, which exists only for allowlisted document types. When no safe opener is available the row is disabled: text and icon `text_faint`, no hover, tooltip "Can't open this file from here. Path: {relative path}" (new copy). Keep it in the tab order (focusable, not activatable) so a keyboard user hears the reason. The path is still shown so the user can find it.
+
+**artifact.** Opens the existing evidence view. If the integrity check fails at open, the row shows the unavailable state below.
+
+**Unavailable (any kind).** After a failed recheck (access lost, file changed, artifact integrity failed): the row stays, the destination text is replaced by "Unavailable" in `text_faint`, tooltip gives the safe reason ("The file changed after this question was asked."). Never remove the row silently and never block answering.
+
+**Not in this increment.** Inline preview, remembered confirmations, link editing, and more than the three kinds.
+
+**Evidence.** Spec only, no crop. Linear and Zeron have no link or attachment row I could capture from official public pages, and a mock of a mock is not acceptable, so I am not producing a SIMULATED crop unless asked. The row reuses the Inbox choice row proportions already in this file.
+
+New copy for product-partner to approve: "Review before answering", "Open this link?", "Open in browser", "Host", "Address", "Punycode", the non-English warning, "Can't open this file from here.", "Unavailable", "Show {n} more".
