@@ -1078,6 +1078,7 @@ fn host_admission_stays_open_until_stop_then_drains_before_wake_join() {
             )
             .await;
         });
+        tokio::task::yield_now().await;
         assert!(
             !cancellation.is_cancelled(),
             "startup must not close the tracker or cancel active sends"
