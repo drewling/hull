@@ -9,6 +9,10 @@ use hull_core::{AttemptId, CommandId, ContentBlock, Message, MessageId, Role, Ru
 use hull_store::{HostConversationDraft, HostConversationTurn, HostConversationTurnState};
 use tokio_util::sync::CancellationToken;
 
+#[path = "host_conversation/stream.rs"]
+mod stream;
+pub use stream::{HostConversationStreamEvent, HostConversationStreamUpdate};
+
 const HOST_SYSTEM_PROMPT: &str = "You are Hull, the app-wide assistant. You can have a general conversation, but you cannot access projects, files, seats, or tools from this conversation. Do not claim to have taken project actions.";
 const NO_PROVIDER_FAILURE: &str =
     "No provider is configured. Connect a provider in Settings, then try again.";
@@ -91,6 +95,37 @@ impl Runtime {
             return Ok(HostConversationSubmission { turn, admitted_new });
         }
 
+        let mut sequence = 0;
+        let result = self
+            .run_admitted_host_conversation_turn(command_id, text, cancellation, &mut sequence)
+            .await;
+        match result {
+            Ok(turn) => {
+                self.publish_host_conversation_update(
+                    command_id,
+                    &mut sequence,
+                    HostConversationStreamUpdate::TurnSettled(turn.clone()),
+                );
+                Ok(HostConversationSubmission { turn, admitted_new })
+            }
+            Err(error) => {
+                self.publish_host_conversation_update(
+                    command_id,
+                    &mut sequence,
+                    HostConversationStreamUpdate::ReconcileRequired,
+                );
+                Err(error)
+            }
+        }
+    }
+
+    async fn run_admitted_host_conversation_turn(
+        &self,
+        command_id: CommandId,
+        text: String,
+        cancellation: CancellationToken,
+        sequence: &mut u64,
+    ) -> Result<HostConversationTurn, RuntimeError> {
         let registry = self.route_registry_snapshot()?;
         let resolved = registry.host_settings.as_ref().and_then(|settings| {
             settings.default_route.as_ref().and_then(|route_id| {
@@ -104,10 +139,7 @@ impl Runtime {
             let failed = self
                 .store_call(move |store| store.fail_host_conversation_turn(command_id, &failure))
                 .await?;
-            return Ok(HostConversationSubmission {
-                turn: failed,
-                admitted_new,
-            });
+            return Ok(failed);
         };
         if !route
             .available_capabilities
@@ -125,10 +157,7 @@ impl Runtime {
             let failed = self
                 .store_call(move |store| store.fail_host_conversation_turn(command_id, &failure))
                 .await?;
-            return Ok(HostConversationSubmission {
-                turn: failed,
-                admitted_new,
-            });
+            return Ok(failed);
         }
 
         let history = self
@@ -150,25 +179,25 @@ impl Runtime {
             () = cancellation.cancelled() => None,
             result = provider.adapter.stream(request, cancellation.clone()) => result.ok(),
         }) else {
-            let turn = mark_uncertain_and_load(self, command_id).await?;
-            return Ok(HostConversationSubmission { turn, admitted_new });
+            return mark_uncertain_and_load(self, command_id).await;
         };
-        let Some(response) = completed_host_response(stream, &cancellation).await else {
-            let turn = mark_uncertain_and_load(self, command_id).await?;
-            return Ok(HostConversationSubmission { turn, admitted_new });
+        let Some(response) =
+            completed_host_response(stream, &cancellation, self, command_id, sequence).await
+        else {
+            return mark_uncertain_and_load(self, command_id).await;
         };
         if !response.trim().is_empty() {
             let answer = response.trim().to_owned();
             let turn = self
                 .store_call(move |store| store.complete_host_conversation_turn(command_id, &answer))
                 .await?;
-            return Ok(HostConversationSubmission { turn, admitted_new });
+            return Ok(turn);
         }
         let failure = EMPTY_REPLY_FAILURE.to_owned();
         let turn = self
             .store_call(move |store| store.fail_host_conversation_turn(command_id, &failure))
             .await?;
-        Ok(HostConversationSubmission { turn, admitted_new })
+        Ok(turn)
     }
 }
 
@@ -196,6 +225,9 @@ fn host_messages(
 async fn completed_host_response(
     mut stream: crate::ProviderStream,
     cancellation: &CancellationToken,
+    runtime: &Runtime,
+    command_id: CommandId,
+    sequence: &mut u64,
 ) -> Option<String> {
     let mut response = String::new();
     while let Some(event) = tokio::select! {
@@ -203,7 +235,14 @@ async fn completed_host_response(
         event = stream.next() => event,
     } {
         match event {
-            Ok(ProviderEvent::TextDelta(delta)) => response.push_str(&delta),
+            Ok(ProviderEvent::TextDelta(delta)) => {
+                response.push_str(&delta);
+                runtime.publish_host_conversation_update(
+                    command_id,
+                    sequence,
+                    HostConversationStreamUpdate::TextDelta(delta),
+                );
+            }
             Ok(ProviderEvent::Completed) => return Some(response),
             // Host conversation intentionally has no tool dispatch path.
             Ok(ProviderEvent::Usage(_) | ProviderEvent::RateLimitWindow(_)) => {}
@@ -240,6 +279,7 @@ mod tests {
         Capability, HostProviderRouteSettings, Provider, ProviderError, ProviderFuture,
         ProviderRegistration, ProviderStream, Route, RouteCapabilities,
     };
+    use futures_util::{StreamExt, stream};
     use hull_providers::{CapabilityAvailability, ProviderId, RouteId};
     use std::sync::{
         Arc,
@@ -247,6 +287,84 @@ mod tests {
     };
 
     struct FailingProvider(Arc<AtomicUsize>);
+
+    struct StreamingProvider {
+        calls: Arc<AtomicUsize>,
+        wait_after_delta: bool,
+        fail_after_delta: bool,
+    }
+
+    fn configured_runtime(directory: &tempfile::TempDir, provider: Arc<dyn Provider>) -> Runtime {
+        let route_id = RouteId::from("host-stream-test");
+        let runtime = Runtime::new(
+            hull_store::Store::open(directory.path().join("store.sqlite")).unwrap(),
+            directory.path().join("artifacts"),
+            vec![Route::new(
+                route_id.clone(),
+                ProviderId::from("host-stream-provider"),
+                "https://provider.invalid",
+                "fixture-model",
+                None,
+                RouteCapabilities {
+                    required: [Capability::Streaming].into_iter().collect(),
+                    available: [Capability::Streaming].into_iter().collect(),
+                },
+            )],
+            vec![ProviderRegistration {
+                id: ProviderId::from("host-stream-provider"),
+                name: "Host stream fixture".into(),
+                adapter: provider,
+            }],
+        )
+        .unwrap();
+        runtime
+            .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+                default_route: Some(route_id),
+                ..HostProviderRouteSettings::default()
+            })
+            .unwrap();
+        runtime
+    }
+
+    impl Provider for StreamingProvider {
+        fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+            [Capability::Streaming].into_iter().collect()
+        }
+
+        fn stream(
+            &self,
+            _request: ProviderRequest,
+            _cancellation: CancellationToken,
+        ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let events = if self.fail_after_delta {
+                vec![
+                    Ok(ProviderEvent::TextDelta("partial".into())),
+                    Err(ProviderError::Cancelled),
+                ]
+            } else if self.wait_after_delta {
+                vec![Ok(ProviderEvent::TextDelta("partial".into()))]
+            } else {
+                vec![
+                    Ok(ProviderEvent::TextDelta("Hello".into())),
+                    Ok(ProviderEvent::TextDelta(" world".into())),
+                    Ok(ProviderEvent::Completed),
+                ]
+            };
+            let wait_after_delta = self.wait_after_delta;
+            Box::pin(async move {
+                let stream: ProviderStream = if wait_after_delta {
+                    Box::pin(
+                        stream::iter(events)
+                            .chain(stream::pending::<Result<ProviderEvent, ProviderError>>()),
+                    )
+                } else {
+                    Box::pin(stream::iter(events))
+                };
+                Ok(stream)
+            })
+        }
+    }
 
     #[tokio::test]
     async fn unconfigured_host_chat_retains_input_without_requiring_a_project() {
@@ -358,6 +476,165 @@ mod tests {
             .unwrap();
         assert!(!replay.admitted_new);
         assert_eq!(replay.turn.state, HostConversationTurnState::Uncertain);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn host_conversation_stream_orders_deltas_and_replay_emits_nothing() {
+        let directory = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let runtime = configured_runtime(
+            &directory,
+            Arc::new(StreamingProvider {
+                calls: calls.clone(),
+                wait_after_delta: false,
+                fail_after_delta: false,
+            }),
+        );
+        let command_id = CommandId::new();
+        let mut events = runtime.subscribe_host_conversation();
+
+        let submitted = runtime
+            .send_host_conversation_message(command_id, "hello".into(), CancellationToken::new())
+            .await
+            .unwrap();
+        assert!(submitted.admitted_new);
+        assert_eq!(
+            submitted.turn.assistant_text.as_deref(),
+            Some("Hello world")
+        );
+
+        let first = events.recv().await.unwrap();
+        let second = events.recv().await.unwrap();
+        let terminal = events.recv().await.unwrap();
+        assert_eq!(
+            [first.sequence, second.sequence, terminal.sequence],
+            [1, 2, 3]
+        );
+        assert!(
+            [first.command_id, second.command_id, terminal.command_id]
+                .into_iter()
+                .all(|id| id == command_id)
+        );
+        assert_eq!(
+            [first.update, second.update],
+            [
+                HostConversationStreamUpdate::TextDelta("Hello".into()),
+                HostConversationStreamUpdate::TextDelta(" world".into()),
+            ]
+        );
+        assert_eq!(
+            terminal.update,
+            HostConversationStreamUpdate::TurnSettled(submitted.turn.clone())
+        );
+        assert_eq!(
+            runtime.host_conversation_history().await.unwrap(),
+            vec![submitted.turn.clone()],
+            "the durable turn is authoritative"
+        );
+
+        let replay = runtime
+            .send_host_conversation_message(command_id, "hello".into(), CancellationToken::new())
+            .await
+            .unwrap();
+        assert!(!replay.admitted_new);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            events.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancelling_host_stream_settles_with_durable_uncertainty() {
+        let directory = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let runtime = configured_runtime(
+            &directory,
+            Arc::new(StreamingProvider {
+                calls: calls.clone(),
+                wait_after_delta: true,
+                fail_after_delta: false,
+            }),
+        );
+        let command_id = CommandId::new();
+        let mut events = runtime.subscribe_host_conversation();
+        let cancellation = CancellationToken::new();
+        let send = {
+            let runtime = runtime.clone();
+            let cancellation = cancellation.clone();
+            tokio::spawn(async move {
+                runtime
+                    .send_host_conversation_message(command_id, "hello".into(), cancellation)
+                    .await
+            })
+        };
+
+        let provisional = tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            provisional.update,
+            HostConversationStreamUpdate::TextDelta("partial".into())
+        );
+        cancellation.cancel();
+
+        let submitted = send.await.unwrap().unwrap();
+        assert_eq!(submitted.turn.state, HostConversationTurnState::Uncertain);
+        let terminal = tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(terminal.command_id, command_id);
+        assert!(terminal.sequence > provisional.sequence);
+        assert_eq!(
+            terminal.update,
+            HostConversationStreamUpdate::TurnSettled(submitted.turn.clone())
+        );
+        assert_eq!(
+            runtime.host_conversation_history().await.unwrap(),
+            vec![submitted.turn]
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_host_stream_settles_as_uncertain_after_provisional_text() {
+        let directory = tempfile::tempdir().unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let runtime = configured_runtime(
+            &directory,
+            Arc::new(StreamingProvider {
+                calls: calls.clone(),
+                wait_after_delta: false,
+                fail_after_delta: true,
+            }),
+        );
+        let command_id = CommandId::new();
+        let mut events = runtime.subscribe_host_conversation();
+
+        let submitted = runtime
+            .send_host_conversation_message(command_id, "hello".into(), CancellationToken::new())
+            .await
+            .unwrap();
+
+        let provisional = events.recv().await.unwrap();
+        let terminal = events.recv().await.unwrap();
+        assert_eq!(
+            provisional.update,
+            HostConversationStreamUpdate::TextDelta("partial".into())
+        );
+        assert_eq!(terminal.command_id, command_id);
+        assert!(terminal.sequence > provisional.sequence);
+        assert_eq!(submitted.turn.state, HostConversationTurnState::Uncertain);
+        assert_eq!(
+            terminal.update,
+            HostConversationStreamUpdate::TurnSettled(submitted.turn)
+        );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
