@@ -109,6 +109,7 @@ impl Runtime {
             route_id: RouteId::from(prior.route.route.as_str()),
             route_source: prior.route.source_revision,
             messages: request.messages,
+            portable_instruction_source: None,
             max_output_tokens: request.max_output_tokens,
             effort: request.effort,
             retry_interrupted: true,
