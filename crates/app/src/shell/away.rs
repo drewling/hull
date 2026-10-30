@@ -732,7 +732,7 @@ impl AppShell {
                 .read(cx)
                 .clone();
             #[cfg(test)]
-            self.away.done_focus = Some(done_focus.clone());
+            let _ = self.away.done_focus.replace(done_focus.clone());
             cx.on_next_frame(window, move |shell, window, cx| {
                 if shell.destination == AppDestination::AwayBriefing {
                     done_focus.focus(window, cx);
