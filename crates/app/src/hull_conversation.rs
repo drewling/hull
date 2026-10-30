@@ -480,10 +480,7 @@ impl HullConversationView {
                 })
             });
             match result {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    tracing::warn!(%error, "could not clear the completed Hull chat draft")
-                }
+                Ok(()) => {}
                 Err(error) => {
                     tracing::warn!(%error, "Hull chat window was unavailable after reply completion")
                 }
