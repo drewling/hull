@@ -29,11 +29,13 @@ async fn automatic_compaction_records_non_veto_hooks_and_keeps_context_out_of_ge
             calls: calls.clone(),
             count_mode: Arc::new(AtomicUsize::new(0)),
             observed_requests: observed.clone(),
-            context_window_call: None,
-            fixed_input_tokens: None,
-            context_window_after_tool_start: false,
-            saved_plan: None,
-            plan_read_started: Arc::new(AtomicUsize::new(0)),
+            options: CompactionProviderOptions {
+                context_window_call: None,
+                fixed_input_tokens: None,
+                context_window_after_tool_start: false,
+                saved_plan: None,
+                plan_read_started: Arc::new(AtomicUsize::new(0)),
+            },
         }),
         vec![ToolRegistration::new(Arc::new(LargeOutputTool {
             schema: ToolSchema {
