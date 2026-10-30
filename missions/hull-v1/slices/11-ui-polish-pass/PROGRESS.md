@@ -18,3 +18,20 @@ Loader 2 replaces the composer start spinner and renders truthful transcript Wor
 
 1. Refresh the README screenshots for sidebar, Inbox, learned, and composer from the running app.
 2. Apply remaining radius-list items by owner, then run the Slice 11 click-through and review.
+
+## Polish ranking vs ChatGPT, Claude Code and the references (provisional)
+
+Provisional until core-qa's one-head capture set arrives (requested 03:16Z). Ranked by first-use impact from existing light captures (dark viewed for project home only) and the shipped source, not yet side by side with the reference apps. Each gap gets re-checked against the closest reference once the frames land. Owners are suggestions, main-lead assigns.
+
+| Rank | Screen | Closest reference | Gap a user of that app notices first | Owner | Was item |
+|---|---|---|---|---|---|
+| 1 | Hull chat | ChatGPT, Claude Code | Composer and transcript feel less settled: notices, mic and send states, empty and draft frames not yet graded | ui-impl-2 | composer notice removal, #843 |
+| 2 | Project home | Linear project overview | Ragged seat chips and repeated "Scope unavailable" make the page look unfinished. Target: [project-home.md](../../../../docs/design/screens/project-home.md) | ui-impl | 3, 4, 5 |
+| 3 | Sidebar | Linear, Zed | Settings is a text glyph, clipped provider chips in the footer, Add project row. Target: sidebar.md | ui-impl | Settings glyph, chips |
+| 4 | First run | Zed onboarding, Conductor | No guided first step, add a project first. Target: onboarding.md | ui-impl | onboarding |
+| 5 | Inbox | Linear Inbox | J/K hint reads as a tab, Refresh and states uneven. Target: inbox.md | ui-impl-2 | Inbox hint |
+| 6 | Learned | Apple Settings detail | Typed breadcrumb chevron, disabled Update now with no reason, Keymap link. Target: learned.md | core-impl-3 | breadcrumb, Update now, Keymap |
+| 7 | Routines | Codex automations | Empty state is blank. Target: routines.md | core-impl-2 | Routines empty |
+| 8 | Project menu | Linear, Zed menus | Inline button row instead of a popover. Target: sidebar.md | ui-impl | project menu |
+| 9 | Dark mode | all | No dark coverage on most screens, Hull icon dark | core-qa | dark, Hull icon |
+| 10 | Seat view, New Work, Settings, palette | Zed, Zeron | Not yet compared, waiting for captures | designer | none |
