@@ -3,7 +3,8 @@ use super::interaction::{
     ForgetConfirmationKeyAction, UpdateKeyAction, UpdateReadiness, UserModelActivity,
     UserModelTabStop, belief_element_id, belief_escape_target, choice_count_label,
     correction_form_belongs_to_belief, correction_key_action, correction_key_chord,
-    forget_confirmation_key_action, move_belief_selection, next_user_model_tab_stop,
+    forget_confirmation_key_action, model_controls_enabled, model_controls_status,
+    model_update_state_reason, move_belief_selection, next_user_model_tab_stop,
     schedule_list_focus_restore, selected_belief_action, selected_belief_forget_evidence,
     toggle_belief_evidence_visibility, toggle_selected_belief_expansion, update_disabled_reason,
     update_key_action,
@@ -237,6 +238,66 @@ fn disabled_update_reason_is_specific_to_scope_controls_and_route() {
         ),
         None
     );
+}
+
+#[test]
+fn learned_controls_do_not_report_unknown_settings_as_off() {
+    assert_eq!(model_controls_status(false, true), Some("Loading…"));
+    assert_eq!(model_controls_status(true, true), Some("Loading…"));
+    assert_eq!(
+        model_controls_status(false, false),
+        Some("Status unavailable")
+    );
+    assert_eq!(model_controls_status(true, false), None);
+
+    assert!(!model_controls_enabled(
+        true,
+        false,
+        true,
+        UserModelActivity::Idle
+    ));
+    assert!(!model_controls_enabled(
+        false,
+        false,
+        true,
+        UserModelActivity::Idle
+    ));
+    assert!(!model_controls_enabled(
+        true,
+        true,
+        false,
+        UserModelActivity::Idle
+    ));
+    assert!(!model_controls_enabled(
+        true,
+        false,
+        false,
+        UserModelActivity::Mutating
+    ));
+    assert!(model_controls_enabled(
+        true,
+        false,
+        false,
+        UserModelActivity::Idle
+    ));
+
+    assert_eq!(
+        model_update_state_reason(false, false, true),
+        Some("Retry loading first.")
+    );
+    assert_eq!(
+        model_update_state_reason(true, false, true),
+        Some("Retry loading first.")
+    );
+    assert_eq!(
+        model_update_state_reason(false, true, false),
+        Some("Loading…")
+    );
+    assert_eq!(
+        model_update_state_reason(false, false, false),
+        Some("Status unavailable.")
+    );
+    assert_eq!(model_update_state_reason(true, false, false), None);
 }
 
 #[gpui::test]

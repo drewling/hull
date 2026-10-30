@@ -143,37 +143,6 @@ impl DecisionsView {
                     })),
             );
         }
-        let keymap = cx.try_global::<crate::keymap::KeymapState>();
-        let shortcut =
-            |action| keymap.and_then(|keymap| crate::keymap::display_state_chord(action, keymap));
-        let mut hints = Vec::new();
-        let movement = [
-            shortcut(crate::keymap::ActionId::PreviousInbox).unwrap_or_else(|| "↑".to_owned()),
-            shortcut(crate::keymap::ActionId::NextInbox).unwrap_or_else(|| "↓".to_owned()),
-        ];
-        hints.push(format!("{}/{} move", movement[0], movement[1]));
-        if self.current_proposal_is_actionable() {
-            if let Some(chord) = shortcut(crate::keymap::ActionId::AcceptInbox) {
-                hints.push(format!("{chord} accept suggestion"));
-            }
-            if let Some(chord) = shortcut(crate::keymap::ActionId::RejectInbox) {
-                hints.push(format!("{chord} reject"));
-            }
-        }
-        if let Some(chord) = shortcut(crate::keymap::ActionId::SnoozeInbox) {
-            hints.push(format!("{chord} snooze"));
-        }
-        if self.can_retry_selected()
-            && let Some(chord) = shortcut(crate::keymap::ActionId::RetryInbox)
-        {
-            hints.push(format!("{chord} retry"));
-        }
-        tabs = tabs.child(
-            div()
-                .text_size(px(LABEL_SIZE))
-                .text_color(theme.text_muted)
-                .child(hints.join(" · ")),
-        );
         tabs
     }
 

@@ -11,6 +11,27 @@ use super::{
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Copy, Serialize)]
+struct RoutineAdmissionBinding<'a> {
+    command_id: CommandId,
+    external_payload_hash: &'a GeneratePayloadHashV1,
+    run: RunId,
+    attempt: AttemptId,
+    task: TaskId,
+    scope: &'a Scope,
+    sources: &'a [SourceRevision],
+    owner: SeatId,
+    seat_message: Option<&'a SeatMessageAdmissionInput>,
+}
+
+fn routine_admission_input_hash(
+    binding: RoutineAdmissionBinding<'_>,
+) -> Result<String, StoreError> {
+    Ok(payload_hash("routine_send.admission_input.v1", &binding)?
+        .as_str()
+        .to_owned())
+}
+
 /// SHA-256 digest of the canonical version 1 Generate payload.
 ///
 /// The Runtime computes the digest over the complete external payload. Store adds the operation
@@ -69,6 +90,79 @@ fn expect_generate_admission(
 }
 
 impl Store {
+    /// Computes the canonical semantic Generate commitment Runtime freezes before admission.
+    /// Renewable holder/expiry values are deliberately excluded; Store validates the current
+    /// lease on first admission and exact replay returns the prior receipt without reactivation.
+    ///
+    /// # Errors
+    /// Returns an error if the semantic input cannot be serialized into its canonical commitment.
+    #[allow(clippy::too_many_arguments)]
+    pub fn routine_generate_stage_binding(
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: &Scope,
+        sources: &[SourceRevision],
+        owner: SeatId,
+        _holder: &str,
+        _expires_at: Timestamp,
+    ) -> Result<super::RoutineSendStageBinding, StoreError> {
+        Ok(super::RoutineSendStageBinding {
+            command_id,
+            input_hash: routine_admission_input_hash(RoutineAdmissionBinding {
+                command_id,
+                external_payload_hash,
+                run,
+                attempt,
+                task,
+                scope,
+                sources,
+                owner,
+                seat_message: None,
+            })?,
+            held_message: None,
+            held_seat: None,
+        })
+    }
+
+    /// Computes the canonical user-message admission commitment Runtime freezes before delivery.
+    ///
+    /// # Errors
+    /// Returns an error if the semantic input cannot be serialized into its canonical commitment.
+    #[allow(clippy::too_many_arguments)]
+    pub fn routine_seat_message_stage_binding(
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: &Scope,
+        sources: &[SourceRevision],
+        owner: SeatId,
+        _holder: &str,
+        _expires_at: Timestamp,
+        message: &SeatMessageAdmissionInput,
+    ) -> Result<super::RoutineSendStageBinding, StoreError> {
+        Ok(super::RoutineSendStageBinding {
+            command_id,
+            input_hash: routine_admission_input_hash(RoutineAdmissionBinding {
+                command_id,
+                external_payload_hash,
+                run,
+                attempt,
+                task,
+                scope,
+                sources,
+                owner,
+                seat_message: Some(message),
+            })?,
+            held_message: Some(message.clone()),
+            held_seat: Some(owner),
+        })
+    }
+
     /// Admits a Generate command and applies a pending seat route in the same transaction.
     ///
     /// A replay returns its original result before the selection is revalidated or changed.
@@ -114,6 +208,7 @@ impl Store {
             control.seat_message,
             operation,
             Some(control.selection),
+            None,
         )
     }
 
@@ -160,6 +255,69 @@ impl Store {
             None,
             operation,
             None,
+            None,
+        )
+        .and_then(expect_generate_admission)
+    }
+
+    /// Atomically admits a routine-bound Generate and advances its durable operation receipt.
+    ///
+    /// # Errors
+    /// Returns an error if the operation binding conflicts, admission is stale or unauthorized,
+    /// or persistence fails.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    pub fn admit_generate_for_routine(
+        &self,
+        routine_operation_id: CommandId,
+        expected_payload_hash: &str,
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: &Scope,
+        sources: Vec<SourceRevision>,
+        owner: SeatId,
+        holder: &str,
+        expires_at: Timestamp,
+        operation: &ProjectOperationRef,
+    ) -> Result<GenerateAdmission, StoreError> {
+        let binding = Self::routine_generate_stage_binding(
+            command_id,
+            external_payload_hash,
+            run,
+            attempt,
+            task,
+            scope,
+            &sources,
+            owner,
+            holder,
+            expires_at,
+        )?;
+        self.admit_generate_inner(
+            command_id,
+            external_payload_hash,
+            run,
+            attempt,
+            task,
+            scope,
+            sources,
+            owner,
+            holder,
+            expires_at,
+            None,
+            None,
+            None,
+            operation,
+            None,
+            Some(super::routine_send::RoutineSendStageGuard {
+                operation_id: routine_operation_id,
+                payload_hash: expected_payload_hash,
+                command_id,
+                input_hash: &binding.input_hash,
+                stage: super::RoutineSendStage::GenerateAdmitted,
+                held_delivery: None,
+            }),
         )
         .and_then(expect_generate_admission)
     }
@@ -200,6 +358,7 @@ impl Store {
             Some(held),
             None,
             operation,
+            None,
             None,
         )
         .and_then(expect_generate_admission)
@@ -245,6 +404,7 @@ impl Store {
             None,
             operation,
             None,
+            None,
         )
         .and_then(expect_generate_admission)
     }
@@ -289,6 +449,73 @@ impl Store {
             Some(message),
             operation,
             None,
+            None,
+        )
+    }
+
+    /// Atomically admits a routine-bound seat message and records its Held or Generate receipt.
+    ///
+    /// # Errors
+    /// Returns an error if the operation binding conflicts, admission is stale or unauthorized,
+    /// or persistence fails.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    pub fn admit_seat_message_for_routine(
+        &self,
+        routine_operation_id: CommandId,
+        expected_payload_hash: &str,
+        command_id: CommandId,
+        external_payload_hash: &GeneratePayloadHashV1,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: &Scope,
+        sources: Vec<SourceRevision>,
+        owner: SeatId,
+        holder: &str,
+        expires_at: Timestamp,
+        message: &SeatMessageAdmissionInput,
+        operation: &ProjectOperationRef,
+    ) -> Result<SeatMessageAdmission, StoreError> {
+        let binding = Self::routine_seat_message_stage_binding(
+            command_id,
+            external_payload_hash,
+            run,
+            attempt,
+            task,
+            scope,
+            &sources,
+            owner,
+            holder,
+            expires_at,
+            message,
+        )?;
+        if message.source.actor != Actor::User || message.source.command != command_id {
+            return Err(StoreError::InvalidTransition);
+        }
+        self.admit_generate_inner(
+            command_id,
+            external_payload_hash,
+            run,
+            attempt,
+            task,
+            scope,
+            sources,
+            owner,
+            holder,
+            expires_at,
+            None,
+            None,
+            Some(message),
+            operation,
+            None,
+            Some(super::routine_send::RoutineSendStageGuard {
+                operation_id: routine_operation_id,
+                payload_hash: expected_payload_hash,
+                command_id,
+                input_hash: &binding.input_hash,
+                stage: super::RoutineSendStage::Held,
+                held_delivery: Some(message.delivery),
+            }),
         )
     }
 
@@ -310,6 +537,7 @@ impl Store {
         seat_message: Option<&SeatMessageAdmissionInput>,
         operation: &ProjectOperationRef,
         seat_model_admission: Option<&super::SeatModelAdmission>,
+        routine: Option<super::routine_send::RoutineSendStageGuard<'_>>,
     ) -> Result<SeatMessageAdmission, StoreError> {
         if scope.project() != operation.project() {
             return Err(StoreError::InvalidOperationPermit);
@@ -322,6 +550,32 @@ impl Store {
         let receipt_hash = payload_hash("runtime.generate.v1", &external_payload_hash)?;
         let admission = self.with_connection(|connection| {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let routine_stage = if let Some(guard) = routine {
+            let allowed_stages: &[super::RoutineSendStage] = match guard.stage {
+                super::RoutineSendStage::Held => &[
+                    super::RoutineSendStage::IntentRecorded,
+                    super::RoutineSendStage::Held,
+                    super::RoutineSendStage::GenerateAdmitted,
+                ],
+                super::RoutineSendStage::GenerateAdmitted => &[
+                    super::RoutineSendStage::WorkCreated,
+                    super::RoutineSendStage::GenerateAdmitted,
+                ],
+                super::RoutineSendStage::WorkCreated
+                | super::RoutineSendStage::IntentRecorded
+                | super::RoutineSendStage::Retired => {
+                    return Err(StoreError::InvalidRoutineSendIntent);
+                }
+            };
+            Some(super::routine_send::validate_routine_send_stage(
+                &transaction,
+                scope.project(),
+                guard,
+                allowed_stages,
+            )?)
+        } else {
+            None
+        };
         let project_text: Option<String> = transaction
             .query_row(
                 "SELECT project_id FROM tasks WHERE id=?1",
@@ -340,6 +594,27 @@ impl Store {
             command_id,
             &receipt_hash,
         )? {
+            if let Some(held) = held {
+                super::routine_send::reconcile_routine_held_delivery(
+                    &transaction,
+                    held.project,
+                    held.delivery,
+                    &receipt,
+                    super::routine_send::RoutineHeldResolution::GenerateAdmitted,
+                    Some(held),
+                )?;
+            }
+            if routine.is_some()
+                && !matches!(
+                    routine_stage,
+                    Some(
+                        super::RoutineSendStage::Held
+                            | super::RoutineSendStage::GenerateAdmitted
+                    )
+                )
+            {
+                return Err(StoreError::InvalidRoutineSendIntent);
+            }
             if let Some(message) = &seat_message {
                 let record_json: Option<String> = transaction
                     .query_row(
@@ -383,6 +658,10 @@ impl Store {
                 attempt,
                 newly_admitted: false,
             }));
+        }
+
+        if routine_stage == Some(super::RoutineSendStage::GenerateAdmitted) {
+            return Err(StoreError::InvalidRoutineSendIntent);
         }
 
         let held_record = if let Some(held) = held {
@@ -460,6 +739,14 @@ impl Store {
                 if duplicate {
                     return Err(StoreError::HeldDeliveryConflict);
                 }
+                let reserved: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM routine_send_operations WHERE held_delivery_id=?1)",
+                    [message.delivery.to_string()],
+                    |row| row.get(0),
+                )?;
+                if reserved && routine.is_none() {
+                    return Err(StoreError::HeldDeliveryConflict);
+                }
                 let created_at = Timestamp::now();
                 let record = hull_core::HeldDeliveryRecord {
                     id: message.delivery,
@@ -508,7 +795,25 @@ impl Store {
                     task: Some(task),
                     queue_item: None,
                 };
-                save_receipt(&transaction, &receipt_hash, &receipt)?;
+                if let Some(guard) = routine {
+                    super::save_routine_receipt(
+                        &transaction,
+                        &receipt_hash,
+                        &receipt,
+                        guard.operation_id,
+                    )?;
+                } else {
+                    save_receipt(&transaction, &receipt_hash, &receipt)?;
+                }
+                if let Some(guard) = routine {
+                    super::routine_send::advance_routine_send(
+                        &transaction,
+                        scope.project(),
+                        guard,
+                        super::RoutineSendStage::Held,
+                        &receipt,
+                    )?;
+                }
                 transaction.commit()?;
                 return Ok(SeatMessageAdmission::Held { record, receipt });
             }
@@ -755,7 +1060,35 @@ impl Store {
             task: Some(task),
             queue_item: None,
         };
-        save_receipt(&transaction, &receipt_hash, &receipt)?;
+        if let Some(guard) = routine {
+            super::save_routine_receipt(
+                &transaction,
+                &receipt_hash,
+                &receipt,
+                guard.operation_id,
+            )?;
+        } else {
+            save_receipt(&transaction, &receipt_hash, &receipt)?;
+        }
+        if let Some(guard) = routine {
+            super::routine_send::advance_routine_send(
+                &transaction,
+                scope.project(),
+                guard,
+                super::RoutineSendStage::GenerateAdmitted,
+                &receipt,
+            )?;
+        }
+        if let Some(held) = held {
+            super::routine_send::reconcile_routine_held_delivery(
+                &transaction,
+                held.project,
+                held.delivery,
+                &receipt,
+                super::routine_send::RoutineHeldResolution::GenerateAdmitted,
+                Some(held),
+            )?;
+        }
         transaction.execute(
             "INSERT INTO generate_admissions(command_id,run_id,attempt_id) VALUES(?1,?2,?3)",
             params![command_id.to_string(), run.to_string(), attempt.to_string()],
@@ -776,5 +1109,56 @@ impl Store {
             operation.bind_generation(run, attempt)?;
         }
         Ok(admission)
+    }
+}
+
+#[cfg(test)]
+mod routine_binding_tests {
+    use super::*;
+
+    #[test]
+    fn routine_generate_binding_is_stable_across_lease_renewal() {
+        let project = ProjectId::new();
+        let scope = Scope::new(project, None, None).unwrap();
+        let command_id = CommandId::new();
+        let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(b"frozen Generate"));
+        let run = RunId::new();
+        let attempt = AttemptId::new();
+        let task = TaskId::new();
+        let owner = SeatId::new();
+        let sources = [];
+        let first_expiry =
+            Timestamp::from_utc(Timestamp::now().as_utc() + chrono::Duration::minutes(1));
+        let renewed_expiry =
+            Timestamp::from_utc(Timestamp::now().as_utc() + chrono::Duration::minutes(5));
+
+        let first = Store::routine_generate_stage_binding(
+            command_id,
+            &payload_hash,
+            run,
+            attempt,
+            task,
+            &scope,
+            &sources,
+            owner,
+            "first-holder",
+            first_expiry,
+        )
+        .unwrap();
+        let renewed = Store::routine_generate_stage_binding(
+            command_id,
+            &payload_hash,
+            run,
+            attempt,
+            task,
+            &scope,
+            &sources,
+            owner,
+            "renewed-holder",
+            renewed_expiry,
+        )
+        .unwrap();
+
+        assert_eq!(first, renewed);
     }
 }

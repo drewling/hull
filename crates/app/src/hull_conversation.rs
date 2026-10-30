@@ -932,7 +932,7 @@ fn render_turn(
             div().w_full().flex().justify_end().child(
                 div()
                     .max_w(px(520.))
-                    .rounded(px(12.))
+                    .rounded(px(SURFACE_RADIUS))
                     .bg(theme.surface)
                     .px(px(spacing::MD))
                     .py(px(spacing::SM))
