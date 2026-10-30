@@ -602,6 +602,10 @@ impl NewWorkComposer {
     }
 
     fn render_handlers(cx: &mut Context<Self>) -> ComposerPillHandlers {
+        #[cfg(target_os = "macos")]
+        let hold_to_talk_enabled = cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .is_none_or(|preferences| preferences.hold_to_talk);
         ComposerPillHandlers {
             project: Some(Rc::new(
                 cx.listener(|this, _, window, cx| this.next_project(window, cx)),
@@ -655,7 +659,7 @@ impl NewWorkComposer {
             #[cfg(not(target_os = "macos"))]
             voice_discard: None,
             #[cfg(target_os = "macos")]
-            voice_hold_press: Some(voice::hold_press_handler(cx)),
+            voice_hold_press: hold_to_talk_enabled.then(|| voice::hold_press_handler(cx)),
             #[cfg(target_os = "macos")]
             voice_hold_release: Some(voice::hold_release_handler(cx)),
             #[cfg(not(target_os = "macos"))]

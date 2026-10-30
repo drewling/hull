@@ -1,3 +1,9 @@
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
 use gpui::{
     AnyElement, ClickEvent, FocusHandle, KeyDownEvent, Styled, Window, div, prelude::*, px,
 };
@@ -8,7 +14,10 @@ use gpui_component::{
 
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
-    theme::{COMPOSER_ACTION_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, Theme, spacing},
+    theme::{
+        COMPOSER_ACTION_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, Theme,
+        WAITING_MARK_INLINE_SIZE, spacing,
+    },
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -21,6 +30,9 @@ pub(crate) enum DictateKeyPhase {
 
 pub(crate) const HOLD_TO_TALK_THRESHOLD: std::time::Duration =
     std::time::Duration::from_millis(250);
+pub(crate) const MODEL_MISSING_MESSAGE: &str =
+    "Voice model not installed. Run hull voice install in Terminal.";
+pub(crate) const MODEL_MISSING_TOOLTIP: &str = "Install the voice model to record.";
 
 pub(crate) const fn voice_record_enabled(model_missing: bool) -> bool {
     !model_missing
@@ -95,6 +107,9 @@ struct ButtonSpec {
     tooltip: String,
     icon_color: Option<gpui::Rgba>,
     show_shortcut: bool,
+    primary: bool,
+    pointer_started: Option<Rc<Cell<Option<Instant>>>>,
+    hold_press: Option<Listener>,
 }
 
 fn focusable(
@@ -130,15 +145,28 @@ fn is_unmodified_activation(event: &KeyDownEvent) -> bool {
         && !event.keystroke.modifiers.function
 }
 
+fn should_dispatch_record_click(event: &ClickEvent, held_for: Option<Duration>) -> bool {
+    !matches!(event, ClickEvent::Mouse(_))
+        || !held_for.is_some_and(|duration| duration >= HOLD_TO_TALK_THRESHOLD)
+}
+
+fn record_tooltip(reason: &str, shortcut: Option<&str>, enabled: bool) -> String {
+    if enabled {
+        shortcut.map_or_else(|| reason.to_owned(), |chord| format!("{reason} · {chord}"))
+    } else {
+        reason.to_owned()
+    }
+}
+
 fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyElement> {
     let handler = spec.handler?;
     let id = format!("{}.{}", props.id_prefix, spec.suffix);
     let tooltip = if spec.show_shortcut {
-        props
-            .shortcut
-            .as_deref()
-            .map(|chord| format!("{} · {chord}", spec.tooltip))
-            .unwrap_or(spec.tooltip)
+        record_tooltip(
+            &spec.tooltip,
+            props.shortcut.as_deref(),
+            props.record_enabled,
+        )
     } else {
         spec.tooltip
     };
@@ -153,7 +181,6 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         .accessibility_label(spec.label)
         .icon(spec.icon)
         .size(px(COMPOSER_ACTION_SIZE))
-        .ghost()
         .border_1()
         .border_color(props.theme.border)
         .rounded(px(CONTROL_RADIUS))
@@ -165,6 +192,22 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         .when_some(active_handler, |button, handler| {
             button.on_click(move |event, window, cx| handler(event, window, cx))
         });
+    if spec.suffix == "voice-record" && props.record_enabled {
+        if let Some(pointer_started) = spec.pointer_started.clone() {
+            let hold_press = spec.hold_press.clone();
+            control = control.on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                pointer_started.set(Some(Instant::now()));
+                if let Some(handler) = &hold_press {
+                    handler(&ClickEvent::default(), window, cx);
+                }
+            });
+        }
+    }
+    control = if spec.primary {
+        control.primary()
+    } else {
+        control.ghost()
+    };
     if let Some(focus) = spec.focus.as_ref() {
         control = control.track_focus(focus);
     }
@@ -190,7 +233,9 @@ fn status_element(status: String, theme: &Theme, id_prefix: &str, announce: bool
         .id(id)
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
-        .flex_shrink_0();
+        .min_w_0()
+        .flex_1()
+        .truncate();
     if announce {
         element
             .role(gpui::Role::Status)
@@ -232,11 +277,14 @@ pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<Any
     if props.state == VoiceControlState::Hidden {
         return None;
     }
+    let pointer_started = Rc::new(Cell::new(None::<Instant>));
     let mut status = props.status.clone();
     let mut children = match props.state {
         VoiceControlState::Hidden => return None,
         VoiceControlState::Ready | VoiceControlState::Failed => {
-            render_ready_control(props).into_iter().collect()
+            render_ready_control(props, pointer_started.clone())
+                .into_iter()
+                .collect()
         }
         VoiceControlState::Starting | VoiceControlState::Transcribing => {
             render_cancel_control(props, false).into_iter().collect()
@@ -247,6 +295,20 @@ pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<Any
             render_discard(props).into_iter().collect()
         }
     };
+    if props.state == VoiceControlState::Transcribing {
+        children.push(
+            div()
+                .id(format!("{}.voice-transcribing-indicator", props.id_prefix))
+                .flex_shrink_0()
+                .text_color(props.theme.text_muted)
+                .child(crate::waiting_mark::waiting_mark(
+                    WAITING_MARK_INLINE_SIZE,
+                    props.theme,
+                    true,
+                ))
+                .into_any_element(),
+        );
+    }
     if let Some(status) = status.filter(|text| !text.is_empty()) {
         children.push(status_element(
             status,
@@ -259,7 +321,8 @@ pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<Any
         .id(format!("{}.voice-controls", props.id_prefix))
         .flex()
         .items_center()
-        .flex_shrink_0()
+        .min_w_0()
+        .flex_1()
         .gap(px(spacing::XS))
         .children(children)
         .on_mouse_up(gpui::MouseButton::Left, {
@@ -272,39 +335,44 @@ pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<Any
         })
         .on_mouse_up_out(gpui::MouseButton::Left, {
             let handler = props.handlers.hold_release.clone();
+            let pointer_started = pointer_started.clone();
             move |_, window, cx| {
+                pointer_started.set(None);
                 if let Some(handler) = &handler {
                     handler(&ClickEvent::default(), window, cx);
                 }
             }
         });
-    let controls = if props.record_enabled
-        && matches!(
-            props.state,
-            VoiceControlState::Ready | VoiceControlState::Failed
-        ) {
-        controls.on_mouse_down(gpui::MouseButton::Left, {
-            let handler = props.handlers.hold_press.clone();
-            move |_, window, cx| {
-                if let Some(handler) = &handler {
-                    handler(&ClickEvent::default(), window, cx);
-                }
-            }
-        })
-    } else {
-        controls
-    };
     Some(controls.into_any_element())
 }
 
-fn render_ready_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
+fn render_ready_control(
+    props: &VoiceControlProps<'_>,
+    pointer_started: Rc<Cell<Option<Instant>>>,
+) -> Option<AnyElement> {
+    let hold_press = props.handlers.hold_press.clone();
+    let handler =
+        if let (Some(handler), Some(_)) = (props.handlers.record.clone(), hold_press.as_ref()) {
+            let pointer_started = pointer_started.clone();
+            Some(Rc::new(
+                move |event: &ClickEvent, window: &mut Window, cx: &mut gpui::App| {
+                    let held_for = pointer_started.get().map(|started| started.elapsed());
+                    if !should_dispatch_record_click(event, held_for) {
+                        return;
+                    }
+                    handler(event, window, cx);
+                },
+            ) as crate::composer_pill::Listener)
+        } else {
+            props.handlers.record.clone()
+        };
     render_button(
         props,
         ButtonSpec {
             suffix: "voice-record",
             label: "Dictate",
             icon: IconName::Mic,
-            handler: props.handlers.record.clone(),
+            handler,
             focus: props
                 .action_focus
                 .cloned()
@@ -315,6 +383,9 @@ fn render_ready_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
                 .unwrap_or_else(|| "Dictate".into()),
             icon_color: None,
             show_shortcut: true,
+            primary: false,
+            pointer_started: hold_press.as_ref().map(|_| pointer_started),
+            hold_press,
         },
     )
 }
@@ -343,6 +414,9 @@ fn render_cancel_control(props: &VoiceControlProps<'_>, recording: bool) -> Opti
             },
             icon_color: None,
             show_shortcut: false,
+            primary: false,
+            pointer_started: None,
+            hold_press: None,
         },
     )
 }
@@ -363,6 +437,9 @@ fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
             tooltip: "Stop and transcribe".into(),
             icon_color: Some(props.theme.accent),
             show_shortcut: false,
+            primary: true,
+            pointer_started: None,
+            hold_press: None,
         },
     )
 }
@@ -386,14 +463,13 @@ fn render_recording_controls(
         .child(Icon::new(IconName::Mic).size(px(ICON_SIZE_SM)))
         .into_any_element();
     std::iter::once(indicator)
-        .chain(render_cancel_control(props, true))
-        .into_iter()
         .chain(
             status
                 .filter(|text| !text.is_empty())
                 .map(|text| status_element(text, props.theme, props.id_prefix, false)),
         )
         .chain(render_stop_control(props))
+        .chain(render_cancel_control(props, true))
         .collect()
 }
 
@@ -422,5 +498,36 @@ mod tests {
     fn missing_voice_model_disables_record_control() {
         assert!(voice_record_enabled(false));
         assert!(!voice_record_enabled(true));
+        assert_eq!(
+            MODEL_MISSING_MESSAGE,
+            "Voice model not installed. Run hull voice install in Terminal."
+        );
+        assert_eq!(MODEL_MISSING_TOOLTIP, "Install the voice model to record.");
+        assert_eq!(
+            record_tooltip(MODEL_MISSING_TOOLTIP, Some("⌘⇧D"), false),
+            MODEL_MISSING_TOOLTIP
+        );
+        assert_eq!(
+            record_tooltip("Dictate", Some("⌘⇧D"), true),
+            "Dictate · ⌘⇧D"
+        );
+    }
+
+    #[test]
+    fn pointer_hold_suppresses_only_its_followup_mouse_click() {
+        let suppress = Cell::new(false);
+        let short_mouse_click = ClickEvent::Mouse(gpui::MouseClickEvent::default());
+        let long_mouse_click = ClickEvent::Mouse(gpui::MouseClickEvent::default());
+
+        assert!(should_dispatch_record_click(
+            &short_mouse_click,
+            Some(HOLD_TO_TALK_THRESHOLD - Duration::from_millis(1)),
+        ));
+        assert!(!should_dispatch_record_click(
+            &long_mouse_click,
+            Some(HOLD_TO_TALK_THRESHOLD),
+        ));
+        assert!(should_dispatch_record_click(&short_mouse_click, None));
+        assert!(should_dispatch_record_click(&ClickEvent::default(), None));
     }
 }
