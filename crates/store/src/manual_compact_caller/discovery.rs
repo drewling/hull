@@ -42,7 +42,7 @@ impl Store {
                     project.to_string(),
                     seat.to_string(),
                     after,
-                    (PAGE_SIZE + 1) as i64
+                    i64::try_from(PAGE_SIZE + 1).unwrap_or(i64::MAX)
                 ],
                 |row| row.get::<_, String>(0),
             )?;
