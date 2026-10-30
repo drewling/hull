@@ -31,9 +31,10 @@ use interaction::{
     BeliefEscapeTarget, BeliefRowId, CorrectionKeyAction, CorrectionTarget,
     ForgetConfirmationKeyAction, UpdateKeyAction, UpdateReadiness, UserModelActivity,
     UserModelTabStop, belief_escape_target, correction_key_action, correction_key_chord,
-    forget_confirmation_key_action, move_belief_selection, next_user_model_tab_stop,
-    schedule_list_focus_restore, selected_belief_action, selected_belief_source,
-    toggle_selected_belief_expansion, update_disabled_reason, update_key_action,
+    forget_confirmation_key_action, model_controls_enabled, model_controls_status,
+    move_belief_selection, next_user_model_tab_stop, schedule_list_focus_restore,
+    selected_belief_action, selected_belief_source, toggle_selected_belief_expansion,
+    update_disabled_reason, update_key_action,
 };
 
 /// Lets native captures show the failed Update now notice without dispatching a provider request.
@@ -343,7 +344,12 @@ impl UserModelView {
         let Some(bundle) = &self.bundle else {
             return;
         };
-        if self.activity.is_busy() {
+        if !model_controls_enabled(
+            self.bundle.is_some(),
+            self.loading,
+            self.failed,
+            self.activity,
+        ) {
             return;
         }
         self.import_panel = ImportPanelState::default();
@@ -380,7 +386,13 @@ impl UserModelView {
     }
 
     fn can_update_user_model(&self) -> bool {
-        if self.activity.is_busy() || !matches!(self.scope, ModelScope::Project(_)) {
+        if !model_controls_enabled(
+            self.bundle.is_some(),
+            self.loading,
+            self.failed,
+            self.activity,
+        ) || !matches!(self.scope, ModelScope::Project(_))
+        {
             return false;
         }
         let Some(snapshot) = self.bundle.as_ref().map(|bundle| &bundle.snapshot) else {
@@ -399,6 +411,11 @@ impl UserModelView {
     }
 
     fn update_reason(&self) -> Option<&'static str> {
+        if let Some(status) =
+            model_controls_status(self.bundle.is_some(), self.loading, self.failed)
+        {
+            return Some(status);
+        }
         let has_route = user_model_update_error_capture_fixture()
             || self
                 .data
