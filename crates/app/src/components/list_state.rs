@@ -2,7 +2,10 @@
 //! loading, empty and failed with Retry. Screens pass their own words so the
 //! copy stays specific, while spacing, colour and the Retry control match.
 
-use gpui::{App, ClickEvent, ElementId, IntoElement, ParentElement, Styled, Window, div, px};
+use gpui::{
+    App, ClickEvent, ElementId, IntoElement, ParentElement, Styled, Window, div,
+    prelude::FluentBuilder, px,
+};
 use gpui_component::{
     Disableable, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},

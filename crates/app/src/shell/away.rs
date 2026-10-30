@@ -1,6 +1,6 @@
 use gpui::{Context, FontWeight, IntoElement, Window, div, prelude::*, px};
 use gpui_component::{
-    IconName, Sizable,
+    Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
 };
 use hull_core::{
@@ -59,7 +59,7 @@ enum PresenceWorkState {
     UpdatingPresence,
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 enum ReturnedIntervalState {
     #[default]
     Unchecked,

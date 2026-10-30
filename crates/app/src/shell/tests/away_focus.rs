@@ -3,7 +3,7 @@ use super::*;
 #[gpui::test]
 fn opening_away_briefing_focuses_done(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(gpui_kit::init);
-    let (harness, mut window) = test_cx.add_window_view(|window, cx| {
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
         let shell = new_shortcuts_shell(window, cx);
         PaletteActivationHarness { shell }
     });
