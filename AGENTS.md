@@ -16,7 +16,7 @@ The team is managed by agents; the only manual team-setting UI control is changi
 
 1. Own throughput, progress, and quality for the assigned outcome. Take the next step from the slice `PROGRESS.md`; keep independent work moving when blocked.
 2. Work in your own `.worktrees/<seat>` worktree, branched from main. Switch branches inside it. Merge `origin/main` into your branch if it moves.
-3. Main-lead creates and owns one integration branch from `origin/main`, merges ready seat branches into it, and sets the combined validation slot. Each seat still opens its own PR.
+3. Main-lead creates and owns one integration branch from `origin/main`, checked out in the main `Hull/` repository checkout (the one exception to one worktree per seat), merges ready seat branches into it, and sets the combined validation slot. Each seat still opens its own PR.
 4. Build and check (see Building).
 5. Open one PR (see Pull requests). One reviewer OK, then merge to main.
 6. Delete the merged branch, local and remote. Take the next step.

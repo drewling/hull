@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run fmt and changed-crate checks for seat branches on an integration head."""
+"""Run one fmt check and one workspace check for an integration head."""
 
 from __future__ import annotations
 
@@ -32,8 +32,9 @@ def git(root: Path, *args: str) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Run cargo fmt --check and cargo check for changed crates from each "
-            "listed seat branch, against the current integrated checkout."
+            "Run cargo fmt --check once and cargo check --workspace through "
+            "cargo-gate for the current integrated checkout. Changed crates "
+            "from the listed seat branches are reported for context."
         ),
         epilog=(
             "Usage: scripts/integrate-check <base-ref> <seat-branch> [seat-branch ...]. "
@@ -108,6 +109,7 @@ def main() -> int:
         (root / "rust-toolchain.toml").resolve(),
     }
 
+    changed_packages: set[str] = set()
     for branch in args.seat_branches:
         changed = {path for path in branch_changes[branch] if path}
         package_names: set[str] = set()
@@ -134,17 +136,25 @@ def main() -> int:
         if check_all:
             package_names = set(packages.values())
 
-        print(f"integrate-check: {branch} on integrated HEAD {head}", flush=True)
-        if run(root, "cargo", "fmt", "--check").returncode:
-            return 1
-        if not package_names:
-            print(f"integrate-check: no changed workspace crates for {branch}; skipped cargo check")
-            continue
+        changed_packages.update(package_names)
+        print(
+            f"integrate-check: {branch} on integrated HEAD {head}; changed crates: "
+            f"{', '.join(sorted(package_names)) if package_names else 'none'}",
+            flush=True,
+        )
 
-        for package in sorted(package_names):
-            print(f"integrate-check: cargo check -p {package} (from {branch})", flush=True)
-            if run(root, "scripts/cargo-gate", "cargo", "check", "-p", package).returncode:
-                return 1
+    if run(root, "cargo", "fmt", "--check").returncode:
+        return 1
+    if changed_packages:
+        print(
+            "integrate-check: cargo check --workspace via scripts/cargo-gate "
+            f"(changed crates: {', '.join(sorted(changed_packages))})",
+            flush=True,
+        )
+        if run(root, "scripts/cargo-gate", "cargo", "check", "--workspace").returncode:
+            return 1
+    else:
+        print("integrate-check: no changed workspace crates; skipped cargo check")
 
     return 0
 
