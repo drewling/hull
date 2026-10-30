@@ -181,6 +181,39 @@ pub(super) fn pending_queue_item_id(
     parse_id(&id)
 }
 
+pub(super) fn validate_cancel_run_attempt_fence(
+    transaction: &Transaction<'_>,
+    run: RunId,
+    attempt: hull_core::AttemptId,
+    fence: OwnerFence,
+) -> Result<bool, StoreError> {
+    match validate_run_attempt_fence(transaction, run, attempt, fence) {
+        Ok((_, handed_off_source)) => Ok(handed_off_source),
+        Err(StoreError::WrongOwner) => {
+            validate_completed_outcome_attempt_fence(transaction, run, attempt, fence)?;
+            ensure_no_unsettled_effects(transaction, run)?;
+            Ok(true)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn ensure_no_unsettled_effects(
+    transaction: &Transaction<'_>,
+    run: RunId,
+) -> Result<(), StoreError> {
+    let has_unsettled_effect: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM effects WHERE run_id=?1
+            AND state IN ('intent','dispatched','unknown'))",
+        [run.to_string()],
+        |row| row.get(0),
+    )?;
+    if has_unsettled_effect {
+        return Err(StoreError::InvalidTransition);
+    }
+    Ok(())
+}
+
 pub(super) fn validate_run_terminal_fence(
     transaction: &Transaction<'_>,
     run: RunId,
@@ -211,8 +244,23 @@ pub(super) fn validate_run_terminal_fence(
         return Err(StoreError::InvalidTransition);
     }
     let task_id = parse_id::<TaskId>(&task)?;
-    let handed_off =
-        validate_source_lineage(transaction, task_id, source_item.as_deref(), fence.seat)?;
+    let lineage = validate_source_lineage(transaction, task_id, source_item.as_deref(), fence.seat);
+    let handed_off = match lineage {
+        Ok(handed_off) => handed_off,
+        Err(StoreError::WrongOwner) => {
+            let Some((source, attempt)) = source_item.as_deref().zip(current_attempt.as_deref())
+            else {
+                return Err(StoreError::WrongOwner);
+            };
+            if completed_outcome_matches_run(transaction, task_id, source, run, attempt, fence)? {
+                ensure_no_unsettled_effects(transaction, run)?;
+                false
+            } else {
+                return Err(StoreError::WrongOwner);
+            }
+        }
+        Err(error) => return Err(error),
+    };
     if let Some(attempt) = current_attempt {
         let (attempt_state, attempt_fence) = load_attempt_fence(transaction, run, &attempt)?;
         if attempt_fence != fence {
@@ -221,31 +269,60 @@ pub(super) fn validate_run_terminal_fence(
         if attempt_state == "running" {
             return Err(StoreError::InvalidTransition);
         }
-        let has_running_attempt: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
-            [run.to_string()],
-            |row| row.get(0),
-        )?;
-        if has_running_attempt {
-            return Err(StoreError::InvalidTransition);
-        }
+        ensure_no_running_attempt(transaction, run)?;
         return Ok((parse_id(&project)?, handed_off));
     }
 
-    let has_running_attempt: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
-        [run.to_string()],
-        |row| row.get(0),
-    )?;
-    if has_running_attempt {
-        return Err(StoreError::InvalidTransition);
-    }
-
+    ensure_no_running_attempt(transaction, run)?;
     let run_fence = persisted_run_fence(&owner, generation)?;
     if run_fence != fence || handed_off {
         return Err(StoreError::WrongOwner);
     }
     Ok((parse_id(&project)?, false))
+}
+
+fn ensure_no_running_attempt(transaction: &Transaction<'_>, run: RunId) -> Result<(), StoreError> {
+    let running: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
+        [run.to_string()],
+        |row| row.get(0),
+    )?;
+    if running {
+        return Err(StoreError::InvalidTransition);
+    }
+    Ok(())
+}
+
+fn completed_outcome_matches_run(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+    source_item: &str,
+    run: RunId,
+    attempt: &str,
+    fence: OwnerFence,
+) -> Result<bool, StoreError> {
+    let outcome_actor = serde_json::to_string(&hull_core::Actor::Seat(fence.seat))?;
+    transaction
+        .query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM work_outcomes o
+                JOIN queue_items q ON q.id=o.source_item_id AND q.task_id=o.task_id
+                WHERE o.task_id=?1 AND o.source_item_id=?2 AND o.source_run_id=?3
+                  AND o.source_attempt_id=?4 AND o.actor_json=?5
+                  AND q.owner=?6 AND q.state='completed'
+                  AND length(trim(o.result))>0
+            )",
+            params![
+                task.to_string(),
+                source_item,
+                run.to_string(),
+                attempt,
+                outcome_actor,
+                fence.seat.to_string(),
+            ],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)
 }
 
 pub(super) fn validate_run_recovery_fence(
@@ -340,6 +417,58 @@ pub(super) fn validate_run_attempt_fence(
         fence.seat,
     )?;
     Ok((parse_id(&project)?, handed_off))
+}
+
+/// Allows the already-running attempt that explicitly declared whole-work completion to
+/// terminalize after that declaration atomically closes its source assignment. This authority
+/// is deliberately separate from `validate_run_attempt_fence`, which remains required for
+/// dispatch and other effectful operations.
+pub(super) fn validate_completed_outcome_attempt_fence(
+    transaction: &Transaction<'_>,
+    run: RunId,
+    attempt: hull_core::AttemptId,
+    fence: OwnerFence,
+) -> Result<ProjectId, StoreError> {
+    type OutcomeRunRow = (String, String, String, Option<String>, Option<String>);
+    validate_fence(transaction, fence)?;
+    let row: Option<OutcomeRunRow> = transaction
+        .query_row(
+            "SELECT project_id,state,task_id,source_queue_item_id,current_attempt_id FROM runs WHERE id=?1",
+            [run.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+        )
+        .optional()?;
+    let Some((project, state, task, source, current_attempt)) = row else {
+        return Err(StoreError::RunNotFound);
+    };
+    let attempt_text = attempt.to_string();
+    if state != "running" || current_attempt.as_deref() != Some(attempt_text.as_str()) {
+        return Err(StoreError::WrongOwner);
+    }
+    let (attempt_state, attempt_fence) = load_attempt_fence(transaction, run, &attempt_text)?;
+    if attempt_state != "running" || attempt_fence != fence {
+        return Err(StoreError::WrongOwner);
+    }
+    let another_running_attempt: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND attempt_id!=?2 AND state='running')",
+        params![run.to_string(), attempt_text],
+        |row| row.get(0),
+    )?;
+    if another_running_attempt {
+        return Err(StoreError::InvalidTransition);
+    }
+    let source = source.ok_or(StoreError::WrongOwner)?;
+    if !completed_outcome_matches_run(
+        transaction,
+        parse_id(&task)?,
+        &source,
+        run,
+        &attempt_text,
+        fence,
+    )? {
+        return Err(StoreError::WrongOwner);
+    }
+    parse_id(&project)
 }
 
 fn validate_source_lineage(
