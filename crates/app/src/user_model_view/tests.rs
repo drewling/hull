@@ -242,21 +242,13 @@ fn disabled_update_reason_is_specific_to_scope_controls_and_route() {
 
 #[test]
 fn learned_controls_do_not_report_unknown_settings_as_off() {
-    assert_eq!(model_controls_status(false, true, false), Some("Loading…"));
-    assert_eq!(model_controls_status(true, true, false), Some("Loading…"));
+    assert_eq!(model_controls_status(false, true), Some("Loading…"));
+    assert_eq!(model_controls_status(true, true), Some("Loading…"));
     assert_eq!(
-        model_controls_status(false, false, false),
+        model_controls_status(false, false),
         Some("Status unavailable")
     );
-    assert_eq!(
-        model_controls_status(false, false, true),
-        Some("Status unavailable")
-    );
-    assert_eq!(
-        model_controls_status(true, false, true),
-        Some("Showing last loaded data.")
-    );
-    assert_eq!(model_controls_status(true, false, false), None);
+    assert_eq!(model_controls_status(true, false), None);
 
     assert!(!model_controls_enabled(
         true,
