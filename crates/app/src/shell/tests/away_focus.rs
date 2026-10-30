@@ -117,14 +117,30 @@ fn partial_away_retry_moves_focus_to_done_while_loading(test_cx: &mut gpui::Test
         window.draw(cx).clear(cx);
 
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let retry_focused = snapshots.iter().any(|snapshot| {
-            snapshot.label() == Some("Retry")
+        let open_decision_focused = snapshots.iter().any(|snapshot| {
+            snapshot.label() == Some("Open decision")
                 && snapshot.role() == Some(gpui::Role::Button)
                 && snapshot.focused() == Some(true)
         });
         assert!(
-            retry_focused,
+            open_decision_focused,
             "focusable GPUI elements after one Tab from Done: {snapshots:#?}"
+        );
+    });
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots.iter().any(|snapshot| {
+                snapshot.label() == Some("Retry")
+                    && snapshot.role() == Some(gpui::Role::Button)
+                    && snapshot.focused() == Some(true)
+            }),
+            "focusable GPUI elements after the next Tab from Open decision: {snapshots:#?}"
         );
     });
 
