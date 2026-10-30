@@ -28,6 +28,7 @@ async fn seed_waiting_tasks(
     project: hull_core::ProjectId,
     titles: &[&str],
 ) -> Vec<TaskId> {
+    runtime.reconcile_startup(project, 100).await.unwrap();
     let seat = SeatId::new();
     runtime
         .submit(RuntimeCommand::CreateSeat {
