@@ -263,7 +263,7 @@ fn validate_routine_held_record(
             delivery,
             expected_generation: None,
             expected_control_revision: 0,
-            source: super::super::HeldDeliverySource {
+            source: super::HeldDeliverySource {
                 actor: Actor::User,
                 command: binding.command_id,
             },
@@ -672,12 +672,7 @@ fn ensure_routine_child_commands_available(
             |row| row.get(0),
         )?;
         let collision: bool = transaction.query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM routine_send_operations
-                WHERE json_extract(bindings_json,'$.create_work.command_id')=?1
-                   OR json_extract(bindings_json,'$.held.command_id')=?1
-                   OR json_extract(bindings_json,'$.generate.command_id')=?1
-             )",
+            "SELECT EXISTS(SELECT 1 FROM routine_send_command_reservations WHERE command_id=?1)",
             [&command_id],
             |row| row.get(0),
         )?;
@@ -686,6 +681,32 @@ fn ensure_routine_child_commands_available(
         }
     }
     Ok(())
+}
+
+/// Ensures ordinary Store commands cannot consume child command IDs already frozen by a
+/// routine-send intent. A routine stage may use its own reservation only after its transaction
+/// has validated the operation and exact stage binding.
+pub(crate) fn validate_receipt_command_reservation(
+    transaction: &Transaction<'_>,
+    command_id: CommandId,
+    allowed_operation: Option<CommandId>,
+) -> Result<(), StoreError> {
+    let reserved_by: Option<String> = transaction
+        .query_row(
+            "SELECT operation_id FROM routine_send_command_reservations WHERE command_id=?1",
+            [command_id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let reserved_by = reserved_by
+        .as_deref()
+        .map(super::parse_id::<CommandId>)
+        .transpose()?;
+    match (reserved_by, allowed_operation) {
+        (Some(owner), Some(allowed)) if owner == allowed => Ok(()),
+        (None, None) => Ok(()),
+        (Some(_), _) | (None, Some(_)) => Err(StoreError::CommandPayloadConflict),
+    }
 }
 
 fn ensure_routine_held_delivery_available(
@@ -738,12 +759,26 @@ fn insert_routine_send_intent(
             timestamp_text(Timestamp::now()),
         ],
     )?;
+    for binding in [
+        bindings.create_work.as_ref(),
+        bindings.held.as_ref(),
+        bindings.generate.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        transaction.execute(
+            "INSERT INTO routine_send_command_reservations(command_id,operation_id)
+             VALUES(?1,?2)",
+            params![binding.command_id.to_string(), operation_id.to_string()],
+        )?;
+    }
     load_routine_send(transaction, project, operation_id)?.ok_or(StoreError::MalformedRecord)
 }
 
 /// Authorized view of one immutable routine-send operation and its authoritative Store receipts.
-/// Terminal payloads and receipts remain available for exact replay and audit until project
-/// deletion; no automatic retention interval is applied.
+/// Unresolved payloads remain available for recovery; terminal payloads are redacted while
+/// commitments and receipts remain available for exact replay until project deletion.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RoutineSendIntent {
     pub operation_id: CommandId,
@@ -1799,6 +1834,22 @@ mod tests {
                 &operation,
             )
             .unwrap();
+
+        let unrelated_work = super::super::CreateWorkInput {
+            command_id: create_work.command_id,
+            task: super::super::TaskId::new(),
+            scope: scope.clone(),
+            title: "Unrelated work".to_owned(),
+            outcome: "Unrelated outcome".to_owned(),
+            done_condition: "Unrelated completion".to_owned(),
+            first_obligation: super::super::QueueItemId::new(),
+            owner: seat,
+            source_revision: None,
+        };
+        assert!(matches!(
+            store.create_work(unrelated_work),
+            Err(super::super::StoreError::CommandPayloadConflict)
+        ));
 
         let created = store
             .create_work_for_routine(

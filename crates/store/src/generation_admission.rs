@@ -795,7 +795,16 @@ impl Store {
                     task: Some(task),
                     queue_item: None,
                 };
-                save_receipt(&transaction, &receipt_hash, &receipt)?;
+                if let Some(guard) = routine {
+                    super::save_routine_receipt(
+                        &transaction,
+                        &receipt_hash,
+                        &receipt,
+                        guard.operation_id,
+                    )?;
+                } else {
+                    save_receipt(&transaction, &receipt_hash, &receipt)?;
+                }
                 if let Some(guard) = routine {
                     super::routine_send::advance_routine_send(
                         &transaction,
@@ -1051,7 +1060,16 @@ impl Store {
             task: Some(task),
             queue_item: None,
         };
-        save_receipt(&transaction, &receipt_hash, &receipt)?;
+        if let Some(guard) = routine {
+            super::save_routine_receipt(
+                &transaction,
+                &receipt_hash,
+                &receipt,
+                guard.operation_id,
+            )?;
+        } else {
+            save_receipt(&transaction, &receipt_hash, &receipt)?;
+        }
         if let Some(guard) = routine {
             super::routine_send::advance_routine_send(
                 &transaction,

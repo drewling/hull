@@ -598,6 +598,10 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
                             AND held_receipt_json IS NOT NULL
                             AND generate_receipt_json IS NULL AND retirement_receipt_json IS NOT NULL))
              );
+             CREATE TABLE routine_send_command_reservations(
+                 command_id TEXT PRIMARY KEY,
+                 operation_id TEXT NOT NULL REFERENCES routine_send_operations(operation_id) ON DELETE CASCADE
+             );
              CREATE INDEX routine_send_operations_unresolved
                  ON routine_send_operations(project_id,stage,sequence);
              PRAGMA user_version=42;",
