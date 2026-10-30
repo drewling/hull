@@ -621,8 +621,8 @@ mod tests {
                     Ok(ProviderEvent::Usage(TokenUsage {
                         input: 3,
                         output: 2,
-                        cache_read: 0,
-                        cache_write: 0,
+                        cache_read: Some(0),
+                        cache_write: Some(0),
                         cache_write_details: None,
                     })),
                     Ok(ProviderEvent::Completed),
