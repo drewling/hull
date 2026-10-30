@@ -40,6 +40,6 @@ Keep the 50 scorable-lineage bar. The previously reported 38-lineage set is not 
 
 ## Next, in order
 
-1. BLOCKED. Owner: main-lead to designate an approved Hull-journal source with authentic owner decisions. Then core-qa builds the manifest and scores under D7; retain the 50-lineage minimum and do not label or use mixed sources.
+1. PARKED until ordinary Inbox use yields sufficient authentic Hull-journal decisions. Then core-qa verifies eligibility, builds the manifest and scores under D7; retain the 50-lineage minimum and do not label or use mixed sources.
 2. Finish the tracked Runtime update task, then complete designer regrade for proposal Inbox states with edit and long-proposal captures.
 3. Schedule the real Luna proposal smoke from an approved signed build; complete independent review and DECISIONS.md proof.
