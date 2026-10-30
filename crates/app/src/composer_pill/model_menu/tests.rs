@@ -266,8 +266,11 @@ fn open_model_menu(view: &Entity<ModelMenuHarness>, window: &mut VisualTestConte
     })
 }
 
-fn assert_keyboard_target_survives_loading(view: &Entity<ModelMenuHarness>) {
-    view.update(|_, cx| {
+fn assert_keyboard_target_survives_loading(
+    view: &Entity<ModelMenuHarness>,
+    window: &mut VisualTestContext,
+) {
+    window.update(|_, cx| {
         let menu = view
             .read(cx)
             .props
@@ -284,12 +287,12 @@ fn assert_keyboard_target_survives_loading(view: &Entity<ModelMenuHarness>) {
                 loading_choices,
                 Some("Loading saved model selection…".to_owned()),
                 cx,
-            )
+            );
         });
         assert_eq!(menu.read(cx).selected, menu.read(cx).choices.len());
         let loaded_choices = view.read(cx).props.model_choices.clone();
         menu.update(cx, |menu, cx| {
-            menu.update_contents(loaded_choices, None, cx)
+            menu.update_contents(loaded_choices, None, cx);
         });
         assert_eq!(
             menu.read(cx).selected,
@@ -311,11 +314,11 @@ fn assert_keyboard_target_survives_loading(view: &Entity<ModelMenuHarness>) {
                 loading_choices,
                 Some("Loading saved model selection…".to_owned()),
                 cx,
-            )
+            );
         });
         let loaded_choices = view.read(cx).props.model_choices.clone();
         menu.update(cx, |menu, cx| {
-            menu.update_contents(loaded_choices, None, cx)
+            menu.update_contents(loaded_choices, None, cx);
         });
         assert_eq!(
             menu.read(cx).selected,
@@ -343,7 +346,7 @@ fn model_menu_preserves_keyboard_target_across_refresh_and_falls_back_when_disab
         window.draw(cx).clear(cx);
     });
     let menu_id = open_model_menu(&view, window);
-    assert_keyboard_target_survives_loading(&view);
+    assert_keyboard_target_survives_loading(&view, window);
     assert_navigation_skips_disabled_routes(&view, window);
     refresh_menu_after_credential_timeout(&view, menu_id, window, 1, false, true);
     activate_enabled_route_and_restore_focus(&view, window);
