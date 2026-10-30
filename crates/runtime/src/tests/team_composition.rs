@@ -444,12 +444,12 @@ async fn worker_cannot_dispatch_project_seat_lookup() {
     )
     .unwrap();
     assert!(matches!(
-        team_composition::read_project_seat_plan(
+        crate::team_composition::read_project_seat_plan(
             &runtime,
             project,
             worker,
             RunId::new(),
-            1,
+            hull_core::Generation::FIRST,
             &call,
             cancellation,
         )
