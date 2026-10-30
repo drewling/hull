@@ -406,15 +406,25 @@ impl Store {
             let revision = expected_work_revision
                 .checked_add(1)
                 .ok_or(StoreError::MalformedRecord)?;
+            let declared_outcome_revision: Option<i64> = transaction
+                .query_row(
+                    "SELECT revision FROM work_outcomes WHERE task_id=?1",
+                    [task.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let outcome_revision = declared_outcome_revision
+                .filter(|value| u64::try_from(*value).ok() == Some(expected_work_revision));
             let accepted_at = Timestamp::now();
             transaction.execute(
-                "INSERT INTO work_acceptances(task_id,revision,actor_json,accepted_at,evidence_json) VALUES(?1,?2,?3,?4,?5)",
+                "INSERT INTO work_acceptances(task_id,revision,actor_json,accepted_at,evidence_json,outcome_revision) VALUES(?1,?2,?3,?4,?5,?6)",
                 params![
                     task.to_string(),
                     i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     serde_json::to_string(&actor)?,
                     timestamp_text(accepted_at),
-                    serde_json::to_string(&evidence)?
+                    serde_json::to_string(&evidence)?,
+                    outcome_revision
                 ],
             )?;
             transaction.execute(

@@ -750,13 +750,13 @@ impl AnthropicStreamState {
                     .pointer("/usage/cache_read_input_tokens")
                     .and_then(Value::as_u64)
                 {
-                    self.usage.cache_read = cache_read;
+                    self.usage.cache_read = Some(cache_read);
                 }
                 if let Some(cache_write) = event
                     .pointer("/usage/cache_creation_input_tokens")
                     .and_then(Value::as_u64)
                 {
-                    self.usage.cache_write = cache_write;
+                    self.usage.cache_write = Some(cache_write);
                 }
                 if let Some(details) = event
                     .pointer("/usage")
@@ -822,14 +822,10 @@ impl AnthropicStreamState {
             .pointer("/message/usage")
             .ok_or(ProviderError::Protocol)?;
         self.usage.input = number(usage, "input_tokens")?;
-        self.usage.cache_read = usage
-            .get("cache_read_input_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
+        self.usage.cache_read = usage.get("cache_read_input_tokens").and_then(Value::as_u64);
         self.usage.cache_write = usage
             .get("cache_creation_input_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
+            .and_then(Value::as_u64);
         self.usage.cache_write_details = anthropic_cache_write_details(usage);
         Ok(())
     }
