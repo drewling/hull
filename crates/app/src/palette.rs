@@ -629,8 +629,15 @@ mod tests {
     #[test]
     fn open_hull_is_searchable_and_activates_as_navigation() {
         let snapshot = fixture_snapshot(AppScreen::Populated);
-        let mut palette = PaletteState::new(app_palette_results(&snapshot, None, None));
-        palette.set_query("Hull");
+        let items = app_palette_results(&snapshot, None, None);
+        assert!(
+            items
+                .iter()
+                .any(|item| { item.id == PaletteResultId::Command(PaletteCommandId::OpenHull) })
+        );
+
+        let mut palette = PaletteState::new(items);
+        palette.set_query("Open Hull");
         palette.open();
 
         assert_eq!(
