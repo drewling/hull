@@ -510,11 +510,7 @@ fn needs_you_sidebar_section(
             for (index, row) in visible_rows.iter().take(5).enumerate() {
                 let decision = row.decision.request.id;
                 let title = row.decision.request.question.clone();
-                let age = crate::format::relative_age(
-                    chrono::Utc::now()
-                        .timestamp()
-                        .saturating_sub(row.decision.request.created_at.as_utc().timestamp()),
-                );
+                let age = crate::format::relative_age_since(row.decision.request.created_at);
                 let weak = shell.clone();
                 section = section.child(
                     Button::new(("sidebar-needs-you", index))
@@ -522,7 +518,8 @@ fn needs_you_sidebar_section(
                         .w_full()
                         .h(px(SEAT_ROW_HEIGHT))
                         .min_w_0()
-                        .px(px(36.))
+                        .pl(px(spacing::XL + spacing::XS / 2.))
+                        .pr(px(spacing::XL + spacing::XS / 2.))
                         .justify_start()
                         .accessibility_label(format!("{title}, waiting {age}"))
                         .tooltip(title.clone())

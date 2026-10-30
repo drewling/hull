@@ -45,18 +45,14 @@ impl DecisionsView {
                 )
             ) && proposal.request_revision == request.revision
         });
-        let age = crate::format::relative_age(
-            chrono::Utc::now()
-                .timestamp()
-                .saturating_sub(request.created_at.as_utc().timestamp()),
-        );
+        let age = crate::format::relative_age_since(request.created_at);
         let selected = self.state.selected == Some(id);
         let mut row = HullRow::new(("decision", index), theme)
             .selected(selected)
             .accessibility_label(request.question.clone())
             .tooltip(request.question.clone())
             .w_full()
-            .h(px(INBOX_DECISION_ROW_HEIGHT))
+            .min_h(px(INBOX_DECISION_ROW_HEIGHT))
             .px_3()
             .py_2()
             .flex()
@@ -200,10 +196,19 @@ impl DecisionsView {
                 .flex_1()
                 .overflow_y_scroll()
                 .children(rows);
-            if window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT) {
-                scroll_list = scroll_list.tooltip("J/K move · H snooze");
-            }
             list = list.child(scroll_list);
+            if window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT) {
+                list = list.child(
+                    div()
+                        .id("inbox-compact-keyboard-hint")
+                        .flex_shrink_0()
+                        .px_3()
+                        .py_2()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(inbox_keyboard_hint(self, cx)),
+                );
+            }
         }
         if self.state.next.is_some() {
             list = list.child(
@@ -470,6 +475,7 @@ impl DecisionsView {
                 .child(
                     Textarea::new(&self.editor)
                         .w_full()
+                        .aria_label("Your answer")
                         .h(px(INBOX_ANSWER_INPUT_HEIGHT)),
                 ),
         );
@@ -637,31 +643,35 @@ impl DecisionsView {
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .truncate()
-                    .child("J/K move · H snooze"),
+                    .child(inbox_keyboard_hint(self, cx)),
             )
             .child(
                 Button::new("snooze-decision-footer")
-                    .label("Snooze · H")
+                    .label(inbox_action_label(
+                        crate::keymap::ActionId::SnoozeInbox,
+                        "H",
+                        "Snooze",
+                        cx,
+                    ))
                     .small()
                     .disabled(self.state.answer_in_flight)
                     .on_click(cx.listener(|this, _, window, cx| this.snooze_selected(window, cx))),
             )
             .child(
-                Button::new("answer-decision-footer")
-                    .label(if can_answer {
-                        "Answer · ⌘↵"
-                    } else {
-                        "Answer"
-                    })
-                    .small()
-                    .primary()
+                div()
                     .tooltip(if can_answer {
                         "Answer · ⌘↵"
                     } else {
                         "Choose an answer first"
                     })
-                    .disabled(!can_answer || self.state.answer_in_flight)
-                    .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
+                    .child(
+                        Button::new("answer-decision-footer")
+                            .label("Answer")
+                            .small()
+                            .primary()
+                            .disabled(!can_answer || self.state.answer_in_flight)
+                            .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
+                    ),
             )
     }
 
@@ -754,6 +764,44 @@ impl DecisionsView {
         }
         content
     }
+}
+
+fn inbox_keyboard_hint(view: &DecisionsView, cx: &Context<DecisionsView>) -> String {
+    use crate::keymap::{ActionId, KeymapState, display_state_chord};
+
+    let keymap = cx.try_global::<KeymapState>();
+    let chord = |action, fallback| {
+        keymap
+            .and_then(|state| display_state_chord(action, state))
+            .unwrap_or_else(|| fallback.to_owned())
+    };
+    let mut hints = vec![format!(
+        "{}/{} move",
+        chord(ActionId::NextInbox, "J"),
+        chord(ActionId::PreviousInbox, "K")
+    )];
+    hints.push(format!("{} snooze", chord(ActionId::SnoozeInbox, "H")));
+    if view.current_proposal_is_actionable() {
+        hints.push(format!("{} accept", chord(ActionId::AcceptInbox, "Enter")));
+        hints.push(format!("{} reject", chord(ActionId::RejectInbox, "X")));
+    }
+    if view.can_retry_selected() {
+        hints.push(format!("{} retry", chord(ActionId::RetryInbox, "R")));
+    }
+    hints.join(" · ")
+}
+
+fn inbox_action_label(
+    action: crate::keymap::ActionId,
+    fallback: &str,
+    label: &str,
+    cx: &Context<DecisionsView>,
+) -> String {
+    let chord = cx
+        .try_global::<crate::keymap::KeymapState>()
+        .and_then(|state| crate::keymap::display_state_chord(action, state))
+        .unwrap_or_else(|| fallback.to_owned());
+    format!("{label} · {chord}")
 }
 
 pub(super) fn handle_choice_key(

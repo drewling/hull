@@ -35,7 +35,7 @@ pub(super) fn render_model_proposal(
             |option| option.label.clone(),
         );
     if let Some(message) = terminal_message(&proposal.status, &option_label) {
-        return detail.child(proposal_note(message, theme, LABEL_SIZE));
+        return detail.child(proposal_note(message, theme, META_SIZE));
     }
     let current = matches!(&proposal.status, ModelProposalStatus::Proposed)
         && proposal.request_revision == snapshot.request.revision;
@@ -57,7 +57,7 @@ pub(super) fn render_model_proposal(
                 .text_size(px(META_SIZE))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_muted)
-                .child("Hull’s suggestion"),
+                .child("Hull's suggestion"),
         )
         .child(card);
     if current {
@@ -193,7 +193,7 @@ fn proposal_actions(
                 } else {
                     theme.disabled_surface
                 })
-                .text_size(px(LABEL_SIZE))
+                .text_size(px(META_SIZE))
                 .text_color(if actionable {
                     theme.text_muted
                 } else {
@@ -215,14 +215,13 @@ fn render_proposal_card(
     theme: &Theme,
 ) -> gpui::Div {
     let mut card = div()
-        .mt_2()
         .w_full()
         .min_w_0()
         .relative()
         .rounded(px(SURFACE_RADIUS))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.raised)
+        .bg(theme.surface)
         .p_3()
         .flex()
         .flex_col()
@@ -242,7 +241,7 @@ fn render_proposal_card(
     if let Some(note) = stale_note {
         card = card.child(
             div()
-                .text_size(px(LABEL_SIZE))
+                .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
                 .child(note),
         );
