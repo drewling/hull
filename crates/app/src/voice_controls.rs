@@ -10,6 +10,7 @@ use gpui::{
 use gpui_component::{
     Disableable, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
+    tooltip::Tooltip,
 };
 
 use crate::{
@@ -30,9 +31,9 @@ pub(crate) enum DictateKeyPhase {
 
 pub(crate) const HOLD_TO_TALK_THRESHOLD: std::time::Duration =
     std::time::Duration::from_millis(250);
-pub(crate) const MODEL_MISSING_MESSAGE: &str =
-    "Voice model not installed. Run hull voice install in Terminal.";
-pub(crate) const MODEL_MISSING_TOOLTIP: &str = "Install the voice model to record.";
+pub(crate) const MODEL_MISSING_MESSAGE: &str = "To record, run hull voice install in Terminal.";
+pub(crate) const MODEL_MISSING_TOOLTIP: &str = MODEL_MISSING_MESSAGE;
+pub(crate) const VOICE_CANCELING_STATUS: &str = "Canceling…";
 
 pub(crate) const fn voice_record_enabled(model_missing: bool) -> bool {
     !model_missing
@@ -109,6 +110,7 @@ struct ButtonSpec {
     show_shortcut: bool,
     primary: bool,
     pointer_started: Option<Rc<Cell<Option<Instant>>>>,
+    hold_click_pending: Option<Rc<Cell<bool>>>,
     hold_press: Option<Listener>,
 }
 
@@ -145,9 +147,35 @@ fn is_unmodified_activation(event: &KeyDownEvent) -> bool {
         && !event.keystroke.modifiers.function
 }
 
-fn should_dispatch_record_click(event: &ClickEvent, held_for: Option<Duration>) -> bool {
-    !matches!(event, ClickEvent::Mouse(_))
-        || !held_for.is_some_and(|duration| duration >= HOLD_TO_TALK_THRESHOLD)
+fn should_dispatch_record_click(
+    event: &ClickEvent,
+    held_for: Option<Duration>,
+    hold_click_pending: &Cell<bool>,
+) -> bool {
+    if !matches!(event, ClickEvent::Mouse(_)) {
+        return true;
+    }
+
+    let released_after_hold = hold_click_pending.replace(false);
+    !released_after_hold && !held_for.is_some_and(|duration| duration >= HOLD_TO_TALK_THRESHOLD)
+}
+
+fn start_pointer_record_hold(
+    pointer_started: &Cell<Option<Instant>>,
+    hold_click_pending: &Cell<bool>,
+) {
+    pointer_started.set(Some(Instant::now()));
+    hold_click_pending.set(false);
+}
+
+fn finish_pointer_record_hold(
+    pointer_started: &Cell<Option<Instant>>,
+    hold_click_pending: &Cell<bool>,
+    ended_outside: bool,
+) {
+    let held_for = pointer_started.take().map(|started| started.elapsed());
+    hold_click_pending
+        .set(!ended_outside && held_for.is_some_and(|duration| duration >= HOLD_TO_TALK_THRESHOLD));
 }
 
 fn record_tooltip(reason: &str, shortcut: Option<&str>, enabled: bool) -> String {
@@ -185,7 +213,6 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         .border_color(props.theme.border)
         .rounded(px(CONTROL_RADIUS))
         .tab_stop(spec.focus.is_none())
-        .tooltip(tooltip)
         .when(spec.suffix == "voice-record", |button| {
             button.disabled(!props.record_enabled)
         })
@@ -195,8 +222,13 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     if spec.suffix == "voice-record" && props.record_enabled {
         if let Some(pointer_started) = spec.pointer_started.clone() {
             let hold_press = spec.hold_press.clone();
+            let hold_click_pending = spec.hold_click_pending.clone();
             control = control.on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-                pointer_started.set(Some(Instant::now()));
+                if let Some(pending) = &hold_click_pending {
+                    start_pointer_record_hold(pointer_started.as_ref(), pending.as_ref());
+                } else {
+                    pointer_started.set(Some(Instant::now()));
+                }
                 if let Some(handler) = &hold_press {
                     handler(&ClickEvent::default(), window, cx);
                 }
@@ -214,8 +246,13 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     if let Some(color) = spec.icon_color {
         control = control.text_color(color);
     }
+    let control = if spec.suffix == "voice-record" {
+        div().tooltip(tooltip).child(control).into_any_element()
+    } else {
+        control.tooltip(tooltip).into_any_element()
+    };
     Some(focusable(
-        control.into_any_element(),
+        control,
         spec.focus.as_ref(),
         key_handler,
         props.window,
@@ -237,6 +274,9 @@ fn status_element(status: String, theme: &Theme, id_prefix: &str, announce: bool
         .flex_1()
         .truncate();
     if announce {
+        let full_status = status.clone();
+        let element =
+            element.tooltip(move |window, cx| Tooltip::new(full_status.clone()).build(window, cx));
         element
             .role(gpui::Role::Status)
             .child(status)
@@ -278,11 +318,12 @@ pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<Any
         return None;
     }
     let pointer_started = Rc::new(Cell::new(None::<Instant>));
+    let hold_click_pending = Rc::new(Cell::new(false));
     let mut status = props.status.clone();
     let mut children = match props.state {
         VoiceControlState::Hidden => return None,
         VoiceControlState::Ready | VoiceControlState::Failed => {
-            render_ready_control(props, pointer_started.clone())
+            render_ready_control(props, pointer_started.clone(), hold_click_pending.clone())
                 .into_iter()
                 .collect()
         }
@@ -327,7 +368,14 @@ pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<Any
         .children(children)
         .on_mouse_up(gpui::MouseButton::Left, {
             let handler = props.handlers.hold_release.clone();
+            let pointer_started = pointer_started.clone();
+            let hold_click_pending = hold_click_pending.clone();
             move |_, window, cx| {
+                finish_pointer_record_hold(
+                    pointer_started.as_ref(),
+                    hold_click_pending.as_ref(),
+                    false,
+                );
                 if let Some(handler) = &handler {
                     handler(&ClickEvent::default(), window, cx);
                 }
@@ -336,8 +384,13 @@ pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<Any
         .on_mouse_up_out(gpui::MouseButton::Left, {
             let handler = props.handlers.hold_release.clone();
             let pointer_started = pointer_started.clone();
+            let hold_click_pending = hold_click_pending.clone();
             move |_, window, cx| {
-                pointer_started.set(None);
+                finish_pointer_record_hold(
+                    pointer_started.as_ref(),
+                    hold_click_pending.as_ref(),
+                    true,
+                );
                 if let Some(handler) = &handler {
                     handler(&ClickEvent::default(), window, cx);
                 }
@@ -349,15 +402,21 @@ pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<Any
 fn render_ready_control(
     props: &VoiceControlProps<'_>,
     pointer_started: Rc<Cell<Option<Instant>>>,
+    hold_click_pending: Rc<Cell<bool>>,
 ) -> Option<AnyElement> {
     let hold_press = props.handlers.hold_press.clone();
     let handler =
         if let (Some(handler), Some(_)) = (props.handlers.record.clone(), hold_press.as_ref()) {
             let pointer_started = pointer_started.clone();
+            let hold_click_pending_for_click = hold_click_pending.clone();
             Some(Rc::new(
                 move |event: &ClickEvent, window: &mut Window, cx: &mut gpui::App| {
                     let held_for = pointer_started.get().map(|started| started.elapsed());
-                    if !should_dispatch_record_click(event, held_for) {
+                    if !should_dispatch_record_click(
+                        event,
+                        held_for,
+                        hold_click_pending_for_click.as_ref(),
+                    ) {
                         return;
                     }
                     handler(event, window, cx);
@@ -385,6 +444,7 @@ fn render_ready_control(
             show_shortcut: true,
             primary: false,
             pointer_started: hold_press.as_ref().map(|_| pointer_started),
+            hold_click_pending: hold_press.as_ref().map(|_| hold_click_pending),
             hold_press,
         },
     )
@@ -408,14 +468,15 @@ fn render_cancel_control(props: &VoiceControlProps<'_>, recording: bool) -> Opti
                     .map(|handles| handles.voice_cancel.clone())
             }),
             tooltip: if recording {
-                "Cancel recording and discard captured audio".into()
+                "Cancel recording and discard captured audio (Esc)".into()
             } else {
-                "Cancel voice capture".into()
+                "Cancel voice capture (Esc)".into()
             },
             icon_color: None,
             show_shortcut: false,
             primary: false,
             pointer_started: None,
+            hold_click_pending: None,
             hold_press: None,
         },
     )
@@ -439,6 +500,7 @@ fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
             show_shortcut: false,
             primary: true,
             pointer_started: None,
+            hold_click_pending: None,
             hold_press: None,
         },
     )
@@ -500,9 +562,12 @@ mod tests {
         assert!(!voice_record_enabled(true));
         assert_eq!(
             MODEL_MISSING_MESSAGE,
-            "Voice model not installed. Run hull voice install in Terminal."
+            "To record, run hull voice install in Terminal."
         );
-        assert_eq!(MODEL_MISSING_TOOLTIP, "Install the voice model to record.");
+        assert_eq!(
+            MODEL_MISSING_TOOLTIP,
+            "To record, run hull voice install in Terminal."
+        );
         assert_eq!(
             record_tooltip(MODEL_MISSING_TOOLTIP, Some("⌘⇧D"), false),
             MODEL_MISSING_TOOLTIP
@@ -515,19 +580,55 @@ mod tests {
 
     #[test]
     fn pointer_hold_suppresses_only_its_followup_mouse_click() {
-        let suppress = Cell::new(false);
         let short_mouse_click = ClickEvent::Mouse(gpui::MouseClickEvent::default());
         let long_mouse_click = ClickEvent::Mouse(gpui::MouseClickEvent::default());
+        let pointer_started = Cell::new(None);
+        let pending = Cell::new(false);
 
+        // GPUI can deliver the button click before the parent sees mouse-up.
+        pending.set(true);
+        start_pointer_record_hold(&pointer_started, &pending);
+        pointer_started.set(Some(Instant::now() - HOLD_TO_TALK_THRESHOLD));
+        assert!(!should_dispatch_record_click(
+            &long_mouse_click,
+            pointer_started.get().map(|started| started.elapsed()),
+            &pending,
+        ));
+        finish_pointer_record_hold(&pointer_started, &pending, false);
+        assert!(pointer_started.get().is_none());
+        assert!(pending.get());
+
+        // A new press clears any release marker left by the earlier event order.
+        start_pointer_record_hold(&pointer_started, &pending);
         assert!(should_dispatch_record_click(
             &short_mouse_click,
             Some(HOLD_TO_TALK_THRESHOLD - Duration::from_millis(1)),
+            &pending,
         ));
+
+        // GPUI can also deliver parent mouse-up before the button click.
+        pointer_started.set(Some(Instant::now() - HOLD_TO_TALK_THRESHOLD));
+        finish_pointer_record_hold(&pointer_started, &pending, false);
         assert!(!should_dispatch_record_click(
             &long_mouse_click,
-            Some(HOLD_TO_TALK_THRESHOLD),
+            None,
+            &pending,
         ));
-        assert!(should_dispatch_record_click(&short_mouse_click, None));
-        assert!(should_dispatch_record_click(&ClickEvent::default(), None));
+        assert!(!pending.get());
+        assert!(should_dispatch_record_click(
+            &short_mouse_click,
+            None,
+            &pending
+        ));
+        pending.set(true);
+        assert!(should_dispatch_record_click(
+            &ClickEvent::default(),
+            None,
+            &pending
+        ));
+        assert!(
+            pending.get(),
+            "keyboard activation must not consume mouse state"
+        );
     }
 }
