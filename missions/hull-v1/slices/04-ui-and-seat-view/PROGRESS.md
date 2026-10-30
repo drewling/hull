@@ -59,7 +59,7 @@ Seat-view item 1 is in progress on branch `feat/app-one-chat-seat-view`; PR #599
 - [x] #482 running-seat palette follow-up. Release captures at `/Users/light/.jcode/scratch/hull-palette-control-actions-20261025/captures/selected-seat-flow-final` show the running Builder in the palette, both Open selected seat and Take control after selection, and Take control available after opening seat detail. The Project Home Take control row is disabled with the reason to open the selected seat first.
 - Proven: real low-OAuth run through `hull -p`; auth-type route-selection test passed.
 - [ ] Launch performance is not yet proven. The readiness signpost is a semantic milestone only. The release-build trace must correlate it with a displayed frame, independently verify the selected project and seat identity plus Cmd-K behavior, and measure launch-to-usable-shell under 500 ms median.
-- [ ] First-run onboarding (add project first), per screens/onboarding.md.
+- [ ] First-run onboarding, per `screens/onboarding.md`: in a fresh isolated data directory, verify Add project, provider connection and asking for work, including skip/resume, folder picker cancellation and failure, missing provider and retained draft, truthful connection outcomes, keyboard access and narrow light/dark states. Derive completion from actual project/provider state. Separately record real desktop sign-in and browser cancellation only when authorized; simulated states do not prove either path. Do not imply that a submitted Hull message has started project work.
 
 ## Next, in order
 
