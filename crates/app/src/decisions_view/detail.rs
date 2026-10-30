@@ -268,6 +268,7 @@ impl DecisionsView {
             content = self.render_selected_detail(content, &snapshot, window, theme, cx);
         }
         content = self.render_detail_status(content, theme, cx);
+        content = content.child(self.render_loop_stop_retry(theme, cx));
         let body = div()
             .id("decision-detail-scroll")
             .flex_1()

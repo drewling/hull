@@ -36,6 +36,8 @@ mod generation_routes;
 mod hooks;
 #[path = "tests/lifecycle.rs"]
 mod lifecycle;
+#[path = "tests/loop_stop_retry.rs"]
+mod loop_stop_retry;
 #[path = "tests/process_execution.rs"]
 mod process_execution;
 #[path = "tests/process_policy.rs"]
