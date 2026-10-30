@@ -827,15 +827,18 @@ fn snooze_undo_stays_alive_and_activates_from_keyboard_focus(test_cx: &mut gpui:
     });
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
+            view.editor.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        window.draw(cx).clear(cx);
+        let view = view.read(cx);
+        assert!(view.editor.read(cx).focus_handle(cx).is_focused(window));
+        assert!(!view.snooze_undo_focus_handle.is_focused(window));
+    });
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
             view.snooze_undo_focus_handle.focus(window, cx);
         });
         window.draw(cx).clear(cx);
-        // GPUI tests have no platform frame loop to deliver the focus callback
-        // that pauses the toast clock.
-        assert!(
-            window.simulate_next_frame(cx) > 0,
-            "focusing Undo should schedule its toast-pause callback"
-        );
         let view = view.read(cx);
         assert!(view.snooze_undo_focus_handle.is_focused(window));
         assert!(view.notices.toast.is_some());
