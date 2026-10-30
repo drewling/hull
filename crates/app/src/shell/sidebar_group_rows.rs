@@ -47,6 +47,8 @@ pub(super) fn render(
         .h(px(crate::sidebar::ROW_HEIGHT))
         .rounded_none()
         .pl(px(crate::theme::SIDEBAR_TREE_LABEL_INSET
+            - crate::theme::SIDEBAR_NAV_ICON_SIZE
+            - crate::theme::spacing::XS
             + crate::theme::spacing::MD
                 * f32::from(group.depth.saturating_sub(1))))
         .pr(px(crate::sidebar::ROW_PAD_X))

@@ -336,6 +336,8 @@ pub(super) fn seat_row(
         .tooltip(tooltip_text.clone())
         .h(px(if has_task { 44.0 } else { 28.0 }))
         .pl(px(crate::theme::SIDEBAR_TREE_LABEL_INSET
+            - crate::theme::ICON_SIZE
+            - crate::theme::spacing::XS
             + crate::theme::spacing::MD
                 * f32::from(tree_depth.saturating_sub(1))))
         .pr(px(8.0))
@@ -355,10 +357,10 @@ pub(super) fn seat_row(
                         .w_full()
                         .min_w_0()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(crate::theme::spacing::XS))
                         .child(
                             div()
-                                .w(px(16.0))
+                                .w(px(crate::theme::ICON_SIZE))
                                 .flex_none()
                                 .flex()
                                 .justify_center()
