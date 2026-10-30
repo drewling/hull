@@ -37,3 +37,37 @@ J and K move, Enter opens or accepts, Cmd-Return answers, X rejects, R retries, 
 Window-only light and dark frames at the exact head: populated with both tabs, empty, loading, load error, refresh error, and one focused row. Stills cannot prove hover or motion.
 
 Code: `crates/app/src/decisions_view.rs`, `decisions_view/`.
+
+## Polish fixes I1 to I5, exact values (for ui-impl-2)
+
+Source read at origin/main: `decisions_view/detail.rs` (`render_decision_row`, `render_answer_choices`, `render_answer_footer`), `decisions_view/presentation.rs` (`render_tabs`), tokens in `theme.rs`. No new tokens needed except one, named below. Existing words only.
+
+**I1. Move the key hint out of the tab row.** Today `render_tabs` appends `hints.join(" · ")` ("J/K move · H snooze") at `LABEL_SIZE` after the last tab, so it reads as a fourth tab.
+- Delete the hint child from `render_tabs`. Tabs end with the tab strip, right side empty (Refresh stays in the header).
+- Put the same string in the footer, left of Snooze, `META_SIZE`, `text_muted`, `truncate`, only when the detail footer is visible. In the compact (list only) layout, show it as the tooltip of the list, not as text.
+- Tab strip gets `gap_1` as now, nothing else changes.
+
+**I2. Age on the right, dim answered rows.** `DecisionRequest.created_at` exists (`core/workflows/decision.rs:13`) and `relative_age` exists (`format.rs:8`, used by `project_home_age.rs`).
+- Row layout: top line is a flex row, question `flex_1 min_w_0` and the age `flex_shrink_0 ml(spacing::SM)`, `META_SIZE`, `text_faint`, text `relative_age(now - created_at)` with no prefix, same as Project Home.
+- Question line: `BODY_SIZE`, `truncate` (one line), full question as the row tooltip and the accessibility label (already set).
+- Subtitle line unchanged (`requester · summary`, `META_SIZE`, `text_muted`, `truncate`).
+- Answered tab rows: question and subtitle `text_muted`, age `text_faint`, so answered reads quieter than waiting.
+
+**I3. One fixed row height.** Today `min_h(INBOX_DECISION_ROW_HEIGHT)` (68) and the Suggested pill adds a third line, so rows grow.
+- Make the height exact: `.h(px(INBOX_DECISION_ROW_HEIGHT))` for every row, 2 lines (question, subtitle). Keep the token at 68.
+- Move the "✦ Suggested" pill onto the subtitle line, right aligned, `flex_shrink_0`: subtitle is `flex_1 min_w_0 truncate`, pill after it with `ml(spacing::SM)`. Pill unchanged (`px_1`, `CONTROL_RADIUS`, 1 px `accent` border, `LABEL_SIZE`, `accent` text).
+- Vertical padding `py_2` (8) so two lines (BODY 13 plus META 12 at about 18 and 16 line heights) sit centred in 68. Selected and unselected rows have the same height. Do not add an outline on select.
+- The faint status line used in other proposal states (`text_faint`, `LABEL_SIZE`) also goes on the subtitle line, never a third line.
+
+**I4. Detail leads with the question.** In `render_selected_detail` and `render_answer_choices`:
+- Order: question (`TITLE_SIZE`, semibold), meta line (`META_SIZE`, `text_muted`), then the answers, then the Hull suggestion card, then "Or answer yourself". Today the suggestion card comes first.
+- Section labels "HULL'S SUGGESTION", "CHOOSE AN ANSWER", "OR ANSWER YOURSELF": stop using all caps. Use sentence case "Hull's suggestion", "Choose an answer", "Or answer yourself", `META_SIZE`, semibold, `text_muted`, `mt(spacing::LG)` above and `mb(spacing::XS)` below. Existing words, only the case changes.
+- Suggestion card: keep, `SURFACE_RADIUS`, 1 px `border`, `bg(theme.surface)`, `p_3`. Its own sub-labels ("Suggested by Hull", "Past choices behind this suggestion") use `META_SIZE`, not `LABEL_SIZE`, so nothing below 12 px except the pill.
+- Choice rows keep `min_h(CONTROL_HEIGHT)`, full width HullRow, 1/2 shortcut chips as now.
+
+**I5. Disabled primary recedes.** In `render_answer_footer`:
+- When `can_answer` is false the label is "Answer" (no "Choose an answer · ⌘↵", the section above already says it) and the button is the kit `disabled` primary. The shortcut goes in the tooltip: "Answer · ⌘↵" and, when disabled, "Choose an answer first".
+- When enabled the label stays "Answer · ⌘↵".
+- Snooze stays `Snooze · H` ghost small. The footer hint from I1 sits between them on the left, so layout is hint left, Snooze, Answer right. Footer height unchanged (`py_2`).
+
+Check list for the PR frames: wide dark and light with 7 rows including 2 Suggested, one selected, one Answered tab frame, one narrow frame. Rows must be the same height in all of them.
