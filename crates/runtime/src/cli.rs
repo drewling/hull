@@ -2,18 +2,18 @@
 
 use crate::{ProviderRequestDefaults, SeatTurnLimit};
 use hull_core::{
-    Actor, AnswerOrigin, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash,
-    DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
-    DecisionValue, DeliveryPolicy, HeldDeliveryId, HeldDeliveryReason, HeldDeliverySource, Message,
-    MessageId, MissionId, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
-    OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId, Role, RoutineDefinition,
-    RoutineId, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp, ViewAvailability,
-    WakeId,
+    Actor, AnswerOrigin, ArtifactRef, AttemptId, AwayIntervalId, CommandId, ContentBlock,
+    ContentHash, DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind,
+    DecisionResponsePayload, DecisionValue, DeliveryPolicy, HeldDeliveryId, HeldDeliveryReason,
+    HeldDeliverySource, Message, MessageId, MissionId, Occurrence, OccurrenceDisposition,
+    OccurrenceId, OccurrenceKey, OccurrenceTiming, PresenceMode, ProjectId, ProjectRelativePath,
+    QueueItemId, Role, RoutineDefinition, RoutineId, RunId, Scope, SeatId, SliceId, SourceRevision,
+    TaskId, Timestamp, ViewAvailability, WakeId,
 };
 use hull_providers::ProviderEffort;
 use hull_store::{
     AnswerDecisionInput, CreateMissionInput, CreateRoutineInput, CreateSliceInput,
-    HeldDeliveryInput, RunRoutineNowInput, SetRoutinePausedInput,
+    HeldDeliveryInput, RunRoutineNowInput, SetPresenceInput, SetRoutinePausedInput,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -149,6 +149,10 @@ pub enum CliCommand {
         option: String,
         response: Option<String>,
     },
+    PresenceSet {
+        mode: PresenceMode,
+    },
+    Briefing,
     VoiceInstall,
 }
 
@@ -165,6 +169,7 @@ mod pipe;
 #[cfg(test)]
 #[path = "cli/pipe_foreground_tests.rs"]
 mod pipe_foreground_tests;
+mod presence;
 mod seat_send;
 mod seat_usage;
 pub use headless_keychain::{
@@ -439,6 +444,8 @@ pub async fn execute_with_cancellation(
         | CliCommand::RoutinePause { .. }
         | CliCommand::RoutineRunNow { .. }) => execute_routine(runtime, project, command).await,
         CliCommand::Inbox => inbox(runtime, project).await,
+        CliCommand::PresenceSet { mode } => presence::set(runtime, *mode).await,
+        CliCommand::Briefing => presence::briefing(runtime, project).await,
         CliCommand::InboxAnswer {
             decision,
             option,
