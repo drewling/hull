@@ -211,7 +211,8 @@ impl Render for DecisionsView {
         // Button owns a keyed child handle, while an empty inbox focuses this scope directly.
         // Sync the timer from the rendered focus tree to cover both paths.
         let undo_focused = self.snoozed_toast.is_some()
-            && self.snooze_undo_focus_handle.contains_focused(window, cx);
+            && (self.snooze_undo_focus_handle.is_focused(window)
+                || self.snooze_undo_focus_handle.contains_focused(window, cx));
         if let Some(toast) = &mut self.notices.toast {
             toast.set_focused(undo_focused, Instant::now());
         }
