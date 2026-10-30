@@ -591,6 +591,7 @@ fn render_shortcut_groups(
         {
             continue;
         }
+        let separator_before = !rows.is_empty();
         rows.push(
             render_row(
                 ShortcutRow {
@@ -613,6 +614,7 @@ fn render_shortcut_groups(
                 window,
                 &view.swap_focus,
                 &view.cancel_focus,
+                separator_before,
             )
             .into_any_element(),
         );
@@ -828,6 +830,7 @@ fn render_row(
     window: &Window,
     swap_focus: &FocusHandle,
     cancel_focus: &FocusHandle,
+    separator_before: bool,
 ) -> impl IntoElement {
     let ShortcutRow {
         binding,
@@ -854,8 +857,8 @@ fn render_row(
             .flex()
             .items_center()
             .gap(px(spacing::SM))
-            .border_b_1()
             .border_color(theme.border)
+            .when(separator_before, |style| style.border_t_1())
             .when(selected, |style| style.bg(theme.selected))
             .on_click({
                 let weak = (*weak).clone();
