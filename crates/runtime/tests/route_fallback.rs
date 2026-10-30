@@ -90,8 +90,8 @@ impl Provider for MultiTurnUsageProvider {
                     Ok(ProviderEvent::Usage(TokenUsage {
                         input: 1_000_000,
                         output: 0,
-                        cache_read: 100_000,
-                        cache_write: 20_000,
+                        cache_read: Some(100_000),
+                        cache_write: Some(20_000),
                         cache_write_details: Some(CacheWriteDetails::Anthropic {
                             cache_write_5m: Some(20_000),
                             cache_write_1h: Some(0),
@@ -110,8 +110,8 @@ impl Provider for MultiTurnUsageProvider {
                     second_turn.push(Ok(ProviderEvent::Usage(TokenUsage {
                         input: 500_000,
                         output: 200_000,
-                        cache_read: 50_000,
-                        cache_write: 10_000,
+                        cache_read: Some(50_000),
+                        cache_write: Some(10_000),
                         cache_write_details: Some(CacheWriteDetails::Anthropic {
                             cache_write_5m: Some(0),
                             cache_write_1h: Some(10_000),
@@ -227,8 +227,8 @@ impl Provider for FallbackProvider {
                     Ok(ProviderEvent::Usage(TokenUsage {
                         input: 4,
                         output: 0,
-                        cache_read: 0,
-                        cache_write: 0,
+                        cache_read: Some(0),
+                        cache_write: Some(0),
                         cache_write_details: None,
                     })),
                     Err(if rate_limited {
@@ -243,8 +243,8 @@ impl Provider for FallbackProvider {
                     Ok(ProviderEvent::Usage(TokenUsage {
                         input: 8,
                         output: 3,
-                        cache_read: 0,
-                        cache_write: 0,
+                        cache_read: Some(0),
+                        cache_write: Some(0),
                         cache_write_details: None,
                     })),
                     Ok(ProviderEvent::Completed),
@@ -1131,8 +1131,8 @@ async fn assert_multiturn_usage_cost(second_turn: SecondUsageTurn) {
     };
     assert_eq!(tokens.input, expected_tokens.0);
     assert_eq!(tokens.output, expected_tokens.1);
-    assert_eq!(tokens.cache_read, expected_tokens.2);
-    assert_eq!(tokens.cache_write, expected_tokens.3);
+    assert_eq!(tokens.cache_read, Some(expected_tokens.2));
+    assert_eq!(tokens.cache_write, Some(expected_tokens.3));
     let details = tokens.cache_write_details.as_ref().unwrap();
     let expected_write_details = if second_turn == SecondUsageTurn::Reported {
         (Some(20_000), Some(10_000))

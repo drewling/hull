@@ -483,6 +483,8 @@ fn schema_thirteen_migrates_event_rows_and_sequence_into_nullable_scope_schema()
                  ALTER TABLE projects DROP COLUMN sort_order;
                  ALTER TABLE projects DROP COLUMN root;
                  ALTER TABLE queue_items DROP COLUMN handoff_context_json;
+                 DROP TABLE work_outcomes;
+                 ALTER TABLE work_acceptances DROP COLUMN outcome_revision;
                  DROP TABLE host_conversation_draft;
                  DROP TABLE host_conversation_turns;
                  DROP INDEX manual_compact_caller_requests_by_seat;
