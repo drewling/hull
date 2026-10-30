@@ -4,6 +4,7 @@ use gpui::{
 };
 use gpui_component::StyledExt;
 use gpui_component::tooltip::Tooltip;
+use gpui_kit::TestSupportExt;
 
 use crate::theme::Theme;
 
@@ -142,7 +143,7 @@ impl RenderOnce for HullRow {
             row = row.on_click(move |event, window, cx| on_click(event, window, cx));
         }
         row = row.children(self.children);
-        row
+        row.test_support()
     }
 }
 
