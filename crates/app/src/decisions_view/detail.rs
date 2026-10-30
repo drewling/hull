@@ -1,6 +1,7 @@
 use super::*;
 use crate::components::{empty_state, error_state, loading_state};
 use crate::theme::{spacing, CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT};
+use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::{kbd::Kbd, tooltip::Tooltip, IconName};
 
 impl DecisionsView {
@@ -663,17 +664,19 @@ impl DecisionsView {
                     .on_click(cx.listener(|this, _, window, cx| this.snooze_selected(window, cx))),
             )
             .child(
-                gpui::InteractiveElement::tooltip(div(), move |window, cx| {
-                    Tooltip::new(answer_tooltip.clone()).build(window, cx)
-                })
-                .child(
-                    Button::new("answer-decision-footer")
-                        .label("Answer")
-                        .small()
-                        .primary()
-                        .disabled(!can_answer || self.state.answer_in_flight)
-                        .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
-                ),
+                div()
+                    .id("answer-decision-tooltip")
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(answer_tooltip.clone()).build(window, cx)
+                    })
+                    .child(
+                        Button::new("answer-decision-footer")
+                            .label("Answer")
+                            .small()
+                            .primary()
+                            .disabled(!can_answer || self.state.answer_in_flight)
+                            .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
+                    ),
             )
     }
 
