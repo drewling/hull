@@ -524,10 +524,10 @@ impl HullConversationView {
                 }
             }
             Err(error) => {
-                let durable_turn = self
-                    .turns
-                    .iter()
-                    .find(|turn| turn.command_id == command);
+                let durable_turn = self.turns.iter().find(|turn| turn.command_id == command);
+                let completed = durable_turn.is_some_and(|turn| {
+                    turn.command_id == command && turn.state == HostConversationTurnState::Completed
+                });
                 if !submission_error_needs_reconciliation(
                     command,
                     generation,
@@ -538,6 +538,18 @@ impl HullConversationView {
                     // A stream/history terminal is durable authority, even if the send future
                     // reports an error after that terminal has already reached the view. Stale
                     // command results are ignored for the same reason.
+                    if completed && self.editor.read(cx).value().as_str() == submitted_draft {
+                        let editor = self.editor.clone();
+                        let window_handle = self.window_handle;
+                        let _ = window_handle.update(cx, |_, window, cx| {
+                            editor.update(cx, |editor, editor_cx| {
+                                editor.set_value(String::new(), window, editor_cx);
+                            });
+                        });
+                    }
+                    if completed && !self.active {
+                        self.unread = true;
+                    }
                     cx.notify();
                     return;
                 }
@@ -1128,5 +1140,108 @@ mod tests {
                 .partial_text
                 .contains_key(&command)
         }));
+    }
+
+    #[gpui::test]
+    fn late_send_error_keeps_completed_turn_effects_and_newer_draft(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        let root = tempfile::tempdir().expect("isolated chat data directory");
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test Runtime executor starts");
+        let store = Store::open(root.path().join("hull.sqlite")).expect("test Store opens");
+        let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![])
+            .expect("test Runtime starts");
+        let controller = HullConversationController::new(runtime, executor.handle().clone());
+        let (host, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
+            ConversationHost { view }
+        });
+
+        let first = CommandId::new();
+        window.update(|window, cx| {
+            let entity = host.read(cx).view.clone();
+            entity.update(cx, |view, cx| {
+                view.history_load = HistoryLoad::Ready;
+                view.stream_generation = 1;
+                view.sending = true;
+                view.active = false;
+                view.editor.update(cx, |editor, cx| {
+                    editor.set_value("first message", window, cx);
+                });
+                view.turns.push(HostConversationTurn {
+                    command_id: first,
+                    user_text: "first message".into(),
+                    assistant_text: Some("completed reply".into()),
+                    state: HostConversationTurnState::Completed,
+                    failure: None,
+                });
+                view.apply_submission(
+                    Err(hull_runtime::RuntimeError::StoreWorkerFailed),
+                    first,
+                    1,
+                    "first message",
+                    cx,
+                );
+            });
+        });
+        let first_state = window.update(|_, cx| {
+            let view = host.read(cx).view.read(cx);
+            (
+                view.editor.read(cx).value().to_string(),
+                view.unread,
+                view.local_errors.contains(&first),
+            )
+        });
+        assert_eq!(first_state, (String::new(), true, false));
+
+        let second = CommandId::new();
+        window.update(|window, cx| {
+            let entity = host.read(cx).view.clone();
+            entity.update(cx, |view, cx| {
+                view.stream_generation = 2;
+                view.sending = true;
+                view.unread = false;
+                view.editor.update(cx, |editor, cx| {
+                    editor.set_value("newer draft", window, cx);
+                });
+                view.error = Some("unrelated notice".into());
+                view.turns.push(HostConversationTurn {
+                    command_id: second,
+                    user_text: "second message".into(),
+                    assistant_text: Some("second reply".into()),
+                    state: HostConversationTurnState::Completed,
+                    failure: None,
+                });
+                view.apply_submission(
+                    Err(hull_runtime::RuntimeError::StoreWorkerFailed),
+                    second,
+                    2,
+                    "second message",
+                    cx,
+                );
+            });
+        });
+        let second_state = window.update(|_, cx| {
+            let view = host.read(cx).view.read(cx);
+            (
+                view.editor.read(cx).value().to_string(),
+                view.unread,
+                view.error.clone(),
+                view.local_errors.contains(&second),
+            )
+        });
+        assert_eq!(
+            second_state,
+            (
+                "newer draft".to_owned(),
+                true,
+                Some("unrelated notice".to_owned()),
+                false,
+            )
+        );
     }
 }

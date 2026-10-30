@@ -12,7 +12,6 @@ use hull_core::{
 };
 use hull_runtime::{AdoptImportedEvidenceInput, ImportedEvidenceSource};
 use hull_runtime::{RuntimeCommand, ShutdownMode};
-use tokio_util::sync::CancellationToken;
 use std::{
     fs,
     future::Future,
@@ -21,6 +20,7 @@ use std::{
     thread,
     time::Duration,
 };
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 #[path = "fixtures.rs"]
@@ -1019,18 +1019,22 @@ fn capacity_waiter_wakes_and_shutdown_closes_before_drain() {
         tokio::task::yield_now().await;
         assert!(matches!(tracker.begin(), ReadAdmission::Closed));
         assert!(cancellation.is_cancelled());
-        assert!(tracker
-            .begin_cancellable_operation(CancellationToken::new())
-            .is_none());
+        assert!(
+            tracker
+                .begin_cancellable_operation(CancellationToken::new())
+                .is_none()
+        );
         assert!(!closer.is_finished());
         drop(guard);
         drop(guards);
         closer.await.expect("shutdown drain completes");
-        assert!(tracker
-            .cancellable
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_empty());
+        assert!(
+            tracker
+                .cancellable
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
+        );
     });
 }
 

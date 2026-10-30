@@ -24,11 +24,7 @@ impl HullConversationController {
         }
     }
 
-    pub(super) fn from_host(
-        runtime: Runtime,
-        executor: Handle,
-        tracker: Arc<ReadTracker>,
-    ) -> Self {
+    pub(super) fn from_host(runtime: Runtime, executor: Handle, tracker: Arc<ReadTracker>) -> Self {
         Self {
             runtime,
             executor,
