@@ -436,6 +436,7 @@ async fn set_credential_if_unchanged_async(
     .await
 }
 
+#[cfg(test)]
 fn remove_credential(
     data_dir: &Path,
     provider: AuthProvider,
@@ -445,6 +446,22 @@ fn remove_credential(
 ) -> Result<(), AuthError> {
     let _lock = crate::provider_connection::lock_provider_routes(data_dir)
         .map_err(AuthError::MetadataIoCause)?;
+    remove_credential_locked(
+        data_dir,
+        provider,
+        route_profile,
+        expected,
+        expected_revision,
+    )
+}
+
+fn remove_credential_locked(
+    data_dir: &Path,
+    provider: AuthProvider,
+    route_profile: &str,
+    expected: &CredentialRef,
+    expected_revision: u64,
+) -> Result<(), AuthError> {
     let key = profile_key(route_profile)?.to_owned();
     let mut metadata = read_metadata(data_dir)?;
     if metadata.revision != expected_revision {
@@ -459,6 +476,7 @@ fn remove_credential(
     write_metadata(data_dir, &mut metadata)
 }
 
+#[cfg(test)]
 async fn remove_credential_async(
     data_dir: &Path,
     provider: AuthProvider,
@@ -686,8 +704,16 @@ pub async fn logout(
     provider: AuthProvider,
     route_profile: &str,
 ) -> Result<(), AuthError> {
-    let (reference, expected_revision) =
-        credential_snapshot_async(data_dir, provider, route_profile).await?;
+    let data_dir_for_lock = data_dir.to_owned();
+    let route_profile_for_lock = route_profile.to_owned();
+    let (reference, expected_revision, lock) = metadata_worker(move || {
+        let lock = crate::provider_connection::lock_provider_routes(&data_dir_for_lock)
+            .map_err(AuthError::MetadataIoCause)?;
+        let (reference, revision) =
+            credential_snapshot(&data_dir_for_lock, provider, &route_profile_for_lock)?;
+        Ok((reference, revision, lock))
+    })
+    .await?;
     let Some(reference) = reference else {
         return Ok(());
     };
@@ -707,13 +733,18 @@ pub async fn logout(
                 .map_err(|_| AuthError::Provider)?;
         }
     }
-    remove_credential_async(
-        data_dir,
-        provider,
-        route_profile,
-        &reference,
-        expected_revision,
-    )
+    let data_dir = data_dir.to_owned();
+    let route_profile = route_profile.to_owned();
+    metadata_worker(move || {
+        let _lock = lock;
+        remove_credential_locked(
+            &data_dir,
+            provider,
+            &route_profile,
+            &reference,
+            expected_revision,
+        )
+    })
     .await
 }
 
