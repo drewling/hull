@@ -65,14 +65,7 @@ impl UserModelView {
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 this.handle_belief_key(event, window, cx);
             }));
-        if !revision.beliefs().is_empty() {
-            list = list.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(confidence_note()),
-            );
-        }
+        let has_beliefs = !revision.beliefs().is_empty();
         for dimension in DIMENSIONS {
             let beliefs = revision
                 .beliefs()
@@ -102,20 +95,23 @@ impl UserModelView {
             for (index, belief) in beliefs.into_iter().enumerate() {
                 rows = rows.child(self.render_belief_row(bundle, belief, index, theme, window, cx));
             }
-            list = list.child(
+            let section = div().w_full().flex().flex_col().gap(px(spacing::XS)).child(
                 div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XS))
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child(dimension_name(dimension)),
-                    )
-                    .child(rows),
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(dimension_name(dimension)),
             );
+            let section = if dimension == ModelDimension::Priorities && has_beliefs {
+                section.child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(confidence_note()),
+                )
+            } else {
+                section
+            };
+            list = list.child(section.child(rows));
         }
         list.into_any_element()
     }
