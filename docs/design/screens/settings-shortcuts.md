@@ -4,6 +4,16 @@
 
 **Primary action:** click a shortcut (or focus its row and press Enter), then press the new keys. A valid chord saves immediately. Conflicts wait in the row for Swap or Cancel, and Escape cancels without changing the binding. There is no Save button (ia.md, Settings row).
 
+## Product wording decision
+
+- The sidebar destination is "Settings". When that destination opens the existing shortcuts-only view, its page title is "Settings", with "Shortcuts" as the section title. A direct Shortcuts destination, if implemented separately, is titled "Shortcuts". Do not imply unbuilt Settings sections are available.
+- Shortcut groups use the shared action table's existing labels: "General", "Work", "Seat", "Inbox" and "Navigation". Do not duplicate or invent groups.
+- Instruction: "Select a shortcut, then press the new keys." Filter: "Filter by action or key". Empty filter: "No shortcuts match “{query}”." and "Clear filter".
+- Edit state: "Type shortcut"; hint "Press Escape to cancel. Backspace or Delete clears." Conflict: "Used by {action}" with "Swap" and "Cancel" only when those actions are available. Keep "Reset", "Restore defaults", "Undo" and "Open keymap file" for their existing actions.
+- File error: "Your keymap file has an error on line {line}. Hull is using the default shortcuts." Show "Open keymap file" if available. Never claim a change saved on an error.
+
+These are interaction-copy decisions, not verification that new Settings navigation has shipped. The existing `open_settings` currently opens `ShortcutsView`; make its displayed title match the actual entry point when UI1 builds S1.
+
 ## Closest references
 
 - Zeron Settings > Shortcuts (MIT, `zeron/crates/ui/src/settings/shortcuts.rs`, adapt freely): grouped rows, click-to-record chip, Escape cancels, per-row Reset, Restore defaults. Hull keeps its existing visual system and adds inline conflict Swap/Cancel. Annotated crop: [shortcuts-ref.webp](../ia/shortcuts-ref.webp).
@@ -19,7 +29,7 @@ Hull has about 20 named actions, so use Zeron's grouped list, not Zed's six-colu
 
 ## Layout, top to bottom
 
-1. **Header.** Title "Shortcuts". Muted line: "Click a shortcut, then press the new keys." On the right, the ghost button "Open keymap file" (reveals the file Hull reads). It hides while the file error banner shows, so the action appears once, beside the problem.
+1. **Header.** Title "Settings" for the Settings destination, section title "Shortcuts". Muted line: "Select a shortcut, then press the new keys." On the right, the ghost button "Open keymap file" (reveals the file Hull reads). It hides while the file error banner shows, so the action appears once, beside the problem.
 2. **Filter field.** Placeholder "Filter by action or key". It matches the action name and the displayed keys (typing "⌘K" or "cmd k" finds Command palette). `⌘F` focuses it. Next to it, a "N conflicts" toggle chip, shown only when N > 0, that filters to conflicting rows.
 3. **Groups**, in this order, each with a small section label like project home's: General (Command palette, Toggle sidebar, Settings), Work (New work, Start work, Schedule), Seat (Take control / Hand back), Inbox (Accept, Reject proposal, Retry, Next, Previous, Snooze, Open Inbox), Navigation. The groups and labels come from the shared action table, never hand-listed in the view.
 4. **Footer.** The ghost button "Restore defaults", shown only when anything is customized. It applies immediately, with Undo beside the footer action and no confirm dialog.
