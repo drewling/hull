@@ -1,11 +1,27 @@
 use hull_core::{
-    Actor, AwayIntervalId, AwayPolicy, BriefingCursor, BriefingPage, SetPresenceInput,
+    Actor, AwayInterval, AwayIntervalId, AwayPolicy, BriefingCursor, BriefingPage, SetPresenceInput,
 };
 use hull_store::CommitReceipt;
 
 use crate::{DecisionReadContext, Runtime, RuntimeError};
 
 impl Runtime {
+    /// Reads the latest ended Away interval from the validated durable owner journal.
+    ///
+    /// Returns `None` before the first return. A newer active interval does not replace the
+    /// previous returned interval, so its briefing remains available after a restart.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::ShuttingDown`] if Runtime is shutting down, or
+    /// [`RuntimeError::Store`] if the journal cannot be read or validated.
+    pub async fn latest_returned_away_interval(
+        &self,
+    ) -> Result<Option<AwayInterval>, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(|store| store.latest_returned_away_interval())
+            .await
+    }
+
     /// Reads the current app-wide presence policy from the durable Store journal.
     ///
     /// # Errors
