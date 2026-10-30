@@ -52,14 +52,32 @@ impl ModelMenu {
         status: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let highlighted_settings = self.selected == self.choices.len();
+        let highlighted_target = self
+            .choices
+            .get(self.selected)
+            .filter(|choice| enabled(choice))
+            .and_then(|choice| choice.target.clone());
         self.choices = choices;
         self.status = status;
-        self.selected = self
-            .choices
-            .iter()
-            .position(|choice| choice.selected && enabled(choice))
-            .or_else(|| self.choices.iter().position(enabled))
-            .unwrap_or(self.choices.len());
+        self.selected = if highlighted_settings {
+            self.choices.len()
+        } else {
+            highlighted_target
+                .as_ref()
+                .and_then(|target| {
+                    self.choices.iter().position(|choice| {
+                        enabled(choice) && choice.target.as_ref() == Some(target)
+                    })
+                })
+                .or_else(|| {
+                    self.choices
+                        .iter()
+                        .position(|choice| choice.selected && enabled(choice))
+                })
+                .or_else(|| self.choices.iter().position(enabled))
+                .unwrap_or(self.choices.len())
+        };
         cx.notify();
     }
 
