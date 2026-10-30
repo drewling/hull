@@ -99,7 +99,7 @@ pub(super) async fn read_project_seat_plan(
     project_seat_plan_result(plan)
 }
 
-fn project_seat_plan_result(plan: Result<crate::TodoPlan, RuntimeError>) -> ToolOutcome {
+fn project_seat_plan_result(plan: Result<hull_core::TodoPlan, RuntimeError>) -> ToolOutcome {
     let plan = match plan {
         Ok(plan) => plan,
         Err(RuntimeError::Store(crate::StoreError::SeatNotFound)) => {
