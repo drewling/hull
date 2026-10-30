@@ -30,7 +30,7 @@ Live calls that still shape the build. Older history is in git. Add new entries 
 
 - **2026-10-22 User model caps:** 16 KiB and 64 beliefs active; imports `.txt`, `.md`, JSONL up to 2 MiB a file; active plus one previous revision kept.
 - **2026-10-23 Holdout bar (Tayo).** Keep 50 scorable lineages. Score the current 38 now. Grow from Hull's own journal only; accept slice 06 at 50, then re-score. No more labelling.
-- **2026-10-25 One autonomy switch (Tayo, updated 2026-10-26).** Seats do ordinary project and machine work without approval prompts. Shell and configured MCP are ordinary tools. There is no ask-first list or per-action approval gate. Keep project-root checks and a transcript record of everything. This supersedes the separate self-answer/evaluation unlock and six-class approval design. Existing holdout work measures quality, not permission.
+- **2026-10-25 One autonomy switch (Tayo, updated 2026-10-30).** Seats do ordinary project and machine work without approval prompts. Shell and configured MCP are ordinary tools. What the user asks Hull to do is the authorization. Spending money and client-facing sends are not default approval gates. Discourage irreversible harm outside the project. There is no ask-first list or per-action approval gate. Keep project-root checks and a transcript record of everything. This supersedes the separate self-answer/evaluation unlock and six-class approval design. Existing holdout work measures quality, not permission.
 - **2026-10-25 Away and return.** The one app-wide switch enables ordinary automatic decisions. The return briefing comes from actual transcript/events, including decisions and basis, results, failures and anything still waiting.
 
 ## Voice
