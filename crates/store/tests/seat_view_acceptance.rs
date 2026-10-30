@@ -12,6 +12,9 @@ use hull_store::{
 };
 use tempfile::TempDir;
 
+#[path = "usage_pages.rs"]
+mod usage_pages;
+
 fn create_roster(store: &Store, project: ProjectId, seats: &[SeatId]) {
     store
         .create_project(CommandId::new(), project, "Roster")
