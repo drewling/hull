@@ -1,12 +1,10 @@
 use super::{
-    Arc, CommandId, HostProviderRouteSettings, JoinError, Mutex, PathBuf, ProjectId, ReadTracker,
-    Runtime, RuntimeCommand, RuntimeError, RuntimeProjectData, StoreError, mpsc, oneshot,
-    open_host_runtime,
+    Arc, CommandId, HostProviderRouteSettings, Mutex, PathBuf, ProjectId, ReadTracker, Runtime,
+    RuntimeCommand, RuntimeError, RuntimeProjectData, StoreError, mpsc, oneshot, open_host_runtime,
 };
 use super::{ProjectRecoveryIssue, ProjectRuntimeContexts};
 use std::{
     fs,
-    future::Future,
     path::Path,
     sync::{OnceLock, Weak},
     thread,
@@ -48,6 +46,7 @@ impl RuntimeHost {
         let host_root = root.clone();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (stop_tx, stop_rx) = oneshot::channel();
+        let (wake_stop_tx, wake_stop_rx) = oneshot::channel();
         let driver = thread::Builder::new()
             .name("hull-runtime".to_owned())
             .spawn(move || {
@@ -111,17 +110,19 @@ impl RuntimeHost {
                 let wake_consumer = tokio.spawn(super::wake_consumer::run(
                     project_contexts.clone(),
                     format!("hull-app-{}-{}", std::process::id(), Uuid::new_v4()),
-                    stop_rx,
+                    wake_stop_rx,
                 ));
                 if ready_tx.send(Ok(data)).is_err() {
                     tokio.block_on(async {
+                        tracker.close_and_drain().await;
+                        let _ = wake_stop_tx.send(());
                         let _ = wake_consumer.await;
                         project_contexts.shutdown().await;
                     });
                     return;
                 }
                 tokio.block_on(async move {
-                    close_before_wake_consumer(&tracker, wake_consumer).await;
+                    stop_host_and_drain(&tracker, stop_rx, wake_stop_tx, wake_consumer).await;
                     project_contexts.shutdown().await;
                 });
             })
@@ -160,11 +161,15 @@ impl RuntimeHost {
     }
 }
 
-pub(super) async fn close_before_wake_consumer<F>(tracker: &ReadTracker, wake_consumer: F)
-where
-    F: Future<Output = Result<(), JoinError>>,
-{
+pub(super) async fn stop_host_and_drain(
+    tracker: &ReadTracker,
+    stop: oneshot::Receiver<()>,
+    wake_stop: oneshot::Sender<()>,
+    wake_consumer: tokio::task::JoinHandle<()>,
+) {
+    let _ = stop.await;
     tracker.close_and_drain().await;
+    let _ = wake_stop.send(());
     if let Err(error) = wake_consumer.await {
         tracing::error!(%error, "app wake consumer stopped unexpectedly");
     }
