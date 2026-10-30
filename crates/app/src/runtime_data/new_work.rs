@@ -873,11 +873,24 @@ mod tests {
             .debug_bounds("composer-retry")
             .expect("picker error exposes a Retry button");
         window.simulate_click(retry.center(), gpui::Modifiers::default());
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
 
-        window.update(|_, cx| {
+        window.update(|window, cx| {
             let composer = composer.read(cx);
             assert!(composer.model_picker.read(cx).open);
             assert!(composer.status.pending.is_none());
+            let menu = composer
+                .model_picker
+                .read(cx)
+                .menu
+                .borrow()
+                .clone()
+                .expect("Retry reopens the model menu");
+            assert!(menu.focus_handle(cx).is_focused(window));
         });
     }
 
