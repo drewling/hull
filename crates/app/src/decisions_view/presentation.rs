@@ -208,7 +208,13 @@ impl DecisionsView {
 
 impl Render for DecisionsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.ensure_snooze_undo_focus_tracking(window, cx);
+        // Button owns a keyed child handle, while an empty inbox focuses this scope directly.
+        // Sync the timer from the rendered focus tree to cover both paths.
+        let undo_focused = self.snoozed_toast.is_some()
+            && self.snooze_undo_focus_handle.contains_focused(window, cx);
+        if let Some(toast) = &mut self.notices.toast {
+            toast.set_focused(undo_focused, Instant::now());
+        }
         if self.editor_decision != self.state.selected {
             self.invalidate_answer_voice(cx);
             self.inbox_voice.target_id = hull_core::VoiceTargetId::new();
@@ -277,33 +283,6 @@ impl Render for DecisionsView {
                     cx.stop_propagation();
                 }
             }))
-    }
-}
-
-impl DecisionsView {
-    fn ensure_snooze_undo_focus_tracking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Observe the toast scope so its lifetime follows focus on the rendered
-        // Undo Button, whose component owns a separate keyed focus handle.
-        if self.snooze_undo_focus_subscription.is_none() {
-            self.snooze_undo_focus_subscription =
-                Some(
-                    cx.on_focus_in(&self.snooze_undo_focus_handle, window, |this, _, cx| {
-                        if let Some(toast) = &mut this.notices.toast {
-                            toast.set_focused(true, Instant::now());
-                            cx.notify();
-                        }
-                    }),
-                );
-            self.snooze_undo_blur_subscription =
-                Some(
-                    cx.on_focus_out(&self.snooze_undo_focus_handle, window, |this, _, _, cx| {
-                        if let Some(toast) = &mut this.notices.toast {
-                            toast.set_focused(false, Instant::now());
-                            cx.notify();
-                        }
-                    }),
-                );
-        }
     }
 }
 
