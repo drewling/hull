@@ -2364,6 +2364,25 @@ async fn assert_tool_activity_settled(
     assert!(settled.sequence > after_sequence);
 }
 
+fn held_echo_tool(started: Arc<Notify>, release: Arc<Notify>) -> ToolRegistration {
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": {"text": {"type": "string"}},
+        "required": ["text"],
+        "additionalProperties": false
+    });
+    ToolRegistration::new(Arc::new(HeldEchoTool {
+        schema: ToolSchema {
+            name: "echo".into(),
+            version: 1,
+            schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema).unwrap()),
+            schema,
+        },
+        started,
+        release,
+    }))
+}
+
 #[tokio::test]
 async fn tool_activity_is_pending_until_authorized_dispatch_and_finishes_with_run() {
     let root = tempfile::tempdir().unwrap();
@@ -2371,22 +2390,7 @@ async fn tool_activity_is_pending_until_authorized_dispatch_and_finishes_with_ru
     let tool_started = Arc::new(Notify::new());
     let release_tool = Arc::new(Notify::new());
     let saw_tool_result = Arc::new(AtomicBool::new(false));
-    let schema_value = serde_json::json!({
-        "type": "object",
-        "properties": {"text": {"type": "string"}},
-        "required": ["text"],
-        "additionalProperties": false
-    });
-    let tool = ToolRegistration::new(Arc::new(HeldEchoTool {
-        schema: ToolSchema {
-            name: "echo".into(),
-            version: 1,
-            schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
-            schema: schema_value,
-        },
-        started: tool_started.clone(),
-        release: release_tool.clone(),
-    }));
+    let tool = held_echo_tool(tool_started.clone(), release_tool.clone());
     let runtime = test_runtime_with_tools(
         root.path(),
         Arc::new(ToolLoopProvider {
