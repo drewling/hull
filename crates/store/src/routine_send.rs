@@ -1315,6 +1315,7 @@ mod tests {
             project,
             _permit: permit,
             operation_id,
+            delivery,
             binding,
             held_receipt,
             retirement: super::super::RetireHeldDeliveryInput {
@@ -1396,7 +1397,7 @@ mod tests {
         store: &Store,
         operation: &super::super::ProjectOperationRef,
         operation_id: CommandId,
-        binding: RoutineSendBinding,
+        binding: RoutineSendStageBinding,
     ) {
         let replay = store
             .begin_routine_send(
@@ -1922,7 +1923,7 @@ mod tests {
             .unwrap();
         assert_eq!(intent.stage, RoutineSendStage::GenerateAdmitted);
         assert_eq!(intent.payload, RoutineSendPayload::Redacted);
-        assert_eq!(intent.held_receipt, Some(fixture.held_receipt));
+        assert_eq!(intent.held_receipt, Some(fixture.held_receipt.clone()));
         assert_eq!(intent.generate_receipt, Some(admitted.receipt.clone()));
         assert_eq!(
             fixture
@@ -2010,7 +2011,7 @@ mod tests {
         let create_work = super::super::CreateWorkInput {
             command_id: CommandId::new(),
             task,
-            scope: scope,
+            scope,
             title: "Follow up on the request".to_owned(),
             outcome: "Resolve the user's request".to_owned(),
             done_condition: "The lead has responded".to_owned(),
