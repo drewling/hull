@@ -186,6 +186,10 @@ impl Runtime {
         let mut tools = tools;
         let store = Arc::new(Mutex::new(Some(store)));
         let store_workers = Arc::new(StoreWorkerPool::new(super::STORE_CONCURRENCY));
+        tools.push(ask_user::tool_registration(
+            store.clone(),
+            store_workers.clone(),
+        )?);
         tools.push(todo::tool_registration(
             store.clone(),
             store_workers.clone(),
