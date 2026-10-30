@@ -280,6 +280,7 @@ pub(crate) fn route_credential_reference(
     credential_for(data_dir, provider, route_profile)
 }
 
+#[cfg(test)]
 fn set_credential(
     data_dir: &Path,
     provider: AuthProvider,
@@ -388,6 +389,7 @@ fn write_metadata(data_dir: &Path, metadata: &AuthMetadata) -> Result<(), AuthEr
     result
 }
 
+#[cfg(test)]
 async fn set_credential_async(
     data_dir: &Path,
     provider: AuthProvider,
@@ -450,6 +452,7 @@ async fn remove_credential_async(
     data_dir: &Path,
     provider: AuthProvider,
     route_profile: &str,
+    credential_ref: &CredentialRef,
 ) -> Result<(), AuthError> {
     let data_dir = data_dir.to_owned();
     let route_profile = route_profile.to_owned();
@@ -476,7 +479,7 @@ pub async fn login(
                     .map_err(|_| AuthError::Provider)?,
             );
             let attempt = sessions
-                .begin_sign_in(existing)
+                .begin_sign_in(existing.clone())
                 .await
                 .map_err(|_| AuthError::Provider)?;
             open_browser(attempt.authorization_url().as_str()).await?;
@@ -492,7 +495,9 @@ pub async fn login(
                 )
                 .map_err(|_| AuthError::Provider)?,
             );
-            let reference = existing.unwrap_or_else(|| CredentialRef::from(route_profile));
+            let reference = existing
+                .clone()
+                .unwrap_or_else(|| CredentialRef::from(route_profile));
             let attempt = sessions
                 .begin_sign_in(reference.clone())
                 .await
@@ -682,7 +687,7 @@ pub async fn logout(
                 .map_err(|_| AuthError::Provider)?;
         }
     }
-    remove_credential_async(data_dir, provider, route_profile).await
+    remove_credential_async(data_dir, provider, route_profile, &reference).await
 }
 
 async fn open_browser(url: &str) -> Result<(), AuthError> {
@@ -1001,9 +1006,14 @@ mod tests {
                 .as_str(),
             "local-opaque-ref"
         );
-        remove_credential_async(directory.path(), AuthProvider::OpenAi, "route-local")
-            .await
-            .unwrap();
+        remove_credential_async(
+            directory.path(),
+            AuthProvider::OpenAi,
+            "route-local",
+            &reference,
+        )
+        .await
+        .unwrap();
         assert!(
             credential_for_async(directory.path(), AuthProvider::OpenAi, "route-local")
                 .await
