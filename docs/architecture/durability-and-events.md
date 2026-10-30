@@ -21,6 +21,20 @@ Compaction summaries are immutable, content-addressed seat continuity files unde
 
 Compaction remains file-first and does not claim an atomic transaction across filesystem and SQLite. If a checkpoint is definitively missing, unsafe, or hash-invalid, recovery may invalidate that exact admitted checkpoint and its descendants only through an idempotent, authority-fenced Store command that commits state, receipt, and a bounded diagnostic event together. Transient I/O, permission, cancellation, and unsupported-platform failures do not invalidate. Recovery validates ancestors independently and must either reconstruct the complete committed transcript suffix within the request budget or stop with recovery required before provider dispatch. It never silently skips history, trusts a pathname check as atomic, or rolls back operational state.
 
+### Migration coordination
+
+Snapshot 2026-10-30, main `0d230bb9`. Reservations are hints for coordination, not proof a migration has shipped. The PR that lands claims its actual number; if two PRs use the same number, the later merge forward-merges and renumbers. Optional migrations can be skipped and numbering stays contiguous in landing order, not reservation order. Before registering any migration, check current main and all in-flight migrations; update this table as work lands.
+
+| Version | Change | Owner | PR / status |
+|---|---|---|---|
+| 40 | Current Store schema | Store | On main (`CURRENT_SCHEMA_VERSION = 40`) |
+| 41 | Durable work outcomes | core-store-split | #884 draft head `4f61ddb5`: `CURRENT_SCHEMA_VERSION = 41` in `crates/store/src/lib.rs`; `schema_migration.rs` runs `work_outcome::migrate_schema` from v40 to v41. Cache-token changes add no migration. |
+| 42 | Learning enable cursor and revision | core-lint-and-panics | Candidate in `feat/slice06-learning-cursor-20261030`; follows #884 v41 and remains unvalidated. Forward-merge and renumber if landing order changes. |
+| 43 | Routine catch-up continuation, if migration needed | core-runtime-split | Planned; PR not yet identified |
+| 44 | Durable tool activity, if migration needed | core-store-split | Planned after #884; PR not yet identified |
+
+Cache-token work currently changes persisted JSON, not the schema version. Reservations do not authorize skipping a version or assuming a planned migration is needed.
+
 ## Transaction contract
 
 One store writer serializes small operational mutations. Query consumers use bounded snapshots/read transactions. State mutation, matching durable event, deduplication receipt and any required wake intent commit together. Only then may the runtime acknowledge a command as durably accepted or notify a consumer. Duplicate command IDs return the prior result, subject to exact payload-hash equality.
