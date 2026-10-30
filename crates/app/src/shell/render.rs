@@ -394,7 +394,11 @@ impl AppShell {
                 self.project_menu,
                 self.project_notice.as_deref(),
                 self.inbox_count,
-                (self.away_footer_status(), self.away_footer_busy()),
+                (
+                    self.away_footer_status(),
+                    self.away_footer_busy(),
+                    self.away_briefing_available(),
+                ),
                 theme,
                 &SidebarSelection {
                     rail_index: self.rail_index,

@@ -61,7 +61,7 @@ pub(super) fn sidebar_overlay(
     project_menu: Option<ProjectId>,
     project_notice: Option<&str>,
     inbox_count: crate::decisions::InboxCountState,
-    away: (crate::away_footer::AwayFooterStatus, bool),
+    away: (crate::away_footer::AwayFooterStatus, bool, bool),
     theme: &Theme,
     selection: &SidebarSelection,
     shell: &gpui::WeakEntity<AppShell>,
@@ -108,6 +108,7 @@ pub(super) fn sidebar_overlay(
         inbox_count,
         away.0,
         away.1,
+        away.2,
         theme,
         &overlay_selection,
         shell,
@@ -451,6 +452,7 @@ fn away_sidebar_row(
     compact: bool,
     shell: gpui::WeakEntity<AppShell>,
 ) -> impl IntoElement {
+    let change_shell = shell.clone();
     crate::away_footer::render(
         theme,
         status,
@@ -458,7 +460,7 @@ fn away_sidebar_row(
         busy,
         has_briefing,
         move |requested, window, cx| {
-            let _ = shell.update(cx, |shell, cx| {
+            let _ = change_shell.update(cx, |shell, cx| {
                 shell.request_away_mode(*requested, window, cx);
             });
         },

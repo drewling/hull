@@ -1095,6 +1095,7 @@ fn mission_sidebar_row(
 ) -> impl IntoElement {
     let scope = hull_core::Scope::new(project, Some(mission), None).ok();
     let weak = shell.clone();
+    let keyboard_shell = shell.clone();
     let keyboard_focus = focus.clone();
     let button_focus = (*focus).clone();
     let button = Button::new(format!("sidebar-mission-{mission}"))
@@ -1123,7 +1124,7 @@ fn mission_sidebar_row(
         .when_some(scope, |button, scope| {
             button.on_click(move |_, window, cx| {
                 button_focus.focus(window, cx);
-                let _ = weak.update(cx, |shell, cx| shell.open_project_scope(scope, cx));
+                let _ = keyboard_shell.update(cx, |shell, cx| shell.open_project_scope(scope, cx));
             })
         });
     let row = div()
@@ -1170,6 +1171,7 @@ fn slice_sidebar_row(
 ) -> impl IntoElement {
     let scope = hull_core::Scope::new(project, Some(mission), Some(slice)).ok();
     let weak = shell.clone();
+    let keyboard_shell = shell.clone();
     let keyboard_focus = focus.clone();
     let button_focus = (*focus).clone();
     let button = Button::new(format!("sidebar-slice-{slice}"))
@@ -1198,7 +1200,7 @@ fn slice_sidebar_row(
         .when_some(scope, |button, scope| {
             button.on_click(move |_, window, cx| {
                 button_focus.focus(window, cx);
-                let _ = weak.update(cx, |shell, cx| shell.open_project_scope(scope, cx));
+                let _ = keyboard_shell.update(cx, |shell, cx| shell.open_project_scope(scope, cx));
             })
         });
     let row = div()
@@ -1222,7 +1224,7 @@ fn slice_sidebar_row(
         position,
         scroll_handle,
         traversal,
-        (parent_focus, parent_scroll_index),
+        (&parent_focus, parent_scroll_index),
     )
 }
 

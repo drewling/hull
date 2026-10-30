@@ -29,8 +29,10 @@ pub(super) struct AwayUiState {
     page_loading: bool,
     briefing_error: Option<String>,
     open_after_return: bool,
+    return_destination: Option<AppDestination>,
     snapshot_high_water: Option<(AwayIntervalId, EventCursor)>,
     seen_snapshot: Option<(AwayIntervalId, EventCursor)>,
+    navigation_generation: u64,
     policy_request_id: u64,
     returned_interval_request_id: u64,
     briefing_request_id: u64,
@@ -105,8 +107,39 @@ impl AwayUiState {
         self.open_after_return = false;
     }
 
-    fn record_presence_change(&mut self, requested_mode: PresenceMode, succeeded: bool) {
-        self.open_after_return = requested_mode == PresenceMode::Present && succeeded;
+    fn prepare_navigation_change(&mut self, from: AppDestination, to: AppDestination) {
+        if from == to {
+            return;
+        }
+        self.navigation_generation = self.navigation_generation.wrapping_add(1);
+        if self.page_loading {
+            self.invalidate_briefing_request();
+        }
+        if self.returned_interval == ReturnedIntervalState::Loading {
+            self.invalidate_returned_interval_request();
+        }
+        if to == AppDestination::AwayBriefing {
+            self.return_destination = Some(from);
+            return;
+        }
+
+        self.clear_return_intent();
+        self.return_destination = None;
+        if from == AppDestination::AwayBriefing {
+            self.invalidate_briefing_request();
+            self.invalidate_returned_interval_request();
+        }
+    }
+
+    fn record_presence_change(
+        &mut self,
+        requested_mode: PresenceMode,
+        succeeded: bool,
+        request_navigation_generation: u64,
+    ) {
+        self.open_after_return = requested_mode == PresenceMode::Present
+            && succeeded
+            && self.navigation_generation == request_navigation_generation;
     }
 
     fn finish_return_briefing_load(
@@ -141,7 +174,30 @@ impl AwayUiState {
     }
 }
 
+const BRIEFING_LOAD_ERROR: &str = "Could not load what happened while you were away.";
+
 impl AppShell {
+    pub(super) fn prepare_away_navigation_change(
+        &mut self,
+        from: AppDestination,
+        to: AppDestination,
+    ) {
+        self.away.prepare_navigation_change(from, to);
+    }
+
+    pub(super) fn dismiss_away_briefing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let destination = self
+            .away
+            .return_destination
+            .take()
+            .unwrap_or(AppDestination::ProjectHome);
+        if destination == AppDestination::HullConversation {
+            self.open_hull_conversation(window, cx);
+        } else {
+            self.set_destination(destination, cx);
+        }
+    }
+
     pub(crate) fn away_footer_status(&self) -> AwayFooterStatus {
         self.away.footer_status()
     }
@@ -158,9 +214,9 @@ impl AppShell {
 
     pub(crate) fn open_away_briefing(&mut self, cx: &mut Context<Self>) {
         self.set_destination(AppDestination::AwayBriefing, cx);
-        if self.away.interval.is_none()
-            && self.away.returned_interval != ReturnedIntervalState::Loading
-        {
+        let needs_load = self.away.returned_interval != ReturnedIntervalState::Loading
+            && (self.away.interval.is_none() || self.away.context.is_none());
+        if needs_load {
             self.retry_away_briefing(cx);
         }
     }
@@ -232,6 +288,7 @@ impl AppShell {
             mode: requested_mode,
             interval,
         };
+        let navigation_generation = self.away.navigation_generation;
         self.away.presence_work = PresenceWorkState::UpdatingPresence;
         self.away.status_error = None;
         cx.notify();
@@ -245,7 +302,11 @@ impl AppShell {
                         "Away mode could not be changed: {error}. Current status is being refreshed."
                     ));
                 }
-                shell.away.record_presence_change(requested_mode, succeeded);
+                shell.away.record_presence_change(
+                    requested_mode,
+                    succeeded,
+                    navigation_generation,
+                );
                 shell.away.presence_work = PresenceWorkState::LoadingPolicy;
                 shell.fetch_away_policy(data.clone(), true, cx);
                 cx.notify();
@@ -306,6 +367,7 @@ impl AppShell {
 
     fn load_latest_returned_interval(&mut self, data: RuntimeProjectData, cx: &mut Context<Self>) {
         let request_id = self.away.begin_returned_interval_request();
+        let navigation_generation = self.away.navigation_generation;
         self.away.invalidate_briefing_request();
         self.away.returned_interval = ReturnedIntervalState::Loading;
         self.away.briefing_error = None;
@@ -313,7 +375,9 @@ impl AppShell {
         cx.spawn(async move |_, cx| {
             let result = data.load_latest_returned_away_interval().await;
             let _ = weak.update(cx, |shell, cx| {
-                if !shell.away.is_current_returned_interval_request(request_id) {
+                if !shell.away.is_current_returned_interval_request(request_id)
+                    || shell.away.navigation_generation != navigation_generation
+                {
                     return;
                 }
                 shell.away.returned_interval = ReturnedIntervalState::Checked;
@@ -331,12 +395,11 @@ impl AppShell {
                         shell.away.next = None;
                         shell.away.open_after_return = false;
                     }
-                    Err(error) => {
+                    Err(_error) => {
                         shell.away.interval = None;
                         shell.away.clear_return_intent();
-                        shell.away.briefing_error = Some(format!(
-                            "The latest returned interval could not be recovered: {error}"
-                        ));
+                        tracing::warn!("could not recover latest returned Away interval");
+                        shell.away.briefing_error = Some(BRIEFING_LOAD_ERROR.to_owned());
                     }
                 }
                 cx.notify();
@@ -354,6 +417,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let request_id = self.away.begin_briefing_request();
+        let navigation_generation = self.away.navigation_generation;
         self.away.briefing_error = None;
         let context = self.away.context.clone();
         let weak = cx.entity().downgrade();
@@ -375,6 +439,7 @@ impl AppShell {
             };
             let _ = weak.update(cx, |shell, cx| {
                 if !shell.away.is_current_briefing_request(request_id)
+                    || shell.away.navigation_generation != navigation_generation
                     || shell
                         .away
                         .interval
@@ -398,7 +463,10 @@ impl AppShell {
                         shell.away.items.extend(page.items);
                         shell.away.next = page.next;
                         shell.away.briefing_error = None;
-                        if shell.away.finish_return_briefing_load(snapshot, has_activity, append) {
+                        if shell
+                            .away
+                            .finish_return_briefing_load(snapshot, has_activity, append)
+                        {
                             shell.set_destination(AppDestination::AwayBriefing, cx);
                         }
                         if shell.destination == AppDestination::AwayBriefing
@@ -408,13 +476,12 @@ impl AppShell {
                             shell.away.seen_snapshot = Some(snapshot);
                         }
                     }
-                    Err(error) => {
+                    Err(_error) => {
                         if !append {
                             shell.away.clear_return_intent();
                         }
-                        shell.away.briefing_error = Some(format!(
-                            "The briefing is incomplete because its event page could not be loaded: {error}"
-                        ));
+                        tracing::warn!("could not load Away briefing page");
+                        shell.away.briefing_error = Some(BRIEFING_LOAD_ERROR.to_owned());
                     }
                 }
                 cx.notify();
@@ -467,10 +534,28 @@ impl AppShell {
     ) -> gpui::AnyElement {
         let mut content = div().flex().flex_col().w_full().gap(px(spacing::MD)).child(
             div()
-                .text_size(px(PAGE_TITLE_SIZE))
-                .line_height(px(PAGE_TITLE_LINE))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("While you were away"),
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(PAGE_TITLE_SIZE))
+                        .line_height(px(PAGE_TITLE_LINE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("While you were away"),
+                )
+                .child(
+                    Button::new("away-briefing-dismiss")
+                        .label("Done")
+                        .on_click({
+                            let weak = shell.clone();
+                            move |_, window, cx| {
+                                let _ = weak.update(cx, |shell, cx| {
+                                    shell.dismiss_away_briefing(window, cx);
+                                });
+                            }
+                        }),
+                ),
         );
         if let Some(interval) = &self.away.interval {
             let returned = interval.ended.map(|end| {
@@ -499,46 +584,59 @@ impl AppShell {
                 .text_color(theme.text_muted)
                 .child("Events and references are shown as recorded. This view does not include decision wording or answer basis. Work already admitted before return may continue."),
         );
-        if self.away.returned_interval == ReturnedIntervalState::Loading {
-            content = content.child("Recovering the latest returned interval…");
-        }
-        if let Some(error) = &self.away.briefing_error {
-            content = content.child(div().text_color(theme.status_waiting).child(error.clone()));
+        if self.away.interval.is_some() {
+            for item in &self.away.items {
+                content = content.child(briefing_item(item, theme, shell));
+            }
+            if self.away.briefing_error.is_some() {
+                let message = if self.away.items.is_empty() {
+                    BRIEFING_LOAD_ERROR
+                } else {
+                    "Some items could not be loaded."
+                };
+                content = content.child(div().text_color(theme.status_waiting).child(message));
+                let weak = shell.clone();
+                content =
+                    content.child(Button::new("away-briefing-retry").label("Retry").on_click(
+                        move |_, _, cx| {
+                            let _ = weak.update(cx, AppShell::retry_away_briefing);
+                        },
+                    ));
+            } else if self.away.page_loading {
+                content = content.child("Loading what happened while you were away…");
+            } else if self.away.items.is_empty()
+                && self.away.context.is_some()
+                && self.away.next.is_none()
+            {
+                content = content.child("Nothing to show from your time away.");
+            }
+            if self.away.next.is_some() {
+                content = content.child(format!("{} shown", self.away.items.len()));
+                let weak = shell.clone();
+                content = content.child(
+                    Button::new("away-briefing-more")
+                        .label("Load more")
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, AppShell::request_more_away_briefing);
+                        }),
+                );
+            }
+        } else if self.away.briefing_error.is_some() {
+            content = content.child(
+                div()
+                    .text_color(theme.status_waiting)
+                    .child(BRIEFING_LOAD_ERROR),
+            );
             let weak = shell.clone();
             content = content.child(Button::new("away-briefing-retry").label("Retry").on_click(
                 move |_, _, cx| {
                     let _ = weak.update(cx, AppShell::retry_away_briefing);
                 },
             ));
-        } else if self.away.page_loading {
-            content = content.child("Loading event references…");
-        } else if self.away.interval.is_some()
-            && self.away.context.is_some()
-            && self.away.items.is_empty()
-            && self.away.next.is_none()
-        {
-            content = content.child("Nothing happened while you were away.");
-        } else if self.away.interval.is_some() {
-            for item in &self.away.items {
-                content = content.child(briefing_item(item, theme));
-            }
-            if self.away.next.is_some() {
-                let weak = shell.clone();
-                content = content.child(
-                    Button::new("away-briefing-more")
-                        .label("Load more events")
-                        .on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, AppShell::request_more_away_briefing);
-                        }),
-                );
-            }
-            if self.away.items.is_empty() && !self.away.page_loading {
-                content = content.child("No event references are available.");
-            }
-        } else if self.away.returned_interval == ReturnedIntervalState::Checked
-            && self.away.briefing_error.is_none()
-        {
-            content = content.child("No returned Away interval is recorded.");
+        } else if self.away.returned_interval == ReturnedIntervalState::Checked {
+            content = content.child("No time away recorded yet.");
+        } else if self.away.returned_interval == ReturnedIntervalState::Loading {
+            content = content.child("Loading what happened while you were away…");
         }
         div()
             .id("away-briefing-scroll")
@@ -563,7 +661,7 @@ impl AppShell {
 #[cfg(test)]
 mod tests {
     use super::{AwayUiState, has_unseen_return_activity};
-    use hull_core::{AwayIntervalId, EventCursor};
+    use hull_core::{AwayIntervalId, EventCursor, PresenceMode};
 
     #[test]
     fn only_unseen_activity_opens_after_return() {
@@ -578,15 +676,15 @@ mod tests {
         let snapshot = (AwayIntervalId::new(), EventCursor::new(7));
         let mut state = AwayUiState::default();
 
-        state.record_presence_change(PresenceMode::Present, false);
+        state.record_presence_change(PresenceMode::Present, false, 0);
         assert!(!state.finish_return_briefing_load(snapshot, true, false));
 
-        state.record_presence_change(PresenceMode::Present, true);
+        state.record_presence_change(PresenceMode::Present, true, 0);
         assert!(state.finish_return_briefing_load(snapshot, true, false));
         assert!(!state.open_after_return);
         state.seen_snapshot = Some(snapshot);
 
-        state.record_presence_change(PresenceMode::Present, true);
+        state.record_presence_change(PresenceMode::Present, true, 0);
         assert!(!state.finish_return_briefing_load(snapshot, true, false));
         assert!(!state.open_after_return);
     }
@@ -595,7 +693,7 @@ mod tests {
     fn empty_return_briefing_does_not_interrupt_navigation() {
         let snapshot = (AwayIntervalId::new(), EventCursor::new(7));
         let mut state = AwayUiState::default();
-        state.record_presence_change(PresenceMode::Present, true);
+        state.record_presence_change(PresenceMode::Present, true, 0);
 
         assert!(!state.finish_return_briefing_load(snapshot, false, false));
         assert!(!state.open_after_return);
@@ -633,22 +731,53 @@ mod tests {
     #[test]
     fn failed_return_or_policy_refresh_clears_one_shot_navigation() {
         let mut state = AwayUiState::default();
-        state.record_presence_change(PresenceMode::Present, true);
-        state.record_presence_change(PresenceMode::Present, false);
+        state.record_presence_change(PresenceMode::Present, true, 0);
+        state.record_presence_change(PresenceMode::Present, false, 0);
         assert!(!state.open_after_return);
 
-        state.record_presence_change(PresenceMode::Present, true);
+        state.record_presence_change(PresenceMode::Present, true, 0);
         state.clear_return_intent();
         assert!(!state.open_after_return);
     }
+
+    #[test]
+    fn navigation_during_presence_request_cannot_open_old_briefing() {
+        let snapshot = (AwayIntervalId::new(), EventCursor::new(7));
+        let mut state = AwayUiState::default();
+        state.navigation_generation = 1;
+        state.record_presence_change(PresenceMode::Present, true, 0);
+
+        assert!(!state.finish_return_briefing_load(snapshot, true, false));
+        assert!(!state.open_after_return);
+    }
+
+    #[test]
+    fn dismissing_briefing_restores_the_previous_destination() {
+        let mut state = AwayUiState::default();
+        state.prepare_navigation_change(
+            super::AppDestination::ProjectHome,
+            super::AppDestination::AwayBriefing,
+        );
+        assert!(state.return_destination == Some(super::AppDestination::ProjectHome));
+
+        state.prepare_navigation_change(
+            super::AppDestination::AwayBriefing,
+            super::AppDestination::ProjectHome,
+        );
+        assert!(state.return_destination.is_none());
+    }
 }
 
-fn briefing_item(item: &BriefingItem, theme: &Theme) -> impl IntoElement {
+fn briefing_item(
+    item: &BriefingItem,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> impl IntoElement {
     let kind = match item.kind {
-        BriefingKind::WorkCompleted => "Completion event recorded",
+        BriefingKind::WorkCompleted => "Work completed",
         BriefingKind::DecisionAnswered => "Decision answered",
-        BriefingKind::Failure => "Failure recorded",
-        BriefingKind::Waiting => "Still waiting",
+        BriefingKind::Failure => "A failure was recorded",
+        BriefingKind::Waiting => "Waiting for a response",
         BriefingKind::Uncertain => "Outcome uncertain",
     };
     let mut references = div()
@@ -657,22 +786,21 @@ fn briefing_item(item: &BriefingItem, theme: &Theme) -> impl IntoElement {
         .gap(px(spacing::XS))
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
-        .child(format!("Event {}", item.event))
-        .child(format!("Project {}", item.project));
-    if let Some(task) = item.task {
-        references = references.child(format!("Task {task}"));
+        .child("Project activity");
+    if item.task.is_some() {
+        references = references.child("Task activity");
     }
-    if let Some(decision) = item.decision {
-        references = references.child(format!("Decision {decision}"));
+    if item.decision.is_some() {
+        references = references.child("Decision activity");
     }
-    if let Some(run) = item.run {
-        references = references.child(format!("Run {run}"));
+    if item.run.is_some() {
+        references = references.child("Run activity");
     }
     let mut evidence = div().flex().flex_col().gap(px(spacing::XXS));
-    for artifact in &item.evidence {
-        evidence = evidence.child(format!("Evidence: {}", artifact.path.as_str()));
+    if !item.evidence.is_empty() {
+        evidence = evidence.child(format!("{} evidence items", item.evidence.len()));
     }
-    div()
+    let mut card = div()
         .flex()
         .flex_col()
         .gap(px(spacing::XS))
@@ -687,5 +815,18 @@ fn briefing_item(item: &BriefingItem, theme: &Theme) -> impl IntoElement {
                 .child(kind),
         )
         .child(references)
-        .child(evidence)
+        .child(evidence);
+    if let Some(decision) = item.decision {
+        let weak = shell.clone();
+        card = card.child(
+            Button::new(format!("away-open-decision-{}", item.cursor.get()))
+                .label("Open decision")
+                .on_click(move |_, window, cx| {
+                    let _ = weak.update(cx, |shell, cx| {
+                        shell.open_inbox_decision(decision, window, cx);
+                    });
+                }),
+        );
+    }
+    card
 }

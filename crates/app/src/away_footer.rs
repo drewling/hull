@@ -1,7 +1,7 @@
 use gpui::{App, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::switch::Switch;
-use gpui_component::{Disableable, Icon};
+use gpui_component::{Disableable, Icon, Sizable};
 
 use crate::{
     sidebar::{ROW_PAD_X, STATUS_GAP, STATUS_SLOT},
