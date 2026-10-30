@@ -4,9 +4,7 @@
 
 use std::fmt::Write as _;
 
-use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, SharedString, Window, div, prelude::*, px,
-};
+use gpui::{AnyElement, Context, IntoElement, SharedString, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Input;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
@@ -21,10 +19,10 @@ use super::interaction::{
     BeliefRowId, belief_element_id, choice_count_label, correction_form_belongs_to_belief,
     dimension_name, primary_evidence_for_row, toggle_belief_evidence_visibility,
 };
+use crate::hull_row::keyboard_focus_ring;
 use crate::shell::runtime_data::user_model::UserModelBundle;
 use crate::theme::{
-    BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, SURFACE_RADIUS, Theme,
-    spacing,
+    BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, SURFACE_RADIUS, Theme, spacing,
 };
 
 /// Dimensions in the order the page lists them.
@@ -42,8 +40,14 @@ const EVIDENCE_PREVIEW: usize = 3;
 /// One evidence line under an expanded belief.
 struct EvidenceLine {
     inferred: bool,
+    origin: String,
     primary: String,
     secondary: String,
+    date: String,
+}
+
+pub(super) fn confidence_label(_uncertainty: BeliefUncertainty) -> &'static str {
+    "Not yet checked"
 }
 
 pub(super) fn trust_label(trust: EvidenceTrust) -> &'static str {
@@ -76,13 +80,14 @@ fn evidence_lines(
             }
             EvidenceLine {
                 inferred: matches!(episode.trust(), EvidenceTrust::AgentInference),
-                primary: format!(
-                    "{direction}{} · {}: {}",
-                    trust_label(episode.trust()),
-                    crate::format::local_month_day(episode.recorded_at()),
-                    episode.selection_or_correction()
-                ),
+                origin: if episode.supersedes().is_some() {
+                    "Corrected by you".to_owned()
+                } else {
+                    trust_label(episode.trust()).to_owned()
+                },
+                primary: format!("{direction}{}", episode.selection_or_correction()),
                 secondary,
+                date: crate::format::local_month_day(episode.recorded_at()),
             }
         })
         .collect()
@@ -97,26 +102,6 @@ impl UserModelView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let first_belief_id = DIMENSIONS
-            .into_iter()
-            .flat_map(|dimension| {
-                revision
-                    .beliefs()
-                    .iter()
-                    .filter(move |belief| belief.dimension() == dimension)
-            })
-            .next()
-            .map(BeliefRowId::from_belief);
-        let focused_dimension = self
-            .list_focus
-            .is_focused(window)
-            .then(|| {
-                self.selected_belief
-                    .as_ref()
-                    .or(first_belief_id.as_ref())
-                    .map(|id| id.dimension)
-            })
-            .flatten();
         let mut list = div()
             .w_full()
             .flex()
@@ -141,11 +126,7 @@ impl UserModelView {
                 .flex()
                 .flex_col()
                 .border_1()
-                .border_color(if focused_dimension == Some(dimension) {
-                    theme.focus
-                } else {
-                    theme.border
-                })
+                .border_color(theme.border)
                 .rounded(px(SURFACE_RADIUS))
                 .overflow_hidden();
             if beliefs.is_empty() {
@@ -161,7 +142,7 @@ impl UserModelView {
                 );
             }
             for (index, belief) in beliefs.into_iter().enumerate() {
-                rows = rows.child(self.render_belief_row(bundle, belief, index, theme, cx));
+                rows = rows.child(self.render_belief_row(bundle, belief, index, theme, window, cx));
             }
             list = list.child(
                 div()
@@ -171,8 +152,8 @@ impl UserModelView {
                     .gap(px(spacing::XS))
                     .child(
                         div()
-                            .text_size(px(LABEL_SIZE))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
                             .child(dimension_name(dimension)),
                     )
                     .child(rows),
@@ -187,70 +168,77 @@ impl UserModelView {
         belief: &ConditionalBelief,
         index: usize,
         theme: &Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let row_id = BeliefRowId::from_belief(belief);
         let choices = belief.supporting().len() + belief.counterexamples().len();
         let selected = self.selected_belief.as_ref() == Some(&row_id);
-        let uncertainty = match belief.uncertainty() {
-            BeliefUncertainty::Supported => "Supported",
-            BeliefUncertainty::Tentative => "Tentative",
-        };
-        let mut row = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XS))
-            .p(px(spacing::SM))
-            .when(index > 0, |this| {
-                this.border_t_1().border_color(theme.border)
-            })
-            .hover(|style| style.bg(theme.hover))
-            .when(selected, |this| this.bg(theme.hover))
-            .child(
-                h_flex()
+        let uncertainty = confidence_label(belief.uncertainty());
+        let focused = selected && self.list_focus.is_focused(window);
+        let mut row = theme
+            .list_row(
+                div()
+                    .id(belief_element_id("belief-row", row_id.dimension, index))
                     .w_full()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(spacing::SM))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(spacing::XS))
-                            .child(
-                                div()
-                                    .text_size(px(BODY_SIZE))
-                                    .child(belief.belief().to_owned()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(META_SIZE))
-                                    .text_color(theme.text_muted)
-                                    .child(belief.condition().to_owned()),
-                            ),
-                    )
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS))
+                    .p(px(spacing::SM))
+                    .when(index > 0, |this| {
+                        this.border_t_1().border_color(theme.border)
+                    })
                     .child(
                         h_flex()
+                            .w_full()
                             .items_center()
-                            .gap(px(spacing::XS))
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
+                            .justify_between()
+                            .gap(px(spacing::SM))
                             .child(
                                 div()
-                                    .px(px(spacing::XS))
-                                    .py(px(spacing::XXXS))
-                                    .rounded(px(CONTROL_RADIUS))
-                                    .bg(theme.surface)
-                                    .child(uncertainty),
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(spacing::XS))
+                                    .child(
+                                        div()
+                                            .text_size(px(BODY_SIZE))
+                                            .child(belief.belief().to_owned()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(META_SIZE))
+                                            .text_color(theme.text_muted)
+                                            .child(belief.condition().to_owned()),
+                                    ),
                             )
-                            .child(choice_count_label(choices))
-                            .child(self.render_belief_menu(bundle, belief, &row_id, index, cx)),
-                    ),
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap(px(spacing::XS))
+                                    .text_size(px(META_SIZE))
+                                    .text_color(theme.text_muted)
+                                    .child(
+                                        div()
+                                            .px(px(spacing::XS))
+                                            .py(px(spacing::XXXS))
+                                            .rounded(px(CONTROL_RADIUS))
+                                            .bg(theme.surface)
+                                            .child(uncertainty),
+                                    )
+                                    .child(choice_count_label(choices))
+                                    .child(
+                                        self.render_belief_menu(bundle, belief, &row_id, index, cx),
+                                    ),
+                            ),
+                    )
+                    .child(self.render_belief_evidence(bundle, belief, &row_id, index, theme, cx)),
+                selected,
             )
-            .child(self.render_belief_evidence(bundle, belief, &row_id, index, theme, cx));
+            .when(focused, |this| {
+                this.shadow(vec![keyboard_focus_ring(theme)])
+            });
         if let Some(episode) = row_id
             .primary_evidence()
             .filter(|_| correction_form_belongs_to_belief(self.correcting.as_ref(), &row_id))
@@ -387,7 +375,11 @@ impl UserModelView {
                     .pl(px(spacing::LG))
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child("The referenced choices are outside the loaded evidence page."),
+                    .child(if episodes.is_empty() && bundle.evidence.next.is_none() {
+                        "No evidence recorded."
+                    } else {
+                        "The referenced choices are outside the loaded evidence page."
+                    }),
             );
         }
         let total = lines.len();
@@ -409,11 +401,37 @@ impl UserModelView {
                     .flex_col()
                     .gap(px(spacing::XXXS))
                     .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text)
-                            .truncate()
-                            .child(line.primary),
+                        h_flex()
+                            .min_w_0()
+                            .items_center()
+                            .gap(px(spacing::XS))
+                            .child(
+                                div()
+                                    .shrink_0()
+                                    .px(px(spacing::XS))
+                                    .py(px(spacing::XXXS))
+                                    .rounded(px(CONTROL_RADIUS))
+                                    .bg(theme.surface)
+                                    .text_size(px(META_SIZE))
+                                    .text_color(theme.text_muted)
+                                    .child(line.origin),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(META_SIZE))
+                                    .text_color(theme.text)
+                                    .truncate()
+                                    .child(line.primary),
+                            )
+                            .child(
+                                div()
+                                    .shrink_0()
+                                    .text_size(px(META_SIZE))
+                                    .text_color(theme.text_faint)
+                                    .child(line.date),
+                            ),
                     )
                     .child(
                         div()

@@ -1,3 +1,4 @@
+use super::beliefs::confidence_label;
 use super::interaction::{
     BeliefEscapeTarget, BeliefRowId, CorrectionKeyAction, CorrectionKeyChord, CorrectionTarget,
     ForgetConfirmationKeyAction, UpdateKeyAction, UpdateReadiness, UserModelActivity,
@@ -306,6 +307,18 @@ fn choice_count_labels_use_singular_for_one_and_plural_otherwise() {
     assert_eq!(choice_count_label(1), "1 choice");
     assert_eq!(choice_count_label(0), "0 choices");
     assert_eq!(choice_count_label(2), "2 choices");
+}
+
+#[test]
+fn unscored_belief_uncertainties_are_not_presented_as_validated_confidence() {
+    assert_eq!(
+        confidence_label(hull_core::BeliefUncertainty::Supported),
+        "Not yet checked"
+    );
+    assert_eq!(
+        confidence_label(hull_core::BeliefUncertainty::Tentative),
+        "Not yet checked"
+    );
 }
 
 #[test]
