@@ -2,6 +2,8 @@
 use gpui::{AppContext, Context, Entity};
 use hull_core::{SeatId, SeatModelSelectionOutcome, SeatModelTarget};
 use hull_runtime::{HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelectionView};
+use std::future::Future;
+use std::time::Duration;
 
 use super::RuntimeProjectData;
 use crate::composer_pill::{ModelMenuState, ModelPickerChoice};
@@ -12,6 +14,17 @@ mod choices;
 mod credentials;
 #[path = "model_picker/runtime.rs"]
 mod runtime;
+
+async fn complete_before_timeout<F, T, Timer>(future: F, timer: Timer) -> Result<T, ()>
+where
+    F: Future<Output = T>,
+    Timer: Future<Output = ()>,
+{
+    tokio::select! {
+        result = future => Ok(result),
+        () = timer => Err(()),
+    }
+}
 
 #[allow(clippy::struct_excessive_bools)] // Menu visibility and deferred refresh are independent of I/O state.
 pub(crate) struct ModelPicker {
@@ -126,12 +139,27 @@ impl ModelPicker {
         let generation = self.generation;
         let data = self.data.clone();
         cx.spawn(async move |this, cx| {
-            let selection = data.seat_model_selection(seat).await;
             let settings = data.model_route_settings();
-            let observation = if inspect_credentials && selection.is_ok() && settings.is_ok() {
-                Some(data.observe_seat_model_credentials(seat).await)
-            } else {
-                None
+            let load = async {
+                let selection = data.seat_model_selection(seat).await;
+                let observation = if inspect_credentials && selection.is_ok() && settings.is_ok() {
+                    Some(data.observe_seat_model_credentials(seat).await)
+                } else {
+                    None
+                };
+                (selection, observation)
+            };
+            let (selection, observation) = match complete_before_timeout(
+                load,
+                cx.background_executor().timer(Duration::from_secs(10)),
+            )
+            .await
+            {
+                Ok(result) => result,
+                Err(()) => (
+                    Err("Couldn't load the saved model selection. Close and reopen this menu to retry.".to_owned()),
+                    None,
+                ),
             };
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation {
@@ -148,7 +176,13 @@ impl ModelPicker {
                         this.settings = Some(settings);
                         this.status = None;
                     }
-                    (Err(error), _) | (_, Err(error)) => {
+                    (Err(error), Ok(settings)) => {
+                        this.selection = None;
+                        this.settings = Some(settings);
+                        this.error = Some(error);
+                        this.status = None;
+                    }
+                    (Err(error), Err(_)) | (Ok(_), Err(error)) => {
                         this.selection = None;
                         this.settings = None;
                         this.error = Some(error);
@@ -270,7 +304,12 @@ impl ModelPicker {
         let mut choices = choices::choices(settings, self.selection.as_ref());
         if self.loading || self.saving || self.selection.is_none() {
             for choice in &mut choices {
-                choice.disabled_reason = Some("Wait for the saved selection to load".to_owned());
+                choice.disabled_reason = Some(if self.loading || self.saving {
+                    "Wait for the saved selection to load".to_owned()
+                } else {
+                    "The saved selection could not be loaded. Close and reopen the menu to retry."
+                        .to_owned()
+                });
             }
         }
         choices
@@ -291,4 +330,20 @@ fn route_label(target: &SeatModelTarget, route: &SeatModelRouteStatus) -> String
 
 pub(crate) fn create(data: RuntimeProjectData, cx: &mut gpui::App) -> Entity<ModelPicker> {
     cx.new(|_| ModelPicker::new(data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::complete_before_timeout;
+
+    #[gpui::test]
+    async fn stalled_model_selection_can_become_a_retryable_error() {
+        let result = complete_before_timeout(
+            futures_util::future::pending::<()>(),
+            futures_util::future::ready(()),
+        )
+        .await;
+
+        assert_eq!(result, Err(()));
+    }
 }
