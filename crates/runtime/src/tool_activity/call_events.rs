@@ -88,7 +88,7 @@ impl CallEventFeed {
         mut effect: Option<EffectId>,
         stage: ToolCallActivityStage,
     ) {
-        let mut state = lock_state(&self.state);
+        let mut feed_state = lock_state(&self.state);
         let stage = match stage {
             ToolCallActivityStage::Proposed => {
                 effect = None;
@@ -96,29 +96,31 @@ impl CallEventFeed {
             }
             ToolCallActivityStage::DispatchAdmitted => {
                 if let Some(effect) = effect {
-                    state.tracked_effects.insert(call, effect);
+                    feed_state.tracked_effects.insert(call, effect);
                 }
                 ToolCallActivityStage::DispatchAdmitted
             }
             ToolCallActivityStage::AdmissionUncertain => {
                 if let Some(effect) = effect {
-                    state.tracked_effects.insert(call, effect);
+                    feed_state.tracked_effects.insert(call, effect);
                 }
                 ToolCallActivityStage::AdmissionUncertain
             }
-            ToolCallActivityStage::Settled(outcome) => match state.tracked_effects.remove(&call) {
-                Some(admitted_effect) if effect == Some(admitted_effect) => {
-                    ToolCallActivityStage::Settled(outcome)
+            ToolCallActivityStage::Settled(outcome) => {
+                match feed_state.tracked_effects.remove(&call) {
+                    Some(admitted_effect) if effect == Some(admitted_effect) => {
+                        ToolCallActivityStage::Settled(outcome)
+                    }
+                    Some(admitted_effect) => {
+                        effect = Some(admitted_effect);
+                        ToolCallActivityStage::ReconcileRequired
+                    }
+                    None => {
+                        effect = None;
+                        ToolCallActivityStage::NotDispatched(outcome)
+                    }
                 }
-                Some(admitted_effect) => {
-                    effect = Some(admitted_effect);
-                    ToolCallActivityStage::ReconcileRequired
-                }
-                None => {
-                    effect = None;
-                    ToolCallActivityStage::NotDispatched(outcome)
-                }
-            },
+            }
             ToolCallActivityStage::NotDispatched(outcome) => {
                 if let Some(tracked_effect) = state.tracked_effects.remove(&call) {
                     effect = Some(tracked_effect);
