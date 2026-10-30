@@ -6,9 +6,9 @@ use hull_core::{
     DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
     DecisionValue, DeliveryPolicy, HeldDeliveryId, HeldDeliveryReason, HeldDeliverySource, Message,
     MessageId, MissionId, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
-    OccurrenceTiming, ProjectId, ProjectRelativePath, QueueItemId, Role, RoutineDefinition,
-    RoutineId, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp, ViewAvailability,
-    WakeId,
+    OccurrenceTiming, PresenceMode, ProjectId, ProjectRelativePath, QueueItemId, Role,
+    RoutineDefinition, RoutineId, RunId, Scope, SeatId, SliceId, SourceRevision, TaskId, Timestamp,
+    ViewAvailability, WakeId,
 };
 use hull_providers::ProviderEffort;
 use hull_store::{
@@ -149,6 +149,12 @@ pub enum CliCommand {
         option: String,
         response: Option<String>,
     },
+    PresenceSet {
+        mode: PresenceMode,
+    },
+    Briefing {
+        cursor: Option<String>,
+    },
     VoiceInstall,
 }
 
@@ -165,6 +171,7 @@ mod pipe;
 #[cfg(test)]
 #[path = "cli/pipe_foreground_tests.rs"]
 mod pipe_foreground_tests;
+mod presence;
 mod seat_send;
 mod seat_usage;
 pub use headless_keychain::{
@@ -439,6 +446,21 @@ pub async fn execute_with_cancellation(
         | CliCommand::RoutinePause { .. }
         | CliCommand::RoutineRunNow { .. }) => execute_routine(runtime, project, command).await,
         CliCommand::Inbox => inbox(runtime, project).await,
+        command @ (CliCommand::PresenceSet { .. } | CliCommand::Briefing { .. }) => {
+            execute_presence(runtime, project, command).await
+        }
+        command @ CliCommand::InboxAnswer { .. } => {
+            execute_inbox_answer(runtime, project, command).await
+        }
+    }
+}
+
+async fn execute_inbox_answer(
+    runtime: &Runtime,
+    project: ProjectId,
+    command: &CliCommand,
+) -> Result<Value, CliError> {
+    match command {
         CliCommand::InboxAnswer {
             decision,
             option,
@@ -453,6 +475,21 @@ pub async fn execute_with_cancellation(
             ))
             .await
         }
+        _ => Err(CliError("unsupported inbox answer command dispatch".into())),
+    }
+}
+
+async fn execute_presence(
+    runtime: &Runtime,
+    project: ProjectId,
+    command: &CliCommand,
+) -> Result<Value, CliError> {
+    match command {
+        CliCommand::PresenceSet { mode } => presence::set(runtime, *mode).await,
+        CliCommand::Briefing { cursor } => {
+            presence::briefing(runtime, project, cursor.as_deref()).await
+        }
+        _ => Err(CliError("unsupported presence command dispatch".into())),
     }
 }
 
@@ -1166,6 +1203,28 @@ mod tests {
         assert_eq!(delta["tokens"]["input"], 3);
         assert_eq!(delta["tokens"]["output"], 5);
         assert_eq!(delta["costs"][0]["micros"], 15);
+    }
+
+    #[test]
+    fn pipe_usage_delta_omits_counters_when_the_previous_value_is_unknown() {
+        let before = json!({
+            "availability": "available",
+            "value": {
+                "tokens": {"input": 4, "output": 2, "cache_read": null}
+            }
+        });
+        let after = json!({
+            "availability": "available",
+            "value": {
+                "tokens": {"input": 7, "output": 3, "cache_read": 5}
+            }
+        });
+
+        let delta = usage_delta(&before, &after);
+
+        assert_eq!(delta["tokens"]["input"], 3);
+        assert_eq!(delta["tokens"]["output"], 1);
+        assert!(delta["tokens"].get("cache_read").is_none());
     }
 
     #[tokio::test]
