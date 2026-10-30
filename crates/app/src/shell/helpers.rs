@@ -200,7 +200,11 @@ pub(super) fn step_wide_focus_target(
     } else {
         (current_index + 1) % length
     };
-    targets[next_index].expect("focus target exists within the active target list")
+    targets
+        .get(next_index)
+        .copied()
+        .flatten()
+        .unwrap_or(WideFocusTarget::Detail)
 }
 
 pub(super) fn wide_focus_target_is_visible(
