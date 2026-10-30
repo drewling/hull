@@ -20,11 +20,11 @@ The menu is the shared chip menu, three rows, each full width with the check on 
 
 The ask area becomes two stacked fields in the same sheet, `spacing::XS` apart (crop boxes 2 and 3). Nothing else on the sheet moves.
 1. **Goal.** The existing ask textarea, same size, placeholder changes from "Describe the work…" to "What should this mission achieve?". It is the main field and keeps focus on open.
-2. **Done condition.** A second textarea under it, 2 lines tall (`min_h` 56), same border and radius, `COMPOSER_INPUT_SIZE`, placeholder "How will you know it is done?". Label above it is not needed, the placeholder carries it. The accessible names are "Goal" and "Done condition".
-3. **Open-ended helper.** Only for Open-ended, one `META_SIZE` `text_muted` line under the Done condition: "The project lead can add slices as work grows. Hull does not mark it done by itself." (new copy, product-partner to confirm, and it states contract behaviour: neither a finished run nor an empty slice list completes a mission).
+2. **Done condition.** A second textarea under it, 2 lines tall (`min_h` 56), same border and radius, `COMPOSER_INPUT_SIZE`, placeholder "How will you know it is done?". Both fields have a persistent visible label above them, `META_SIZE`, semibold, `text_muted`, `spacing::XXS` gap: "Goal" and "Done condition". Placeholders stay as hints, never the only label.
+3. **Open-ended helper.** Only for Open-ended, one `META_SIZE` `text_muted` line under the Done condition: "The project lead can add slices as work progresses." (final, product-partner). Say nothing about who marks completion until the contract supports it.
 4. **Mission name (design-architect: editable, not silently derived).** A one-line "Name" input above Goal, `BODY_SIZE`, same border and radius, placeholder "Mission name", 1 line. It is prefilled as the user types the Goal (first line, trimmed to 60 characters) until the user edits Name, after which it stays theirs. Blank Name blocks Send with "Name the mission" (new copy). Tab order starts at Name.
 
-Mode switch keeps what was typed: Ad-hoc to mission moves the ask text into Goal. Mission back to Ad-hoc keeps Goal as the ask and discards nothing until Send. The Done text is held, not lost, until the sheet closes.
+Mode switch and failures preserve every entered field (Name, Goal, Done): Ad-hoc to mission moves the ask text into Goal. Mission back to Ad-hoc keeps Goal as the ask and discards nothing until Send. The Done text is held, not lost, until the sheet closes.
 
 Seat chip and Schedule button: the contract does not decide these. Proposal for product-partner, not a constraint: for a mission the Seat chip reads "Project lead" and is not a picker, and Schedule is hidden. If product-partner declines, both stay as in ad-hoc. Model chip unchanged.
 
@@ -33,11 +33,11 @@ Seat chip and Schedule button: the contract does not decide these. Proposal for 
 | State | Behaviour |
 |---|---|
 | Ad-hoc | Unchanged. |
-| Mission, Goal and Done both filled | Send enabled, tooltip "Start mission (⌘↵)". |
+| Mission, Goal and Done both filled | Send enabled, tooltip "Create mission (⌘↵)". |
 | Name, Goal or Done blank | Send disabled, tooltip names the first missing one: "Name the mission", "Add a goal" or "Say when it is done" (new copy). Inline `status_error` line appears under the field only after the user tried to send or left the field, never on open. |
 | Starting | Send becomes the waiting mark, fields read-only, same as an ad-hoc send. |
-| Created | Sheet closes, the mission appears in the sidebar tree and the toast reads "Mission started: {name}". Focus goes to the new mission row. |
-| Create failed | Sheet stays open with every field kept. A `status_error` line above the chip row: "Could not start the mission. Try again." plus the safe reason when known. Retry is the Send button. Never close on failure. |
+| Created | Sheet closes, the mission appears in the sidebar tree and the toast reads "Mission created: {name}". Say "started" only if dispatch is observed. Focus goes to the new mission row. |
+| Create failed | Sheet stays open with every field kept. A `status_error` line above the chip row: "Could not create the mission. Try again." plus the safe reason when known. Retry is the Send button. Never close on failure. |
 | Validation rejected by Store (blank after trim, conflicting replay) | Show the specific reason inline under the field it names. |
 | Runtime unavailable | Same notice and disabled Send as ad-hoc today. |
 | Existing legacy missions | Not affected. They show no mode, never a made-up one. |
@@ -55,7 +55,7 @@ Tab order: Name, Goal, Done condition (mission only), Mode chip, Project, Seat, 
 
 ## Words
 
-Mission, goal, done condition (placeholder wording only), slice, project lead. Not "workspace" or "autopilot". "Defined" and "Open-ended" are Tayo's names. All strings in this file are proposals until product-partner confirms: "Ad-hoc", "Defined", "Open-ended", the three menu lines, both placeholders, the open-ended helper, "Mission name", "Name the mission", "Add a goal", "Say when it is done", "Start mission (⌘↵)", "Mission started: {name}", "Could not start the mission. Try again.", "Project lead", "Choose how to start this work".
+Mission, goal, done condition (placeholder wording only), slice, project lead. Not "workspace" or "autopilot". "Defined" and "Open-ended" are Tayo's names. product-partner approved (05:10Z) the chip names and menu lines, both prompts, validation lines, "Project lead" and the chip tooltip, with the helper, toast and failure rewritten as above. Still proposals: the Name input copy, and the derived Name, locked Project lead and hidden Schedule behaviours. Full list: "Ad-hoc", "Defined", "Open-ended", the three menu lines, both placeholders, the open-ended helper, "Mission name", "Name the mission", "Add a goal", "Say when it is done", "Create mission (⌘↵)", "Mission created: {name}", "Could not create the mission. Try again.", "Project lead", "Choose how to start this work".
 
 ## Frames needed (core-qa or ui-impl-2 only)
 
