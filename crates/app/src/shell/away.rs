@@ -18,7 +18,11 @@ use crate::{
     },
 };
 
-use super::{AppDestination, AppShell, runtime_data::RuntimeProjectData};
+use super::{
+    AppDestination, AppShell,
+    away_capture::{self, AwayCaptureData, AwayCaptureScenario},
+    runtime_data::RuntimeProjectData,
+};
 
 #[derive(Default)]
 pub(super) struct AwayUiState {
@@ -42,6 +46,8 @@ pub(super) struct AwayUiState {
     policy_request_id: u64,
     returned_interval_request_id: u64,
     briefing_request_id: u64,
+    capture_scenario: Option<AwayCaptureScenario>,
+    capture_project: Option<hull_core::ProjectId>,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -201,6 +207,44 @@ impl AwayUiState {
 const BRIEFING_LOAD_ERROR: &str = "Could not load what happened while you were away.";
 
 impl AppShell {
+    pub(super) fn initialize_away_capture(&mut self) {
+        if !self.capture_mode {
+            return;
+        }
+        if let Some(scenario) = AwayCaptureScenario::from_env()
+            && let Some(fixture) = AwayCaptureData::new(scenario)
+        {
+            self.destination = AppDestination::AwayBriefing;
+            self.away.return_destination = Some(AppDestination::ProjectHome);
+            self.away.focus_done_pending = true;
+            self.away.capture_scenario = Some(scenario);
+            self.away.capture_project = Some(fixture.project);
+            if scenario.has_interval() {
+                self.away.context =
+                    hull_runtime::DecisionReadContext::for_local_user(vec![fixture.project]).ok();
+                self.away.interval = Some(fixture.interval);
+                self.away.items = fixture.items;
+            } else if scenario == AwayCaptureScenario::None {
+                self.away.returned_interval = ReturnedIntervalState::Checked;
+            } else {
+                self.away.returned_interval = ReturnedIntervalState::Loading;
+            }
+            match scenario {
+                AwayCaptureScenario::Failed => {
+                    self.away.briefing_error = Some(BRIEFING_LOAD_ERROR.to_owned());
+                }
+                AwayCaptureScenario::Partial => {
+                    self.away.briefing_error = Some(BRIEFING_LOAD_ERROR.to_owned());
+                    self.away.next = Some(BriefingCursor::from_encoded("capture-next".to_owned()));
+                }
+                AwayCaptureScenario::Paged => {
+                    self.away.next = Some(BriefingCursor::from_encoded("capture-next".to_owned()));
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub(super) fn prepare_away_navigation_change(
         &mut self,
         from: AppDestination,
@@ -530,6 +574,15 @@ impl AppShell {
     }
 
     fn request_more_away_briefing(&mut self, cx: &mut Context<Self>) {
+        if self.capture_mode
+            && matches!(
+                self.away.capture_scenario,
+                Some(AwayCaptureScenario::Paged | AwayCaptureScenario::Partial)
+            )
+        {
+            self.request_more_away_capture(cx);
+            return;
+        }
         let (Some(data), Some(interval), Some(cursor)) = (
             self.runtime_data.clone(),
             self.away.interval.as_ref().map(|interval| interval.id),
@@ -541,6 +594,27 @@ impl AppShell {
     }
 
     fn retry_away_briefing(&mut self, cx: &mut Context<Self>) {
+        if self.capture_mode {
+            match self.away.capture_scenario {
+                Some(AwayCaptureScenario::Failed) => {
+                    self.away.capture_scenario = Some(AwayCaptureScenario::Rows);
+                    self.away.briefing_error = None;
+                    if let Some(project) = self.away.capture_project {
+                        self.away.items = away_capture::rows(project, 0..4);
+                    }
+                    self.away.context = self.away.capture_project.and_then(|project| {
+                        hull_runtime::DecisionReadContext::for_local_user(vec![project]).ok()
+                    });
+                    cx.notify();
+                    return;
+                }
+                Some(AwayCaptureScenario::Partial) => {
+                    self.request_more_away_capture(cx);
+                    return;
+                }
+                _ => {}
+            }
+        }
         let Some(data) = self.runtime_data.clone() else {
             self.away.briefing_error = Some(BRIEFING_LOAD_ERROR.to_owned());
             cx.notify();
@@ -564,6 +638,42 @@ impl AppShell {
             !self.away.items.is_empty(),
             cx,
         );
+    }
+
+    fn request_more_away_capture(&mut self, cx: &mut Context<Self>) {
+        let (Some(interval), Some(project)) = (
+            self.away.interval.as_ref().map(|interval| interval.id),
+            self.away.capture_project,
+        ) else {
+            return;
+        };
+        let request_id = self.away.begin_briefing_request();
+        let navigation_generation = self.away.navigation_generation;
+        let weak = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(2))
+                .await;
+            let _ = weak.update(cx, |shell, cx| {
+                if !shell.away.is_current_briefing_request(request_id)
+                    || shell.away.navigation_generation != navigation_generation
+                    || shell
+                        .away
+                        .interval
+                        .as_ref()
+                        .is_none_or(|current| current.id != interval)
+                {
+                    return;
+                }
+                shell.away.items.extend(away_capture::rows(project, 4..8));
+                shell.away.next = None;
+                shell.away.briefing_error = None;
+                shell.away.capture_scenario = Some(AwayCaptureScenario::Rows);
+                shell.away.page_loading = false;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn render_away_content(
@@ -675,7 +785,14 @@ impl AppShell {
         );
         if self.away.interval.is_some() {
             for item in &self.away.items {
-                content = content.child(briefing_item(item, theme, shell));
+                content = content.child(briefing_item(
+                    item,
+                    theme,
+                    shell,
+                    self.away
+                        .capture_scenario
+                        .is_some_and(AwayCaptureScenario::has_long_reference),
+                ));
             }
             if self.away.briefing_error.is_some() {
                 let message = if self.away.items.is_empty() {
@@ -683,7 +800,9 @@ impl AppShell {
                 } else {
                     "Some items could not be loaded."
                 };
-                if self.runtime_data.is_some() {
+                if self.runtime_data.is_some()
+                    || self.capture_mode && self.away.capture_scenario.is_some()
+                {
                     content = content.child(error_state(
                         "away-briefing-retry",
                         message,
@@ -735,7 +854,9 @@ impl AppShell {
                 );
             }
         } else if self.away.briefing_error.is_some() {
-            if self.runtime_data.is_some() {
+            if self.runtime_data.is_some()
+                || self.capture_mode && self.away.capture_scenario.is_some()
+            {
                 content = content.child(error_state(
                     "away-briefing-retry",
                     BRIEFING_LOAD_ERROR,
@@ -944,6 +1065,7 @@ fn briefing_item(
     item: &BriefingItem,
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
+    long_reference: bool,
 ) -> impl IntoElement {
     let kind = match item.kind {
         BriefingKind::WorkCompleted => "Work completed",
@@ -962,7 +1084,11 @@ fn briefing_item(
     if item.run.is_some() {
         reference_labels.push("Run activity");
     }
-    let references = reference_labels.join(" · ");
+    let references = if long_reference {
+        "A very long recorded reference path showing how lengthy activity details wrap and truncate in the Away briefing at a compact window width".to_owned()
+    } else {
+        reference_labels.join(" · ")
+    };
     let evidence_count =
         (!item.evidence.is_empty()).then(|| format!(" · {} evidence items", item.evidence.len()));
     let mut heading = div()

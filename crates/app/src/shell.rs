@@ -69,6 +69,7 @@ use widgets::{
     truncate_palette_query,
 };
 mod away;
+mod away_capture;
 mod destination_navigation;
 mod palette_interactions;
 mod palette_rendering;
@@ -458,6 +459,7 @@ impl AppShell {
             palette_notice: None,
             palette_command_epoch: 0,
         };
+        shell.initialize_away_capture();
         if !shell.capture_mode {
             shell.start_runtime_host(cx);
         }
