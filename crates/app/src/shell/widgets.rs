@@ -1147,21 +1147,24 @@ pub(super) fn detail_header(
                     div()
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
-                        .child(format!("· {pod} · model unavailable")),
+                        .child(format!("· {pod}")),
                 ),
         )
-        .child(detail_status_pill(seat, theme))
-        .child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_faint)
-                .flex_shrink_0()
-                .child("cost unavailable"),
-        )
+        // This fallback header appears without a live Runtime seat view, so a
+        // persisted status such as Running is not evidence of current activity.
+        .child(detail_status_pill(
+            AppSeatStatus::Unknown,
+            "Unavailable",
+            theme,
+        ))
         .child(disabled_detail_action("Control", theme))
 }
 
-pub(super) fn detail_status_pill(seat: &AppSeat, theme: &Theme) -> impl IntoElement {
+pub(super) fn detail_status_pill(
+    status: AppSeatStatus,
+    label: &'static str,
+    theme: &Theme,
+) -> impl IntoElement {
     div()
         .h(px(24.))
         .px(px(8.))
@@ -1171,13 +1174,10 @@ pub(super) fn detail_status_pill(seat: &AppSeat, theme: &Theme) -> impl IntoElem
         .rounded(px(CONTROL_RADIUS))
         .bg(theme.surface)
         .text_size(px(META_SIZE))
-        .text_color(theme.status_mark_color(seat.status, true))
+        .text_color(theme.status_mark_color(status, true))
         .flex_shrink_0()
-        .child(status_mark(
-            seat.status,
-            theme.status_mark_color(seat.status, true),
-        ))
-        .child(seat.status.label())
+        .child(status_mark(status, theme.status_mark_color(status, true)))
+        .child(label)
 }
 
 pub(super) fn status_mark(status: AppSeatStatus, color: gpui::Rgba) -> impl IntoElement {
