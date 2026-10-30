@@ -122,7 +122,7 @@ impl CallEventFeed {
                 }
             }
             ToolCallActivityStage::NotDispatched(outcome) => {
-                if let Some(tracked_effect) = state.tracked_effects.remove(&call) {
+                if let Some(tracked_effect) = feed_state.tracked_effects.remove(&call) {
                     effect = Some(tracked_effect);
                     ToolCallActivityStage::ReconcileRequired
                 } else {
@@ -134,7 +134,7 @@ impl CallEventFeed {
         };
         publish(
             &self.sender,
-            &mut state,
+            &mut feed_state,
             ToolCallActivityEvent {
                 run: self.run,
                 attempt,
