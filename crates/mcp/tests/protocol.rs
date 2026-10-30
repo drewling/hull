@@ -287,10 +287,10 @@ async fn wait_for_file(path: &Path) {
 async fn wait_for_stalled_response_attempt(path: &Path) -> String {
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
-            if let Ok(outcome) = fs::read_to_string(path) {
-                if !outcome.is_empty() {
-                    return outcome;
-                }
+            if let Ok(outcome) = fs::read_to_string(path)
+                && !outcome.is_empty()
+            {
+                return outcome;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
