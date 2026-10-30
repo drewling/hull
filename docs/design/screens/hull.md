@@ -19,7 +19,7 @@ Build target: [seat-view chat](seat-view.md) without seat chrome. References are
 | Loading | Real header and loading text; do not admit sends before history and draft load. |
 | Sending | Send becomes Stop in the same slot, size and position; tooltip "Stop (Esc)". The user bubble shows. The muted status says "Waiting for a reply…". |
 | Streaming | Show provisional assistant text as it arrives. Follow the tail only while the user remains at the end; show Follow latest after deliberate scroll-away. |
-| Uncertain outcome | Keep any partial text only as muted “Unconfirmed partial reply,” without Copy. Explain that the outcome is uncertain and the message was not resent. Do not show “Stopped” or suggest retrying the send unless Runtime proves no delivery or effect. |
+| Uncertain outcome | Keep any partial text only as muted “Unconfirmed partial reply,” without Copy. Show “Could not confirm the reply. This message was not resent.” Do not show “Stopped” or suggest retrying the send unless Runtime proves no delivery or effect. |
 | Completed | Replace provisional text with the durable answer. Offer Copy beneath the answer. Show "Copied" for 1.5 seconds after copying. Completion while inactive marks the sidebar unread. |
 | Failed | Keep the draft and any partial text with a clear failure. Do not offer Retry unless Runtime proves the earlier message was not delivered and retry is safe. |
 | Uncertain after interruption | Preserve input and partial reply with "Could not confirm the reply. This message was not resent." No Retry or automatic replay. |

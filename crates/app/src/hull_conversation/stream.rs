@@ -38,6 +38,9 @@ pub(super) fn reduce_event(
             snapshot.reconciling = true;
             (snapshot, StreamAction::Reconcile)
         }
+        HostConversationStreamUpdate::TextDelta(_) if snapshot.reconciling => {
+            (snapshot, StreamAction::Ignore)
+        }
         HostConversationStreamUpdate::TextDelta(_) if event.sequence <= snapshot.last_sequence => {
             (snapshot, StreamAction::Ignore)
         }
@@ -46,9 +49,6 @@ pub(super) fn reduce_event(
         {
             snapshot.reconciling = true;
             (snapshot, StreamAction::Reconcile)
-        }
-        HostConversationStreamUpdate::TextDelta(_) if snapshot.reconciling => {
-            (snapshot, StreamAction::Ignore)
         }
         HostConversationStreamUpdate::TextDelta(text) => {
             snapshot.last_sequence = event.sequence;
@@ -189,6 +189,37 @@ mod tests {
     }
 
     #[test]
+    fn deltas_after_a_gap_do_not_trigger_repeated_history_reads() {
+        let id = command("gap-flood");
+        let snapshot = StreamSnapshot {
+            command: id,
+            generation: 1,
+            last_sequence: 1,
+            reconciling: false,
+        };
+        let (snapshot, action) = reduce_event(
+            snapshot,
+            1,
+            event(id, 3, HostConversationStreamUpdate::TextDelta("gap".into())),
+        );
+        assert!(matches!(action, StreamAction::Reconcile));
+
+        for sequence in 4..=6 {
+            let (next, action) = reduce_event(
+                snapshot,
+                1,
+                event(
+                    id,
+                    sequence,
+                    HostConversationStreamUpdate::TextDelta("later".into()),
+                ),
+            );
+            assert!(matches!(action, StreamAction::Ignore));
+            assert!(next.reconciling);
+        }
+    }
+
+    #[test]
     fn lagged_replay_polls_pending_then_replaces_with_terminal_history() {
         let id = command("replay");
         let snapshot = StreamSnapshot {
@@ -208,6 +239,53 @@ mod tests {
             reduce_history(Ok(Some(turn(id, HostConversationTurnState::Completed)))),
             HistoryAction::Replace(_)
         ));
+        assert!(matches!(
+            reduce_history(Ok(Some(turn(id, HostConversationTurnState::Failed)))),
+            HistoryAction::Replace(_)
+        ));
+    }
+
+    #[test]
+    fn reconcile_required_suppresses_deltas_until_authoritative_uncertain_turn() {
+        let id = command("reconcile");
+        let snapshot = StreamSnapshot {
+            command: id,
+            generation: 2,
+            last_sequence: 3,
+            reconciling: false,
+        };
+        let (snapshot, action) = reduce_event(
+            snapshot,
+            2,
+            event(id, 4, HostConversationStreamUpdate::ReconcileRequired),
+        );
+        assert!(snapshot.reconciling);
+        assert!(matches!(action, StreamAction::Reconcile));
+
+        let (_, action) = reduce_event(
+            snapshot,
+            2,
+            event(
+                id,
+                5,
+                HostConversationStreamUpdate::TextDelta("untrusted".into()),
+            ),
+        );
+        assert!(matches!(action, StreamAction::Ignore));
+
+        let (_, action) = reduce_event(
+            snapshot,
+            2,
+            event(
+                id,
+                8,
+                HostConversationStreamUpdate::TurnSettled(turn(
+                    id,
+                    HostConversationTurnState::Uncertain,
+                )),
+            ),
+        );
+        assert!(matches!(action, StreamAction::Settle(_)));
     }
 
     #[test]

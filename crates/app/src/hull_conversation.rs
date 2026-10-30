@@ -83,6 +83,7 @@ pub(crate) struct HullConversationView {
     stream_generation: u64,
     stream_reconciling: HashSet<CommandId>,
     _stream_task: Option<Task<()>>,
+    _reconcile_task: Option<Task<()>>,
     copied_command: Option<CommandId>,
     copy_generation: u64,
     _copy_task: Option<Task<()>>,
@@ -135,6 +136,7 @@ impl HullConversationView {
             stream_generation: 0,
             stream_reconciling: HashSet::new(),
             _stream_task: None,
+            _reconcile_task: None,
             copied_command: None,
             copy_generation: 0,
             _copy_task: None,
@@ -539,6 +541,18 @@ impl HullConversationView {
         cx.notify();
     }
 
+    fn retry_stream_status(&mut self, cx: &mut Context<Self>) {
+        let Some(command) = self.streaming_command else {
+            return;
+        };
+        let generation = self.stream_generation;
+        let controller = self.controller.clone();
+        let weak = cx.entity().downgrade();
+        self._reconcile_task = Some(cx.spawn(async move |_, cx| {
+            let _ = reconcile_stream(&weak, &controller, command, generation, cx).await;
+        }));
+    }
+
     fn render_messages(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let turns = self.turns.clone();
         let theme = *theme;
@@ -767,6 +781,20 @@ fn stream_is_relevant(
     .unwrap_or(false)
 }
 
+fn stream_needs_reconciliation(
+    view: &gpui::WeakEntity<HullConversationView>,
+    cx: &mut gpui::AsyncApp,
+    command: CommandId,
+    generation: u64,
+) -> bool {
+    view.update(cx, |view, _| {
+        view.streaming_command == Some(command)
+            && view.stream_generation == generation
+            && view.stream_reconciling.contains(&command)
+    })
+    .unwrap_or(false)
+}
+
 fn mark_stream_reconciling(
     view: &gpui::WeakEntity<HullConversationView>,
     cx: &mut gpui::AsyncApp,
@@ -869,50 +897,98 @@ fn render_turn(
         )
         .when_some(response_text, |this, (text, unconfirmed)| {
             this.child(
-                div().w_full().flex().flex_col().gap(px(spacing::XS))
-                    .when(unconfirmed, |this| this.child(
-                        div().text_size(px(META_SIZE)).text_color(theme.text_muted)
-                            .child("Unconfirmed partial reply"),
-                    ))
-                    .child(div().w_full().text_size(px(BODY_SIZE))
-                        .text_color(if unconfirmed { theme.text_muted } else { theme.text })
-                        .child(text.clone()))
-                    .when(!unconfirmed && turn.state == HostConversationTurnState::Completed, |this| this.child(div().w_full().flex().justify_end().child(
-                        Button::new(format!("hull-copy-{}", turn.command_id))
-                            .label(if copied { "Copied" } else { "Copy" })
-                            .small()
-                            .ghost()
-                            .tooltip(if copied { "Copied" } else { "Copy answer" })
-                            .on_click({
-                                let weak = weak.clone();
-                                move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                                    let _ = weak.update(cx, |this, cx| {
-                                        this.show_copied(command, cx);
-                                    });
-                                }
-                            }),
-                    ))),
-            )
-        })
-        .when(turn.state == HostConversationTurnState::Pending && !local_error, |this| {
-            this.child(
                 div()
+                    .w_full()
                     .flex()
-                    .items_center()
+                    .flex_col()
                     .gap(px(spacing::XS))
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(Spinner::new().small().color(theme.text_muted.into()))
-                    .child("Waiting for a reply…"),
+                    .when(unconfirmed, |this| {
+                        this.child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child("Unconfirmed partial reply"),
+                        )
+                    })
+                    .child(
+                        div()
+                            .w_full()
+                            .text_size(px(BODY_SIZE))
+                            .text_color(if unconfirmed {
+                                theme.text_muted
+                            } else {
+                                theme.text
+                            })
+                            .child(text.clone()),
+                    )
+                    .when(
+                        !unconfirmed && turn.state == HostConversationTurnState::Completed,
+                        |this| {
+                            this.child(
+                                div().w_full().flex().justify_end().child(
+                                    Button::new(format!("hull-copy-{}", turn.command_id))
+                                        .label(if copied { "Copied" } else { "Copy" })
+                                        .small()
+                                        .ghost()
+                                        .when(!copied, |button| button.tooltip("Copy answer"))
+                                        .on_click({
+                                            let weak = weak.clone();
+                                            move |_, _, cx| {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    text.clone(),
+                                                ));
+                                                let _ = weak.update(cx, |this, cx| {
+                                                    this.show_copied(command, cx);
+                                                });
+                                            }
+                                        }),
+                                ),
+                            )
+                        },
+                    ),
             )
         })
+        .when(
+            turn.state == HostConversationTurnState::Pending && !local_error,
+            |this| {
+                this.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(spacing::XS))
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(Spinner::new().small().color(theme.text_muted.into()))
+                        .child("Waiting for a reply…"),
+                )
+            },
+        )
         .when(local_error, |this| {
             this.child(
                 div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.status_error)
-                    .child("Hull could not confirm this message's outcome. Your input is kept; it was not automatically resent."),
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS))
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.status_error)
+                            .child("Could not confirm the reply. This message was not resent."),
+                    )
+                    .child(
+                        Button::new(format!("hull-refresh-status-{}", turn.command_id))
+                            .label("Retry status check")
+                            .small()
+                            .ghost()
+                            .on_click({
+                                let weak = weak.clone();
+                                move |_, _, cx| {
+                                    let _ = weak.update(cx, |view, cx| {
+                                        view.retry_stream_status(cx);
+                                    });
+                                }
+                            }),
+                    ),
             )
         })
         .when(turn.state == HostConversationTurnState::Uncertain, |this| {
@@ -920,7 +996,7 @@ fn render_turn(
                 div()
                     .text_size(px(META_SIZE))
                     .text_color(theme.status_waiting)
-                    .child("Hull may not have received a reply. This message was not resent. Check conversation history before sending again."),
+                    .child("Could not confirm the reply. This message was not resent."),
             )
         })
         .when(turn.state == HostConversationTurnState::Failed, |this| {

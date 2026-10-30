@@ -46,9 +46,10 @@ impl HullConversationView {
                 )
             })
             .when(
-                self.streaming_command
-                    .is_some_and(|command| self.stream_reconciling.contains(&command))
-                    && self.error.is_some(),
+                self.streaming_command.is_some_and(|command| {
+                    self.stream_reconciling.contains(&command)
+                        && !self.local_errors.contains(&command)
+                }) && self.error.is_some(),
                 |content| {
                     content.child(
                         Button::new("hull-chat-retry-status")
@@ -56,8 +57,7 @@ impl HullConversationView {
                             .small()
                             .outline()
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.error = None;
-                                cx.notify();
+                                this.retry_stream_status(cx);
                             })),
                     )
                 },
@@ -111,9 +111,7 @@ impl HullConversationView {
                             })
                             .size(px(COMPOSER_ACTION_SIZE))
                             .rounded_full()
-                            .bg(if self.sending {
-                                theme.status_error
-                            } else if action_disabled {
+                            .bg(if action_disabled {
                                 theme.selected
                             } else {
                                 theme.accent
