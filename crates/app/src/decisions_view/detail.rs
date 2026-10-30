@@ -1,8 +1,8 @@
 use super::*;
 use crate::components::{empty_state, error_state, loading_state};
-use crate::theme::{spacing, CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT};
+use crate::theme::{CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, spacing};
 use gpui::{InteractiveElement, StatefulInteractiveElement};
-use gpui_component::{kbd::Kbd, tooltip::Tooltip, IconName};
+use gpui_component::{IconName, kbd::Kbd, tooltip::Tooltip};
 
 impl DecisionsView {
     pub(super) fn list_load_message(&self) -> Option<&'static str> {
@@ -784,7 +784,7 @@ fn inbox_keyboard_hint_for(
     proposal_actionable: bool,
     retry_available: bool,
 ) -> String {
-    use crate::keymap::{display_state_chord, ActionId};
+    use crate::keymap::{ActionId, display_state_chord};
 
     let chord = |action: ActionId, fallback: &str| match keymap {
         Some(state) => display_state_chord(action, state),
@@ -850,67 +850,6 @@ fn inbox_shortcut_label(
         None => Some(fallback.to_owned()),
     };
     chord.map_or_else(|| label.to_owned(), |chord| format!("{label} · {chord}"))
-}
-
-#[cfg(test)]
-mod inbox_shortcut_hint_tests {
-    use super::{inbox_keyboard_hint_for, inbox_shortcut_label};
-    use crate::keymap::{ActionId, KeymapState};
-
-    #[test]
-    fn inbox_hints_follow_custom_bindings_and_omit_unbound_actions() {
-        let directory = tempfile::tempdir().expect("temporary keymap directory");
-        let mut keymap = KeymapState::with_path(directory.path().join("keymap.json"));
-        keymap
-            .set(ActionId::NextInbox, Some("n".to_owned()))
-            .expect("customize Next");
-        keymap
-            .set(ActionId::PreviousInbox, None)
-            .expect("unbind Previous");
-        keymap
-            .set(ActionId::SnoozeInbox, None)
-            .expect("unbind Snooze");
-        keymap
-            .set(ActionId::AcceptInbox, Some("a".to_owned()))
-            .expect("customize Accept");
-        keymap
-            .set(ActionId::RejectInbox, None)
-            .expect("unbind Reject");
-        keymap
-            .set(ActionId::RetryInbox, None)
-            .expect("unbind Retry");
-
-        let hint = inbox_keyboard_hint_for(Some(&keymap), true, true);
-        assert_eq!(hint, "N move · A accept");
-        assert_eq!(
-            inbox_keyboard_hint_for(None, false, false),
-            "J/K move · H snooze"
-        );
-        keymap
-            .set(ActionId::AnswerInbox, Some("secondary-shift-a".to_owned()))
-            .expect("customize Answer");
-        let answer_chord = crate::keymap::display_state_chord(ActionId::AnswerInbox, &keymap)
-            .expect("custom Answer binding is displayed");
-        assert_eq!(
-            inbox_shortcut_label(Some(&keymap), ActionId::AnswerInbox, "⌘↵", "Answer"),
-            format!("Answer · {answer_chord}")
-        );
-        assert_eq!(
-            inbox_shortcut_label(None, ActionId::AnswerInbox, "⌘↵", "Answer"),
-            "Answer · ⌘↵"
-        );
-        keymap
-            .set(ActionId::AnswerInbox, None)
-            .expect("unbind Answer");
-        assert_eq!(
-            inbox_shortcut_label(Some(&keymap), ActionId::AnswerInbox, "⌘↵", "Answer"),
-            "Answer"
-        );
-        assert_eq!(
-            inbox_shortcut_label(Some(&keymap), ActionId::SnoozeInbox, "H", "Snooze"),
-            "Snooze"
-        );
-    }
 }
 
 pub(super) fn handle_choice_key(
@@ -1016,5 +955,66 @@ pub(super) fn value_label(value: &DecisionValue) -> String {
         DecisionValue::Text(text) => text.clone(),
         DecisionValue::Count(count) => count.to_string(),
         DecisionValue::Scope(scope) => format!("{}", scope.project()),
+    }
+}
+
+#[cfg(test)]
+mod inbox_shortcut_hint_tests {
+    use super::{inbox_keyboard_hint_for, inbox_shortcut_label};
+    use crate::keymap::{ActionId, KeymapState};
+
+    #[test]
+    fn inbox_hints_follow_custom_bindings_and_omit_unbound_actions() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let mut keymap = KeymapState::with_path(directory.path().join("keymap.json"));
+        keymap
+            .set(ActionId::NextInbox, Some("n".to_owned()))
+            .expect("customize Next");
+        keymap
+            .set(ActionId::PreviousInbox, None)
+            .expect("unbind Previous");
+        keymap
+            .set(ActionId::SnoozeInbox, None)
+            .expect("unbind Snooze");
+        keymap
+            .set(ActionId::AcceptInbox, Some("a".to_owned()))
+            .expect("customize Accept");
+        keymap
+            .set(ActionId::RejectInbox, None)
+            .expect("unbind Reject");
+        keymap
+            .set(ActionId::RetryInbox, None)
+            .expect("unbind Retry");
+
+        let hint = inbox_keyboard_hint_for(Some(&keymap), true, true);
+        assert_eq!(hint, "N move · A accept");
+        assert_eq!(
+            inbox_keyboard_hint_for(None, false, false),
+            "J/K move · H snooze"
+        );
+        keymap
+            .set(ActionId::AnswerInbox, Some("secondary-shift-a".to_owned()))
+            .expect("customize Answer");
+        let answer_chord = crate::keymap::display_state_chord(ActionId::AnswerInbox, &keymap)
+            .expect("custom Answer binding is displayed");
+        assert_eq!(
+            inbox_shortcut_label(Some(&keymap), ActionId::AnswerInbox, "⌘↵", "Answer"),
+            format!("Answer · {answer_chord}")
+        );
+        assert_eq!(
+            inbox_shortcut_label(None, ActionId::AnswerInbox, "⌘↵", "Answer"),
+            "Answer · ⌘↵"
+        );
+        keymap
+            .set(ActionId::AnswerInbox, None)
+            .expect("unbind Answer");
+        assert_eq!(
+            inbox_shortcut_label(Some(&keymap), ActionId::AnswerInbox, "⌘↵", "Answer"),
+            "Answer"
+        );
+        assert_eq!(
+            inbox_shortcut_label(Some(&keymap), ActionId::SnoozeInbox, "H", "Snooze"),
+            "Snooze"
+        );
     }
 }
