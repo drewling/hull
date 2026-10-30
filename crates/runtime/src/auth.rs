@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     collections::BTreeMap,
     fs::{self, OpenOptions},
+    future::Future,
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -162,6 +163,8 @@ pub enum AuthError {
     UnsupportedProvider,
     #[error("provider authentication failed; check Keychain access and try again")]
     Provider,
+    #[error("local sign-out was recorded, but provider cleanup could not be confirmed")]
+    LogoutIncomplete,
     #[error("could not open the system browser")]
     Browser,
     #[error("could not open the system browser")]
@@ -704,8 +707,65 @@ pub async fn logout(
     provider: AuthProvider,
     route_profile: &str,
 ) -> Result<(), AuthError> {
-    let data_dir_for_lock = data_dir.to_owned();
-    let route_profile_for_lock = route_profile.to_owned();
+    let data_dir = data_dir.to_owned();
+    let route_profile = route_profile.to_owned();
+    let sign_out_data_dir = data_dir.clone();
+    let task = spawn_logout_operation(
+        data_dir,
+        provider,
+        route_profile,
+        move |reference| async move {
+            match provider {
+                AuthProvider::OpenAi => {
+                    OpenAiSiwcSessionManager::new_with_lock_root(
+                        sign_out_data_dir.join("oauth-refresh-locks"),
+                    )
+                    .map_err(|_| AuthError::Provider)?
+                    .sign_out(&reference)
+                    .await
+                    .map_err(|_| AuthError::Provider)?;
+                }
+                AuthProvider::Anthropic => {
+                    AnthropicOAuthSessionManager::new_with_lock_root(
+                        sign_out_data_dir.join("oauth-refresh-locks"),
+                    )
+                    .map_err(|_| AuthError::Provider)?
+                    .sign_out(&reference)
+                    .await
+                    .map_err(|_| AuthError::Provider)?;
+                }
+            }
+            Ok(())
+        },
+    );
+    task.await.map_err(AuthError::MetadataWorker)?
+}
+
+fn spawn_logout_operation<F, Fut>(
+    data_dir: PathBuf,
+    provider: AuthProvider,
+    route_profile: String,
+    sign_out: F,
+) -> tokio::task::JoinHandle<Result<(), AuthError>>
+where
+    F: FnOnce(CredentialRef) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<(), AuthError>> + Send + 'static,
+{
+    tokio::spawn(async move { logout_operation(data_dir, provider, route_profile, sign_out).await })
+}
+
+async fn logout_operation<F, Fut>(
+    data_dir: PathBuf,
+    provider: AuthProvider,
+    route_profile: String,
+    sign_out: F,
+) -> Result<(), AuthError>
+where
+    F: FnOnce(CredentialRef) -> Fut,
+    Fut: Future<Output = Result<(), AuthError>>,
+{
+    let data_dir_for_lock = data_dir.clone();
+    let route_profile_for_lock = route_profile.clone();
     let (reference, expected_revision, lock) = metadata_worker(move || {
         let lock = crate::provider_connection::lock_provider_routes(&data_dir_for_lock)
             .map_err(AuthError::MetadataIoCause)?;
@@ -717,24 +777,7 @@ pub async fn logout(
     let Some(reference) = reference else {
         return Ok(());
     };
-    match provider {
-        AuthProvider::OpenAi => {
-            OpenAiSiwcSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
-                .map_err(|_| AuthError::Provider)?
-                .sign_out(&reference)
-                .await
-                .map_err(|_| AuthError::Provider)?;
-        }
-        AuthProvider::Anthropic => {
-            AnthropicOAuthSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
-                .map_err(|_| AuthError::Provider)?
-                .sign_out(&reference)
-                .await
-                .map_err(|_| AuthError::Provider)?;
-        }
-    }
-    let data_dir = data_dir.to_owned();
-    let route_profile = route_profile.to_owned();
+    let sign_out_result = sign_out(reference.clone()).await;
     metadata_worker(move || {
         let _lock = lock;
         remove_credential_locked(
@@ -745,7 +788,8 @@ pub async fn logout(
             expected_revision,
         )
     })
-    .await
+    .await?;
+    sign_out_result.map_err(|_| AuthError::LogoutIncomplete)
 }
 
 async fn open_browser(url: &str) -> Result<(), AuthError> {
@@ -792,7 +836,7 @@ mod tests {
         classify_lookup_error, credential_for, credential_for_async, metadata_worker,
         observe_oauth_profile_credentials, open_browser_with, parse_args, read_metadata,
         remove_credential_async, session_state, set_credential, set_credential_async,
-        set_credential_if_unchanged,
+        set_credential_if_unchanged, spawn_logout_operation,
     };
     use hull_providers::CredentialRef;
 
@@ -822,6 +866,85 @@ mod tests {
         assert_eq!(
             observation.state,
             OAuthCredentialObservationState::NoSavedSession
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelling_logout_waiter_does_not_skip_metadata_cleanup() {
+        let directory = tempfile::tempdir().unwrap();
+        let reference = CredentialRef::from("logout-cancellation-reference");
+        set_credential(
+            directory.path(),
+            AuthProvider::Anthropic,
+            "route-a",
+            &reference,
+        )
+        .unwrap();
+
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (finish_tx, finish_rx) = tokio::sync::oneshot::channel();
+        let task = spawn_logout_operation(
+            directory.path().to_owned(),
+            AuthProvider::Anthropic,
+            "route-a".to_owned(),
+            move |actual_reference| async move {
+                assert_eq!(actual_reference, reference);
+                let _ = started_tx.send(());
+                let _ = finish_rx.await;
+                Ok(())
+            },
+        );
+
+        started_rx.await.unwrap();
+        drop(task);
+        let _ = finish_tx.send(());
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                if credential_for_async(
+                    directory.path().to_owned(),
+                    AuthProvider::Anthropic,
+                    "route-a".to_owned(),
+                )
+                .await
+                .unwrap()
+                .is_none()
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("detached logout should remove the local metadata mapping");
+    }
+
+    #[tokio::test]
+    async fn logout_provider_error_still_removes_mapping_and_reports_partial_result() {
+        let directory = tempfile::tempdir().unwrap();
+        let reference = CredentialRef::from("logout-partial-reference");
+        set_credential(
+            directory.path(),
+            AuthProvider::Anthropic,
+            "route-a",
+            &reference,
+        )
+        .unwrap();
+
+        let result = spawn_logout_operation(
+            directory.path().to_owned(),
+            AuthProvider::Anthropic,
+            "route-a".to_owned(),
+            |_| async { Err(AuthError::Provider) },
+        )
+        .await
+        .unwrap();
+
+        assert!(matches!(result, Err(AuthError::LogoutIncomplete)));
+        assert!(
+            credential_for(directory.path(), AuthProvider::Anthropic, "route-a")
+                .unwrap()
+                .is_none()
         );
     }
 
