@@ -84,6 +84,7 @@ fn click_retry(
 fn runtime_bootstrap_retry_recovers_after_the_data_directory_is_repaired(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    test_cx.executor().allow_parking();
     test_cx.update(gpui_kit::init);
 
     let scratch = tempfile::tempdir().expect("temporary runtime root");
