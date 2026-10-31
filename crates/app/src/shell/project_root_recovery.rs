@@ -193,6 +193,11 @@ fn project_root_recovery_issue_notice(
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> Option<AnyElement> {
+    if issue == runtime_data::ProjectRecoveryIssue::MissingRoot
+        && model.root_recovery_path.is_none()
+    {
+        return Some(project_root_missing_path_notice(theme));
+    }
     let path = model.root_recovery_path.as_deref()?.display().to_string();
     let checking = model.root_recovery_feedback == ProjectRootRecoveryFeedback::Checking;
     let (heading, helper) = project_root_recovery_copy(issue)?;
@@ -215,6 +220,46 @@ fn project_root_recovery_issue_notice(
             .child(project_root_recovery_retry_button(checking, shell))
             .into_any_element(),
     )
+}
+
+fn project_root_missing_path_notice(theme: &Theme) -> AnyElement {
+    div()
+        .id("project-root-missing-path-notice")
+        .debug_selector(|| "project-root-missing-path-notice".to_owned())
+        .role(gpui::Role::Status)
+        .w_full()
+        .flex()
+        .items_start()
+        .gap(px(spacing::SM))
+        .child(
+            Icon::new(IconName::TriangleAlert)
+                .size(px(ICON_SIZE))
+                .text_color(theme.status_waiting),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XXS))
+                .child(
+                    div()
+                        .id("project-root-missing-path-heading")
+                        .text_size(px(BODY_SIZE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.status_waiting)
+                        .child("Project folder not saved"),
+                )
+                .child(
+                    div()
+                        .id("project-root-missing-path-helper")
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Project files and seat tools are unavailable. Add the folder as a separate project from the sidebar to access its files; this will not reconnect this project."),
+                ),
+        )
+        .into_any_element()
 }
 
 fn project_root_recovery_copy(
