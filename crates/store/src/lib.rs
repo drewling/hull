@@ -191,10 +191,10 @@ use seat_view::{
 pub use team_composition::{CreatePodInput, RenamePodInput, SetSeatPodInput};
 pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
 pub use user_model::{
-    AdoptImportedEvidenceInput, CorrectUserModelEvidenceInput, EvidenceEpisodePage,
-    EvidencePageCursor, ImportedEvidenceSource, ModelSourcePage, ModelSourcePageCursor,
-    RecordEvidenceInput, RemoveModelSourceInput, ReplaceUserModelInput, SetLearningControlsInput,
-    UserModelSnapshot,
+    AdoptImportedEvidenceInput, AdvanceUserBehaviorCursorInput, CorrectUserModelEvidenceInput,
+    EvidenceEpisodePage, EvidencePageCursor, ImportedEvidenceSource, ModelSourcePage,
+    ModelSourcePageCursor, RecordEvidenceInput, RegisterModelSourceInput, RemoveModelSourceInput,
+    ReplaceUserModelInput, SetLearningControlsInput, UserBehaviorCursor, UserModelSnapshot,
 };
 pub use wake_commands::{WakeClaim, WakeFailure, WakeStopReason};
 pub(crate) use wake_commands::{
@@ -209,7 +209,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 42;
+pub const CURRENT_SCHEMA_VERSION: i64 = 43;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -448,6 +448,8 @@ pub enum StoreError {
     BriefingNotAuthorized,
     #[error("user-model mutation is not authorized for this actor or fence")]
     UserModelNotAuthorized,
+    #[error("user-behavior cursor is missing; source registration must be retried")]
+    UserBehaviorCursorMissing,
     #[error("user model does not exist")]
     UserModelNotFound,
     #[error("user-model identity is already bound to a different scope")]
