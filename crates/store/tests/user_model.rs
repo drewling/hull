@@ -505,7 +505,12 @@ fn schema_42_migration_backfills_active_source_cursor_without_history() {
     drop(fixture.store);
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
-        .execute("DROP TABLE user_behavior_cursors", [])
+        .execute_batch(
+            "DROP TRIGGER IF EXISTS blocked_run_resumes_reject_generic_attempts;
+             DROP TABLE IF EXISTS blocked_run_resumes;
+             ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
+             DROP TABLE user_behavior_cursors;",
+        )
         .unwrap();
     connection.pragma_update(None, "user_version", 42).unwrap();
     drop(connection);
@@ -522,6 +527,63 @@ fn schema_42_migration_backfills_active_source_cursor_without_history() {
     assert_eq!(cursor.checkpoint_cursor, project_head);
     assert_eq!(cursor.checkpoint_revision, 0);
     assert_eq!(cursor.control_revision, 1);
+}
+
+#[test]
+fn schema_43_migration_preserves_populated_behavior_cursor_and_unknown_dispatch() {
+    let fixture = fixture();
+    let project = match &fixture.scope {
+        ModelScope::Project(project) => *project,
+        ModelScope::OwnerGlobal => unreachable!("fixture is project-scoped"),
+    };
+    let expected_state = enable_learning(&fixture);
+    let source = source(&fixture, ModelSourceId::new());
+    register_source(&fixture, &source, expected_state, None, false);
+    let cursor_before = fixture
+        .store
+        .user_behavior_cursor(project, fixture.model, source.id())
+        .unwrap();
+    assert_eq!(cursor_before.checkpoint_cursor, cursor_before.enable_cursor);
+    assert!(cursor_before.enable_cursor.get() > 0);
+    let (run, attempt) = completed_generation(&fixture);
+    let database = fixture.database.clone();
+    drop(fixture.operations.into_inner());
+    drop(fixture.store);
+
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "DROP TRIGGER blocked_run_resumes_reject_generic_attempts;
+             DROP TABLE blocked_run_resumes;
+             ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
+             PRAGMA user_version=43;",
+        )
+        .unwrap();
+    drop(connection);
+
+    let migrated = Store::open(&database).unwrap();
+    let cursor_after = migrated
+        .user_behavior_cursor(project, fixture.model, source.id())
+        .unwrap();
+    drop(migrated);
+
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    let certainty_is_unknown: bool = connection
+        .query_row(
+            "SELECT provider_dispatch_certainty IS NULL FROM attempts
+             WHERE run_id=?1 AND attempt_id=?2",
+            rusqlite::params![run.to_string(), attempt.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let version: i64 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+
+    assert_eq!(cursor_after, cursor_before);
+    assert!(certainty_is_unknown);
+    assert_eq!(version, CURRENT_SCHEMA_VERSION);
+    assert_eq!(version, 45);
 }
 
 fn record(
