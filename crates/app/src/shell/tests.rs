@@ -1516,12 +1516,14 @@ fn rendered_shortcut_recording_cancels_clears_and_stops_on_click_away(
 }
 
 #[gpui::test]
-fn rendered_shortcut_recording_accepts_modified_tab(test_cx: &mut gpui::TestAppContext) {
+fn rendered_shortcut_recording_preserves_tab_traversal_and_accepts_modified_tab(
+    test_cx: &mut gpui::TestAppContext,
+) {
     let directory = tempfile::tempdir().expect("isolated keymap directory");
     let path = directory.path().join("keymap.json");
     test_cx.update(gpui_kit::init);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::with_path(path)));
-    let (_harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
         shell: new_shortcuts_shell(window, cx),
     });
 
@@ -1545,14 +1547,62 @@ fn rendered_shortcut_recording_accepts_modified_tab(test_cx: &mut gpui::TestAppC
         .debug_bounds("shortcut-chip-toggle_sidebar")
         .expect("Toggle Sidebar has a rendered key field");
     window.simulate_click(chip.center(), gpui::Modifiers::default());
+    let focused_before_tab = window.update(|window, cx| format!("{:?}", window.focused(cx)));
     window.simulate_keystrokes("tab");
+    let (recording, focused_after_tab) = window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        let shortcuts = shell
+            .shortcuts_view
+            .as_ref()
+            .expect("Settings owns the Shortcuts view");
+        (
+            shortcuts.read(cx).is_recording(),
+            format!("{:?}", window.focused(cx)),
+        )
+    });
+    assert!(!recording, "Tab cancels recording");
+    assert_ne!(
+        focused_after_tab, focused_before_tab,
+        "Tab moves focus forward"
+    );
     assert_eq!(
         window.update(|_, cx| cx
             .global::<crate::keymap::KeymapState>()
             .chord(crate::keymap::ActionId::ToggleSidebar)
             .map(str::to_owned)),
-        Some("tab".to_owned()),
-        "bare Tab is recorded rather than canceling recording or moving focus"
+        Some("ctrl-tab".to_owned()),
+        "Tab does not replace the saved binding"
+    );
+
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("Toggle Sidebar has a rendered key field");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    let focused_before_shift_tab = window.update(|window, cx| format!("{:?}", window.focused(cx)));
+    window.simulate_keystrokes("shift-tab");
+    let (recording, focused_after_shift_tab) = window.update(|window, cx| {
+        let shell = harness.read(cx).shell.read(cx);
+        let shortcuts = shell
+            .shortcuts_view
+            .as_ref()
+            .expect("Settings owns the Shortcuts view");
+        (
+            shortcuts.read(cx).is_recording(),
+            format!("{:?}", window.focused(cx)),
+        )
+    });
+    assert!(!recording, "Shift-Tab cancels recording");
+    assert!(
+        focused_after_shift_tab != focused_before_shift_tab,
+        "Shift-Tab moves focus backward"
+    );
+    assert_eq!(
+        window.update(|_, cx| cx
+            .global::<crate::keymap::KeymapState>()
+            .chord(crate::keymap::ActionId::ToggleSidebar)
+            .map(str::to_owned)),
+        Some("ctrl-tab".to_owned()),
+        "Shift-Tab does not replace the saved binding"
     );
 }
 
