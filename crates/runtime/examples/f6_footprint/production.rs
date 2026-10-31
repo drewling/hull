@@ -576,18 +576,25 @@ fn read_lifecycle_evidence(
 }
 
 fn sqlite_rows(database: &Path, query: &str) -> Result<Vec<String>, Box<dyn Error>> {
+    if !database.is_file() {
+        return Err(format!("SQLite database does not exist: {}", database.display()).into());
+    }
+    // On the retained stopped fixture, sqlite3 -readonly failed to open the missing WAL sidecar
+    // despite a writable directory. Use a normal WAL-aware open and restrict this fixed SQL batch.
+    let query = format!("PRAGMA query_only=ON; {query}");
     let output = Command::new("sqlite3")
         .args([
-            "-readonly",
+            "-batch",
+            "-bail",
             "-separator",
             "|",
             database.to_str().ok_or("database path is not UTF-8")?,
-            query,
+            &query,
         ])
         .output()?;
     if !output.status.success() {
         return Err(format!(
-            "read-only sqlite query failed: {}",
+            "query-only sqlite query failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         )
         .into());
