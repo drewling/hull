@@ -36,7 +36,23 @@ struct Candidate {
     task: Option<TaskId>,
     decision: Option<DecisionId>,
     run: Option<RunId>,
+    summary: Option<String>,
+    detail: Option<String>,
     evidence: Vec<ArtifactRef>,
+}
+
+const MAX_BRIEFING_TEXT_CHARS: usize = 512;
+
+pub(super) fn briefing_text(value: &str) -> String {
+    let mut chars = value.chars();
+    let mut bounded = chars
+        .by_ref()
+        .take(MAX_BRIEFING_TEXT_CHARS)
+        .collect::<String>();
+    if chars.next().is_some() {
+        bounded.push('…');
+    }
+    bounded
 }
 
 impl Store {
@@ -178,6 +194,8 @@ impl Store {
                     task: candidate.task,
                     decision: candidate.decision,
                     run: candidate.run,
+                    summary: candidate.summary,
+                    detail: candidate.detail,
                     evidence: candidate.evidence,
                 })
             }).collect::<Result<Vec<_>, StoreError>>()?;
@@ -279,6 +297,8 @@ fn candidate(
         task,
         decision,
         run,
+        summary: None,
+        detail: None,
         evidence,
     }
 }
@@ -862,7 +882,7 @@ mod tests {
                 interval: Some(interval),
             })
             .unwrap();
-        store
+        let close_receipt = store
             .close_queue_item(
                 CommandId::new(),
                 task,
@@ -888,7 +908,10 @@ mod tests {
             .find(|entry| entry.kind == BriefingKind::WorkCompleted)
             .unwrap();
         assert_eq!(completed.task, Some(task));
+        assert_eq!(close_receipt.last_cursor, Some(completed.cursor));
         assert_eq!(completed.evidence, vec![evidence]);
+        assert_eq!(completed.summary.as_deref(), Some("evidence task"));
+        assert_eq!(completed.detail.as_deref(), Some("completed"));
     }
 
     #[test]
@@ -1150,6 +1173,8 @@ mod tests {
         assert_eq!(page.items[0].kind, BriefingKind::Waiting);
         assert_eq!(page.items[0].task, Some(task));
         assert_eq!(page.items[0].cursor, blocked_cursor);
+        assert_eq!(page.items[0].summary.as_deref(), Some("blocked task"));
+        assert_eq!(page.items[0].detail.as_deref(), Some("waiting again"));
         assert!(unblocked_cursor < page.items[0].cursor);
         assert!(page.items[0].cursor < start_cursor);
     }
