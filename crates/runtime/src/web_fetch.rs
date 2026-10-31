@@ -362,13 +362,59 @@ fn is_supported_content_type(content_type: &str) -> bool {
 }
 
 fn render_content(content_type: &str, body: &[u8]) -> Result<String, FetchFailure> {
-    let source = String::from_utf8_lossy(body).into_owned();
+    let mut source = String::from_utf8_lossy(body).into_owned();
     if content_type == "text/plain" {
         Ok(source)
     } else {
+        normalize_html_doctype(&mut source);
         validate_html_nesting(&source)?;
         html2md_rs::to_md::safe_from_html_to_md(source)
             .map_err(|_| FetchFailure::conversion_failed())
+    }
+}
+
+fn normalize_html_doctype(source: &mut String) {
+    let mut cursor = if source.starts_with('\u{feff}') { 3 } else { 0 };
+    loop {
+        while source
+            .as_bytes()
+            .get(cursor)
+            .is_some_and(u8::is_ascii_whitespace)
+        {
+            cursor += 1;
+        }
+
+        let Some(remaining) = source.get(cursor..) else {
+            return;
+        };
+        if let Some(comment) = remaining.strip_prefix("<!--") {
+            let Some(end) = comment.find("-->") else {
+                return;
+            };
+            cursor += 4 + end + 3;
+            continue;
+        }
+        if remaining.starts_with("<?") {
+            let Some(end) = remaining.find("?>") else {
+                return;
+            };
+            cursor += end + 2;
+            continue;
+        }
+
+        let keyword_length = "<!doctype".len();
+        let Some(keyword) = source.get(cursor..cursor + keyword_length) else {
+            return;
+        };
+        let has_doctype_keyword = keyword.eq_ignore_ascii_case("<!doctype");
+        let has_keyword_separator = source
+            .as_bytes()
+            .get(cursor + keyword_length)
+            .is_some_and(u8::is_ascii_whitespace);
+        if has_doctype_keyword && has_keyword_separator && keyword != "<!DOCTYPE" {
+            source.replace_range(cursor..cursor + keyword_length, "<!DOCTYPE");
+        }
+        return;
     }
 }
 
@@ -696,7 +742,8 @@ impl FetchFailure {
 #[cfg(test)]
 mod tests {
     use super::{
-        AddressResolver, FetchFailure, fetch, parse_url, redact_url, render_content, truncate_utf8,
+        AddressResolver, FetchFailure, fetch, normalize_html_doctype, parse_url, redact_url,
+        render_content, truncate_utf8,
     };
     use std::{
         future::Future,
@@ -759,6 +806,49 @@ mod tests {
         let (truncated, did_truncate) = truncate_utf8("a🦀b", 3);
         assert_eq!(truncated, "a");
         assert!(did_truncate);
+    }
+
+    #[test]
+    fn html_conversion_accepts_case_insensitive_doctype_only_in_the_prolog() {
+        let documents = [
+            (
+                "<!doctype html><html><body>lowercase body</body></html>",
+                "lowercase body",
+            ),
+            (
+                "<!DoCtYpE html><html><body>mixed-case body</body></html>",
+                "mixed-case body",
+            ),
+            (
+                "<!-- leading comment --><!doctype html><html><body>comment body</body></html>",
+                "comment body",
+            ),
+            (
+                "\u{feff}\n<?xml version=\"1.0\"?>\n<!dOcTyPe\thtml><html><body>xml prelude body</body></html>",
+                "xml prelude body",
+            ),
+            (
+                "<!doctype\nhtml><html><body>newline separator body</body></html>",
+                "newline separator body",
+            ),
+            ("<html><body>ordinary body</body></html>", "ordinary body"),
+        ];
+        for (document, expected) in documents {
+            let rendered = render_content("text/html", document.as_bytes()).unwrap();
+            assert!(rendered.contains(expected));
+        }
+
+        let mut comment = "<!-- <!doctype html> -->".to_owned();
+        normalize_html_doctype(&mut comment);
+        assert_eq!(comment, "<!-- <!doctype html> -->");
+
+        let mut body = "<html><body><!doctype html></body></html>".to_owned();
+        normalize_html_doctype(&mut body);
+        assert_eq!(body, "<html><body><!doctype html></body></html>");
+
+        let mut near_miss = "<!doctypex html>".to_owned();
+        normalize_html_doctype(&mut near_miss);
+        assert_eq!(near_miss, "<!doctypex html>");
     }
 
     #[test]
