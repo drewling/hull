@@ -1,11 +1,18 @@
 use crate::{Runtime, RuntimeError};
-use hull_core::{CommandId, Message, OwnerFence, ProjectId, RunId, SeatId};
-use hull_store::{BlockInterruptedRunInput, BlockedRunResumeStatus, ProjectOperationRef};
+use hull_core::{AttemptId, CommandId, Message, OwnerFence, ProjectId, RunId, SeatId, TaskId};
+use hull_store::{
+    BlockInterruptedRunInput, BlockedRunResumeStatus, CompletedOutcomeLandingInput,
+    ProjectOperationRef,
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum DispatchCertainty {
     Track,
     CompletedManualCompaction,
+    CompletedWorkLanding {
+        completion_command_id: CommandId,
+        outcome_revision: u64,
+    },
 }
 
 #[derive(Clone)]
@@ -19,6 +26,28 @@ pub(super) enum ProviderDispatchContext {
     },
     #[cfg(test)]
     TestBypass,
+}
+
+pub(super) async fn completed_work_outcome_revision(
+    runtime: &Runtime,
+    project: ProjectId,
+    task: TaskId,
+    run: RunId,
+    attempt: AttemptId,
+    seat: SeatId,
+) -> Result<Option<u64>, RuntimeError> {
+    let snapshot = runtime
+        .store_call(move |store| store.work_snapshot(project, task, 16))
+        .await?;
+    Ok(snapshot
+        .completion
+        .filter(|completion| {
+            completion.current
+                && completion.source_run == run
+                && completion.source_attempt == attempt
+                && completion.actor == hull_core::Actor::Seat(seat)
+        })
+        .map(|completion| completion.revision))
 }
 
 pub(super) async fn prepare_dispatch(
@@ -41,10 +70,14 @@ pub(super) async fn prepare_dispatch(
         ProviderDispatchContext::TestBypass => return Ok(messages),
     };
 
-    let nudge = runtime
-        .unfinished_todo_nudge(*project, *seat)
-        .await
-        .map_err(|error| RuntimeError::SavedPlanRefreshFailed(Box::new(error)))?;
+    let nudge = if include_plan {
+        runtime
+            .unfinished_todo_nudge(*project, *seat)
+            .await
+            .map_err(|error| RuntimeError::SavedPlanRefreshFailed(Box::new(error)))?
+    } else {
+        None
+    };
     let mut messages = messages;
     if include_plan {
         if let Some(nudge) = nudge {
@@ -65,6 +98,26 @@ pub(super) async fn prepare_dispatch(
             })
             .await
             .map_err(|error| RuntimeError::DispatchCertaintyPersistFailed(Box::new(error)))?;
+    } else if let DispatchCertainty::CompletedWorkLanding {
+        completion_command_id,
+        outcome_revision,
+    } = certainty
+    {
+        let input = CompletedOutcomeLandingInput {
+            command_id: CommandId::new(),
+            run,
+            attempt,
+            fence: *fence,
+            completion_command_id: *completion_command_id,
+            outcome_revision: *outcome_revision,
+        };
+        let operation = operation.clone();
+        let admission = runtime
+            .store_call(move |store| store.admit_completed_outcome_landing(&input, &operation))
+            .await?;
+        if !admission.newly_admitted {
+            return Err(RuntimeError::Store(hull_store::StoreError::WrongOwner));
+        }
     }
 
     Ok(messages)

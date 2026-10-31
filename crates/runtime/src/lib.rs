@@ -1232,6 +1232,7 @@ impl Runtime {
             let mut context_window_retry_pending = false;
             let mut context_window_retry_original = None;
             let mut retry_call_kind = None;
+            let mut completed_work_landing = None;
             let mut generation_activity_started = false;
             let mut committed_turn = false;
             let mut stop_continuation_used = false;
@@ -1266,9 +1267,14 @@ impl Runtime {
                     return Ok(());
                 }
                 'generation_turns: loop {
-                    let call_kind = retry_call_kind
-                        .take()
-                        .unwrap_or_else(|| turn_loop.next_call());
+                    let completed_landing = completed_work_landing.take();
+                    let call_kind = if completed_landing.is_some() {
+                        turn_loop::CallKind::Landing
+                    } else {
+                        retry_call_kind
+                            .take()
+                            .unwrap_or_else(|| turn_loop.next_call())
+                    };
                     if call_kind == turn_loop::CallKind::Stop {
                         provider_error = Some(RuntimeError::ToolRoundLimit);
                         break;
@@ -1620,6 +1626,15 @@ impl Runtime {
                         provider_error = Some(RuntimeError::ContextCheckpointRecoveryRequired);
                         break 'generation_turns;
                     }
+                    let dispatch_certainty = completed_landing.map_or(
+                        crate::blocked_run_continuity::DispatchCertainty::Track,
+                        |(completion_command_id, outcome_revision)| {
+                            crate::blocked_run_continuity::DispatchCertainty::CompletedWorkLanding {
+                                completion_command_id,
+                                outcome_revision,
+                            }
+                        },
+                    );
                     let turn = self
                         .run_provider(
                             run,
@@ -1637,7 +1652,7 @@ impl Runtime {
                                 seat: owner,
                                 fence: lease.fence,
                                 operation: operation_ref.clone(),
-                                certainty: crate::blocked_run_continuity::DispatchCertainty::Track,
+                                certainty: dispatch_certainty,
                             },
                             call_kind != turn_loop::CallKind::Landing,
                         )
@@ -1660,6 +1675,7 @@ impl Runtime {
                                 usage_counts_overflow(tokens.as_ref(), partial.tokens.as_ref());
                             tokens = merge_usage(tokens, partial.tokens);
                             if retryable_context_error
+                                && completed_landing.is_none()
                                 && !context_window_retry_used
                                 && !generation_activity_started
                             {
@@ -1703,7 +1719,9 @@ impl Runtime {
                             .await?;
                         }
                         final_text = turn.text;
-                        provider_error = Some(RuntimeError::ToolRoundLimit);
+                        if !turn.tool_calls.is_empty() || completed_landing.is_none() {
+                            provider_error = Some(RuntimeError::ToolRoundLimit);
+                        }
                         break;
                     }
                     if turn.tool_calls.is_empty() {
@@ -1840,10 +1858,24 @@ impl Runtime {
                     conversation.push(assistant_message);
                     let tool_round = turn_loop.current_tool_round();
                     for call in turn.tool_calls {
+                        let completion_landing_already_pending =
+                            completed_work_landing.is_some();
                         let blocked_before_dispatch = tool_failure_loop.is_blocked(&call);
                         let blocked_after_feedback = blocked_before_dispatch
                             && tool_failure_loop.was_blocked_after_provider_feedback(&call);
-                        let (effective_call, tool_result) = if blocked_before_dispatch {
+                        let (effective_call, tool_result) = if completion_landing_already_pending {
+                            (
+                                call.clone(),
+                                ToolResult::new(
+                                    call.id(),
+                                    hull_core::EffectId::new(),
+                                    ToolOutcome::Error {
+                                        code: "run_completed".to_owned(),
+                                        message: "This tool call was not dispatched because the work was already completed in this provider turn.".to_owned(),
+                                    },
+                                ),
+                            )
+                        } else if blocked_before_dispatch {
                             tool_failure_loop.record_blocked_feedback(&call);
                             loop_stop_requested |= blocked_after_feedback;
                             let message = if blocked_after_feedback {
@@ -1900,6 +1932,9 @@ impl Runtime {
                             }
                         };
                         let outcome = tool_result.outcome().clone();
+                        let completed_work_tool_succeeded =
+                            effective_call.name() == "project.complete_work"
+                                && matches!(&outcome, ToolOutcome::Success { .. });
                         let uncertain = matches!(
                             tool_result.outcome(),
                             ToolOutcome::Unknown { .. } | ToolOutcome::Cancelled
@@ -1953,9 +1988,30 @@ impl Runtime {
                         if loop_stop_requested {
                             continue;
                         }
+                        if completion_landing_already_pending {
+                            continue;
+                        }
                         if uncertain {
                             provider_error = Some(RuntimeError::EffectOutcomeUncertain);
                             break;
+                        }
+                        if completed_work_tool_succeeded {
+                            let task = context.task;
+                            let Some(outcome_revision) =
+                                crate::blocked_run_continuity::completed_work_outcome_revision(
+                                    self, project, task, run, attempt, owner,
+                                )
+                                .await?
+                            else {
+                                provider_error = Some(RuntimeError::Store(
+                                    hull_store::StoreError::WrongOwner,
+                                ));
+                                break;
+                            };
+                            completed_work_landing = Some((
+                                CommandId::from_uuid(effective_call.id().as_uuid()),
+                                outcome_revision,
+                            ));
                         }
                         let feedback = self
                             .run_post_tool_use_hooks(
