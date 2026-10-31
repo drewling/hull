@@ -1547,7 +1547,16 @@ fn rendered_shortcut_recording_preserves_tab_traversal_and_accepts_modified_tab(
         .debug_bounds("shortcut-chip-toggle_sidebar")
         .expect("Toggle Sidebar has a rendered key field");
     window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("escape");
     let focused_before_tab = window.update(|window, cx| format!("{:?}", window.focused(cx)));
+    window.simulate_keystrokes("tab");
+    let normal_tab_focus = window.update(|window, cx| format!("{:?}", window.focused(cx)));
+    assert_ne!(normal_tab_focus, focused_before_tab);
+
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("Toggle Sidebar has a rendered key field");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
     window.simulate_keystrokes("tab");
     let (recording, focused_after_tab) = window.update(|window, cx| {
         let shell = harness.read(cx).shell.read(cx);
@@ -1561,9 +1570,9 @@ fn rendered_shortcut_recording_preserves_tab_traversal_and_accepts_modified_tab(
         )
     });
     assert!(!recording, "Tab cancels recording");
-    assert_ne!(
-        focused_after_tab, focused_before_tab,
-        "Tab moves focus forward"
+    assert_eq!(
+        focused_after_tab, normal_tab_focus,
+        "Tab during recording follows normal forward traversal"
     );
     assert_eq!(
         window.update(|_, cx| cx
@@ -1578,7 +1587,16 @@ fn rendered_shortcut_recording_preserves_tab_traversal_and_accepts_modified_tab(
         .debug_bounds("shortcut-chip-toggle_sidebar")
         .expect("Toggle Sidebar has a rendered key field");
     window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("escape");
     let focused_before_shift_tab = window.update(|window, cx| format!("{:?}", window.focused(cx)));
+    window.simulate_keystrokes("shift-tab");
+    let normal_shift_tab_focus = window.update(|window, cx| format!("{:?}", window.focused(cx)));
+    assert_ne!(normal_shift_tab_focus, focused_before_shift_tab);
+
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("Toggle Sidebar has a rendered key field");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
     window.simulate_keystrokes("shift-tab");
     let (recording, focused_after_shift_tab) = window.update(|window, cx| {
         let shell = harness.read(cx).shell.read(cx);
@@ -1592,9 +1610,9 @@ fn rendered_shortcut_recording_preserves_tab_traversal_and_accepts_modified_tab(
         )
     });
     assert!(!recording, "Shift-Tab cancels recording");
-    assert!(
-        focused_after_shift_tab != focused_before_shift_tab,
-        "Shift-Tab moves focus backward"
+    assert_eq!(
+        focused_after_shift_tab, normal_shift_tab_focus,
+        "Shift-Tab during recording follows normal backward traversal"
     );
     assert_eq!(
         window.update(|_, cx| cx
