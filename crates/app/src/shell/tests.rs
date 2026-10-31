@@ -357,6 +357,86 @@ fn successful_root_recovery_restores_focus_to_project_home_title(
     });
 }
 
+#[gpui::test]
+fn pathless_missing_root_renders_notice_without_retry(test_cx: &mut gpui::TestAppContext) {
+    use crate::project_home::ProjectHomeModel;
+    use crate::shell::runtime_data::{ProjectRecoveryIssue, ProjectSelection, RuntimeProjectData};
+    use hull_core::{CommandId, ProjectId};
+    use hull_runtime::{Runtime, RuntimeCommand, Store};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().expect("test project directory");
+    let data_dir = temp.path().join("data");
+    std::fs::create_dir_all(&data_dir).expect("data directory exists");
+    let runtime = Runtime::new(
+        Store::open(temp.path().join("store.sqlite")).expect("test Store opens"),
+        temp.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("test Runtime starts");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("test executor starts");
+    let project = ProjectId::new();
+    executor
+        .block_on(runtime.submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "Rootless project".to_owned(),
+            root: None,
+        }))
+        .expect("rootless project is created");
+    let data = RuntimeProjectData::for_test_with_data_dir(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Rootless project",
+        data_dir,
+    );
+    let selection = ProjectSelection::new(project, CommandId::new());
+    let (harness, window) = test_cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| {
+            super::AppShell::new(
+                window,
+                cx,
+                crate::launch::AppLaunch {
+                    data_dir: None,
+                    fixture: Some(fixture_snapshot(AppScreen::NoSeats)),
+                    capture_decision: None,
+                    capture_answered: false,
+                    capture_retry_proposal: false,
+                    provider_usage_fixture: None,
+                },
+            )
+        });
+        shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data);
+            let mut home = ProjectHomeModel::new(selection, "Rootless project");
+            home.root_recovery_issue = Some(ProjectRecoveryIssue::MissingRoot);
+            assert!(home.root_recovery_path.is_none());
+            shell.project_home = Some(home);
+            shell.set_destination(super::AppDestination::ProjectHome, cx);
+        });
+        PaletteActivationHarness { shell }
+    });
+
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window
+            .debug_bounds("project-root-missing-path-notice")
+            .is_some(),
+        "Project Home shows the missing-folder notice without a saved path"
+    );
+    assert!(
+        window.debug_bounds("retry-project-root-recovery").is_none(),
+        "a retry action is not shown when there is no folder path to check"
+    );
+    drop(harness);
+}
+
 fn new_shortcuts_shell(
     window: &mut gpui::Window,
     cx: &mut gpui::Context<PaletteActivationHarness>,
