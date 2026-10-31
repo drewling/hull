@@ -2,6 +2,10 @@
 
 Status: active. The five owner-priority items remain in progress until each has evidence in its PR. This slice is not accepted.
 
+## Current state
+
+- Lane 1 instrumentation is in PR #959 and CI passed; it is awaiting review. The comparable gated sample is not captured because another `cargo test -p hull-runtime` was active at 09:06Z. Next, capture one instrumented validation sample after that shared run releases. No throughput reduction is claimed.
+
 ## Lane 1: Build throughput
 
 - [x] `scripts/cargo-gate` supports opt-in `HULL_CARGO_GATE_TIMINGS=1` stderr markers for exclusive-lock wait and pre-Cargo prune duration. Default output stays quiet; `flock` and `exec` are preserved. The fake-command test passes, and all 11 `scripts/tests` tests passed on commit `443ea3c3`.
