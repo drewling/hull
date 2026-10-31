@@ -27,6 +27,23 @@ fn pump_host_until(
     }
 }
 
+fn assert_rootless_project_is_readable(shell: &AppShell, project: ProjectId) {
+    let home = shell.project_home.as_ref().unwrap();
+    assert_eq!(home.project, project);
+    assert_eq!(
+        home.recovery_issue,
+        Some(crate::shell::runtime_data::ProjectRecoveryIssue::MissingRoot)
+    );
+    assert!(matches!(
+        home.metadata,
+        crate::project_home::ProjectHomeSection::Ready(_)
+    ));
+    assert!(
+        shell.snapshot.seats.is_empty(),
+        "failed activation cannot provision a lead"
+    );
+}
+
 #[gpui::test]
 fn explicit_entry_ignores_stale_failure_and_keeps_failed_projects_readable(
     test_cx: &mut gpui::TestAppContext,
@@ -108,22 +125,8 @@ fn explicit_entry_ignores_stale_failure_and_keeps_failed_projects_readable(
     window.update(|_, cx| {
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| {
-            let home = shell.project_home.as_ref().unwrap();
-            assert_eq!(home.project, broken);
-            assert_eq!(
-                home.recovery_issue,
-                Some(crate::shell::runtime_data::ProjectRecoveryIssue::MissingRoot)
-            );
-            assert!(matches!(
-                home.metadata,
-                crate::project_home::ProjectHomeSection::Ready(_)
-            ));
-            assert!(
-                shell.snapshot.seats.is_empty(),
-                "failed activation cannot provision a lead"
-            );
-
-            let failed_selection = home.selection;
+            assert_rootless_project_is_readable(shell, broken);
+            let failed_selection = shell.project_home.as_ref().unwrap().selection;
             shell.switch_project(broken, "Rootless".into(), cx);
             assert_ne!(
                 shell.project_home.as_ref().unwrap().selection,
@@ -141,17 +144,7 @@ fn explicit_entry_ignores_stale_failure_and_keeps_failed_projects_readable(
     });
     window.update(|_, cx| {
         let shell = harness.read(cx).shell.read(cx);
-        let home = shell.project_home.as_ref().unwrap();
-        assert_eq!(home.project, broken);
-        assert_eq!(
-            home.recovery_issue,
-            Some(crate::shell::runtime_data::ProjectRecoveryIssue::MissingRoot)
-        );
-        assert!(matches!(
-            home.metadata,
-            crate::project_home::ProjectHomeSection::Ready(_)
-        ));
-        assert!(shell.snapshot.seats.is_empty());
+        assert_rootless_project_is_readable(shell, broken);
     });
 }
 
