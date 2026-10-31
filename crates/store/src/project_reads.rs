@@ -70,4 +70,72 @@ impl Store {
             Ok(EventPage { events, next_cursor })
         })
     }
+
+    /// Reads one bounded page strictly after `cursor` and no later than `through`.
+    /// When fewer than `limit` events remain, `next_cursor` advances to the fixed boundary.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid limit/cursor, a database failure, or malformed event data.
+    pub fn events_after_through(
+        &self,
+        project: ProjectId,
+        cursor: EventCursor,
+        through: EventCursor,
+        limit: usize,
+    ) -> Result<EventPage, StoreError> {
+        if limit == 0 || limit > 10_000 {
+            return Err(StoreError::LimitExceeded);
+        }
+        if through < cursor {
+            return Err(StoreError::RevisionConflict);
+        }
+        self.with_connection(|connection| {
+            let transaction = connection.unchecked_transaction()?;
+            let after = i64::try_from(cursor.get())
+                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+            let through_value = i64::try_from(through.get())
+                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+            let limit_usize = limit;
+            let limit = i64::try_from(limit_usize)
+                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+            let events = {
+                let mut statement = transaction.prepare(
+                    "SELECT payload FROM events WHERE project_id=?1 AND cursor>?2 AND cursor<=?3 ORDER BY cursor LIMIT ?4",
+                )?;
+                let rows = statement.query_map(
+                    params![project.to_string(), after, through_value, limit],
+                    |row| row.get::<_, String>(0),
+                )?;
+                let mut events = Vec::new();
+                for row in rows {
+                    events.push(serde_json::from_str(&row?)?);
+                }
+                events
+            };
+            let next_cursor = if events.len() < limit_usize {
+                through
+            } else {
+                events.last().map_or(cursor, |event: &EventEnvelope| event.cursor)
+            };
+            transaction.commit()?;
+            Ok(EventPage { events, next_cursor })
+        })
+    }
+
+    /// Returns the latest event cursor belonging to one project.
+    ///
+    /// # Errors
+    /// Returns a database failure or malformed cursor error.
+    pub fn project_event_head(&self, project: ProjectId) -> Result<EventCursor, StoreError> {
+        self.with_connection(|connection| {
+            let head: i64 = connection.query_row(
+                "SELECT COALESCE(MAX(cursor),0) FROM events WHERE project_id=?1",
+                [project.to_string()],
+                |row| row.get(0),
+            )?;
+            Ok(EventCursor::new(u64::try_from(head).map_err(|error| {
+                StoreError::caused(StoreError::MalformedRecord, error)
+            })?))
+        })
+    }
 }
