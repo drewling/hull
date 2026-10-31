@@ -185,6 +185,7 @@ pub struct AppShell {
     capture_mode: bool,
     runtime_data_dir: Option<std::path::PathBuf>,
     runtime_host: Option<Arc<RuntimeHost>>,
+    runtime_startup_error: Option<String>,
     runtime_data: Option<RuntimeProjectData>,
     provider_usage: Vec<crate::provider_usage::ProviderUsage>,
     provider_usage_task: Option<Task<()>>,
@@ -373,6 +374,7 @@ impl AppShell {
             capture_mode: launch.fixture.is_some(),
             runtime_data_dir: launch.data_dir,
             runtime_host: None,
+            runtime_startup_error: None,
             runtime_data: None,
             provider_usage,
             provider_usage_task: None,
@@ -459,7 +461,10 @@ impl AppShell {
                 let _ = ready_tx.send(host);
             });
         if worker.is_err() {
+            self.runtime_startup_error =
+                Some("Runtime bootstrap worker could not start".to_owned());
             self.snapshot = AppSnapshot::load_error("Hull".to_owned());
+            self.set_destination(AppDestination::Inbox, cx);
             cx.notify();
             return;
         }
@@ -469,21 +474,35 @@ impl AppShell {
                 .unwrap_or_else(|_| Err("Runtime bootstrap worker stopped".to_owned()));
             let _ = this.update(cx, |shell, cx| {
                 shell.runtime_bootstrap_task = None;
-                if let Ok(host) = result {
-                    shell.runtime_data = host.selected_project_data();
-                    shell.runtime_host = Some(host);
-                    if shell.runtime_data.is_none() {
-                        shell.set_destination(AppDestination::HullConversation, cx);
+                match result {
+                    Ok(host) => {
+                        shell.runtime_startup_error = None;
+                        shell.runtime_data = host.selected_project_data();
+                        shell.runtime_host = Some(host);
+                        if shell.runtime_data.is_none() {
+                            shell.set_destination(AppDestination::HullConversation, cx);
+                        }
+                        shell.request_project_list(cx);
+                        shell.request_project_entry_load(cx);
+                        shell.request_provider_usage_snapshot(cx);
                     }
-                    shell.request_project_list(cx);
-                    shell.request_project_entry_load(cx);
-                    shell.request_provider_usage_snapshot(cx);
-                } else {
-                    shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
-                    cx.notify();
+                    Err(error) => {
+                        shell.runtime_startup_error = Some(error);
+                        shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
+                        shell.set_destination(AppDestination::Inbox, cx);
+                        cx.notify();
+                    }
                 }
             });
         }));
+        cx.notify();
+    }
+
+    fn retry_runtime_host(&mut self, cx: &mut Context<Self>) {
+        if self.runtime_bootstrap_task.is_some() || self.runtime_host.is_some() {
+            return;
+        }
+        self.start_runtime_host(cx);
     }
 
     fn request_provider_usage_snapshot(&mut self, cx: &mut Context<Self>) {

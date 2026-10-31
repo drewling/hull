@@ -7,6 +7,7 @@ use super::widgets::{
     sidebar_overlay,
 };
 use super::*;
+use crate::components::error_state;
 use crate::shortcuts_view::ShortcutsView;
 
 fn render_titlebar(
@@ -489,6 +490,11 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         if self.destination == AppDestination::HullConversation {
+            if self.hull_conversation.is_none()
+                && let Some(error) = self.runtime_startup_error.clone()
+            {
+                return self.render_runtime_startup_error(error, theme, cx);
+            }
             return self.hull_conversation.as_ref().map_or_else(
                 || {
                     empty_state(
@@ -516,6 +522,9 @@ impl AppShell {
                     .min_h_0()
                     .child(inbox.clone())
                     .into_any_element();
+            }
+            if let Some(error) = self.runtime_startup_error.clone() {
+                return self.render_runtime_startup_error(error, theme, cx);
             }
             return div()
                 .flex_1()
@@ -579,6 +588,44 @@ impl AppShell {
         } else {
             content
         }
+    }
+
+    fn render_runtime_startup_error(
+        &self,
+        error: String,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let retry_disabled = self.runtime_bootstrap_task.is_some();
+        let shell = cx.entity().downgrade();
+        div()
+            .flex_1()
+            .h_full()
+            .p_6()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(spacing::SM))
+            .child(error_state(
+                "runtime-bootstrap-retry",
+                "Runtime could not start",
+                retry_disabled,
+                move |_, _, app| {
+                    let _ = shell.update(app, super::AppShell::retry_runtime_host);
+                },
+                theme,
+            ))
+            .child(
+                div()
+                    .id("runtime-bootstrap-error-category")
+                    .role(gpui::Role::Label)
+                    .max_w_full()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .aria_label(error.clone())
+                    .child(error),
+            )
+            .into_any_element()
     }
 
     fn render_selected_seat_content(
