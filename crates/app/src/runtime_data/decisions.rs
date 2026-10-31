@@ -7,14 +7,14 @@ use hull_core::{
     CommandId, DecisionId, DecisionSnapshot, EventCursor, EvidenceEpisode, EvidenceEpisodeId,
     ModelScope, ProjectId, UserModelId,
 };
+#[cfg(test)]
+use hull_runtime::RuntimeCommand;
 use hull_runtime::{
-    AnswerDecisionInput, CommitReceipt, DecisionHistoryCursor, DecisionHistoryPage,
+    AnswerDecisionInput, AnswerDecisionSubmission, DecisionHistoryCursor, DecisionHistoryPage,
     DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor,
     DecisionOutboxPage,
 };
-use hull_runtime::{
-    DecisionReadContext, RuntimeCommand, RuntimeError, TransitionDecisionProposalInput,
-};
+use hull_runtime::{DecisionReadContext, RuntimeError, TransitionDecisionProposalInput};
 use std::collections::HashSet;
 
 #[derive(Debug)]
@@ -311,7 +311,7 @@ impl RuntimeHostData {
     pub async fn answer_decision(
         &self,
         input: AnswerDecisionInput,
-    ) -> Result<CommitReceipt, AnswerSubmissionError> {
+    ) -> Result<AnswerDecisionSubmission, AnswerSubmissionError> {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(g) => g,
             ReadAdmission::Busy => {
@@ -329,7 +329,7 @@ impl RuntimeHostData {
         self.executor
             .spawn(async move {
                 let _guard = guard;
-                runtime.submit(RuntimeCommand::AnswerDecision(input)).await
+                runtime.answer_decision_with_learning(input).await
             })
             .await
             .map_err(|error| AnswerSubmissionError::RetrySameCommand(super::map_join_error(error)))?
@@ -484,6 +484,45 @@ pub(super) mod tests {
         block_on_without_tokio(setup).unwrap()
     }
 
+    fn enable_project_learning(data: &RuntimeProjectData, project: ProjectId) -> UserModelId {
+        let runtime = data.runtime.clone();
+        let setup = data.executor.spawn(async move {
+            let model = runtime
+                .get_or_create_default_user_model(ModelScope::Project(project))
+                .await
+                .unwrap();
+            runtime
+                .set_user_model_controls(
+                    CommandId::new(),
+                    model.model,
+                    ModelScope::Project(project),
+                    model.state_revision,
+                    hull_core::LearningControls::new(true, true),
+                )
+                .await
+                .unwrap();
+            model.model
+        });
+        block_on_without_tokio(setup).unwrap()
+    }
+
+    fn assert_manual_answer_was_learned(
+        data: &RuntimeProjectData,
+        project: ProjectId,
+        model: UserModelId,
+    ) {
+        let runtime = data.runtime.clone();
+        let evidence = block_on_without_tokio(data.executor.spawn(async move {
+            runtime
+                .user_model_evidence_page(model, ModelScope::Project(project), None, 10, 16 * 1024)
+                .await
+        }))
+        .unwrap()
+        .unwrap();
+        assert_eq!(evidence.episodes.len(), 1);
+        assert_eq!(evidence.episodes[0].selection_or_correction(), "Keep");
+    }
+
     #[test]
     fn routed_question_answer_and_replay_use_public_runtime_and_sqlite() {
         let root = std::env::temp_dir().join(format!("hull-answer-{}", uuid::Uuid::now_v7()));
@@ -491,6 +530,7 @@ pub(super) mod tests {
         let data = super::super::test_support::create_host_project(&host);
         let project = data.project();
         let answer = create_routed_question(&data);
+        let model = enable_project_learning(&data, project);
         let inbox = block_on_without_tokio(data.load_inbox(
             CommandId::new(),
             vec![project],
@@ -510,6 +550,7 @@ pub(super) mod tests {
         let receipt = block_on_without_tokio(data.answer_decision(answer.clone())).unwrap();
         let replay = block_on_without_tokio(data.answer_decision(answer.clone())).unwrap();
         assert_eq!(receipt, replay);
+        assert_manual_answer_was_learned(&data, project, model);
         assert_eq!(
             block_on_without_tokio(data.load_inbox(
                 CommandId::new(),

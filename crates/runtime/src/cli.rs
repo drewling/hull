@@ -1,6 +1,6 @@
 //! Headless command surface over the public Runtime facade.
 
-use crate::{ProviderRequestDefaults, SeatTurnLimit};
+use crate::{ManualAnswerLearningStatus, ProviderRequestDefaults, SeatTurnLimit};
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, AttemptId, CommandId, ContentBlock, ContentHash,
     DecisionAnswer, DecisionId, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
@@ -846,14 +846,20 @@ async fn answer_inbox(
         DecisionResponsePayload::ResolveBlock { .. }
     )
     .then(WakeId::new);
-    runtime
-        .submit(RuntimeCommand::AnswerDecision(AnswerDecisionInput {
+    let submission = runtime
+        .answer_decision_with_learning(AnswerDecisionInput {
             answer,
             fence: None,
             continuation_wake,
-        }))
+        })
         .await?;
-    Ok(json!({ "decision": decision_id, "answered": true }))
+    let learning = match submission.learning {
+        ManualAnswerLearningStatus::NotApplicable => "not_applicable",
+        ManualAnswerLearningStatus::Disabled => "disabled",
+        ManualAnswerLearningStatus::Drained => "drained",
+        ManualAnswerLearningStatus::Unavailable => "unavailable",
+    };
+    Ok(json!({ "decision": decision_id, "answered": true, "learning": learning }))
 }
 
 fn parse_id<T: for<'de> Deserialize<'de>>(value: &str, label: &str) -> Result<T, CliError> {
