@@ -3,9 +3,13 @@ use super::*;
 impl HullConversationView {
     pub(super) fn render_composer(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let editor_text = self.editor.read(cx).value();
-        let send_disabled = self.sending
-            || self.history_load != HistoryLoad::Ready
-            || editor_text.trim().is_empty();
+        let action_disabled = if self.sending {
+            self.stop_requested_for.is_some()
+        } else {
+            self.streaming_command.is_some()
+                || self.history_load != HistoryLoad::Ready
+                || editor_text.trim().is_empty()
+        };
         let estimated_lines = editor_text
             .lines()
             .map(|line| line.chars().count().max(1).div_ceil(APPROX_CHARS_PER_LINE))
@@ -21,25 +25,8 @@ impl HullConversationView {
             .flex()
             .flex_col()
             .gap(px(spacing::SM))
-            .when_some(self.error.clone(), |this, text| {
-                this.child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.status_error)
-                        .child(text),
-                )
-            })
-            .when(self.history_load == HistoryLoad::Failed, |content| {
-                content.child(
-                    Button::new("hull-chat-retry-load")
-                        .label("Retry loading")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.history_load = HistoryLoad::Loading;
-                            this.error = None;
-                            this.load_task = Some(this.startup_load(cx));
-                            cx.notify();
-                        })),
-                )
+            .when_some(self.render_composer_status(theme, cx), |content, status| {
+                content.child(status)
             })
             .child(
                 div()
@@ -59,42 +46,111 @@ impl HullConversationView {
                             .bordered(false),
                     ),
             )
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
+            .child(self.render_composer_actions(theme, action_disabled, cx))
+    }
+
+    fn render_composer_status(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let has_load_retry = self.history_load == HistoryLoad::Failed;
+        if self.draft_save_error.is_none() && self.submission_notice.is_none() && !has_load_retry {
+            return None;
+        }
+
+        let weak = cx.entity().downgrade();
+        Some(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::SM))
+                .when_some(self.draft_save_error.clone(), |this, text| {
+                    this.child(
                         div()
                             .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("Enter to send · Shift+Enter for a new line"),
+                            .text_color(theme.status_error)
+                            .child(text),
                     )
-                    .child(
-                        Button::new("hull-chat-send")
-                            .icon(if self.sending {
-                                IconName::LoaderCircle
-                            } else {
-                                IconName::ArrowUp
-                            })
-                            .accessibility_label("Send message to Hull")
-                            .tooltip("Send message to Hull")
-                            .size(px(COMPOSER_ACTION_SIZE))
-                            .rounded_full()
-                            .bg(if send_disabled {
-                                theme.selected
-                            } else {
-                                theme.accent
-                            })
-                            .text_color(if send_disabled {
-                                theme.text_muted
-                            } else {
-                                theme.on_accent
-                            })
-                            .disabled(send_disabled)
-                            .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
-                    ),
+                })
+                .when_some(self.submission_notice.clone(), |this, text| {
+                    this.child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.status_error)
+                            .child(text),
+                    )
+                })
+                .when(self.history_load == HistoryLoad::Failed, |content| {
+                    let weak = weak.clone();
+                    content.child(error_state(
+                        "hull-chat-retry-load",
+                        "Could not load Hull chat.",
+                        false,
+                        move |_, _, app| {
+                            let _ = weak.update(app, |this, cx| {
+                                this.history_load = HistoryLoad::Loading;
+                                this.load_task = Some(this.startup_load(cx));
+                                cx.notify();
+                            });
+                        },
+                        theme,
+                    ))
+                }),
+        )
+    }
+
+    fn render_composer_actions(
+        &self,
+        theme: &Theme,
+        action_disabled: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Enter to send · Shift+Enter for a new line"),
+            )
+            .child(
+                Button::new("hull-chat-send")
+                    .icon(if self.sending {
+                        IconName::Square
+                    } else {
+                        IconName::ArrowUp
+                    })
+                    .accessibility_label(if self.sending {
+                        "Stop response"
+                    } else {
+                        "Send message to Hull"
+                    })
+                    .tooltip(if self.sending {
+                        "Stop (Esc)"
+                    } else {
+                        "Send message to Hull"
+                    })
+                    .size(px(COMPOSER_ACTION_SIZE))
+                    .rounded_full()
+                    .bg(if action_disabled {
+                        theme.selected
+                    } else {
+                        theme.accent
+                    })
+                    .text_color(if action_disabled {
+                        theme.text_muted
+                    } else {
+                        theme.on_accent
+                    })
+                    .disabled(action_disabled)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.sending {
+                            this.stop(cx);
+                        } else {
+                            this.submit(cx);
+                        }
+                    })),
             )
     }
 }
