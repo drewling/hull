@@ -597,7 +597,6 @@ impl HullConversationView {
         self.cancellation = None;
         self.stop_requested_for = None;
         self.sending = false;
-        self.submission_notice = Some(UNADMITTED_SEND_NOTICE.to_owned());
         true
     }
 
