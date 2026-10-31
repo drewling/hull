@@ -25,7 +25,7 @@ D7 is blocked pending a verified Hull-journal-only collection with authentic own
 
 ## Acceptance gaps
 
-Owners: core-qa was named for D7 provenance and scoring when sufficient authentic journal decisions exist, but is currently on Slice 13 footprint work; main-lead assigns the future run. The designer owns the import/proposal visual regrade. Main-lead also coordinates the signed CLI smoke, names any remaining implementation owner, and owns slice acceptance. The data prerequisite is not evidence of a passing evaluation.
+Owners: core-qa owns D7 provenance and scoring once sufficient authentic journal decisions exist, after its current Slice 13 footprint work; pickup of the future run remains to be confirmed. The designer owns the import/proposal visual regrade. Main-lead also coordinates the signed CLI smoke, names any remaining implementation owner, and owns slice acceptance. The data prerequisite is not evidence of a passing evaluation.
 
 - D7 is parked pending authentic owner decisions in the Hull journal. A read-only aggregate check on 2026-10-30 found 16 events across 3 projects, with no decision-created or decision-answered events, decision snapshots, or user-model episodes or sources. `HULL_SLICE06_EVAL_DATASET` was unset in the checking process. This store cannot supply the required 50 scorable lineages.
 - The prior 38-lineage count has no verified source/selector mapping. Older local proof manifests disagree at 54-57 lineages and declare mixed owner/session-log sources, so they were not used.
