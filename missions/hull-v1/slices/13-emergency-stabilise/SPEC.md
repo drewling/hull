@@ -28,6 +28,8 @@ An outside audit of origin/main found: the build queue is one serialized lane (M
 
 Main-lead assigns owners across all seats, one lane per item, items 1 and 5 first since they unblock the rest. Use idle seats immediately. In-flight PRs that are close to merge finish first, other feature work pauses until the five items have evidence.
 
+For Slice 13 only, large cohesive PRs are allowed despite the small-PR rule; exact-head Clippy and tests and a reviewer read remain required.
+
 ## Exit
 
 All five items have evidence in their PRs. Then update AGENTS.md and DECISIONS.md once, in general terms, with these rules: one slice is accepted before the next starts; docs ride with the feature PR; build gate capacity is sized to the machine; every size or complexity addition names the requirement it serves; footprint baseline is re-run before a slice is accepted. Then return to slices 04 to 12.
