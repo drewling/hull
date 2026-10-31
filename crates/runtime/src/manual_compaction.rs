@@ -111,6 +111,14 @@ impl Runtime {
                 effort: input.effort,
                 what_to_keep: input.what_to_keep,
                 cancellation: input.cancellation.clone(),
+                dispatch_context: crate::blocked_run_continuity::ProviderDispatchContext::Store {
+                    project: input.project,
+                    seat: input.seat,
+                    fence: input.owner,
+                    operation: operation.clone(),
+                    certainty:
+                        crate::blocked_run_continuity::DispatchCertainty::CompletedManualCompaction,
+                },
             })
             .await
             .map_err(|failure| failure.error)?;

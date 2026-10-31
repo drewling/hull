@@ -20,14 +20,13 @@ impl Runtime {
         &self,
         project: hull_core::ProjectId,
         seat: hull_core::SeatId,
-    ) -> Option<Message> {
+    ) -> Result<Option<Message>, RuntimeError> {
         let plan = self
             .store_call(move |store| {
                 store.get_seat_todo_plan(Actor::Seat(seat), &[], project, seat)
             })
-            .await
-            .ok()?;
-        crate::todo_nudge::unfinished_plan_nudge(&plan)
+            .await?;
+        Ok(crate::todo_nudge::unfinished_plan_nudge(&plan))
     }
 
     /// Reads a seat's saved todo plan for a project authorized by the local host.
@@ -1089,7 +1088,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn missing_seat_todo_plan_is_ignored_by_the_nudge_lookup() {
+    async fn missing_seat_todo_plan_fails_closed_during_generation() {
         let root = tempfile::tempdir().unwrap();
         let provider = todo_provider(
             Vec::new(),
@@ -1103,7 +1102,7 @@ mod tests {
             runtime
                 .unfinished_todo_nudge(ProjectId::new(), SeatId::new())
                 .await
-                .is_none()
+                .is_err()
         );
 
         runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
@@ -1333,8 +1332,8 @@ mod tests {
             .flat_map(|(_, blocks)| blocks)
             .find(|text| text.contains(&active_item.title))
             .expect("the saved plan is rehydrated as system context");
-        assert!(nudge_text.contains("- active:"));
-        assert!(nudge_text.contains("- pending:"));
+        assert!(nudge_text.contains("- active [id="));
+        assert!(nudge_text.contains("- pending [id="));
 
         let retained_plan = runtime
             .seat_todo_plan_for_user(
