@@ -1,5 +1,28 @@
 use super::*;
 
+struct LandingRequestProbe {
+    inner: ConfigurableToolProvider,
+    landing_tools_empty: Arc<AtomicBool>,
+}
+
+impl Provider for LandingRequestProbe {
+    fn capabilities(&self, route: &Route) -> CapabilityAvailability {
+        self.inner.capabilities(route)
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        if self.inner.calls.load(Ordering::SeqCst) > 0 {
+            self.landing_tools_empty
+                .store(request.tools().is_empty(), Ordering::SeqCst);
+        }
+        self.inner.stream(request, cancellation)
+    }
+}
+
 #[tokio::test]
 async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
     let root = tempfile::tempdir().unwrap();
@@ -8,14 +31,19 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
     let task = TaskId::new();
     let run = RunId::new();
     let saw_result = Arc::new(AtomicBool::new(false));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let landing_tools_empty = Arc::new(AtomicBool::new(false));
     let arguments = serde_json::json!({"result": "Recorded explicit completion", "evidence": []});
     let runtime = test_runtime_with_tools(
         root.path(),
-        Arc::new(ConfigurableToolProvider {
-            calls: Arc::new(AtomicUsize::new(0)),
-            saw_tool_result: saw_result.clone(),
-            fragment: serde_json::to_string(&arguments).unwrap(),
-            arguments,
+        Arc::new(LandingRequestProbe {
+            inner: ConfigurableToolProvider {
+                calls: calls.clone(),
+                saw_tool_result: saw_result.clone(),
+                fragment: serde_json::to_string(&arguments).unwrap(),
+                arguments,
+            },
+            landing_tools_empty: landing_tools_empty.clone(),
         }),
         vec![ToolRegistration::project_complete_work(project)],
     );
@@ -45,20 +73,27 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
         })
         .await
         .unwrap();
-    runtime
+    let generation_command_id = CommandId::new();
+    let generation_attempt = AttemptId::new();
+    let user_message_id = MessageId::new();
+    let generation_result = runtime
         .submit(generate_command(
-            CommandId::new(),
+            generation_command_id,
             run,
-            AttemptId::new(),
+            generation_attempt,
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
-            MessageId::new(),
+            user_message_id,
             "Complete the work explicitly",
             Some(64),
         ))
-        .await
-        .unwrap();
+        .await;
+    if let Err(error) = generation_result {
+        let run_record = runtime.run_record(project, run).await;
+        let work = runtime.work_snapshot(project, task, 16).await;
+        panic!("generation failed: {error:?}; run={run_record:?}; work={work:?}");
+    }
     let snapshot = runtime.work_snapshot(project, task, 16).await.unwrap();
     let completion = snapshot.completion.unwrap();
     assert_eq!(completion.result, "Recorded explicit completion");
@@ -66,6 +101,16 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
     assert!(!completion.accepted);
     assert_eq!(completion.evidence, [] as [hull_core::ArtifactRef; 0]);
     assert!(saw_result.load(Ordering::SeqCst));
+    assert!(landing_tools_empty.load(Ordering::SeqCst));
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().any(|message| {
+        message.role() == Role::Assistant
+            && message
+                .content()
+                .iter()
+                .any(|block| matches!(block, ContentBlock::Text { text } if text == "done"))
+    }));
     assert_eq!(
         runtime
             .run_record(project, run)
@@ -75,6 +120,21 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
             .state,
         RunState::Completed
     );
+    runtime
+        .submit(generate_command(
+            generation_command_id,
+            run,
+            generation_attempt,
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            user_message_id,
+            "Complete the work explicitly",
+            Some(64),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
     let store = Store::open(root.path().join("store.sqlite")).unwrap();

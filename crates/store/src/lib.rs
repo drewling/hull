@@ -24,9 +24,9 @@ use std::time::Duration;
 use thiserror::Error;
 
 mod away;
-mod completed_outcome_landing;
 mod blocked_run;
 mod briefing;
+mod completed_outcome_landing;
 mod context_compaction;
 mod decision;
 mod effect_outbox;
@@ -85,13 +85,13 @@ pub use blocked_run::{
     BlockInterruptedRunInput, BlockedRunResumeEligibility, BlockedRunResumeStatus,
     BlockedRunResumeUnavailableReason, ProviderDispatchCertainty, ResumeBlockedGenerateInput,
 };
+pub use completed_outcome_landing::{
+    CompletedOutcomeLandingAdmission, CompletedOutcomeLandingInput,
+};
 pub use context_compaction::{
     AdmitContextCheckpointInput, ContextCheckpointAdmission, ContextCheckpointDivider,
     ContextCheckpointDividerKind, ContextCheckpointInvalidationReceipt, ContextTranscriptSnapshot,
     InvalidateContextCheckpointInput,
-};
-pub use completed_outcome_landing::{
-    CompletedOutcomeLandingAdmission, CompletedOutcomeLandingInput,
 };
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
