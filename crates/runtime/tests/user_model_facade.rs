@@ -735,7 +735,7 @@ async fn durable_cursor_ingests_only_answers_committed_after_source_registration
             model: fixture.model,
             scope: fixture.scope.clone(),
             expected_state: fixture.before_answers.state_revision,
-            before_answer: Some(answer.command),
+            before_answer: Some(answer.answer.command),
             reactivate_removed: false,
             source: fixture.source.clone(),
         })

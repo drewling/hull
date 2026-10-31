@@ -48,11 +48,11 @@ impl Runtime {
             ManualAnswerLearningStatus::NotApplicable
         };
         let registration = if eligible {
-            match self
-                .store_call({ move |store| store.decision_project_for_answer(decision) })
+            if let Ok(project) = self
+                .store_call(move |store| store.decision_project_for_answer(decision))
                 .await
             {
-                Ok(project) => match self
+                match self
                     .prepare_manual_answer_learning(project, answer_command)
                     .await
                 {
@@ -68,24 +68,23 @@ impl Runtime {
                         );
                         None
                     }
-                },
-                Err(_) => {
-                    tracing::warn!(
-                        stage = "pre_answer_project_lookup",
-                        "manual-answer learning unavailable"
-                    );
-                    None
                 }
+            } else {
+                tracing::warn!(
+                    stage = "pre_answer_project_lookup",
+                    "manual-answer learning unavailable"
+                );
+                None
             }
         } else {
             None
         };
 
         let receipt = self
-            .submit_store_command(RuntimeCommand::AnswerDecision(input))
+            .store_call(move |store| store.answer_decision(input))
             .await?;
         if let Some(registration) = registration {
-            match self
+            if self
                 .ingest_user_behavior_from_cursor(
                     CommandId::new(),
                     registration.model,
@@ -95,15 +94,15 @@ impl Runtime {
                     100,
                 )
                 .await
+                .is_ok()
             {
-                Ok(_) => learning = ManualAnswerLearningStatus::Drained,
-                Err(_) => {
-                    learning = ManualAnswerLearningStatus::Unavailable;
-                    tracing::warn!(
-                        stage = "post_answer_drain",
-                        "manual-answer learning unavailable"
-                    );
-                }
+                learning = ManualAnswerLearningStatus::Drained;
+            } else {
+                learning = ManualAnswerLearningStatus::Unavailable;
+                tracing::warn!(
+                    stage = "post_answer_drain",
+                    "manual-answer learning unavailable"
+                );
             }
         }
         Ok(AnswerDecisionSubmission { receipt, learning })

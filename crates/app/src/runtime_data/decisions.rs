@@ -4,17 +4,17 @@ use super::RuntimeProjectData;
 use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
 use crate::decisions::AnswerRejection;
 use hull_core::{
-    Actor, CommandId, DecisionId, DecisionSnapshot, EventCursor, EvidenceEpisode,
-    EvidenceEpisodeId, ModelScope, ProjectId, UserModelId,
+    CommandId, DecisionId, DecisionSnapshot, EventCursor, EvidenceEpisode, EvidenceEpisodeId,
+    ModelScope, ProjectId, UserModelId,
 };
+#[cfg(test)]
+use hull_runtime::RuntimeCommand;
 use hull_runtime::{
     AnswerDecisionInput, AnswerDecisionSubmission, DecisionHistoryCursor, DecisionHistoryPage,
     DecisionInboxCursor, DecisionInboxFilter, DecisionInboxPage, DecisionOutboxCursor,
     DecisionOutboxPage,
 };
-use hull_runtime::{
-    DecisionReadContext, RuntimeCommand, RuntimeError, TransitionDecisionProposalInput,
-};
+use hull_runtime::{DecisionReadContext, RuntimeError, TransitionDecisionProposalInput};
 use std::collections::HashSet;
 
 #[derive(Debug)]
@@ -485,34 +485,39 @@ pub(super) mod tests {
     }
 
     fn enable_project_learning(data: &RuntimeProjectData, project: ProjectId) -> UserModelId {
-        let model = block_on_without_tokio(
-            data.runtime
-                .get_or_create_default_user_model(ModelScope::Project(project)),
-        )
-        .unwrap();
-        block_on_without_tokio(data.runtime.set_user_model_controls(
-            CommandId::new(),
-            model.model,
-            ModelScope::Project(project),
-            model.state_revision,
-            hull_core::LearningControls::new(true, true),
-        ))
-        .unwrap();
-        model.model
+        let runtime = data.runtime.clone();
+        let setup = data.executor.spawn(async move {
+            let model = runtime
+                .get_or_create_default_user_model(ModelScope::Project(project))
+                .await
+                .unwrap();
+            runtime
+                .set_user_model_controls(
+                    CommandId::new(),
+                    model.model,
+                    ModelScope::Project(project),
+                    model.state_revision,
+                    hull_core::LearningControls::new(true, true),
+                )
+                .await
+                .unwrap();
+            model.model
+        });
+        block_on_without_tokio(setup).unwrap()
     }
 
     fn assert_manual_answer_was_learned(
-        runtime: &hull_runtime::Runtime,
+        data: &RuntimeProjectData,
         project: ProjectId,
         model: UserModelId,
     ) {
-        let evidence = block_on_without_tokio(runtime.user_model_evidence_page(
-            model,
-            ModelScope::Project(project),
-            None,
-            10,
-            16 * 1024,
-        ))
+        let runtime = data.runtime.clone();
+        let evidence = block_on_without_tokio(data.executor.spawn(async move {
+            runtime
+                .user_model_evidence_page(model, ModelScope::Project(project), None, 10, 16 * 1024)
+                .await
+        }))
+        .unwrap()
         .unwrap();
         assert_eq!(evidence.episodes.len(), 1);
         assert_eq!(evidence.episodes[0].selection_or_correction(), "Keep");
@@ -545,7 +550,7 @@ pub(super) mod tests {
         let receipt = block_on_without_tokio(data.answer_decision(answer.clone())).unwrap();
         let replay = block_on_without_tokio(data.answer_decision(answer.clone())).unwrap();
         assert_eq!(receipt, replay);
-        assert_manual_answer_was_learned(&data.runtime, project, model);
+        assert_manual_answer_was_learned(&data, project, model);
         assert_eq!(
             block_on_without_tokio(data.load_inbox(
                 CommandId::new(),
