@@ -135,31 +135,36 @@ fi
 if ! FRONT_ASN=$(lsappinfo front 2>/dev/null); then
   echo "could not determine the front application; refusing to launch" >&2; exit 3
 fi
-if [ -z "$FRONT_ASN" ] || [[ "$FRONT_ASN" == *$'\n'* ]]; then
-  echo "front application state is empty or malformed; refusing to launch" >&2; exit 3
+if ! printf '%s\n' "$FRONT_ASN" | awk '
+  NR != 1 { exit 1 }
+  /^ASN:0x[[:xdigit:]]+-0x[[:xdigit:]]+:$/ { valid = 1 }
+  END {
+    if (NR != 1 || valid != 1) exit 1
+  }
+'; then
+  echo "front application identifier is malformed; refusing to launch" >&2; exit 3
 fi
 if ! FRONT_INFO=$(lsappinfo info -only name "$FRONT_ASN" 2>/dev/null); then
   echo "could not read front application state; refusing to launch" >&2; exit 3
 fi
-if ! FRONT_NAME=$(printf '%s\n' "$FRONT_INFO" | awk '
+if ! FRONT_NAME=$(printf '%s\n' "$FRONT_INFO" | awk -v expected="$FRONT_ASN" '
   {
-    line = $0
-    while (match(line, /(^|[[:space:]])name[[:space:]]*=[[:space:]]*"[^"]+"/)) {
-      count++
-      field = substr(line, RSTART, RLENGTH)
-      sub(/^.*=[[:space:]]*"/, "", field)
-      sub(/"$/, "", field)
-      if (field == "") exit 1
-      name = field
-      line = substr(line, RSTART + RLENGTH)
-    }
+    if (NR != 1 || $0 !~ /^"[^"]+"[[:space:]]+ASN:0x[[:xdigit:]]+-0x[[:xdigit:]]+:[[:space:]]*([(]in front[)])?$/) exit 1
+    name = $0
+    sub(/^"/, "", name)
+    sub(/".*$/, "", name)
+    actual = $0
+    sub(/^"[^"]+"[[:space:]]+/, "", actual)
+    sub(/[[:space:]]*[(]in front[)]$/, "", actual)
+    if (name == "" || tolower(actual) != tolower(expected)) exit 1
+    valid = 1
   }
   END {
-    if (count != 1 || name == "") exit 1
+    if (NR != 1 || valid != 1 || name == "") exit 1
     print name
   }
 '); then
-  echo "front application state is missing a single valid name; refusing to launch" >&2; exit 3
+  echo "front application state is missing one valid, matching name; refusing to launch" >&2; exit 3
 fi
 if ! FRONT_NAME_LOWER=$(printf '%s' "$FRONT_NAME" | tr '[:upper:]' '[:lower:]'); then
   echo "could not normalize front application state; refusing to launch" >&2; exit 3
