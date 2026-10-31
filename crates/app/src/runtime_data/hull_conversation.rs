@@ -1,7 +1,7 @@
 use super::bootstrap::{ReadGuard, ReadTracker};
 use hull_runtime::{
     CommandId, HostConversationDraft, HostConversationStreamEvent, HostConversationSubmission,
-    HostConversationTurn, Runtime, RuntimeError,
+    HostConversationTurn, HostConversationTurnRecovery, Runtime, RuntimeError,
 };
 use std::sync::Arc;
 use tokio::runtime::Handle;
@@ -33,6 +33,13 @@ impl HullConversationController {
         }
     }
 
+    fn admit(&self) -> Result<Option<ReadGuard>, RuntimeError> {
+        self.tracker
+            .as_ref()
+            .map(|tracker| tracker.begin_operation().ok_or(RuntimeError::ShuttingDown))
+            .transpose()
+    }
+
     pub(crate) async fn load(&self) -> Result<Vec<HostConversationTurn>, RuntimeError> {
         let runtime = self.runtime.clone();
         self.executor
@@ -46,16 +53,31 @@ impl HullConversationController {
         command_id: CommandId,
     ) -> Result<Option<HostConversationTurn>, RuntimeError> {
         let runtime = self.runtime.clone();
-        let guard = self
-            .tracker
-            .as_ref()
-            .map(|tracker| tracker.begin_operation().ok_or(RuntimeError::ShuttingDown))
-            .transpose()?;
+        let guard = self.admit()?;
         self.executor
             .spawn(async move {
-                let _guard: Option<ReadGuard> = guard;
+                let _guard = guard;
                 runtime
                     .host_conversation_turn_after_store_idle(command_id)
+                    .await
+            })
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+    }
+
+    pub(crate) async fn record_unadmitted_host_conversation_turn(
+        &self,
+        command_id: CommandId,
+        user_text: String,
+        failure: String,
+    ) -> Result<HostConversationTurnRecovery, RuntimeError> {
+        let runtime = self.runtime.clone();
+        let guard = self.admit()?;
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime
+                    .record_unadmitted_host_conversation_turn(command_id, user_text, failure)
                     .await
             })
             .await
