@@ -444,6 +444,9 @@ impl Drop for ReadGuard {
 #[cfg(test)]
 type EventProjectionBarrier = Arc<Mutex<Option<(mpsc::Sender<()>, Arc<Notify>)>>>;
 
+#[cfg(test)]
+type RootRecoveryTestGate = Arc<Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>>;
+
 #[derive(Clone)]
 pub struct RuntimeHostData {
     runtime: Runtime,
@@ -470,7 +473,7 @@ pub struct RuntimeProjectData {
     project: ProjectId,
     project_name: String,
     #[cfg(test)]
-    root_recovery_test_gate: Arc<Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>>,
+    root_recovery_test_gate: RootRecoveryTestGate,
 }
 
 impl std::ops::Deref for RuntimeProjectData {
