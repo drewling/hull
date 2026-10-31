@@ -160,6 +160,10 @@ struct SidebarSelection {
 #[path = "shell/tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "shell/runtime_startup_tests.rs"]
+mod runtime_startup_tests;
+
 #[allow(
     clippy::struct_excessive_bools,
     reason = "AppShell stores independent UI state flags for concurrently active shell surfaces."

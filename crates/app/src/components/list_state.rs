@@ -58,7 +58,12 @@ pub(crate) fn error_state(
     h_flex()
         .items_center()
         .gap(px(spacing::SM))
-        .child(div().text_color(theme.status_error).child(message))
+        .child(
+            div()
+                .accessibility_label(message)
+                .text_color(theme.status_error)
+                .child(message),
+        )
         .child(
             Button::new(id)
                 .label("Retry")
