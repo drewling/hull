@@ -5,7 +5,7 @@ State 2026-10-23: in progress. UX authority is [docs/design/ia.md](../../../../d
 ## Current state
 The deterministic takeover and handback proof is merged in `4aa1b311` (#513). The seat-view regression test verifies a takeover request during an active run settles after drain, explicit confirmation acquires control, handback succeeds, and held delivery replays exactly once. The production composer typing guard is implemented in #599; release-app pointer-driven takeover and handback, performance budgets, full reference review, and independent slice review remain open. A semantic launch-readiness marker is now implemented, but it is not presentation evidence.
 
-Seat-view item 1 is in progress on branch `feat/app-one-chat-seat-view`; PR #599 is open. The single chat surface removes its Terminal tab/view/adapter and lower control footer. The current revision adds a fixed-seat message composer, typing-to-request-control behavior, header overflow with the supported Copy seat ID action, stable status-chip geometry, centered message layout, and no empty transcript toolbar band. README, usage, architecture, and this progress record describe the one-chat flow. Current 900px light/dark captures cover the clean idle seat and typing-to-request-control state, including the Taking control status; release-app handback and designer review remain outstanding.
+Seat-view item 1 merged in PR #599 on 2026-10-26. The single chat surface removes its Terminal tab/view/adapter and lower control footer. The change adds a fixed-seat message composer, typing-to-request-control behavior, header overflow with the supported Copy seat ID action, stable status-chip geometry, centered message layout, and no empty transcript toolbar band. README, usage, architecture, and this progress record describe the one-chat flow. Historical 900px light/dark captures cover the clean idle seat and typing-to-request-control state, including the Taking control status; release-app handback and designer review remain outstanding.
 
 ## Built
 
@@ -49,8 +49,8 @@ Seat-view item 1 is in progress on branch `feat/app-one-chat-seat-view`; PR #599
 
 ## Acceptance gaps
 
-- **Release interaction and visual review:** core-qa owns the current-head composer takeover/handback, overflow menu and onboarding evidence; the designer owns reference review. UI1 owns sidebar behavior and its current code carrier. Historical captures below do not close these paths.
-- **Launch budget:** core-app-split owns displayed-frame correlation and measurement on the existing performance carrier. The under-500ms median remains unproven.
+- **Release interaction and visual review:** current-head composer takeover/handback, overflow menu, onboarding evidence and designer reference review remain open. UI1 owns sidebar behavior and its current code carrier. Core-qa is on Slice 13 footprint work; main-lead must assign the future proof run. Historical captures below do not close these paths.
+- **Launch budget:** the existing performance carrier is assigned to core-app-split, but pickup is unconfirmed. Displayed-frame correlation and the under-500ms median remain unproven; main-lead resolves custody.
 - **Slice close:** main-lead owns independent review, CI and acceptance after the remaining proof is available.
 
 - [x] A selected seat shows its latest completed run transcript when no run is active. Implemented with a Runtime-backed latest-run lookup and transcript fallback in the seat view; final app tests are part of this PR's validation.

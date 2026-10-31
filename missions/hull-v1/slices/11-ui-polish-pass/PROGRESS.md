@@ -20,11 +20,11 @@ Learned polish follow-up on `slice-11/learned-polish-20261030` consolidates the 
 
 Slice 13 acceptance gaps, not a designer pass:
 
-- **Learned:** core-impl-2 and core-qa: fix the 700pt scrolling/focus defect and recheck Show fewer and failure states on the final head. Designer reviews the resulting frames.
-- **Inbox:** ui-impl-2 and core-qa: capture and review Answered, empty/loading/error, narrow and larger-text states, plus Refresh keyboard activation.
+- **Learned:** core-impl-2 and future QA: fix the 700pt scrolling/focus defect and recheck Show fewer and failure states on the final head. Designer reviews the resulting frames.
+- **Inbox:** ui-impl-2 and future QA: capture and review Answered, empty/loading/error, narrow and larger-text states, plus Refresh keyboard activation.
 - **Sidebar:** ui-impl owns clipped Needs you titles on the existing sidebar carrier after #932. QA and designer recheck narrow states.
-- **Hull chat and Settings:** core-qa supplies a populated chat bubble fixture and current-head Settings frames; ui-impl-2 owns fixes and designer review remains open.
-- **Whole app:** designer and core-qa complete the reference comparison, light/dark click-through and screenshot refresh. Main-lead owns slice review and acceptance. Earlier partial frames and simulated loader captures do not establish whole-app proof.
+- **Hull chat and Settings:** future QA supplies a populated chat bubble fixture and current-head Settings frames; ui-impl-2 owns fixes and designer review remains open.
+- **Whole app:** designer and future QA complete the reference comparison, light/dark click-through and screenshot refresh. Main-lead owns slice review and acceptance. Earlier partial frames and simulated loader captures do not establish whole-app proof. Core-qa is currently assigned to the Slice 13 near-merge matrix; main-lead must sequence and assign these future captures.
 
 Inbox keyboard follow-through: `3633cf7d` passes the mounted actual-header activation regression, strict App Clippy and full App suite (386 passed, one ignored), but its test initially focused the header programmatically. Native attempts after capture-route recovery did not reach Refresh. Source inspection found that Cmd-I focuses a row while the custom detail Tab cycle excludes header and footer controls. The source-only correction uses rendered native traversal and extends mounted tests to start at row entry and check reversible traversal through Undo. It has not yet been compiled or natively accepted. This follows gpui-component's `crates/base/src/root.rs` traversal and [W3C focus-order guidance](https://www.w3.org/WAI/WCAG22/Understanding/focus-order.html); old three-Tab Undo captures remain historical, not proof of the new sequence.
 
