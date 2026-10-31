@@ -347,7 +347,10 @@ impl ContextInspector {
                                 .label("Retry")
                                 .small()
                                 .ghost()
-                                .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.focus.focus(window, cx);
+                                    this.load(cx);
+                                })),
                         ),
                     )
                     .into_any_element(),
@@ -396,6 +399,7 @@ impl Render for ContextInspector {
         let body = self.body(window, cx);
         div()
             .id("seat-context-preview")
+            .debug_selector(|| "seat-context-preview".to_owned())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .w(px(width))
@@ -438,6 +442,7 @@ impl Render for ContextInspector {
                     .child(
                         div()
                             .id("prompt-layers")
+                            .debug_selector(|| "prompt-layers".to_owned())
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
