@@ -93,7 +93,7 @@ async fn wait_for_preview_phase(phase: &str, wait: impl Future<Output = ()>) {
     }
 }
 
-async fn assert_typed_context_opens_read_only(
+fn assert_typed_context_opens_read_only(
     window: &mut gpui::VisualTestContext,
     view: &Entity<SeatView>,
 ) {
@@ -102,12 +102,8 @@ async fn assert_typed_context_opens_read_only(
         window.simulate_input(&character.to_string());
     }
     window.simulate_keystrokes("enter");
-    wait_for_preview_phase(
-        "typed /context opening the inspector",
-        window.condition(view, |view, _| view.context_open),
-    )
-    .await;
     window.update(|_, cx| {
+        assert!(view.read(cx).context_open);
         assert_eq!(view.read(cx).editor.read(cx).value(), "/context\n");
         assert!(!view.read(cx).composer_sending);
     });
@@ -150,8 +146,8 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
     });
     wait_for_preview_phase(
         "initial Ready snapshot",
-        window.condition(&panel, |panel, _| {
-            matches!(panel.state, PreviewState::Ready(_))
+        panel.condition::<gpui::DismissEvent>(window, |panel, _| {
+            matches!(&panel.state, PreviewState::Ready(_))
         }),
     )
     .await;
@@ -174,8 +170,8 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
     window.update(|_, cx| panel.update(cx, ContextInspector::load));
     wait_for_preview_phase(
         "invalid-source failure",
-        window.condition(&panel, |panel, _| {
-            matches!(panel.state, PreviewState::Failed(_))
+        panel.condition::<gpui::DismissEvent>(window, |panel, _| {
+            matches!(&panel.state, PreviewState::Failed(_))
         }),
     )
     .await;
@@ -188,8 +184,8 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
     window.update(|_, cx| panel.update(cx, ContextInspector::load));
     wait_for_preview_phase(
         "repaired Ready snapshot",
-        window.condition(&panel, |panel, _| {
-            matches!(panel.state, PreviewState::Ready(_))
+        panel.condition::<gpui::DismissEvent>(window, |panel, _| {
+            matches!(&panel.state, PreviewState::Ready(_))
         }),
     )
     .await;
@@ -202,7 +198,7 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
             "Keep my unsent draft"
         );
     });
-    assert_typed_context_opens_read_only(window, &view).await;
+    assert_typed_context_opens_read_only(window, &view);
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
