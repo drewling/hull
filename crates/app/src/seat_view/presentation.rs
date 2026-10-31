@@ -8,6 +8,8 @@ use gpui_component::{
 };
 use hull_core::ViewAvailability;
 
+#[cfg(target_os = "macos")]
+use crate::composer_pill::Listener;
 use crate::{
     composer_pill::{
         ComposerFocusMode, ComposerPill, ComposerPillHandlers, ComposerPillProps,
@@ -19,7 +21,53 @@ use crate::{
 use super::{CONTROL_CHIP_WIDTH, ControlPresentation, SeatView, control_send_feedback};
 
 impl SeatView {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn release_hold_to_talk(&mut self, cx: &mut Context<Self>) {
+        let was_holding = self.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Holding;
+        self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
+        self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
+        if was_holding {
+            self.toggle_voice_capture(cx);
+        }
+    }
+
     fn composer_handlers(cx: &mut Context<Self>) -> ComposerPillHandlers {
+        #[cfg(target_os = "macos")]
+        let hold_to_talk_enabled = cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .is_none_or(|preferences| preferences.hold_to_talk);
+        #[cfg(target_os = "macos")]
+        let voice_hold_press: Option<Listener> = if hold_to_talk_enabled {
+            Some(std::rc::Rc::new(cx.listener(|this, _, _, cx| {
+                if cx
+                    .try_global::<crate::voice_preferences::VoicePreferences>()
+                    .is_none_or(|preferences| preferences.hold_to_talk)
+                    && this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Idle
+                {
+                    this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Pending;
+                    this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
+                    let generation = this.dictate_key_generation;
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            if this.dictate_key_phase
+                                == crate::voice_controls::DictateKeyPhase::Pending
+                                && this.dictate_key_generation == generation
+                            {
+                                this.dictate_key_phase =
+                                    crate::voice_controls::DictateKeyPhase::Holding;
+                                this.begin_voice_capture(cx);
+                            }
+                        });
+                    })
+                    .detach();
+                }
+            })))
+        } else {
+            None
+        };
         ComposerPillHandlers {
             model_choice: Some(std::rc::Rc::new(cx.listener(
                 |this, target: &hull_core::SeatModelTarget, _, cx| {
@@ -30,6 +78,19 @@ impl SeatView {
             model_menu_open: Some(std::rc::Rc::new(cx.listener(|this, open: &bool, _, cx| {
                 this.model_picker
                     .update(cx, |picker, cx| picker.set_open(*open, cx));
+            }))),
+            #[cfg(target_os = "macos")]
+            voice_hold_press,
+            #[cfg(target_os = "macos")]
+            voice_hold_release: Some(std::rc::Rc::new(cx.listener(|this, _, _, cx| {
+                if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending {
+                    this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
+                    this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
+                }
+                if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Holding {
+                    this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
+                    this.toggle_voice_capture(cx);
+                }
             }))),
             send: Some(std::rc::Rc::new(
                 cx.listener(|this, _, _, cx| this.send_message(cx)),
@@ -266,8 +327,89 @@ impl SeatView {
     }
 }
 
-impl Render for SeatView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl SeatView {
+    pub(crate) fn handle_voice_key_up(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        if !matches!(
+            key.to_ascii_lowercase().as_str(),
+            "d" | "shift" | "cmd" | "meta" | "super"
+        ) {
+            return false;
+        }
+        if self.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending {
+            self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
+            self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
+            self.toggle_voice_capture(cx);
+            return true;
+        }
+        if self.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Holding {
+            self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
+            self.toggle_voice_capture(cx);
+            return true;
+        }
+        false
+    }
+
+    fn handle_voice_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keymap = cx.try_global::<crate::keymap::KeymapState>();
+        let dictate = keymap.is_some_and(|state| {
+            crate::keymap::matches_state(event, crate::keymap::ActionId::Dictate, state)
+        });
+        if dictate {
+            if event.is_held {
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
+            if cx
+                .try_global::<crate::voice_preferences::VoicePreferences>()
+                .is_none_or(|preferences| preferences.hold_to_talk)
+            {
+                self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Pending;
+                self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
+                let generation = self.dictate_key_generation;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending
+                            && this.dictate_key_generation == generation
+                        {
+                            this.dictate_key_phase =
+                                crate::voice_controls::DictateKeyPhase::Holding;
+                            this.begin_voice_capture(cx);
+                        }
+                    });
+                })
+                .detach();
+            } else {
+                self.toggle_voice_capture(cx);
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+        } else if !event.is_held
+            && (self.voice_state.is_active()
+                || self.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending)
+            && event.keystroke.key.eq_ignore_ascii_case("escape")
+        {
+            if self.voice_state.is_active() {
+                self.composer_notice = Some("Dictation discarded".to_owned());
+                self.cancel_voice_capture(cx);
+            } else {
+                self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
+                self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+    }
+
+    fn composer_pill(&mut self, window: &mut Window, cx: &mut Context<Self>) -> ComposerPill {
         let is_active_task = matches!(
             &self.seat.current_task,
             ViewAvailability::Available(Some(_))
@@ -275,13 +417,15 @@ impl Render for SeatView {
         let feedback = control_send_feedback(self.control, is_active_task, &self.seat.display_name);
         let recovery_notice = self.recovery_notice(cx);
         self.sync_recovery_focus(recovery_notice.as_ref(), window, cx);
+        let (voice_state, voice_status) = self.voice_presentation(cx);
+        let voice_unavailable = self.voice_model_availability.is_missing();
         self.model_picker.update(cx, |picker, cx| {
             picker.set_target(self.data.clone(), Some(self.target.seat), cx);
         });
         let model_picker = self.model_picker.read(cx);
         let recovery =
             super::compact_recovery::is_explicit_recovery(self.editor.read(cx).value().as_ref());
-        let composer = ComposerPill::new(ComposerPillProps {
+        ComposerPill::new(ComposerPillProps {
             id_prefix: "seat-chat".to_owned(),
             editor: self.editor.clone(),
             input_label: format!("Message {}", self.seat.display_name),
@@ -336,7 +480,37 @@ impl Render for SeatView {
             focus_handles: self.composer_focus_handles.clone(),
             focus_mode: ComposerFocusMode::Inline,
         })
-        .handlers(Self::composer_handlers(cx));
+        .voice_controls(voice_state, voice_status)
+        .voice_disabled_reason(
+            voice_unavailable.then(|| super::voice::MODEL_MISSING_TOOLTIP.to_owned()),
+        )
+        .voice_record_enabled(crate::voice_controls::voice_record_enabled(
+            voice_unavailable,
+        ))
+        .handlers(ComposerPillHandlers {
+            voice_record: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.begin_voice_capture(cx);
+            }))),
+            voice_stop: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.stop_voice_capture(cx);
+            }))),
+            voice_cancel: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.cancel_voice_capture(cx);
+            }))),
+            voice_discard: Some(Rc::new(cx.listener(|this, _, window, cx| {
+                this.discard_voice_draft(window, cx);
+            }))),
+            capture_key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
+                this.handle_voice_key_down(event, window, cx);
+            }))),
+            ..Self::composer_handlers(cx)
+        })
+    }
+}
+
+impl Render for SeatView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let composer = self.composer_pill(window, cx);
         let context = self.render_prompt_context(cx);
         let held_count = match self.seat.delivery.held_delivery_count {
             ViewAvailability::Available(count) if count > 0 => Some(count),
