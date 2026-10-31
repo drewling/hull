@@ -256,7 +256,7 @@ fn project_root_missing_path_notice(theme: &Theme) -> AnyElement {
                         .id("project-root-missing-path-helper")
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
-                        .child("Project files and seat tools are unavailable. Add the folder as a separate project from the sidebar to access its files; this will not reconnect this project."),
+                        .child("Project files and seat tools are unavailable. Hull cannot attach a folder to this existing project."),
                 ),
         )
         .into_any_element()
