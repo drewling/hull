@@ -2,7 +2,7 @@ use super::*;
 use futures_util::stream;
 use hull_core::{
     AttemptRouteSnapshot, ContentBlock, Message, Role, RunContext, Timestamp, TodoItem, TodoItemId,
-    TodoStatus, TokenUsage,
+    TodoStatus, TokenUsage, ToolCall, ToolOutcome, ToolResult,
 };
 use hull_providers::{ProviderError, ProviderFuture, ProviderRequest, ProviderStream};
 use std::{
@@ -41,6 +41,11 @@ struct LargeOutputTool {
 
 struct ManualSummaryProvider {
     calls: Arc<AtomicUsize>,
+}
+
+struct LegacyRetryCompactionProvider {
+    calls: Arc<AtomicUsize>,
+    observed_requests: Arc<Mutex<Vec<Vec<Message>>>>,
 }
 
 impl CountingCompactionProvider {
@@ -204,6 +209,83 @@ impl Provider for ManualSummaryProvider {
                 Ok(ProviderEvent::TextDelta(
                     "Retain the user's goal, key decision, and next action.".to_owned(),
                 )),
+                Ok(ProviderEvent::Completed),
+            ])) as ProviderStream)
+        })
+    }
+}
+
+impl Provider for LegacyRetryCompactionProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming].into_iter().collect()
+    }
+
+    fn count_input_tokens(
+        &self,
+        request: ProviderRequest,
+        cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
+        Box::pin(async move {
+            if cancellation.is_cancelled() {
+                return Err(ProviderError::Cancelled);
+            }
+            let characters = request
+                .messages()
+                .iter()
+                .flat_map(Message::content)
+                .map(|block| match block {
+                    ContentBlock::Text { text } => text.chars().count(),
+                    ContentBlock::ToolCall(call) => call.arguments().to_string().chars().count(),
+                    ContentBlock::ToolResult(result) => match result.outcome() {
+                        ToolOutcome::Success { content } => content
+                            .iter()
+                            .map(|part| match part {
+                                ContentBlock::Text { text } => text.chars().count(),
+                                _ => 32,
+                            })
+                            .sum(),
+                        _ => 32,
+                    },
+                    ContentBlock::Image { .. } => 32,
+                })
+                .sum::<usize>();
+            Ok(u32::try_from(characters).unwrap_or(u32::MAX))
+        })
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let calls = self.calls.clone();
+        let observed_requests = self.observed_requests.clone();
+        let messages = request.messages().to_vec();
+        Box::pin(async move {
+            if cancellation.is_cancelled() {
+                return Err(ProviderError::Cancelled);
+            }
+            observed_requests.lock().unwrap().push(messages.clone());
+            calls.fetch_add(1, Ordering::SeqCst);
+            let is_summary = messages.iter().any(|message| {
+                message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text } if text.contains("Summarize the supplied conversation"))
+                })
+            });
+            let answer = if is_summary {
+                "Objective: continue the interrupted work. Decisions: preserve source history. Done: earlier calls. In progress: retry. Blockers: none. Next steps: answer. Relevant files: none."
+            } else {
+                "retry completed after legacy-call projection"
+            };
+            Ok(Box::pin(stream::iter(vec![
+                Ok(ProviderEvent::TextDelta(answer.to_owned())),
+                Ok(ProviderEvent::Usage(TokenUsage {
+                    input: 7,
+                    output: 3,
+                    cache_read: Some(0),
+                    cache_write: Some(0),
+                    cache_write_details: None,
+                })),
                 Ok(ProviderEvent::Completed),
             ])) as ProviderStream)
         })
@@ -527,6 +609,221 @@ async fn seed_interrupted_compaction_run_with_history(
     drop(operation);
     runtime.reconcile_startup(project, 100).await.unwrap();
     run
+}
+
+struct LegacyRetryCompactionFixture {
+    run: RunId,
+    completed_call: ToolCall,
+    unresolved_call: ToolCall,
+    source_snapshot: hull_store::ContextTranscriptSnapshot,
+}
+
+async fn seed_legacy_retry_compaction_fixture(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+) -> LegacyRetryCompactionFixture {
+    let completed_call = ToolCall::new(
+        hull_core::ToolCallId::new(),
+        "web_search",
+        serde_json::json!({"query": "completed before interruption"}),
+    )
+    .unwrap();
+    let unresolved_call = ToolCall::new(
+        hull_core::ToolCallId::new(),
+        "web_fetch",
+        serde_json::json!({"url": "https://example.invalid/uncertain"}),
+    )
+    .unwrap();
+    let completed_result = ToolResult::new(
+        completed_call.id(),
+        hull_core::EffectId::new(),
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "durable completed search result".into(),
+            }],
+        },
+    );
+    let mut retained_history = vec![
+        Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![
+                ContentBlock::ToolCall(completed_call.clone()),
+                ContentBlock::ToolCall(unresolved_call.clone()),
+            ],
+        ),
+        Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(completed_result)],
+        ),
+    ];
+    retained_history.extend((0..18).map(|index| {
+        Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: format!("retained source block {index}: {}", "x".repeat(800)),
+            }],
+        )
+    }));
+    let run = seed_interrupted_compaction_run_with_history(
+        runtime,
+        project,
+        seat,
+        task,
+        retained_history,
+        false,
+    )
+    .await;
+    let source_snapshot = runtime
+        .store_call(move |store| store.context_transcript_snapshot(run))
+        .await
+        .unwrap();
+
+    LegacyRetryCompactionFixture {
+        run,
+        completed_call,
+        unresolved_call,
+        source_snapshot,
+    }
+}
+
+fn assert_legacy_retry_provider_projection(
+    requests: &[Vec<Message>],
+    fixture: &LegacyRetryCompactionFixture,
+) {
+    let completed_call_id = fixture.completed_call.id().to_string();
+    let unresolved_call_id = fixture.unresolved_call.id().to_string();
+    assert!(
+        requests.iter().any(|request| {
+            request.iter().any(|message| {
+                message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text } if text.contains("Summarize the supplied conversation"))
+                })
+            })
+        }),
+        "the compaction summary is generated from the interrupted run"
+    );
+    assert!(
+        requests.iter().any(|request| {
+            request
+                .iter()
+                .flat_map(Message::content)
+                .any(|block| match block {
+                    ContentBlock::ToolCall(call) => call.id() == fixture.completed_call.id(),
+                    ContentBlock::Text { text } => text.contains(completed_call_id.as_str()),
+                    _ => false,
+                })
+        }),
+        "completed legacy calls remain eligible for provider context"
+    );
+    assert!(
+        requests.iter().all(|request| {
+            request
+                .iter()
+                .flat_map(Message::content)
+                .all(|block| match block {
+                    ContentBlock::ToolCall(call) => call.id() != fixture.unresolved_call.id(),
+                    ContentBlock::Text { text } => !text.contains(unresolved_call_id.as_str()),
+                    _ => true,
+                })
+        }),
+        "the uncertain legacy call is not replayed to the provider during retry or compaction"
+    );
+    assert!(
+        requests.iter().any(|request| {
+            let is_summary = request.iter().any(|message| {
+                message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text } if text.contains("Summarize the supplied conversation"))
+                })
+            });
+            !is_summary
+                && request.iter().any(|message| {
+                    message.role() == Role::System
+                        && message.content().iter().any(|block| {
+                            matches!(block, ContentBlock::Text { text } if text.contains("outcome may be unknown"))
+                        })
+                })
+        }),
+        "the final retry receives the uncertainty notice after compaction"
+    );
+}
+
+#[tokio::test]
+async fn interrupted_retry_projects_legacy_calls_without_rewriting_checkpoint_source() {
+    let root = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed_requests = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(LegacyRetryCompactionProvider {
+            calls: calls.clone(),
+            observed_requests: observed_requests.clone(),
+        }),
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    let fixture = seed_legacy_retry_compaction_fixture(&runtime, project, seat, task).await;
+
+    runtime
+        .submit(RuntimeCommand::RetryInterrupted {
+            command_id: CommandId::new(),
+            project,
+            run: fixture.run,
+            attempt: AttemptId::new(),
+            messages: vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "continue without replaying the uncertain fetch".into(),
+                }],
+            )],
+            max_output_tokens: Some(1024),
+        })
+        .await
+        .unwrap();
+
+    assert!(
+        calls.load(Ordering::SeqCst) >= 2,
+        "the large interrupted history must be summarized before the retry answer"
+    );
+    assert_legacy_retry_provider_projection(&observed_requests.lock().unwrap(), &fixture);
+
+    let durable_history = runtime.load_transcript_history(fixture.run).await.unwrap();
+    assert!(
+        durable_history.iter().any(|message| {
+            message.content().iter().any(|block| {
+            matches!(block, ContentBlock::ToolCall(call) if call.id() == fixture.unresolved_call.id())
+        })
+        }),
+        "retry must preserve the unresolved call in durable transcript history"
+    );
+    assert!(durable_history.iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::ToolResult(result) if result.call_id() == fixture.completed_call.id())
+        })
+    }), "the completed legacy result remains durable");
+
+    let admissions = runtime
+        .store_call(move |store| store.context_checkpoint_admissions(project, seat))
+        .await
+        .unwrap();
+    assert_eq!(admissions.len(), 1, "compaction crosses Store admission");
+    assert_eq!(
+        admissions[0].source_transcript_fingerprint, fixture.source_snapshot.fingerprint,
+        "checkpoint admission is anchored to the full pre-retry transcript, including the unresolved call"
+    );
+    assert_eq!(
+        admissions[0].source_high_water, fixture.source_snapshot.high_water,
+        "checkpoint admission retains the authoritative transcript high-water mark"
+    );
+
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
