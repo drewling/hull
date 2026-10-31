@@ -5,6 +5,8 @@
 //! seat whose task has a committed transcript. Nothing is faked in the app: every row comes from
 //! the Store through the Runtime, the same path a real workspace uses.
 
+#[path = "capture_seed/loop_stop_retry.rs"]
+mod loop_stop_retry;
 #[path = "capture_seed/recently_done.rs"]
 mod recently_done;
 
@@ -71,6 +73,7 @@ enum CaptureFixture {
     RevokedLead,
     RecentlyDone,
     PortableProject,
+    LoopStopRetry,
 }
 
 struct CaptureProvider(AtomicUsize);
@@ -282,6 +285,10 @@ fn parse_args(
             CaptureFixture::PortableProject,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
+        Some("--loop-stop-retry-fixture") => (
+            CaptureFixture::LoopStopRetry,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some(value) if value.starts_with('-') => return Err(()),
         Some(_) | None => (CaptureFixture::Standard, PathBuf::from(first)),
     };
@@ -293,7 +300,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture|--resolve-block-fixture|--sidebar-fixture|--revoked-lead-fixture|--recently-done-fixture|--portable-project-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture|--resolve-block-fixture|--sidebar-fixture|--revoked-lead-fixture|--recently-done-fixture|--portable-project-fixture|--loop-stop-retry-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -301,6 +308,9 @@ async fn seed(
     root: &std::path::Path,
     fixture: CaptureFixture,
 ) -> Result<String, Box<dyn std::error::Error>> {
+    if fixture == CaptureFixture::LoopStopRetry {
+        return loop_stop_retry::seed(root).await;
+    }
     if fixture == CaptureFixture::PortableProject {
         return seed_portable_project(root).await;
     }
