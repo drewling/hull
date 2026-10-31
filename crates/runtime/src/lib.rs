@@ -566,6 +566,7 @@ struct ActiveRun {
     terminal_persisted: Arc<AtomicBool>,
     provider_stopped: Arc<AtomicBool>,
     provider_stopped_notify: Arc<Notify>,
+    cancel_waiters: Arc<AtomicUsize>,
     finalization: Arc<AsyncMutex<()>>,
     operation: crate::project_operation::ProjectOperationOwner,
 }
@@ -589,6 +590,7 @@ struct ActiveRunGuard {
     run: RunId,
     provider_stopped: Arc<AtomicBool>,
     provider_stopped_notify: Arc<Notify>,
+    cancel_waiters: Arc<AtomicUsize>,
 }
 
 struct LeaseHeartbeat {
@@ -624,7 +626,9 @@ impl Drop for ActiveRunGuard {
     fn drop(&mut self) {
         self.provider_stopped.store(true, Ordering::Release);
         self.provider_stopped_notify.notify_waiters();
-        if let Ok(mut active) = self.inner.active.lock() {
+        if let Ok(mut active) = self.inner.active.lock()
+            && self.cancel_waiters.load(Ordering::Acquire) == 0
+        {
             active.remove(&self.run);
         }
         self.inner.changed.notify_one();
@@ -686,6 +690,13 @@ struct RuntimeInner {
     wake_after_claim_hook: Mutex<Option<WakeAfterClaimHook>>,
     #[cfg(test)]
     cli_task_created_hook: Mutex<Option<CliTaskCreatedHook>>,
+    #[cfg(test)]
+    cancel_after_provider_stop_hook: Mutex<
+        Option<(
+            tokio::sync::oneshot::Sender<()>,
+            tokio::sync::oneshot::Receiver<()>,
+        )>,
+    >,
 }
 
 #[cfg(test)]
@@ -2222,6 +2233,7 @@ impl Runtime {
                                 terminal_persisted: active_run.terminal_persisted.clone(),
                                 provider_stopped: active_run.provider_stopped.clone(),
                                 provider_stopped_notify: active_run.provider_stopped_notify.clone(),
+                                cancel_waiters: active_run.cancel_waiters.clone(),
                                 finalization: active_run.finalization.clone(),
                                 operation: operation_owner.clone(),
                             };

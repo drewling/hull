@@ -3231,10 +3231,17 @@ async fn public_cancel_persists_cancelled_run_and_unknown_usage() {
             .await
             .unwrap()
     };
-    let (first_receipt, second_receipt) =
-        tokio::join!(cancel(runtime.clone()), cancel(runtime.clone()),);
-    assert_eq!(first_receipt, second_receipt);
-    assert!(stream_dropped.load(Ordering::SeqCst));
+    let (reached_tx, reached_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    *runtime
+        .inner
+        .cancel_after_provider_stop_hook
+        .lock()
+        .unwrap() = Some((reached_tx, release_rx));
+    let first_cancel = tokio::spawn(cancel(runtime.clone()));
+    reached_rx
+        .await
+        .expect("first Stop should pause after provider teardown");
     let generation_result = generation.await.unwrap();
     assert!(
         matches!(
@@ -3242,6 +3249,25 @@ async fn public_cancel_persists_cancelled_run_and_unknown_usage() {
             Err(RuntimeError::Provider(ProviderError::Cancelled))
         ),
         "generation result: {generation_result:?}"
+    );
+    assert!(
+        runtime.inner.active.lock().unwrap().contains_key(&run),
+        "the active snapshot must remain available while a Stop caller is still returning"
+    );
+    let second_receipt = cancel(runtime.clone()).await;
+    assert!(
+        !first_cancel.is_finished(),
+        "the first Stop should still be held at the controlled post-provider gate"
+    );
+    release_tx
+        .send(())
+        .expect("first Stop should still own its release gate");
+    let first_receipt = first_cancel.await.unwrap();
+    assert_eq!(first_receipt, second_receipt);
+    assert!(stream_dropped.load(Ordering::SeqCst));
+    assert!(
+        !runtime.inner.active.lock().unwrap().contains_key(&run),
+        "the active snapshot should be removed after the final Stop caller returns"
     );
     let events = runtime
         .events_after(project, EventCursor::ZERO)
