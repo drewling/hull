@@ -110,7 +110,8 @@ async fn presence_commands_brief_work_created_during_away_without_provider_work(
         .unwrap();
     assert!(!initial.status.success());
     assert!(
-        String::from_utf8_lossy(&initial.stderr).contains("run `hull presence set away` first")
+        String::from_utf8_lossy(&initial.stderr)
+            .contains("No completed Away interval is available for a briefing yet")
     );
 
     let away = set_presence(root.path(), "away");
@@ -148,6 +149,21 @@ async fn presence_commands_brief_work_created_during_away_without_provider_work(
     let present = set_presence(root.path(), "present");
     assert_eq!(present["policy"]["mode"], "present");
     assert!(present["policy"]["active_interval"].is_null());
+
+    let returned_briefing = command(root.path())
+        .args(["briefing", "--json"])
+        .output()
+        .unwrap();
+    let returned_briefing: Value = serde_json::from_str(succeeded(&returned_briefing)).unwrap();
+    assert_eq!(returned_briefing["interval"], interval);
+    assert_eq!(returned_briefing["page_limit"], 100);
+    let waiting = returned_briefing["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["task"] == tasks[0].to_string())
+        .expect("the latest returned Away interval remains available in the briefing");
+    assert_eq!(waiting["kind"], "waiting");
 }
 
 #[tokio::test]
@@ -201,6 +217,15 @@ async fn briefing_cli_continues_pages_and_rejects_invalid_or_foreign_cursors() {
     set_presence(root.path(), "present");
     let next_away = set_presence(root.path(), "away");
     assert_ne!(next_away["policy"]["active_interval"], interval);
+    let active_briefing = command(root.path())
+        .args(["briefing", "--json"])
+        .output()
+        .unwrap();
+    let active_briefing: Value = serde_json::from_str(succeeded(&active_briefing)).unwrap();
+    assert_eq!(
+        active_briefing["interval"],
+        next_away["policy"]["active_interval"]
+    );
     let foreign_cursor = command(root.path())
         .args(["briefing", "--json", "--cursor", cursor.as_encoded()])
         .output()
