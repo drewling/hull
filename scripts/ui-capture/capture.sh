@@ -147,17 +147,36 @@ fi
 if ! FRONT_INFO=$(lsappinfo info -only name "$FRONT_ASN" 2>/dev/null); then
   echo "could not read front application state; refusing to launch" >&2; exit 3
 fi
-if ! FRONT_NAME=$(printf '%s\n' "$FRONT_INFO" | awk '
-  {
-    if (NR != 1 || $0 !~ /^"LSDisplayName"="[^"]+"$/) exit 1
-    name = $0
-    sub(/^"LSDisplayName"="/, "", name)
-    sub(/"$/, "", name)
-    if (name == "") exit 1
+if ! FRONT_NAME=$(printf '%s\n' "$FRONT_INFO" | awk -v expected_asn="$FRONT_ASN" '
+  function reject() {
+    invalid = 1
+    exit 1
+  }
+  NR == 1 {
+    header = $0
+    sub(/[ \t]+$/, "", header)
+    if (substr(header, 1, 1) != "\"") reject()
+    close_quote = index(substr(header, 2), "\" ASN:")
+    if (close_quote <= 1) reject()
+    close_quote++
+    name = substr(header, 2, close_quote - 2)
+    if (name == "" || index(name, "\"") || name ~ /[[:cntrl:]]/) reject()
+    remainder = substr(header, close_quote + 2)
+    marker = " (in front)"
+    if (length(remainder) <= length(marker) ||
+        substr(remainder, length(remainder) - length(marker) + 1) != marker) reject()
+    reported_asn = substr(remainder, 1, length(remainder) - length(marker))
+    if (reported_asn != expected_asn) reject()
     valid = 1
+    next
+  }
+  {
+    line = $0
+    sub(/[ \t]+$/, "", line)
+    if (line ~ /^"[^"]+" ASN:/) reject()
   }
   END {
-    if (NR != 1 || valid != 1 || name == "") exit 1
+    if (invalid || NR < 1 || valid != 1 || name == "") exit 1
     print name
   }
 '); then
