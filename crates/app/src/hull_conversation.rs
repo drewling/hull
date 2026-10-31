@@ -4,8 +4,8 @@ mod composer;
 mod stream;
 
 use stream::{
-    HistoryAction, ReconcileResult, StreamAction, StreamSnapshot, StreamWake, reconcile_stream,
-    reduce_event, reduce_history, submission_error_needs_reconciliation,
+    HistoryAction, ReconcileResult, StreamAction, StreamDisposition, StreamSnapshot,
+    reconcile_stream, reduce_event, reduce_history, submission_error_needs_reconciliation,
 };
 
 use std::collections::{HashMap, HashSet};
@@ -342,9 +342,9 @@ impl HullConversationView {
         generation: u64,
         event: HostConversationStreamEvent,
         cx: &mut Context<Self>,
-    ) -> StreamWake {
+    ) -> StreamDisposition {
         if self.streaming_command != Some(command) || self.stream_generation != generation {
-            return StreamWake::Continue;
+            return StreamDisposition::Ignored;
         }
         let snapshot = StreamSnapshot {
             command,
@@ -358,23 +358,23 @@ impl HullConversationView {
             self.stream_reconciling.insert(command);
         }
         match action {
-            StreamAction::Ignore => StreamWake::Continue,
+            StreamAction::Ignore => StreamDisposition::Ignored,
             StreamAction::Append(text) => {
                 self.streaming_text.push_str(&text);
                 self.refresh_turn_row(command);
                 cx.notify();
-                StreamWake::Continue
+                StreamDisposition::Applied
             }
             StreamAction::Settle(turn) => {
                 self.accept_settled_turn(command, turn, cx);
                 cx.notify();
-                StreamWake::Settled
+                StreamDisposition::Settled
             }
             StreamAction::Reconcile => {
                 self.streaming_text.clear();
                 self.refresh_turn_row(command);
                 cx.notify();
-                StreamWake::Reconcile
+                StreamDisposition::Reconcile
             }
         }
     }
@@ -1264,7 +1264,7 @@ mod tests {
                         },
                         cx,
                     );
-                    assert!(matches!(disposition, StreamWake::Settled));
+                    assert!(matches!(disposition, StreamDisposition::Settled));
                 });
             });
             window.run_until_parked();
@@ -1365,7 +1365,7 @@ mod tests {
                     },
                     cx,
                 );
-                assert!(matches!(disposition, StreamWake::Settled));
+                assert!(matches!(disposition, StreamDisposition::Settled));
             });
         });
         window.run_until_parked();
@@ -1588,7 +1588,7 @@ mod tests {
                     },
                     cx,
                 );
-                assert!(matches!(disposition, StreamWake::Settled));
+                assert!(matches!(disposition, StreamDisposition::Settled));
             });
         });
         window.run_until_parked();
@@ -1686,7 +1686,7 @@ mod tests {
                     },
                     cx,
                 );
-                assert!(matches!(disposition, StreamWake::Settled));
+                assert!(matches!(disposition, StreamDisposition::Settled));
             });
         });
         window.run_until_parked();
