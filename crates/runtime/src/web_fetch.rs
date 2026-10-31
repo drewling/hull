@@ -623,7 +623,7 @@ fn resolution_error_message(
 ) -> String {
     let original_origin = truncate_utf8(original_origin, MAX_DNS_ORIGIN_CONTEXT_BYTES).0;
     let failed_origin = truncate_utf8(failed_origin, MAX_DNS_ORIGIN_CONTEXT_BYTES).0;
-    let followed = redirects
+    let redirect_context = redirects
         .iter()
         .map(|redirect| {
             format!(
@@ -635,7 +635,7 @@ fn resolution_error_message(
         .collect::<Vec<_>>()
         .join(",");
     let message = format!(
-        "The target address could not be resolved. Original: {original_origin}; followed: {followed}; failed: {failed_origin}."
+        "The target address could not be resolved. Original: {original_origin}; redirects: {redirect_context}; failed: {failed_origin}."
     );
     truncate_utf8(&message, MAX_DNS_ERROR_MESSAGE_BYTES).0
 }
@@ -687,18 +687,18 @@ impl FetchFailure {
         redirects: &[RedirectRecord],
     ) -> Self {
         let mut failure = map_target_error(error);
-        let followed = redirects
+        let redirect_context = redirects
             .iter()
             .map(|redirect| format!("{}>{}", redirect.status, redirect.destination_origin))
             .collect::<Vec<_>>()
             .join(",");
-        let followed = if followed.is_empty() {
+        let redirect_context = if redirect_context.is_empty() {
             String::new()
         } else {
-            format!(" Followed: {followed}.")
+            format!(" Redirects: {redirect_context}.")
         };
         failure.message = format!(
-            "{} Original: {}.{followed} Stopped destination: {}.",
+            "{} Original: {}.{redirect_context} Stopped destination: {}.",
             failure.message,
             redact_url(original),
             redact_url(stopped)
@@ -930,7 +930,7 @@ mod tests {
             super::resolution_error_message(&oversized_origin, &oversized_origin, &redirects);
         assert!(message.len() <= super::MAX_DNS_ERROR_MESSAGE_BYTES);
         assert!(message.contains("Original:"));
-        assert!(message.contains("followed:"));
+        assert!(message.contains("redirects:"));
         assert!(message.contains("failed:"));
         assert_eq!(message.matches("302>").count(), super::MAX_REDIRECTS);
     }
@@ -1272,6 +1272,11 @@ mod tests {
                 .message
                 .contains("Stopped destination: http://article.test:")
         );
+        assert!(error.message.contains(&format!(
+            "Redirects: 302>http://article.test:{}",
+            address.port()
+        )));
+        assert!(!error.message.contains("Followed:"));
         assert!(!error.message.contains("second-secret"));
         assert_eq!(resolver.urls.lock().unwrap().len(), 2);
     }
