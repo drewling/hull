@@ -41,6 +41,27 @@ impl HullConversationController {
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 
+    pub(crate) async fn load_turn_after_store_idle(
+        &self,
+        command_id: CommandId,
+    ) -> Result<Option<HostConversationTurn>, RuntimeError> {
+        let runtime = self.runtime.clone();
+        let guard = self
+            .tracker
+            .as_ref()
+            .map(|tracker| tracker.begin_operation().ok_or(RuntimeError::ShuttingDown))
+            .transpose()?;
+        self.executor
+            .spawn(async move {
+                let _guard: Option<ReadGuard> = guard;
+                runtime
+                    .host_conversation_turn_after_store_idle(command_id)
+                    .await
+            })
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+    }
+
     pub(crate) async fn load_draft(&self) -> Result<HostConversationDraft, RuntimeError> {
         let runtime = self.runtime.clone();
         self.executor
