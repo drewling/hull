@@ -102,14 +102,6 @@ pub(super) fn reduce_history(result: Result<Option<HostConversationTurn>, ()>) -
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum StreamDisposition {
-    Ignored,
-    Applied,
-    Reconcile,
-    Settled,
-}
-
-#[derive(Clone, Copy)]
 pub(super) enum ReconcileResult {
     Pending,
     Settled,
@@ -136,18 +128,10 @@ impl HullConversationView {
                 let wake = tokio::select! {
                     event = events.recv(), if !receiver_closed => match event {
                         Ok(event) if event.command_id == command => {
-                            let disposition = this
-                                .update(cx, |this, cx| {
-                                    this.apply_stream_event(command, generation, event, cx)
-                                })
-                                .unwrap_or(StreamDisposition::Ignored);
-                            match disposition {
-                                StreamDisposition::Settled => StreamWake::Settled,
-                                StreamDisposition::Reconcile => StreamWake::Reconcile,
-                                StreamDisposition::Ignored | StreamDisposition::Applied => {
-                                    StreamWake::Continue
-                                }
-                            }
+                            this.update(cx, |this, cx| {
+                                this.apply_stream_event(command, generation, event, cx)
+                            })
+                            .unwrap_or(StreamWake::Continue)
                         }
                         Ok(_) => StreamWake::Continue,
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
@@ -187,7 +171,7 @@ impl HullConversationView {
 }
 
 #[derive(Clone, Copy)]
-enum StreamWake {
+pub(super) enum StreamWake {
     Continue,
     Reconcile,
     Settled,
