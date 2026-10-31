@@ -25,7 +25,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::super::{RuntimeProjectData, WorkStartPlan};
+use super::super::{RuntimeHostData, RuntimeProjectData, WorkStartPlan};
 
 pub(super) struct StartProofProvider {
     requested: Arc<std::sync::Mutex<Option<String>>>,
@@ -153,13 +153,16 @@ impl ComposerStartFixture {
                 has_credential_metadata: true,
             }],
         };
-        let mut data = RuntimeProjectData::for_test(
-            runtime.clone(),
-            executor.handle().clone(),
+        let data = RuntimeProjectData {
+            host: RuntimeHostData::for_test(
+                runtime.clone(),
+                executor.handle().clone(),
+                project,
+                route_settings,
+            ),
             project,
-            "Start proof",
-        );
-        data.route_settings = route_settings;
+            project_name: "Start proof".into(),
+        };
         Self {
             root,
             executor,

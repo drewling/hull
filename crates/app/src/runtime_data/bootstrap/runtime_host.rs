@@ -291,7 +291,11 @@ fn recover_selected_project(
         return;
     };
     let project = *project;
-    tokio.block_on(reconcile_selected_project(runtime, project_contexts, project));
+    tokio.block_on(reconcile_selected_project(
+        runtime,
+        project_contexts,
+        project,
+    ));
 }
 
 pub(super) async fn reconcile_selected_project(

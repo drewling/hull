@@ -911,14 +911,7 @@ fn needs_you_sidebar_row(
                                 .flex()
                                 .items_center()
                                 .gap(px(spacing::SM))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_left()
-                                        .child(title),
-                                )
+                                .child(div().flex_1().min_w_0().truncate().text_left().child(title))
                                 .child(
                                     div()
                                         .flex_shrink_0()
