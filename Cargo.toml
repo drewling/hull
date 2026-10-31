@@ -39,7 +39,6 @@ grep-searcher = "=0.1.17"
 ignore = "=0.4.33"
 getrandom = { version = "=0.4.3", features = ["std"] }
 httpdate = "=1.0.3"
-html2md-rs = "=0.10.2"
 jiff = { version = "=0.2.38", default-features = false, features = ["std", "serde", "tzdb-bundle-always"] }
 jiff-tzdb = { version = "=0.1.9", default-features = false }
 libc = "=0.2.191"
