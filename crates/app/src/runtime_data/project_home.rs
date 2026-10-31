@@ -78,6 +78,19 @@ impl RuntimeProjectData {
     }
 
     pub async fn retry_project_root_recovery(&self) -> ProjectRootRecoveryOutcome {
+        #[cfg(test)]
+        {
+            let gate = self
+                .root_recovery_test_gate
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            if let Some((started, release)) = gate {
+                let _ = started.send(());
+                let _ = release.await;
+            }
+        }
+
         let Some(guard) = self.tracker.begin_operation() else {
             return ProjectRootRecoveryOutcome::CouldNotCheck;
         };

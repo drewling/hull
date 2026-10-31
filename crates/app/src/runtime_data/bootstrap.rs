@@ -469,6 +469,8 @@ pub struct RuntimeProjectData {
     host: RuntimeHostData,
     project: ProjectId,
     project_name: String,
+    #[cfg(test)]
+    root_recovery_test_gate: Arc<Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>>,
 }
 
 impl std::ops::Deref for RuntimeProjectData {
@@ -517,6 +519,7 @@ impl RuntimeProjectData {
             ),
             project,
             project_name: project_name.into(),
+            root_recovery_test_gate: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -542,7 +545,20 @@ impl RuntimeProjectData {
             host,
             project,
             project_name: project_name.into(),
+            root_recovery_test_gate: Arc::new(Mutex::new(None)),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_root_recovery_for_test(
+        &self,
+        started: oneshot::Sender<()>,
+        release: oneshot::Receiver<()>,
+    ) {
+        *self
+            .root_recovery_test_gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((started, release));
     }
 
     pub fn project(&self) -> ProjectId {
@@ -1116,6 +1132,8 @@ impl RuntimeHostData {
             host: self.clone(),
             project,
             project_name: project_name.into(),
+            #[cfg(test)]
+            root_recovery_test_gate: Arc::new(Mutex::new(None)),
         }
     }
 

@@ -55,7 +55,9 @@ fn delayed_root_recovery_does_not_restore_focus_after_navigation_away_and_back(
     test_cx.executor().allow_parking();
     test_cx.update(gpui_kit::init);
     let temp = tempfile::tempdir().expect("test project directory");
+    let data_dir = temp.path().join("data");
     let project_root = temp.path().join("project-root");
+    std::fs::create_dir_all(&data_dir).expect("data directory exists");
     std::fs::create_dir_all(&project_root).expect("project root exists");
     let runtime = Runtime::new(
         Store::open(temp.path().join("store.sqlite")).expect("test Store opens"),
@@ -77,13 +79,19 @@ fn delayed_root_recovery_does_not_restore_focus_after_navigation_away_and_back(
             root: Some(project_root),
         }))
         .expect("test project is created");
-    let runtime_data = RuntimeProjectData::for_test(
+    let runtime_data = RuntimeProjectData::for_test_with_data_dir(
         runtime,
         executor.handle().clone(),
         project,
         "Project Home focus test",
+        data_dir,
     );
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
+    let retry_runtime_data = runtime_data.clone();
+    let (recovery_started_tx, recovery_started_rx) = tokio::sync::oneshot::channel();
+    let (release_recovery_tx, release_recovery_rx) = tokio::sync::oneshot::channel();
+    runtime_data.hold_root_recovery_for_test(recovery_started_tx, release_recovery_rx);
+    let selection = ProjectSelection::new(project, CommandId::new());
+    let (harness, window) = test_cx.add_window_view(move |window, cx| {
         let shell = cx.new(|cx| {
             super::AppShell::new(
                 window,
@@ -98,24 +106,22 @@ fn delayed_root_recovery_does_not_restore_focus_after_navigation_away_and_back(
                 },
             )
         });
-        PaletteActivationHarness { shell }
-    });
-
-    let (project, selection, generation) = window.update(|_, cx| {
-        let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| {
-            let selection = ProjectSelection::new(project, CommandId::new());
-            shell.project_home = Some(crate::project_home::ProjectHomeModel::new(
-                selection,
-                "Project Home focus test",
-            ));
-            let home = shell.project_home.as_mut().expect("Project Home model");
+            shell.runtime_data = Some(retry_runtime_data);
+            let mut home =
+                crate::project_home::ProjectHomeModel::new(selection, "Project Home focus test");
             home.root_recovery_issue =
                 Some(crate::shell::runtime_data::ProjectRecoveryIssue::MissingRoot);
             home.root_recovery_path = Some(std::path::PathBuf::from("/missing/project"));
+            shell.project_home = Some(home);
             shell.set_destination(super::AppDestination::ProjectHome, cx);
-            (project, selection, shell.destination_generation)
-        })
+        });
+        PaletteActivationHarness { shell }
+    });
+
+    let generation = window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.read(cx).destination_generation
     });
 
     window.update(|window, cx| window.draw(cx).clear(cx));
@@ -127,6 +133,13 @@ fn delayed_root_recovery_does_not_restore_focus_after_navigation_away_and_back(
         window
             .focused(cx)
             .expect("retry button receives click focus")
+    });
+
+    executor.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), recovery_started_rx)
+            .await
+            .expect("mounted Retry starts root recovery")
+            .expect("recovery-start signal remains connected");
     });
 
     window.update(|window, cx| {
@@ -150,37 +163,79 @@ fn delayed_root_recovery_does_not_restore_focus_after_navigation_away_and_back(
         });
     });
 
+    let conversation_bounds = window
+        .debug_bounds("sidebar-hull-conversation")
+        .expect("rendered persistent Hull conversation navigation row");
+    window.simulate_click(conversation_bounds.center(), gpui::Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let conversation_focus = window.update(|window, cx| {
+        window
+            .focused(cx)
+            .expect("Hull conversation navigation row receives focus")
+    });
     window.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| {
-            shell.runtime_data = Some(runtime_data);
-            shell.set_destination(super::AppDestination::Inbox, cx);
             shell.set_destination(super::AppDestination::ProjectHome, cx);
         });
         window.draw(cx).clear(cx);
     });
 
-    window.update(|_, cx| {
+    window.update(|window, _| {
+        assert!(
+            conversation_focus.is_focused(window),
+            "the mounted Hull navigation control keeps focus when Project Home returns"
+        );
+    });
+    let _ = release_recovery_tx.send(());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        window.run_until_parked();
+        let recovery_finished = window.update(|_, cx| {
+            harness
+                .read(cx)
+                .shell
+                .read(cx)
+                .project_root_recovery_task
+                .is_none()
+        });
+        if recovery_finished {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "mounted Retry did not finish after its recovery gate was released"
+        );
+        executor.block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        });
+    }
+
+    window.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
-        shell.update(cx, |shell, cx| {
+        shell.update(cx, |shell, _| {
             assert!(
                 !super::project_root_recovery::project_home_recovery_should_restore_focus(
                     shell, project, selection, generation, true,
                 ),
                 "navigation away and back invalidates the Retry route generation"
             );
+            assert!(matches!(
+                shell.destination,
+                super::AppDestination::ProjectHome
+            ));
+            assert_eq!(shell.destination_generation, generation + 2);
             assert!(
+                conversation_focus.is_focused(window),
+                "late recovery must not steal focus from the user's current focus target"
+            );
+            assert_eq!(
                 shell
-                    .finish_project_root_recovery(
-                        crate::shell::runtime_data::ProjectRootRecoveryOutcome::Recovered,
-                        project,
-                        selection,
-                        generation,
-                        true,
-                        cx,
-                    )
-                    .is_none(),
-                "a delayed completion must not return focus after navigation away and back"
+                    .project_home
+                    .as_ref()
+                    .expect("Project Home model remains mounted")
+                    .root_recovery_issue,
+                None
             );
         });
     });
