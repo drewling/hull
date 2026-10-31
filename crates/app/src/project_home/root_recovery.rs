@@ -3,12 +3,20 @@ use super::{
 };
 
 pub(super) fn apply(model: &mut ProjectHomeModel, outcome: &ProjectHomeLoadOutcome) {
-    let observed_root = outcome
+    let observed_roster = outcome
         .roster
         .as_ref()
         .ok()
-        .filter(|roster| roster.project.id == model.project)
-        .and_then(|roster| roster.project.root.clone());
+        .filter(|roster| roster.project.id == model.project);
+    let observed_root = observed_roster.and_then(|roster| roster.project.root.clone());
+    if observed_roster.is_some() {
+        let fallback_is_verified = observed_roster
+            .is_some_and(|roster| roster.project.root.is_none())
+            && outcome.legacy_rootless_fallback_verified;
+        model.legacy_rootless_fallback_path = fallback_is_verified
+            .then(|| outcome.legacy_rootless_fallback_path.clone())
+            .flatten();
+    }
     let folder_health_confirmed = outcome.folder_health_confirmed
         && outcome
             .roster
@@ -26,7 +34,8 @@ pub(super) fn apply(model: &mut ProjectHomeModel, outcome: &ProjectHomeLoadOutco
             model.root_recovery_feedback = ProjectRootRecoveryFeedback::Idle;
         }
         model.root_recovery_issue = Some(issue);
-        model.root_recovery_path.clone_from(&observed_root);
+        model.root_recovery_path =
+            observed_root.or_else(|| outcome.legacy_rootless_fallback_path.clone());
     } else if folder_health_confirmed
         && !matches!(
             model.root_recovery_feedback,

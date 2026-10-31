@@ -152,6 +152,7 @@ pub(crate) struct ProjectHomeModel {
     pub root_recovery_issue: Option<ProjectRecoveryIssue>,
     pub root_recovery_path: Option<PathBuf>,
     pub root_recovery_feedback: ProjectRootRecoveryFeedback,
+    pub legacy_rootless_fallback_path: Option<PathBuf>,
     pub lead_designation: ProjectHomeSection<ProjectLeadDesignation>,
     pub lead_restore: ProjectLeadRestoreState,
     pub seats: ProjectHomeSection<Vec<ProjectHomeSeat>>,
@@ -235,6 +236,7 @@ impl ProjectHomeModel {
             root_recovery_issue: None,
             root_recovery_path: None,
             root_recovery_feedback: ProjectRootRecoveryFeedback::Idle,
+            legacy_rootless_fallback_path: None,
             lead_designation: ProjectHomeSection::Loading,
             lead_restore: ProjectLeadRestoreState::Idle,
             seats: ProjectHomeSection::Loading,
@@ -328,6 +330,10 @@ impl ProjectHomeModel {
     }
 
     pub(crate) fn finish_root_recovery(&mut self, outcome: ProjectRootRecoveryOutcome) {
+        if outcome == ProjectRootRecoveryOutcome::Recovered {
+            self.root_recovery_issue = None;
+            self.root_recovery_path = None;
+        }
         self.root_recovery_feedback = match outcome {
             ProjectRootRecoveryOutcome::Recovered => ProjectRootRecoveryFeedback::Idle,
             ProjectRootRecoveryOutcome::StillMissing => {
@@ -960,6 +966,25 @@ mod tests {
         confirmed.roster = Ok(roster);
         confirmed.folder_health_confirmed = true;
         assert!(home.apply_sections(confirmed, true));
+        assert_eq!(home.root_recovery_issue, None);
+        assert_eq!(home.root_recovery_path, None);
+        assert_eq!(
+            home.root_recovery_feedback,
+            ProjectRootRecoveryFeedback::Idle
+        );
+    }
+
+    #[test]
+    fn confirmed_root_recovery_clears_issue_and_path() {
+        let project = ProjectId::new();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let mut home = ProjectHomeModel::new(selection, "Project");
+        home.root_recovery_issue = Some(ProjectRecoveryIssue::MissingRoot);
+        home.root_recovery_path = Some(std::path::PathBuf::from("/restored/project"));
+        home.root_recovery_feedback = ProjectRootRecoveryFeedback::Checking;
+
+        home.finish_root_recovery(ProjectRootRecoveryOutcome::Recovered);
+
         assert_eq!(home.root_recovery_issue, None);
         assert_eq!(home.root_recovery_path, None);
         assert_eq!(
@@ -1725,6 +1750,8 @@ mod tests {
             recently_done: Err(ProjectLoadError::Busy),
             folder_issue: None,
             folder_health_confirmed: false,
+            legacy_rootless_fallback_path: None,
+            legacy_rootless_fallback_verified: false,
             recovery_issue: None,
             observed_at: hull_core::Timestamp::now(),
         }
