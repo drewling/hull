@@ -2,6 +2,15 @@
 
 Status: active. The five owner-priority items remain in progress until each has evidence in its PR. This slice is not accepted.
 
+## Current state
+
+- Lane 1 instrumentation is in PR #959. After merging current `origin/main` and fixing the review finding, local formatting, script tests, strict Runtime Clippy, and Runtime tests passed; the instrumented sample is recorded below. Rust CI's formatting-only check passed on updated head `73d11afa`; strict Runtime Clippy and tests passed locally through `scripts/cargo-gate`. The PR awaits merge. No comparable baseline median or throughput reduction is established.
+
+## Lane 1: Build throughput
+
+- [x] `scripts/cargo-gate` supports opt-in `HULL_CARGO_GATE_TIMINGS=1` stderr markers for exclusive-lock wait and pre-Cargo prune duration. Default output stays quiet; `flock` and `exec` are preserved. The fake-command test and all 11 `scripts/tests` tests passed with the timing variable unset and with it set to `1` on commit `2b6d33c2`.
+- [ ] Establish comparable ready-to-validated before/after medians. Existing records are different heads or workloads: #925 took 84.994s (Clippy 14.60s, App test-profile compile 55.73s, tests 11.65s); #853 recorded Clippy 12.618s, tests task 21.124s, and a separate debug artifact build 89.991s; #933 recorded Runtime Clippy/tests at 13.6s/124.4s. UI2's 67s ready-to-child-start observation was a non-Cargo probe with one-second start resolution, not instrumented lock wait or validation. The single instrumented after-sample (n=1) ran on commit `2b6d33c2` from 09:11:47Z to 09:13:20Z through `scripts/cargo-gate`: strict Runtime Clippy passed in 6.640s wall time (lock wait 0.000004s, prune preflight 0.035410s); Runtime tests passed in 86.658s wall time (lock wait 0.000003s, prune preflight 0.026699s; Cargo test profile finished in 16.87s). This is not a median, and its head/cache/workload conditions are not comparable to the retained records. No shared median or throughput reduction is claimed.
+
 ## Lane 4: Backend size audit and trim
 
 - [x] Simplify the largest dedicated App Runtime-data adapter (`crates/app/src/runtime_data/bootstrap.rs`) by consolidating its four bounded read paths. Production code is 49 lines shorter. Busy/Closed admission, Runtime/task error mapping, guard-through-join, and project-context readable fallback are unchanged. Strict App Clippy passed. One exact-head full-suite run timed out in a test unchanged by this PR; the cause is unknown. A full exact-head rerun passed 434 tests, 0 failed, 1 ignored. Send and persistence code was not changed. This completes this adapter trim only, not the full Lane 4 audit.
