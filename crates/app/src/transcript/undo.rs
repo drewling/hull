@@ -571,13 +571,18 @@ mod tests {
                 let undo_button_focus = cx.focus_handle().tab_stop(true);
                 TranscriptView::new(data, target, seat, undo_button_focus, window, cx)
             });
-            window.update(|window, cx| {
-                view.update(cx, |view, cx| {
+            window.update(|_, cx| {
+                view.update(cx, |view, _cx| {
                     // Isolate this keyboard dispatch from the asynchronous availability check.
                     view.undo_generation = view.undo_generation.wrapping_add(1);
                     view.undo_task = None;
                     view.undo_phase = UndoPhase::Confirming;
                     view.undo_file_count = Some(1);
+                });
+            });
+            window.update(|window, cx| window.draw(cx).clear(cx));
+            window.update(|window, cx| {
+                view.update(cx, |view, cx| {
                     let focus = if confirm {
                         view.undo_confirm_focus.clone()
                     } else {
@@ -587,7 +592,24 @@ mod tests {
                 });
             });
             window.update(|window, cx| window.draw(cx).clear(cx));
+            let (undo_focused, cancel_focused) = window.update(|window, cx| {
+                let view = view.read(cx);
+                (
+                    view.undo_confirm_focus.is_focused(window),
+                    view.undo_cancel_focus.is_focused(window),
+                )
+            });
+            assert_eq!(
+                undo_focused, confirm,
+                "focus matches the selected Undo action"
+            );
+            assert_eq!(
+                cancel_focused, !confirm,
+                "focus matches the selected Cancel action"
+            );
             window.simulate_keystrokes(key);
+            window.update(|window, cx| window.draw(cx).clear(cx));
+            window.run_until_parked();
 
             let (phase, dispatches) = window.update(|_, cx| {
                 let view = view.read(cx);
