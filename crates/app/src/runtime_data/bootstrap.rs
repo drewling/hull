@@ -66,11 +66,7 @@ use std::{
     collections::HashMap,
     future::Future,
     path::PathBuf,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
-        mpsc,
-    },
+    sync::{Arc, Mutex, mpsc},
 };
 use tokio::{
     runtime::Handle,
@@ -280,6 +276,8 @@ struct Reads {
     accepting: bool,
     active: usize,
     foreground: usize,
+    cancellable: HashMap<u64, CancellationToken>,
+    next_cancellable_id: u64,
 }
 
 enum ReadAdmission {
@@ -291,8 +289,6 @@ enum ReadAdmission {
 pub(super) struct ReadTracker {
     reads: Mutex<Reads>,
     changed: Notify,
-    cancellable: Mutex<HashMap<u64, CancellationToken>>,
-    next_cancellable_id: AtomicU64,
 }
 
 impl ReadTracker {
@@ -302,10 +298,10 @@ impl ReadTracker {
                 accepting: true,
                 active: 0,
                 foreground: 0,
+                cancellable: HashMap::new(),
+                next_cancellable_id: 0,
             }),
             changed: Notify::new(),
-            cancellable: Mutex::new(HashMap::new()),
-            next_cancellable_id: AtomicU64::new(0),
         }
     }
 
@@ -356,12 +352,10 @@ impl ReadTracker {
         if !reads.accepting {
             return None;
         }
+        let id = reads.next_cancellable_id;
+        reads.next_cancellable_id = reads.next_cancellable_id.wrapping_add(1);
         reads.active += 1;
-        let id = self.next_cancellable_id.fetch_add(1, Ordering::Relaxed);
-        self.cancellable
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(id, cancellation);
+        reads.cancellable.insert(id, cancellation);
         Some(ReadGuard {
             tracker: self.clone(),
             foreground: false,
@@ -398,12 +392,7 @@ impl ReadTracker {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reads.accepting = false;
-            self.cancellable
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .values()
-                .cloned()
-                .collect::<Vec<_>>()
+            reads.cancellable.values().cloned().collect::<Vec<_>>()
         };
         for cancellation in cancellations {
             cancellation.cancel();
@@ -442,11 +431,7 @@ impl Drop for ReadGuard {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(id) = self.cancellable_id {
-            self.tracker
-                .cancellable
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .remove(&id);
+            reads.cancellable.remove(&id);
         }
         reads.active -= 1;
         if self.foreground {
