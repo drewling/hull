@@ -16,6 +16,7 @@ pub(in crate::shell) enum AppDestination {
     ProjectHome,
     ProjectScope(Scope),
     Routines,
+    AwayBriefing,
     UserModel,
     Settings,
 }
@@ -52,6 +53,7 @@ impl AppShell {
     }
 
     pub(super) fn set_destination(&mut self, destination: AppDestination, cx: &mut Context<Self>) {
+        self.prepare_away_navigation_change(self.destination, destination);
         if self.destination == AppDestination::HullConversation
             && destination != AppDestination::HullConversation
             && let Some(view) = &self.hull_conversation

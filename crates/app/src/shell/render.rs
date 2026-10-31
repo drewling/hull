@@ -320,6 +320,11 @@ impl AppShell {
                     keyboard_navigation_active: focus.roster,
                     selected_index: self.selected_index,
                     hull_conversation_unread: self.hull_conversation_unread,
+                    away: AwaySidebarSelection {
+                        status: self.away_footer_status(),
+                        busy: self.away_footer_busy(),
+                        briefing_available: self.away_briefing_available(),
+                    },
                     overlay_focus: focus
                         .roster
                         .then(|| (self.rail_index, self.overlay_focus_handle.clone())),
@@ -426,6 +431,11 @@ impl AppShell {
                     keyboard_navigation_active: self.ui.roster.keyboard_navigation_active,
                     selected_index: self.selected_index,
                     hull_conversation_unread: self.hull_conversation_unread,
+                    away: AwaySidebarSelection {
+                        status: self.away_footer_status(),
+                        busy: self.away_footer_busy(),
+                        briefing_available: self.away_briefing_available(),
+                    },
                     overlay_focus: Some((self.rail_index, self.overlay_focus_handle.clone())),
                     destination: self.destination,
                 },
@@ -522,6 +532,9 @@ impl AppShell {
                 .p_6()
                 .child("Connecting to Runtime…")
                 .into_any_element();
+        }
+        if self.destination == AppDestination::AwayBriefing {
+            return self.render_away_content(theme, window, &cx.entity().downgrade(), cx);
         }
         if self.destination == AppDestination::ProjectHome {
             return self.render_project_home_content(theme, window, cx);
