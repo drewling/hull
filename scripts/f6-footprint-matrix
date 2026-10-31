@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+samples="${F6_SAMPLES:-5}"
+idle_after_seconds="${F6_IDLE_AFTER_SECONDS:-10}"
+scratch_root="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
+
+if ! [[ "$samples" =~ ^[0-9]+$ ]] || (( samples < 5 )); then
+    printf 'F6_SAMPLES must be an integer of at least 5\n' >&2
+    exit 2
+fi
+if ! [[ "$idle_after_seconds" =~ ^[0-9]+$ ]] || (( idle_after_seconds < 1 )); then
+    printf 'F6_IDLE_AFTER_SECONDS must be a positive integer\n' >&2
+    exit 2
+fi
+for command in cargo jq shasum; do
+    command -v "$command" >/dev/null 2>&1 || {
+        printf 'Required command is missing: %s\n' "$command" >&2
+        exit 2
+    }
+done
+if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then
+    printf 'Refusing to measure a dirty worktree.\n' >&2
+    exit 2
+fi
+
+source_commit="$(git rev-parse HEAD)"
+source_branch="$(git branch --show-current)"
+target_dir="$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.target_directory')"
+hull_bin="$target_dir/debug/hull"
+runner_bin="$target_dir/debug/examples/f6_footprint"
+run_dir="$scratch_root/hull-footprint-${source_commit:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$run_dir"
+
+{
+    printf 'source_commit=%s\nsource_branch=%s\nworktree_clean=true\n' "$source_commit" "$source_branch"
+    printf 'samples_per_cell=%s\nidle_after_seconds=%s\n' "$samples" "$idle_after_seconds"
+    printf 'macos_version=%s\narchitecture=%s\n' "$(sw_vers -productVersion 2>/dev/null || printf unavailable)" "$(uname -m)"
+    printf 'rustc=%s\ncargo=%s\nbuild_profile=debug\n' "$(rustc --version)" "$(cargo --version)"
+    printf 'mcp=controlled local stdio fixture; no paid or remote provider\n'
+    printf 'host_path=active Runtime facade; idle production hull CLI\n'
+    printf 'limitations=split paths; no desktop UI or launcher; per-key MCP session counts unavailable\n'
+    printf 'build_command=./scripts/cargo-gate cargo build --locked -p hull-runtime --bin hull --example f6_footprint\n'
+    printf 'matrix_command=./scripts/cargo-gate cargo run --locked -p hull-runtime --example f6_footprint -- --measure --samples %s --hull-bin %s --idle-after-seconds %s\n' "$samples" "$hull_bin" "$idle_after_seconds"
+    printf '\nhost_before:\n'
+    uptime
+    pmset -g batt 2>&1 || true
+} > "$run_dir/provenance.txt"
+
+set +e
+./scripts/cargo-gate cargo build --locked -p hull-runtime --bin hull --example f6_footprint \
+    > "$run_dir/build.stdout.log" 2> "$run_dir/build.stderr.log"
+build_status=$?
+set -e
+printf 'build_exit_status=%s\n' "$build_status" >> "$run_dir/provenance.txt"
+if (( build_status != 0 )); then
+    printf 'Build failed. Logs: %s\n' "$run_dir" >&2
+    exit "$build_status"
+fi
+for binary in "$hull_bin" "$runner_bin"; do
+    [[ -x "$binary" ]] || { printf 'Missing executable: %s\n' "$binary" >&2; exit 1; }
+done
+hull_sha256="$(shasum -a 256 "$hull_bin" | awk '{print $1}')"
+runner_sha256="$(shasum -a 256 "$runner_bin" | awk '{print $1}')"
+printf 'hull_binary=%s\nhull_sha256=%s\nrunner_binary=%s\nrunner_sha256=%s\n' \
+    "$hull_bin" "$hull_sha256" "$runner_bin" "$runner_sha256" >> "$run_dir/provenance.txt"
+
+set +e
+./scripts/cargo-gate cargo run --locked -p hull-runtime --example f6_footprint -- \
+    --measure --samples "$samples" --hull-bin "$hull_bin" \
+    --idle-after-seconds "$idle_after_seconds" \
+    > "$run_dir/observations.csv" 2> "$run_dir/runner.stderr.log"
+run_status=$?
+set -e
+hull_sha256_after="$(shasum -a 256 "$hull_bin" | awk '{print $1}')"
+runner_sha256_after="$(shasum -a 256 "$runner_bin" | awk '{print $1}')"
+{
+    printf 'matrix_exit_status=%s\n' "$run_status"
+    printf 'hull_sha256_after=%s\nrunner_sha256_after=%s\n' "$hull_sha256_after" "$runner_sha256_after"
+    printf '\nhost_after:\n'
+    uptime
+    pmset -g batt 2>&1 || true
+} >> "$run_dir/provenance.txt"
+if [[ "$hull_sha256_after" != "$hull_sha256" || "$runner_sha256_after" != "$runner_sha256" ]]; then
+    printf 'Binary hash changed during measurement; do not treat the run as pinned.\n' >&2
+    run_status=1
+fi
+printf 'Artifact directory: %s\n' "$run_dir"
+exit "$run_status"
