@@ -40,6 +40,12 @@ impl ParakeetModelFiles {
         }
     }
 
+    /// Returns whether all required model assets are present as regular files.
+    #[must_use]
+    pub fn assets_present(&self) -> bool {
+        self.validate().is_ok()
+    }
+
     fn validate(&self) -> Result<[String; 4], TranscribeError> {
         let paths = [&self.encoder, &self.decoder, &self.joiner, &self.tokens];
         let mut strings = Vec::with_capacity(paths.len());
