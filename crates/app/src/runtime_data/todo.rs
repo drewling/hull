@@ -61,7 +61,7 @@ mod tests {
         let root: PathBuf = std::env::temp_dir().join(format!("hull-seat-todo-{}", Uuid::now_v7()));
         fs::create_dir_all(&root).unwrap();
         let mut setup_host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
-        let project = setup_host.data().project();
+        let project = super::super::test_support::create_host_project(&setup_host).project();
         setup_host.shutdown_and_join();
         drop(setup_host);
         let seat = SeatId::new();
@@ -185,7 +185,9 @@ mod tests {
         drop(store);
 
         let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host restarts");
-        let data = host.data();
+        let data = host
+            .selected_project_data()
+            .expect("saved project selection");
         assert_eq!(data.project(), project);
         let seat_plan = block_on_without_tokio(data.load_seat_todo_plan(seat))
             .expect("seat view reads the saved plan through Runtime");

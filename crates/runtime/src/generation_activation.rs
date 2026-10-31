@@ -10,7 +10,7 @@ use hull_core::{
     AttemptId, AttemptRouteSnapshot, CommandId, ContentBlock, Message, MessageId, OwnerFence, Role,
     RunContext, RunId, Scope, SeatId, SourceRevision, Timestamp,
 };
-use hull_providers::{ProviderEffort, RouteId};
+use hull_providers::ProviderEffort;
 use hull_store::{CommitReceipt, GenerateAdmission, GeneratePayloadHashV1, OwnerLease};
 use std::sync::Arc;
 use tokio::sync::Mutex as AsyncMutex;
@@ -32,7 +32,6 @@ pub(super) struct GenerationActivation {
     pub(super) max_output_tokens: Option<u32>,
     pub(super) effort: Option<ProviderEffort>,
     pub(super) retry_interrupted: bool,
-    pub(super) route_plan: Option<Vec<(AttemptId, RouteId)>>,
     pub(super) tool_dispatch: ToolDispatchMode,
     pub(super) rewrite_pin: Option<UserModelRewriteDispatchPin>,
     pub(super) seat_message: Option<hull_store::SeatMessageAdmissionInput>,
@@ -75,7 +74,6 @@ async fn activate_prepared(
         input,
         payload_hash: external_payload_hash,
         routes: prepared_routes,
-        route_plan,
         admission,
         lease,
         transcript_history,
@@ -185,7 +183,6 @@ async fn activate_prepared(
         max_output_tokens,
         effort,
         retry_interrupted,
-        route_plan,
         tool_dispatch,
         rewrite_pin,
         seat_message,

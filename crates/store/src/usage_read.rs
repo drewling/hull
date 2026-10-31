@@ -70,19 +70,7 @@ impl Store {
             if after.is_some_and(|cursor| cursor.revision != revision) {
                 return Err(StoreError::StaleUsageCursor);
             }
-            let summary = aggregate_usage(&transaction, project, seat)?;
-            let latest_completed = transaction
-                .query_row(
-                    "SELECT u.payload_json FROM usage_records u JOIN runs r ON r.id=u.run_id
-                     WHERE r.project_id=?1 AND r.owner_seat=?2
-                       AND json_extract(u.payload_json,'$.terminal_reason')='completed'
-                     ORDER BY u.run_id DESC,u.attempt_id DESC,u.report_key DESC LIMIT 1",
-                    params![project.to_string(), seat.to_string()],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()?
-                .map(|payload| serde_json::from_str::<UsageRecord>(&payload))
-                .transpose()?;
+            let (summary, latest_completed) = aggregate_usage(&transaction, project, seat, true)?;
             let mut statement = transaction.prepare(
                 "SELECT u.payload_json FROM usage_records u JOIN runs r ON r.id=u.run_id
                  WHERE r.project_id=?1 AND r.owner_seat=?2

@@ -38,7 +38,8 @@ def dispatch(message):
         properties = {"text": {"type": "string", "pattern": "^fixture.*$"}}
         if os.path.exists(os.environ.get("MCP_SCHEMA_CHANGE", "")):
             properties["changed"] = {"type": "boolean"}
-        tools = [{"name": "echo", "description": "echo text", "inputSchema": {
+        tool_name = os.environ.get("MCP_TOOL_NAME", "echo")
+        tools = [{"name": tool_name, "description": "echo text", "inputSchema": {
             "type": "object", "properties": properties, "required": ["text"]
         }}]
         return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools, "nextCursor": "page-2"}}

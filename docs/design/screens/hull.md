@@ -9,7 +9,7 @@ Build target: [seat-view chat](seat-view.md) without seat chrome. References are
 - Header: "Hull", semibold title. No role, model picker, cost or takeover controls.
 - Chat: centred `CHAT_COLUMN_MAX_WIDTH` (720 px), theme spacing and primary assistant text. User messages have a distinct block treatment.
 - Composer: placeholder "Message Hull", growing height, theme border/radius/padding, small primary Send button. Enter sends; Shift-Enter adds a line. Keep edits made while an earlier reply is pending.
-- Empty state: "Start a conversation with Hull." and at most three quiet ghost prompts that fill the composer without sending. Layout target: the greeting at `TITLE_SIZE`, semibold, centred in the 720 px column, the composer directly under it, and the prompts as 28 px outline chips (not list rows with chevrons) under the composer, as in Claude Code and ChatGPT home. Shipped today is a small muted `META_SIZE` greeting, three chevron rows and the composer pinned far below. Once a first message is sent the composer returns to the bottom. Existing words only. The chat API needs no project. The current App still uses its legacy project-bound bootstrap, so project-free startup is not accepted in this increment. SIMULATED crop: `~/.jcode/scratch/chatempty/chat-empty-annotated.png`.
+- Empty state: "Start a conversation with Hull." and at most three quiet ghost prompts that fill the composer without sending. Layout target: the greeting at `TITLE_SIZE`, semibold, centred in the 720 px column, the composer directly under it, and the prompts as 28 px outline chips (not list rows with chevrons) under the composer, as in Claude Code and ChatGPT home. The chat API needs no project, but the current App still uses its legacy project-bound bootstrap, so project-free startup is not accepted in this increment. Once a first message is sent the composer returns to the bottom. Existing words only. SIMULATED crop: `~/.jcode/scratch/chatempty/chat-empty-annotated.png`.
 - Sidebar: Hull above Inbox, unread dot without a count. Selecting Hull preserves the selected project. Keep the view and draft across navigation, focus composer on first creation only.
 
 ## States
@@ -17,10 +17,12 @@ Build target: [seat-view chat](seat-view.md) without seat chrome. References are
 | State | Current increment |
 |---|---|
 | Loading | Real header and loading text; do not admit sends before history and draft load. |
-| Pending | Spinner and "Waiting for a reply…" only while the real submission is pending. |
-| Completed | Durable answer in primary text. Completion while inactive marks the sidebar unread. |
-| Failed or no provider | Keep input and show an explicit error. Missing configuration points to Settings. No success claim. |
-| Uncertain after interruption | Preserve input, say the reply could not be confirmed and the message was not resent. Never silently redispatch. |
+| Sending | Send becomes Stop in the same slot, size and position; tooltip "Stop (Esc)". The user bubble shows. The muted status says "Waiting for a reply…". |
+| Streaming | Show provisional assistant text as it arrives. Follow the tail only while the user remains at the end; show Follow latest after deliberate scroll-away. |
+| Uncertain outcome | Keep any partial text only as muted “Unconfirmed partial reply,” without Copy. Show “Could not confirm the reply. This message was not resent.” Do not show “Stopped” or suggest retrying the send unless Runtime proves no delivery or effect. |
+| Completed | Replace provisional text with the durable answer. Offer Copy beneath the answer. Show "Copied" for 1.5 seconds after copying. Completion while inactive marks the sidebar unread. |
+| Failed | Keep the draft and any partial text with a clear failure. Do not offer Retry unless Runtime proves the earlier message was not delivered and retry is safe. |
+| Uncertain after interruption | Preserve input and partial reply with "Could not confirm the reply. This message was not resent." No Retry or automatic replay. |
 | History/draft load failed | Error and Retry loading; editor disabled until the saved state is available. |
 
 Unsent drafts and transcript survive the supported restart path. Visual and live-provider acceptance are tracked in Slice 04 progress, not implied by this spec.
@@ -46,7 +48,7 @@ Closest gap to Claude Code Desktop and ChatGPT, which both take images, PDFs and
 
 ## Running turn (spec for the streaming PR)
 
-Annotated crop on real Zeron frames: `~/.jcode/scratch/sbs/chat-running-annotated.png` (streaming-keyboard and attachment-wrap). Hull has no producer yet, so these are targets, not shipped behavior. Existing words only.
+Annotated crop on real Zeron frames: `~/.jcode/scratch/sbs/chat-running-annotated.png` (streaming-keyboard and attachment-wrap). The following remains the target spec, not evidence of full acceptance. This PR adds host-turn streaming; Runtime does not yet expose a confirmed-cancelled state, so the App does not claim "Stopped" after an unconfirmed stop. User-bubble and code-block Copy are not implemented. Existing words only.
 
 | State | Target |
 |---|---|

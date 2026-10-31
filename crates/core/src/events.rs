@@ -396,6 +396,13 @@ pub enum DomainEvent {
         revision: u64,
         reason: CheckpointInvalidationReason,
     },
+    ContextCheckpointAutomaticallyAdmitted {
+        revision: u64,
+        checkpoint_hash: crate::ContentHash,
+        parent_hash: Option<crate::ContentHash>,
+        source_run: RunId,
+        source_attempt: AttemptId,
+    },
     ContextCheckpointManuallyAdmitted {
         revision: u64,
         checkpoint_hash: crate::ContentHash,
