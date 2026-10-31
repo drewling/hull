@@ -8,6 +8,8 @@ use gpui_component::{
 };
 use hull_core::ViewAvailability;
 
+#[cfg(target_os = "macos")]
+use crate::composer_pill::Listener;
 use crate::{
     composer_pill::{
         ComposerFocusMode, ComposerPill, ComposerPillHandlers, ComposerPillProps,
@@ -30,19 +32,13 @@ impl SeatView {
     }
 
     fn composer_handlers(cx: &mut Context<Self>) -> ComposerPillHandlers {
-        ComposerPillHandlers {
-            model_choice: Some(std::rc::Rc::new(cx.listener(
-                |this, target: &hull_core::SeatModelTarget, _, cx| {
-                    this.model_picker
-                        .update(cx, |picker, cx| picker.select(target.clone(), cx));
-                },
-            ))),
-            model_menu_open: Some(std::rc::Rc::new(cx.listener(|this, open: &bool, _, cx| {
-                this.model_picker
-                    .update(cx, |picker, cx| picker.set_open(*open, cx));
-            }))),
-            #[cfg(target_os = "macos")]
-            voice_hold_press: Some(std::rc::Rc::new(cx.listener(|this, _, _, cx| {
+        #[cfg(target_os = "macos")]
+        let hold_to_talk_enabled = cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .is_none_or(|preferences| preferences.hold_to_talk);
+        #[cfg(target_os = "macos")]
+        let voice_hold_press: Option<Listener> = if hold_to_talk_enabled {
+            Some(std::rc::Rc::new(cx.listener(|this, _, _, cx| {
                 if cx
                     .try_global::<crate::voice_preferences::VoicePreferences>()
                     .is_none_or(|preferences| preferences.hold_to_talk)
@@ -68,7 +64,23 @@ impl SeatView {
                     })
                     .detach();
                 }
+            })))
+        } else {
+            None
+        };
+        ComposerPillHandlers {
+            model_choice: Some(std::rc::Rc::new(cx.listener(
+                |this, target: &hull_core::SeatModelTarget, _, cx| {
+                    this.model_picker
+                        .update(cx, |picker, cx| picker.select(target.clone(), cx));
+                },
+            ))),
+            model_menu_open: Some(std::rc::Rc::new(cx.listener(|this, open: &bool, _, cx| {
+                this.model_picker
+                    .update(cx, |picker, cx| picker.set_open(*open, cx));
             }))),
+            #[cfg(target_os = "macos")]
+            voice_hold_press,
             #[cfg(target_os = "macos")]
             voice_hold_release: Some(std::rc::Rc::new(cx.listener(|this, _, _, cx| {
                 if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending {
@@ -406,7 +418,7 @@ impl SeatView {
         let recovery_notice = self.recovery_notice(cx);
         self.sync_recovery_focus(recovery_notice.as_ref(), window, cx);
         let (voice_state, voice_status) = self.voice_presentation(cx);
-        let voice_unavailable = self.voice_model_missing;
+        let voice_unavailable = self.voice_model_availability.is_missing();
         self.model_picker.update(cx, |picker, cx| {
             picker.set_target(self.data.clone(), Some(self.target.seat), cx);
         });

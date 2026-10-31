@@ -283,17 +283,34 @@ impl Runtime {
             }
             let effect_for_dispatch = effect;
             let operation_for_dispatch = operation.clone();
-            self.store_call(move |store| {
-                store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
-                store.mark_effect_dispatched(
-                    CommandId::new(),
-                    effect_for_dispatch,
-                    fence,
-                    &operation_for_dispatch,
-                )
-            })
-            .await
-            .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;
+            let admission = self
+                .store_call(move |store| {
+                    store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
+                    store.mark_effect_dispatched(
+                        CommandId::new(),
+                        effect_for_dispatch,
+                        fence,
+                        &operation_for_dispatch,
+                    )
+                })
+                .await;
+            if admission.is_err() {
+                self.inner.tool_activity.publish_call_event(
+                    context.run,
+                    attempt,
+                    call.id(),
+                    Some(effect),
+                    super::tool_activity::ToolCallActivityStage::AdmissionUncertain,
+                );
+                return Err(RuntimeError::EffectOutcomeUncertain);
+            }
+            self.inner.tool_activity.publish_call_event(
+                context.run,
+                attempt,
+                call.id(),
+                Some(effect),
+                super::tool_activity::ToolCallActivityStage::DispatchAdmitted,
+            );
         }
 
         let activity_guard = if cancellation.is_cancelled() || is_mcp {
@@ -449,8 +466,32 @@ impl Runtime {
                 operation.clone(),
             )
             .await
+        } else if let ToolBackend::ProjectCompleteWork { .. } = &registration.backend {
+            crate::tools::work_outcome::complete_work(
+                self,
+                ToolExecutionContext {
+                    run: context.clone(),
+                    attempt,
+                    effect,
+                },
+                &call,
+                cancellation.clone(),
+                operation.clone(),
+            )
+            .await
         } else if let ToolBackend::ProjectListSeats { project } = &registration.backend {
             team_composition::list_project_seats(self, *project, cancellation.clone()).await
+        } else if let ToolBackend::ProjectReadSeatPlan { project } = &registration.backend {
+            team_composition::read_project_seat_plan(
+                self,
+                *project,
+                context.owner.seat,
+                context.run,
+                context.owner.generation,
+                &call,
+                cancellation.clone(),
+            )
+            .await
         } else if let ToolBackend::ProjectCreateRoutine { .. } = &registration.backend {
             crate::tools::routine::create_routine(
                 self,
@@ -662,7 +703,7 @@ impl Runtime {
                     ));
                 }
                 dispatch_attempted.store(true, Ordering::Release);
-                runtime
+                let admission = runtime
                     .store_call(move |store| {
                         store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
                         store.mark_effect_dispatched(
@@ -672,10 +713,26 @@ impl Runtime {
                             &operation_for_dispatch,
                         )
                     })
-                    .await
-                    .map_err(|_| {
-                        McpError::Broker("Runtime dispatch admission is uncertain".into())
-                    })?;
+                    .await;
+                if admission.is_err() {
+                    runtime.inner.tool_activity.publish_call_event(
+                        run,
+                        attempt,
+                        call_id,
+                        Some(effect),
+                        super::tool_activity::ToolCallActivityStage::AdmissionUncertain,
+                    );
+                    return Err(McpError::Broker(
+                        "Runtime dispatch admission is uncertain".into(),
+                    ));
+                }
+                runtime.inner.tool_activity.publish_call_event(
+                    run,
+                    attempt,
+                    call_id,
+                    Some(effect),
+                    super::tool_activity::ToolCallActivityStage::DispatchAdmitted,
+                );
                 Ok(())
             })
         };
@@ -869,7 +926,9 @@ fn validate_tool_backend(
     | ToolBackend::ProjectSetSeatPod { project }
     | ToolBackend::ProjectDelegateWork { project }
     | ToolBackend::ProjectHandoffWork { project }
+    | ToolBackend::ProjectCompleteWork { project }
     | ToolBackend::ProjectListSeats { project }
+    | ToolBackend::ProjectReadSeatPlan { project }
     | ToolBackend::ProjectCreateRoutine { project } = backend
     {
         return if context.scope.project() == *project {
@@ -917,7 +976,9 @@ fn validate_tool_backend(
         | ToolBackend::ProjectSetSeatPod { .. }
         | ToolBackend::ProjectDelegateWork { .. }
         | ToolBackend::ProjectHandoffWork { .. }
+        | ToolBackend::ProjectCompleteWork { .. }
         | ToolBackend::ProjectListSeats { .. }
+        | ToolBackend::ProjectReadSeatPlan { .. }
         | ToolBackend::ProjectCreateRoutine { .. }
         | ToolBackend::BoundedProcess { .. } => {
             unreachable!("handled above")

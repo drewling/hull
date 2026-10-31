@@ -205,7 +205,7 @@ impl RoutinesView {
                     theme,
                 ));
             }
-            if self.state.next_offset.is_some() {
+            if self.state.next_offset.is_some() && !self.state.error {
                 content = content.child(
                     Button::new("routines-load-more")
                         .label(if self.state.loading {

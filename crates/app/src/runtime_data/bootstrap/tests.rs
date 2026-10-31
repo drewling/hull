@@ -853,8 +853,9 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     let listed = block_on_without_tokio(data.load_projects(0, 10));
     assert_eq!(listed.offset, 0);
     let initial = listed.result.unwrap().projects;
-    assert_eq!(initial.len(), 1);
-    assert_eq!(initial[0].root, None);
+    assert_eq!(initial.len(), 0);
+    assert!(host.selected_project_data().is_none());
+    assert!(!root.join("project-id").exists());
 
     let project = ProjectId::new();
     let command = RuntimeCommand::CreateProject {
@@ -868,7 +869,7 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     let listed: ProjectListLoadOutcome = block_on_without_tokio(data.load_projects(0, 10));
     let projects = listed.result.unwrap().projects;
     let selected_item = projects.iter().find(|item| item.id == project).unwrap();
-    assert_eq!(projects.len(), 2);
+    assert_eq!(projects.len(), 1);
     assert_eq!(
         selected_item.root.as_deref(),
         Some(fs::canonicalize(&workspace).unwrap().as_path())
@@ -889,15 +890,6 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
             .iter()
             .any(|entry| entry.name == command_name)
     );
-    let startup_registry =
-        block_on_without_tokio(data.discover_commands()).expect("rootless startup commands load");
-    assert_eq!(startup_registry.project_root(), None);
-    assert!(
-        !startup_registry
-            .entries()
-            .iter()
-            .any(|entry| entry.name == command_name)
-    );
     let selection = ProjectSelection::new(project, CommandId::new());
     let loaded = block_on_without_tokio(selected.load_project(selection));
     let seats = loaded
@@ -912,6 +904,77 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     host.shutdown_and_join();
     drop(host);
     fs::remove_dir_all(root).expect("database is closed before cleanup");
+}
+
+#[test]
+fn empty_host_preserves_chat_draft_without_creating_a_project() {
+    let root = tempfile::tempdir().expect("isolated host directory");
+    let mut host = RuntimeHost::start_at(root.path().to_path_buf()).expect("empty host starts");
+    assert!(host.selected_project_data().is_none());
+    assert!(!root.path().join("project-id").exists());
+    let data = host.data();
+    let projects = block_on_without_tokio(data.load_projects(0, 10));
+    assert_eq!(projects.result.unwrap().projects.len(), 0);
+    let chat = host.hull_conversation_controller();
+    assert_eq!(block_on_without_tokio(chat.load()).unwrap().len(), 0);
+    block_on_without_tokio(chat.save_draft(1, "Independent host draft".into())).unwrap();
+    drop(chat);
+    drop(data);
+    host.shutdown_and_join();
+    drop(host);
+
+    let mut reopened =
+        RuntimeHost::start_at(root.path().to_path_buf()).expect("host restarts without a project");
+    assert!(reopened.selected_project_data().is_none());
+    let chat = reopened.hull_conversation_controller();
+    assert_eq!(
+        block_on_without_tokio(chat.load_draft()).unwrap().text,
+        "Independent host draft"
+    );
+    let projects = block_on_without_tokio(reopened.data().load_projects(0, 10));
+    assert_eq!(projects.result.unwrap().projects.len(), 0);
+    assert!(!root.path().join("project-id").exists());
+    drop(chat);
+    reopened.shutdown_and_join();
+}
+
+#[test]
+fn broken_project_mcp_leaves_host_chat_available() {
+    let root = tempfile::tempdir().expect("isolated host directory");
+    let mut first = RuntimeHost::start_at(root.path().to_path_buf()).expect("host starts");
+    let project = super::test_support::create_host_project(&first).project();
+    fs::write(root.path().join("test-project/.mcp.json"), "{").unwrap();
+    first.shutdown_and_join();
+    drop(first);
+
+    let mut host = RuntimeHost::start_at(root.path().to_path_buf())
+        .expect("bad project MCP cannot block host startup");
+    let selected = host
+        .selected_project_data()
+        .expect("saved project selection remains available");
+    assert_eq!(selected.project(), project);
+    assert!(
+        block_on_without_tokio(selected.ensure_project_context()).is_err(),
+        "project context fails closed"
+    );
+    let outcome = block_on_without_tokio(
+        selected.load_project_home(ProjectSelection::new(project, CommandId::new())),
+    );
+    assert!(outcome.roster.is_ok(), "Project Home remains readable");
+    assert_eq!(
+        outcome.recovery_issue,
+        Some(super::ProjectRecoveryIssue::ContextUnavailable)
+    );
+
+    let chat = host.hull_conversation_controller();
+    block_on_without_tokio(chat.save_draft(1, "Host still available".into())).unwrap();
+    assert_eq!(
+        block_on_without_tokio(chat.load_draft()).unwrap().text,
+        "Host still available"
+    );
+    drop(chat);
+    drop(selected);
+    host.shutdown_and_join();
 }
 
 #[test]
@@ -974,7 +1037,7 @@ fn shared_read_admission_is_bounded_under_concurrent_callers() {
 fn busy_read_keeps_the_original_selection_token() {
     let root = std::env::temp_dir().join(format!("hull-u2b-busy-{}", Uuid::now_v7()));
     let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
-    let data = host.data();
+    let data = super::test_support::create_host_project(&host);
     let guards: Vec<_> = (0..MAX_ACTIVE_READS)
         .map(|_| match data.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
@@ -1053,7 +1116,7 @@ fn old_project_reads_are_stale_after_switch_and_reselect() {
 fn real_sqlite_snapshot_runs_from_a_non_tokio_executor_and_drains_on_shutdown() {
     let root = std::env::temp_dir().join(format!("hull-u2b-{}", Uuid::now_v7()));
     let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
-    let data = host.data();
+    let data = super::test_support::create_host_project(&host);
     let selection = ProjectSelection::new(data.project(), CommandId::new());
     let loaded = block_on_without_tokio(data.load_project(selection));
     assert!(loaded.result.is_ok());

@@ -20,6 +20,8 @@ use std::{
 };
 use tokio::sync::Notify;
 
+#[path = "tests/away_returned_interval.rs"]
+mod away_returned_interval;
 #[path = "tests/cli_task_input.rs"]
 mod cli_task_input;
 #[path = "tests/context_compaction_runtime.rs"]
@@ -34,6 +36,8 @@ mod generation_routes;
 mod hooks;
 #[path = "tests/lifecycle.rs"]
 mod lifecycle;
+#[path = "tests/loop_stop_retry.rs"]
+mod loop_stop_retry;
 #[path = "tests/process_execution.rs"]
 mod process_execution;
 #[path = "tests/process_policy.rs"]
@@ -66,6 +70,8 @@ mod tool_effects;
 mod usage;
 #[path = "tests/wake_scheduling.rs"]
 mod wake_scheduling;
+#[path = "tests/work_outcome.rs"]
+mod work_outcome;
 
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
@@ -675,8 +681,8 @@ impl Provider for ConfigurableToolProvider {
                 Ok(ProviderEvent::Usage(TokenUsage {
                     input: 5,
                     output: 2,
-                    cache_read: 0,
-                    cache_write: 0,
+                    cache_read: Some(0),
+                    cache_write: Some(0),
                     cache_write_details: None,
                 })),
                 Ok(ProviderEvent::Completed),
@@ -723,8 +729,8 @@ impl Provider for ToolLoopProvider {
                     Ok(ProviderEvent::Usage(TokenUsage {
                         input: 3,
                         output: 1,
-                        cache_read: 0,
-                        cache_write: 0,
+                        cache_read: Some(0),
+                        cache_write: Some(0),
                         cache_write_details: None,
                     })),
                     Ok(ProviderEvent::Completed),
@@ -929,8 +935,8 @@ impl Provider for ScriptedProvider {
                 Ok(ProviderEvent::Usage(TokenUsage {
                     input: 4,
                     output: 2,
-                    cache_read: 0,
-                    cache_write: 0,
+                    cache_read: Some(0),
+                    cache_write: Some(0),
                     cache_write_details: None,
                 })),
                 Ok(ProviderEvent::Completed),
@@ -1067,8 +1073,8 @@ impl Provider for IncompleteProvider {
                 Ok(ProviderEvent::Usage(TokenUsage {
                     input: 7,
                     output: 3,
-                    cache_read: 0,
-                    cache_write: 0,
+                    cache_read: Some(0),
+                    cache_write: Some(0),
                     cache_write_details: None,
                 })),
                 Ok(ProviderEvent::Incomplete),
@@ -2299,6 +2305,84 @@ async fn public_tool_proposal_is_committed_executed_and_returned_before_next_gen
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+async fn next_tool_activity_event(
+    activity: &mut ToolActivitySubscription,
+) -> ToolCallActivityEvent {
+    tokio::time::timeout(Duration::from_secs(2), activity.call_events_mut().recv())
+        .await
+        .expect("tool activity event arrives")
+        .expect("activity feed remains open")
+}
+
+async fn wait_for_tool_activity_phase(
+    activity: &mut ToolActivitySubscription,
+    phase: ToolActivityPhase,
+) {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while activity.snapshot().phase != phase {
+            activity
+                .receiver_mut()
+                .changed()
+                .await
+                .expect("activity producer remains live");
+        }
+    })
+    .await
+    .expect("requested activity phase is published");
+}
+
+async fn assert_activity_replay_is_silent(
+    runtime: &Runtime,
+    activity: &mut ToolActivitySubscription,
+    replay: RuntimeCommand,
+) {
+    runtime
+        .submit(replay)
+        .await
+        .expect("concurrent exact replay returns the admitted receipt");
+    assert_eq!(activity.snapshot().phase, ToolActivityPhase::Active);
+    assert_eq!(activity.snapshot().active_call_count, 1);
+    assert!(matches!(
+        activity.call_events_mut().try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+}
+
+async fn assert_tool_activity_settled(
+    activity: &mut ToolActivitySubscription,
+    call: ToolCallId,
+    effect: Option<EffectId>,
+    after_sequence: u64,
+) {
+    let settled = next_tool_activity_event(activity).await;
+    assert_eq!(
+        settled.stage,
+        ToolCallActivityStage::Settled(ToolCallActivityOutcome::Success)
+    );
+    assert_eq!(settled.call, call);
+    assert_eq!(settled.effect, effect);
+    assert!(settled.sequence > after_sequence);
+}
+
+fn held_echo_tool(started: Arc<Notify>, release: Arc<Notify>) -> ToolRegistration {
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": {"text": {"type": "string"}},
+        "required": ["text"],
+        "additionalProperties": false
+    });
+    ToolRegistration::new(Arc::new(HeldEchoTool {
+        schema: ToolSchema {
+            name: "echo".into(),
+            version: 1,
+            schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema).unwrap()),
+            schema,
+        },
+        started,
+        release,
+    }))
+}
+
 #[tokio::test]
 async fn tool_activity_is_pending_until_authorized_dispatch_and_finishes_with_run() {
     let root = tempfile::tempdir().unwrap();
@@ -2306,22 +2390,7 @@ async fn tool_activity_is_pending_until_authorized_dispatch_and_finishes_with_ru
     let tool_started = Arc::new(Notify::new());
     let release_tool = Arc::new(Notify::new());
     let saw_tool_result = Arc::new(AtomicBool::new(false));
-    let schema_value = serde_json::json!({
-        "type": "object",
-        "properties": {"text": {"type": "string"}},
-        "required": ["text"],
-        "additionalProperties": false
-    });
-    let tool = ToolRegistration::new(Arc::new(HeldEchoTool {
-        schema: ToolSchema {
-            name: "echo".into(),
-            version: 1,
-            schema_hash: ContentHash::sha256(&serde_json::to_vec(&schema_value).unwrap()),
-            schema: schema_value,
-        },
-        started: tool_started.clone(),
-        release: release_tool.clone(),
-    }));
+    let tool = held_echo_tool(tool_started.clone(), release_tool.clone());
     let runtime = test_runtime_with_tools(
         root.path(),
         Arc::new(ToolLoopProvider {
@@ -2362,24 +2431,27 @@ async fn tool_activity_is_pending_until_authorized_dispatch_and_finishes_with_ru
                 .await
         })
     };
+    let proposed = next_tool_activity_event(&mut activity).await;
+    assert_eq!(proposed.stage, ToolCallActivityStage::Proposed);
+    assert_eq!(proposed.run, run);
+    assert_eq!(proposed.attempt, attempt);
+    assert_eq!(proposed.effect, None);
+
     tokio::time::timeout(std::time::Duration::from_secs(2), tool_started.notified())
         .await
         .expect("authorized tool invocation started");
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        while activity.snapshot().phase != ToolActivityPhase::Active {
-            activity
-                .receiver_mut()
-                .changed()
-                .await
-                .expect("activity producer remains live");
-        }
-    })
-    .await
-    .expect("active tool state published");
+    let admitted = next_tool_activity_event(&mut activity).await;
+    assert_eq!(admitted.stage, ToolCallActivityStage::DispatchAdmitted);
+    assert_eq!(admitted.call, proposed.call);
+    assert!(admitted.effect.is_some());
+    assert!(admitted.sequence > proposed.sequence);
+    wait_for_tool_activity_phase(&mut activity, ToolActivityPhase::Active).await;
     assert_eq!(activity.snapshot().active_call_count, 1);
 
-    runtime
-        .submit(generate_command(
+    assert_activity_replay_is_silent(
+        &runtime,
+        &mut activity,
+        generate_command(
             command_id,
             run,
             attempt,
@@ -2389,11 +2461,9 @@ async fn tool_activity_is_pending_until_authorized_dispatch_and_finishes_with_ru
             message_id,
             "run the tool",
             Some(64),
-        ))
-        .await
-        .expect("concurrent exact replay returns the admitted receipt");
-    assert_eq!(activity.snapshot().phase, ToolActivityPhase::Active);
-    assert_eq!(activity.snapshot().active_call_count, 1);
+        ),
+    )
+    .await;
 
     release_tool.notify_one();
     generation
@@ -2402,6 +2472,13 @@ async fn tool_activity_is_pending_until_authorized_dispatch_and_finishes_with_ru
         .expect("generation succeeds");
     assert_eq!(activity.snapshot().phase, ToolActivityPhase::Finished);
     assert_eq!(activity.snapshot().active_call_count, 0);
+    assert_tool_activity_settled(
+        &mut activity,
+        proposed.call,
+        admitted.effect,
+        admitted.sequence,
+    )
+    .await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

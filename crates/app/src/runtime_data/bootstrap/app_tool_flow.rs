@@ -511,7 +511,9 @@ fn app_runtime_host_hook_veto_child_process() {
         uuid::Uuid::parse_str(&fs::read_to_string(data_dir.join("project-id")).unwrap()).unwrap(),
     );
     let mut host = RuntimeHost::start_at(data_dir).unwrap();
-    let data = host.data();
+    let data = host
+        .selected_project_data()
+        .expect("saved hook test project");
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

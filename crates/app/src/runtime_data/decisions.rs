@@ -1,5 +1,7 @@
 //! Decisions use the same bounded Tokio driver as project reads.
-use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
+#[cfg(test)]
+use super::RuntimeProjectData;
+use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
 use crate::decisions::AnswerRejection;
 use hull_core::{
     CommandId, DecisionId, DecisionSnapshot, EventCursor, EvidenceEpisode, EvidenceEpisodeId,
@@ -66,7 +68,7 @@ pub enum ProposalTransitionError {
     Retry(ProjectLoadError),
 }
 
-impl RuntimeProjectData {
+impl RuntimeHostData {
     pub async fn load_proposal_evidence(
         &self,
         model: UserModelId,
@@ -486,7 +488,7 @@ pub(super) mod tests {
     fn routed_question_answer_and_replay_use_public_runtime_and_sqlite() {
         let root = std::env::temp_dir().join(format!("hull-answer-{}", uuid::Uuid::now_v7()));
         let mut host = RuntimeHost::start_at(root.clone()).unwrap();
-        let data = host.data();
+        let data = super::super::test_support::create_host_project(&host);
         let project = data.project();
         let answer = create_routed_question(&data);
         let inbox = block_on_without_tokio(data.load_inbox(
@@ -569,7 +571,7 @@ pub(super) mod tests {
     fn snooze_exclusion_only_removes_decisions_still_waiting() {
         let root = std::env::temp_dir().join(format!("hull-snooze-count-{}", uuid::Uuid::now_v7()));
         let mut host = RuntimeHost::start_at(root.clone()).unwrap();
-        let data = host.data();
+        let data = super::super::test_support::create_host_project(&host);
         let project = data.project();
         let snoozed = create_routed_question(&data);
         let remaining = create_routed_question(&data);
@@ -610,7 +612,7 @@ pub(super) mod tests {
     fn real_sqlite_bridge_runs_without_tokio_on_ui_thread() {
         let root = std::env::temp_dir().join(format!("hull-decisions-{}", uuid::Uuid::now_v7()));
         let mut host = RuntimeHost::start_at(root.clone()).unwrap();
-        let data = host.data();
+        let data = super::super::test_support::create_host_project(&host);
         let projects = vec![data.project()];
         let request = CommandId::new();
         let outcome = block_on_without_tokio(data.load_inbox(
