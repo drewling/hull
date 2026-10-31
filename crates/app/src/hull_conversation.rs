@@ -60,10 +60,10 @@ enum HistoryLoad {
 
 #[derive(Clone, Copy)]
 enum StreamDisposition {
-    Ignored,
-    Applied,
+    Continue,
     Reconcile,
     Settled,
+    Timer,
 }
 
 pub(crate) struct HullConversationView {
@@ -363,58 +363,44 @@ impl HullConversationView {
                 if !stream_is_relevant(&weak, cx, command, generation) {
                     break;
                 }
-                tokio::select! {
+                let disposition = tokio::select! {
                     event = events.recv(), if !receiver_closed => match event {
                         Ok(event) if event.command_id == command => {
-                            let disposition = this
+                            this
                                 .update(cx, |this, cx| {
                                     this.apply_stream_event(command, generation, event, cx)
                                 })
-                                .unwrap_or(StreamDisposition::Ignored);
-                            match disposition {
-                                StreamDisposition::Settled => break,
-                                StreamDisposition::Reconcile => {
-                                    match reconcile_stream(&weak, &controller, command, generation, cx).await {
-                                        ReconcileResult::Settled => break,
-                                        ReconcileResult::Pending | ReconcileResult::Unavailable => {
-                                            backoff = (backoff * 2).min(Duration::from_secs(8));
-                                        }
-                                    }
-                                }
-                                StreamDisposition::Ignored | StreamDisposition::Applied => {}
-                            }
+                                .unwrap_or(StreamDisposition::Continue)
                         }
-                        Ok(_) => {}
+                        Ok(_) => StreamDisposition::Continue,
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                             mark_stream_reconciling(&weak, cx, command, generation);
-                            match reconcile_stream(&weak, &controller, command, generation, cx).await {
-                                ReconcileResult::Settled => break,
-                                ReconcileResult::Pending | ReconcileResult::Unavailable => {
-                                    backoff = (backoff * 2).min(Duration::from_secs(8));
-                                }
-                            }
+                            StreamDisposition::Reconcile
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => {
                             receiver_closed = true;
                             mark_stream_reconciling(&weak, cx, command, generation);
-                            match reconcile_stream(&weak, &controller, command, generation, cx).await {
-                                ReconcileResult::Settled => break,
-                                ReconcileResult::Pending | ReconcileResult::Unavailable => {
-                                    backoff = (backoff * 2).min(Duration::from_secs(8));
-                                }
-                            }
+                            StreamDisposition::Reconcile
                         }
                     },
                     () = tokio::time::sleep(backoff) => {
                         if stream_needs_reconciliation(&weak, cx, command, generation) {
-                            match reconcile_stream(&weak, &controller, command, generation, cx).await {
-                                ReconcileResult::Settled => break,
-                                ReconcileResult::Pending | ReconcileResult::Unavailable => {
-                                    backoff = (backoff * 2).min(Duration::from_secs(8));
-                                }
-                            }
+                            StreamDisposition::Reconcile
                         } else {
-                            backoff = Duration::from_secs(1);
+                            StreamDisposition::Timer
+                        }
+                    }
+                };
+                match disposition {
+                    StreamDisposition::Settled => break,
+                    StreamDisposition::Continue => {}
+                    StreamDisposition::Timer => backoff = Duration::from_secs(1),
+                    StreamDisposition::Reconcile => {
+                        match reconcile_stream(&weak, &controller, command, generation, cx).await {
+                            ReconcileResult::Settled => break,
+                            ReconcileResult::Pending | ReconcileResult::Unavailable => {
+                                backoff = (backoff * 2).min(Duration::from_secs(8));
+                            }
                         }
                     }
                 }
@@ -430,7 +416,7 @@ impl HullConversationView {
         cx: &mut Context<Self>,
     ) -> StreamDisposition {
         if self.streaming_command != Some(command) || self.stream_generation != generation {
-            return StreamDisposition::Ignored;
+            return StreamDisposition::Continue;
         }
         let snapshot = StreamSnapshot {
             command,
@@ -444,12 +430,12 @@ impl HullConversationView {
             self.stream_reconciling.insert(command);
         }
         match action {
-            StreamAction::Ignore => StreamDisposition::Ignored,
+            StreamAction::Ignore => StreamDisposition::Continue,
             StreamAction::Append(text) => {
                 self.streaming_text.push_str(&text);
                 self.refresh_turn_row(command);
                 cx.notify();
-                StreamDisposition::Applied
+                StreamDisposition::Continue
             }
             StreamAction::Settle(turn) => {
                 self.accept_settled_turn(command, turn, cx);
