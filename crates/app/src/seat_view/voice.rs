@@ -176,7 +176,13 @@ impl SeatView {
         let window = self.window_handle;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = data.begin_voice_capture(target, cancellation).await;
+            let result = data
+                .begin_voice_capture(
+                    target,
+                    cancellation,
+                    crate::voice_controls::capture_fixture_active(),
+                )
+                .await;
             match result {
                 Ok(session) => {
                     let accepted = this
@@ -244,20 +250,24 @@ impl SeatView {
         if matches!(self.voice_state, SeatVoiceState::CancellingStart) {
             self.finish_cancelled_voice_start(attempt, cx);
         } else if matches!(self.voice_state, SeatVoiceState::Starting) {
-            self.voice_state = SeatVoiceState::Failed;
-            let model_missing = is_model_missing(error);
-            let start_availability_watch =
-                model_missing && !self.voice_model_availability.is_missing();
-            self.voice_model_availability = if model_missing {
-                VoiceModelAvailability::Missing
+            if error.is_simulated_preview() {
+                self.voice_state = SeatVoiceState::Idle;
             } else {
-                VoiceModelAvailability::Available
-            };
-            self.voice_context = None;
-            self.composer_error = Some(voice_error_message(error));
-            if start_availability_watch {
-                self.watch_for_voice_model(cx);
+                self.voice_state = SeatVoiceState::Failed;
+                let model_missing = is_model_missing(error);
+                let start_availability_watch =
+                    model_missing && !self.voice_model_availability.is_missing();
+                self.voice_model_availability = if model_missing {
+                    VoiceModelAvailability::Missing
+                } else {
+                    VoiceModelAvailability::Available
+                };
+                self.composer_error = Some(voice_error_message(error));
+                if start_availability_watch {
+                    self.watch_for_voice_model(cx);
+                }
             }
+            self.voice_context = None;
         } else {
             return;
         }

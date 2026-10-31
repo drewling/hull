@@ -5,9 +5,16 @@ use std::{future::Future, pin::Pin};
 
 #[derive(Debug)]
 pub(crate) enum VoiceTaskError {
+    SimulatedPreview,
     ExecutorStopped,
     TaskFailed,
     Operation(VoiceOperationError),
+}
+
+impl VoiceTaskError {
+    pub(crate) fn is_simulated_preview(&self) -> bool {
+        matches!(self, Self::SimulatedPreview)
+    }
 }
 
 impl RuntimeProjectData {
@@ -25,7 +32,9 @@ impl RuntimeProjectData {
         &self,
         target: VoiceTarget,
         cancellation: VoiceCancellation,
+        simulated_preview: bool,
     ) -> Result<VoiceSessionId, VoiceTaskError> {
+        ensure_live_capture(simulated_preview)?;
         let runtime = self.runtime.clone();
         self.run_voice_on_executor(Box::pin(async move {
             runtime
@@ -82,5 +91,27 @@ impl RuntimeProjectData {
             })
             .await
             .map_err(|_| VoiceTaskError::TaskFailed)?
+    }
+}
+
+fn ensure_live_capture(simulated_preview: bool) -> Result<(), VoiceTaskError> {
+    if simulated_preview {
+        Err(VoiceTaskError::SimulatedPreview)
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{VoiceTaskError, ensure_live_capture};
+
+    #[test]
+    fn simulated_preview_rejects_capture_before_runtime_dispatch() {
+        assert!(matches!(
+            ensure_live_capture(true),
+            Err(VoiceTaskError::SimulatedPreview)
+        ));
+        assert!(ensure_live_capture(false).is_ok());
     }
 }

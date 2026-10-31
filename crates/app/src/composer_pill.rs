@@ -679,6 +679,7 @@ impl ComposerPill {
         render_voice_controls(&crate::voice_controls::VoiceControlProps {
             id_prefix: &id("voice"),
             state: self.voice_state,
+            simulated_preview: false,
             status: (self.voice_state == VoiceControlState::Recording)
                 .then(|| self.voice_status.clone())
                 .flatten(),
