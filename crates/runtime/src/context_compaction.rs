@@ -10,7 +10,10 @@ use hull_providers::{
     ModelCapabilities, Provider, ProviderEffort, ProviderError, ProviderRequest, Route,
     model_capabilities,
 };
-use hull_store::{ContextCheckpointAdmission, ManualContextCheckpointAdmission, StoreError};
+use hull_store::{
+    ContextCheckpointAdmission, ContextCheckpointDivider, ManualContextCheckpointAdmission,
+    StoreError,
+};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -529,6 +532,23 @@ pub(super) fn prune_old_tool_outputs(messages: &mut [Message]) {
 }
 
 impl Runtime {
+    /// List durable automatic and manual checkpoint dividers for one project seat.
+    ///
+    /// The Store event cursor provides stable chronological ordering across both admission paths.
+    /// This reads admitted events only and does not infer a divider from a checkpoint file.
+    ///
+    /// # Errors
+    /// Returns an error if the seat is not registered in the project or a durable event is
+    /// malformed or unavailable.
+    pub async fn context_checkpoint_dividers(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+    ) -> Result<Vec<ContextCheckpointDivider>, RuntimeError> {
+        self.store_call(move |store| store.context_checkpoint_dividers(project, seat))
+            .await
+    }
+
     /// List validated admitted continuity files for one project seat.
     ///
     /// The returned paths are canonical paths beneath this Runtime's artifact root. This lists
