@@ -1,17 +1,18 @@
 //! Native inbox. Presentation is disposable, every answer goes through Runtime.
 mod detail;
 mod keyboard;
+mod loop_stop_retry;
 pub(crate) mod presentation;
 mod proposal;
 mod proposal_actions;
 mod voice;
 use keyboard::{
-    InboxActionAvailability, InboxChoiceKey, InboxFocusStop, InboxKeyAction, InboxKeyContext,
-    InboxKeyInputState, InboxKeyRoute, InboxKeyRoutingContext, inbox_choice_key, inbox_key_action,
-    inbox_key_route, named_inbox_key_action, proposal_action_is_available,
+    InboxActionAvailability, InboxChoiceKey, InboxFocusStop, InboxKeyAction, InboxKeyInputState,
+    InboxKeyRoute, InboxKeyRoutingContext, inbox_choice_key, inbox_key_route,
+    named_inbox_key_action, proposal_action_is_available,
 };
 #[cfg(test)]
-use keyboard::{InboxTabTarget, inbox_tab_target};
+use keyboard::{InboxKeyContext, inbox_key_action, voice_capture_blocks_key};
 
 pub(crate) fn inbox_editor_tab_bindings() -> [gpui::KeyBinding; 2] {
     keyboard::editor_tab_bindings()
@@ -99,6 +100,8 @@ pub(crate) struct DecisionsView {
     focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,
     choice_focus_handle: FocusHandle,
+    voice_focus_handle: FocusHandle,
+    voice_stop_focus_handle: FocusHandle,
     snooze_undo_focus_handle: FocusHandle,
     confirmation_group_focus: FocusHandle,
     confirmation_cancel_focus: FocusHandle,
@@ -113,8 +116,6 @@ pub(crate) struct DecisionsView {
     window_handle: gpui::AnyWindowHandle,
     inbox_voice: voice::InboxVoice,
     _editor_key_interceptor: Subscription,
-    snooze_undo_focus_subscription: Option<Subscription>,
-    snooze_undo_blur_subscription: Option<Subscription>,
     history: Vec<String>,
     history_for: Option<DecisionId>,
     history_task: Option<Task<()>>,
@@ -126,6 +127,7 @@ pub(crate) struct DecisionsView {
     _editor_subscription: Subscription,
     load_task: Option<Task<()>>,
     answer_task: Option<Task<()>>,
+    loop_stop_retry: loop_stop_retry::LoopStopRetryState,
     proposal_evidence: HashMap<(DecisionId, UserModelProposalId), Vec<EvidenceEpisode>>,
     proposal_evidence_errors: HashMap<(DecisionId, UserModelProposalId), &'static str>,
     proposal_transition: Option<TransitionDecisionProposalInput>,
@@ -191,6 +193,8 @@ impl DecisionsView {
         let window_handle = window.window_handle();
         let row_focus_handle = cx.focus_handle().tab_stop(true);
         let choice_focus_handle = cx.focus_handle().tab_stop(true);
+        let voice_focus_handle = cx.focus_handle();
+        let voice_stop_focus_handle = cx.focus_handle();
         let snooze_undo_focus_handle = cx.focus_handle();
         let confirmation_group_focus = cx.focus_handle();
         let confirmation_cancel_focus = cx.focus_handle();
@@ -233,6 +237,8 @@ impl DecisionsView {
             focus_handle,
             row_focus_handle,
             choice_focus_handle,
+            voice_focus_handle,
+            voice_stop_focus_handle,
             snooze_undo_focus_handle,
             confirmation_group_focus,
             confirmation_cancel_focus,
@@ -247,8 +253,6 @@ impl DecisionsView {
             window_handle,
             inbox_voice: voice::InboxVoice::default(),
             _editor_key_interceptor: editor_key_interceptor,
-            snooze_undo_focus_subscription: None,
-            snooze_undo_blur_subscription: None,
             history: Vec::new(),
             history_for: None,
             history_task: None,
@@ -260,6 +264,7 @@ impl DecisionsView {
             _editor_subscription: subscription,
             load_task: None,
             answer_task: None,
+            loop_stop_retry: loop_stop_retry::LoopStopRetryState::default(),
             proposal_evidence: HashMap::new(),
             proposal_evidence_errors: HashMap::new(),
             proposal_transition: None,
@@ -669,88 +674,6 @@ impl DecisionsView {
         self.handle_inbox_key_at_focus(event, Some(InboxFocusStop::Editor), window, cx)
     }
 
-    fn handle_inbox_key_at_focus(
-        &mut self,
-        event: &gpui::KeyDownEvent,
-        forced_focus: Option<InboxFocusStop>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.handle_confirmation_key(event, window, cx) {
-            return true;
-        }
-        let keymap = cx.try_global::<crate::keymap::KeymapState>();
-        let named_action = named_inbox_key_action(event, keymap);
-        let key = event.keystroke.key.to_ascii_lowercase();
-        let editor_focused = self.editor.read(cx).focus_handle(cx).is_focused(window);
-        let choice_focused = self.choice_focus_handle.is_focused(window);
-        let row_focused = self.row_focus_handle.is_focused(window);
-        let snooze_undo_focused = self.snooze_undo_focus_handle.is_focused(window);
-        let focus = forced_focus.unwrap_or(if editor_focused {
-            InboxFocusStop::Editor
-        } else if choice_focused {
-            InboxFocusStop::Choices
-        } else if row_focused {
-            InboxFocusStop::Row
-        } else if snooze_undo_focused {
-            InboxFocusStop::SnoozeUndo
-        } else {
-            InboxFocusStop::Other
-        });
-        if self.handle_inbox_tab_key(event, focus, window, cx) {
-            return true;
-        }
-        if focus == InboxFocusStop::SnoozeUndo
-            && matches!(key.as_str(), "enter" | "return" | "space")
-            && !event.keystroke.modifiers.platform
-            && !event.keystroke.modifiers.control
-            && !event.keystroke.modifiers.alt
-            && !event.keystroke.modifiers.shift
-            && let Some(id) = self
-                .snoozed_toast
-                .filter(|id| self.notices.toast.is_some() && self.state.snoozed.contains(id))
-        {
-            if !event.is_held {
-                self.undo_snooze(id, window, cx);
-            }
-            window.prevent_default();
-            return true;
-        }
-        let route = self.inbox_key_route_at_focus(named_action, focus, event, &key);
-        match route {
-            InboxKeyRoute::AnswerManual => {
-                self.answer_manual_draft(cx);
-                window.prevent_default();
-                true
-            }
-            InboxKeyRoute::AnswerChoice => {
-                self.answer_selected_choice(cx);
-                window.prevent_default();
-                true
-            }
-            InboxKeyRoute::Action(action) => self.dispatch_inbox_action(action, window, cx),
-            InboxKeyRoute::LocalChoice => detail::handle_choice_key(self, event, window, cx),
-            InboxKeyRoute::PassThrough => false,
-            InboxKeyRoute::Fallback => {
-                let context = InboxKeyContext {
-                    detail_open: self.detail_open,
-                    can_snooze: self.state.can_answer(),
-                    proposal_action: if self.current_proposal_is_actionable() {
-                        InboxActionAvailability::Available
-                    } else {
-                        InboxActionAvailability::Unavailable
-                    },
-                };
-                let action = if matches!(key.as_str(), "j" | "k" | "h" | "enter") {
-                    InboxKeyAction::Unhandled
-                } else {
-                    inbox_key_action(&key, context)
-                };
-                self.dispatch_inbox_action(action, window, cx)
-            }
-        }
-    }
-
     fn inbox_key_route_at_focus(
         &self,
         named_action: Option<InboxKeyAction>,
@@ -811,6 +734,42 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> bool {
         match action {
+            InboxKeyAction::Dictate => {
+                if !self.inbox_voice_can_toggle(window) {
+                    window.prevent_default();
+                    return true;
+                }
+                let control_state = match self.inbox_voice.state {
+                    voice::VoiceState::Idle | voice::VoiceState::Draft => {
+                        crate::voice_controls::VoiceControlState::Ready
+                    }
+                    voice::VoiceState::Starting => {
+                        crate::voice_controls::VoiceControlState::Starting
+                    }
+                    voice::VoiceState::CancellingStart => {
+                        crate::voice_controls::VoiceControlState::Cancelling
+                    }
+                    voice::VoiceState::Recording { .. } => {
+                        crate::voice_controls::VoiceControlState::Recording
+                    }
+                    voice::VoiceState::Transcribing { .. } => {
+                        crate::voice_controls::VoiceControlState::Transcribing
+                    }
+                    voice::VoiceState::Failed => crate::voice_controls::VoiceControlState::Failed,
+                };
+                match crate::voice_controls::voice_toggle_action(control_state) {
+                    crate::voice_controls::VoiceToggleAction::Start => self.record_answer(cx),
+                    crate::voice_controls::VoiceToggleAction::Cancel => {
+                        self.cancel_answer_recording(cx);
+                    }
+                    crate::voice_controls::VoiceToggleAction::Stop => {
+                        self.stop_answer_recording(cx);
+                    }
+                    crate::voice_controls::VoiceToggleAction::Ignore => {}
+                }
+                window.prevent_default();
+                true
+            }
             InboxKeyAction::CloseDetail => {
                 self.detail_open = false;
                 cx.notify();
@@ -956,6 +915,7 @@ impl DecisionsView {
     }
 
     fn refresh_history(&mut self, cx: &mut Context<Self>) {
+        self.refresh_loop_stop_retry(cx);
         self.history.clear();
         let Some(selected) = self.state.selected() else {
             return;

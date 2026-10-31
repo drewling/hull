@@ -4,7 +4,7 @@ use crate::CredentialRef;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
 use reqwest::{Client, StatusCode};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -522,8 +522,7 @@ impl OpenAiSiwcSessionManager {
         guard: tokio::sync::OwnedMutexGuard<u64>,
         _file_lock: OAuthFileLock,
     ) -> Result<Secret, OpenAiSiwcError> {
-        let refresh_token = profile.refresh_token.clone();
-        let response = self.refresh(&profile.client_id, &refresh_token).await?;
+        let response = self.refresh(&profile).await?;
         validate_token_value(&response.access_token)?;
         if response.expires_in == 0 {
             return Err(OpenAiSiwcError::Other);
@@ -569,10 +568,9 @@ impl OpenAiSiwcSessionManager {
         let Some(mut profile) = self.load_profile(reference).await? else {
             return Ok(RevocationOutcome::Confirmed);
         };
-        let refresh_token = profile.refresh_token.clone();
+        let refresh_token = std::mem::take(&mut profile.refresh_token);
         let client_id = profile.client_id.clone();
         profile.access_token.clear();
-        profile.refresh_token.clear();
         profile.id_token.clear();
         self.save_profile_locked(reference.clone(), profile, guard)
             .await?;
@@ -616,41 +614,35 @@ impl OpenAiSiwcSessionManager {
         verifier: &str,
         redirect_uri: &str,
     ) -> Result<TokenResponse, OpenAiSiwcError> {
-        self.inner
-            .client
-            .post(self.inner.endpoints.token.clone())
-            .form(&[
-                ("grant_type", "authorization_code"),
-                ("client_id", client_id),
-                ("code", code),
-                ("code_verifier", verifier),
-                ("redirect_uri", redirect_uri),
-                ("resource", RESOURCE),
-            ])
-            .send()
-            .await
-            .map_err(OpenAiSiwcError::with_source)?
-            .error_for_status()
-            .map_err(OpenAiSiwcError::with_source)?
-            .json()
-            .await
-            .map_err(OpenAiSiwcError::with_source)
+        let form = [
+            ("grant_type", "authorization_code"),
+            ("client_id", client_id),
+            ("code", code),
+            ("code_verifier", verifier),
+            ("redirect_uri", redirect_uri),
+            ("resource", RESOURCE),
+        ];
+        self.token_request(&form).await
     }
 
-    async fn refresh(
-        &self,
-        client_id: &str,
-        refresh_token: &str,
-    ) -> Result<RefreshResponse, OpenAiSiwcError> {
+    async fn refresh(&self, profile: &StoredProfile) -> Result<RefreshResponse, OpenAiSiwcError> {
+        let form = [
+            ("grant_type", "refresh_token"),
+            ("client_id", profile.client_id.as_str()),
+            ("refresh_token", profile.refresh_token.as_str()),
+            ("resource", RESOURCE),
+        ];
+        self.token_request(&form).await
+    }
+
+    async fn token_request<T>(&self, form: &[(&str, &str)]) -> Result<T, OpenAiSiwcError>
+    where
+        T: DeserializeOwned,
+    {
         self.inner
             .client
             .post(self.inner.endpoints.token.clone())
-            .form(&[
-                ("grant_type", "refresh_token"),
-                ("client_id", client_id),
-                ("refresh_token", refresh_token),
-                ("resource", RESOURCE),
-            ])
+            .form(form)
             .send()
             .await
             .map_err(OpenAiSiwcError::with_source)?
@@ -822,6 +814,7 @@ struct StoredProfile {
     host_id: String,
 }
 
+#[derive(Deserialize)]
 struct TokenResponse {
     access_token: String,
     refresh_token: String,
@@ -831,32 +824,7 @@ struct TokenResponse {
     scope: String,
 }
 
-impl<'de> Deserialize<'de> for TokenResponse {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        struct Response {
-            access_token: String,
-            refresh_token: String,
-            id_token: String,
-            token_type: String,
-            expires_in: u64,
-            scope: String,
-        }
-        let response = Response::deserialize(deserializer)?;
-        Ok(Self {
-            access_token: response.access_token,
-            refresh_token: response.refresh_token,
-            id_token: response.id_token,
-            token_type: response.token_type,
-            expires_in: response.expires_in,
-            scope: response.scope,
-        })
-    }
-}
-
+#[derive(Deserialize)]
 struct RefreshResponse {
     access_token: String,
     refresh_token: Option<String>,
@@ -865,54 +833,12 @@ struct RefreshResponse {
     scope: Option<String>,
 }
 
-impl<'de> Deserialize<'de> for RefreshResponse {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        struct Response {
-            access_token: String,
-            refresh_token: Option<String>,
-            token_type: String,
-            expires_in: u64,
-            scope: Option<String>,
-        }
-        let response = Response::deserialize(deserializer)?;
-        Ok(Self {
-            access_token: response.access_token,
-            refresh_token: response.refresh_token,
-            token_type: response.token_type,
-            expires_in: response.expires_in,
-            scope: response.scope,
-        })
-    }
-}
-
+#[derive(Deserialize)]
 struct IdTokenClaims {
+    #[serde(rename = "sub")]
     subject: String,
     nonce: String,
     email: Option<String>,
-}
-
-impl<'de> Deserialize<'de> for IdTokenClaims {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        struct Claims {
-            sub: String,
-            nonce: String,
-            email: Option<String>,
-        }
-        let claims = Claims::deserialize(deserializer)?;
-        Ok(Self {
-            subject: claims.sub,
-            nonce: claims.nonce,
-            email: claims.email,
-        })
-    }
 }
 
 struct ValidatedIdentity {
@@ -1081,25 +1007,7 @@ fn random_host_id() -> Result<String, OpenAiSiwcError> {
     getrandom::fill(&mut bytes).map_err(OpenAiSiwcError::with_source)?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    Ok(format!(
-        "urn:uuid:{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[0],
-        bytes[1],
-        bytes[2],
-        bytes[3],
-        bytes[4],
-        bytes[5],
-        bytes[6],
-        bytes[7],
-        bytes[8],
-        bytes[9],
-        bytes[10],
-        bytes[11],
-        bytes[12],
-        bytes[13],
-        bytes[14],
-        bytes[15]
-    ))
+    Ok(format!("urn:uuid:{}", uuid::Uuid::from_bytes(bytes)))
 }
 
 fn parse_scopes(scopes: &str) -> BTreeSet<String> {

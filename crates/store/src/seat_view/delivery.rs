@@ -142,6 +142,14 @@ impl Store {
             if duplicate {
                 return Err(StoreError::HeldDeliveryConflict);
             }
+            let reserved: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM routine_send_operations WHERE held_delivery_id=?1)",
+                [input.id.to_string()],
+                |row| row.get(0),
+            )?;
+            if reserved {
+                return Err(StoreError::HeldDeliveryConflict);
+            }
             let created_at = Timestamp::now();
             let record = HeldDeliveryRecord {
                 id: input.id,
@@ -220,6 +228,15 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(receipt) = replay_receipt(&transaction, command_id, &payload_hash)? {
+                super::super::routine_send::reconcile_routine_held_delivery(
+                    &transaction,
+                    project,
+                    delivery,
+                    &receipt,
+                    super::super::routine_send::RoutineHeldResolution::Retired,
+                    None,
+                )?;
+                transaction.commit()?;
                 return Ok(receipt);
             }
             validate_project_seat(&transaction, project, seat)?;
@@ -283,6 +300,14 @@ impl Store {
             )?;
             let receipt = empty_receipt(command_id, cursor);
             save_receipt(&transaction, &payload_hash, &receipt)?;
+            super::super::routine_send::reconcile_routine_held_delivery(
+                &transaction,
+                project,
+                delivery,
+                &receipt,
+                super::super::routine_send::RoutineHeldResolution::Retired,
+                None,
+            )?;
             transaction.commit()?;
             Ok(receipt)
         })

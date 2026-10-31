@@ -26,7 +26,6 @@ pub(super) struct PreparedGenerationAdmission {
     pub(super) input: GenerateInnerInput,
     pub(super) payload_hash: GeneratePayloadHashV1,
     pub(super) routes: PreparedGenerationRoutes,
-    pub(super) route_plan: Option<Vec<(AttemptId, hull_providers::RouteId)>>,
     pub(super) admission: hull_store::GenerateAdmission,
     pub(super) lease: OwnerLease,
     pub(super) transcript_history: Vec<hull_core::Message>,
@@ -252,7 +251,6 @@ pub(super) async fn prepare(
             input,
             payload_hash,
             routes,
-            route_plan,
             admission: state.admission,
             lease: state.lease,
             transcript_history: state.transcript_history,
@@ -442,13 +440,26 @@ async fn replay_existing(
     payload_hash: GeneratePayloadHashV1,
 ) -> Result<Option<GenerateOutcome>, RuntimeError> {
     let command_id = input.command_id;
+    let decision_retry = input.decision_retry.clone();
     let admission = runtime
-        .store_call(move |store| store.replay_generate(command_id, &payload_hash))
+        .store_call(move |store| match decision_retry.as_ref() {
+            Some(pin) => store.replay_generate_for_decision(command_id, &payload_hash, pin),
+            None => store.replay_generate(command_id, &payload_hash),
+        })
         .await?;
     let Some(admission) = admission else {
         return Ok(None);
     };
 
+    if input.decision_retry.is_some() {
+        if admission.context.run != input.run
+            || admission.attempt != input.attempt
+            || admission.context.scope.project() != input.scope.project()
+        {
+            return Err(hull_store::StoreError::CommandPayloadConflict.into());
+        }
+        return Ok(Some(GenerateOutcome::Submitted(admission.receipt)));
+    }
     if let Some(cursor) = admission.receipt.last_cursor {
         let attempt_state = runtime
             .attempt_terminal_state(input.scope.project(), admission.attempt, cursor)

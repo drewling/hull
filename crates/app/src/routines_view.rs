@@ -40,11 +40,18 @@ use hull_runtime::{
     CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, RunRoutineNowInput,
     SetRoutinePausedInput,
 };
+#[cfg(debug_assertions)]
+use hull_runtime::{RoutineListItem, RoutineListPage};
 
 use crate::components::{empty_state, error_state, loading_state};
+#[cfg(debug_assertions)]
+use crate::shell::runtime_data::ProjectLoadError;
+#[cfg(debug_assertions)]
+use crate::shell::runtime_data::routines::RoutinePageLoadOutcome;
+use crate::shell::runtime_data::routines::RoutinesViewState;
 use crate::shell::runtime_data::{ProjectCommandError, ProjectSelection, RuntimeProjectData};
 use crate::{
-    shell::{AppShell, runtime_data::routines::RoutinesViewState},
+    shell::AppShell,
     theme::{
         BODY_SIZE, DIALOG_WIDTH, META_SIZE, PAGE_TITLE_LINE, PAGE_TITLE_SIZE,
         ROUTINE_NEXT_RUN_WIDTH, ROUTINE_SEAT_MAX_WIDTH, STATUS_DOT_SIZE, SURFACE_RADIUS,
@@ -71,6 +78,7 @@ fn routines_capture_fixture() -> Option<RoutinesCaptureFixture> {
     match std::env::var("HULL_ROUTINES_CAPTURE").as_deref() {
         Ok("error") => Some(RoutinesCaptureFixture::LoadError),
         Ok("last-runs") => Some(RoutinesCaptureFixture::LastRuns),
+        Ok("later-page-failure") => Some(RoutinesCaptureFixture::LaterPageFailure),
         Ok("prefilled-editor") => Some(RoutinesCaptureFixture::PrefilledEditor),
         Ok("refreshed-conflict") => Some(RoutinesCaptureFixture::RefreshedConflict),
         _ => None,
@@ -82,6 +90,7 @@ fn routines_capture_fixture() -> Option<RoutinesCaptureFixture> {
 enum RoutinesCaptureFixture {
     LoadError,
     LastRuns,
+    LaterPageFailure,
     PrefilledEditor,
     RefreshedConflict,
 }
@@ -272,39 +281,7 @@ impl RoutinesView {
             page_load_gate: None,
         };
         #[cfg(debug_assertions)]
-        let view = {
-            let mut view = view;
-            match capture_fixture {
-                Some(RoutinesCaptureFixture::LoadError) => view.state.error = true,
-                Some(RoutinesCaptureFixture::LastRuns) => {
-                    if !view.load_last_runs_capture() {
-                        view.state.error = true;
-                    }
-                }
-                Some(RoutinesCaptureFixture::PrefilledEditor) => {
-                    let target = view
-                        .seat_names
-                        .keys()
-                        .copied()
-                        .min()
-                        .unwrap_or_else(SeatId::new);
-                    view.seat_names
-                        .entry(target)
-                        .or_insert_with(|| "Builder".to_owned());
-                    view.open_new_routine(
-                        target,
-                        "Review the latest customer feedback".to_owned(),
-                        window,
-                        cx,
-                    );
-                }
-                Some(RoutinesCaptureFixture::RefreshedConflict) => {
-                    view.load_refreshed_conflict_capture();
-                }
-                None => view.reload(cx),
-            }
-            view
-        };
+        let view = Self::apply_capture_fixture(view, capture_fixture, window, cx);
         #[cfg(not(debug_assertions))]
         let view = {
             let mut view = view;
@@ -312,6 +289,139 @@ impl RoutinesView {
             view
         };
         view
+    }
+
+    #[cfg(debug_assertions)]
+    fn apply_capture_fixture(
+        mut view: Self,
+        fixture: Option<RoutinesCaptureFixture>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        match fixture {
+            Some(RoutinesCaptureFixture::LoadError) => view.state.error = true,
+            Some(RoutinesCaptureFixture::LastRuns) => {
+                if !view.load_last_runs_capture() {
+                    view.state.error = true;
+                }
+            }
+            Some(RoutinesCaptureFixture::LaterPageFailure) => {
+                if !view.load_later_page_failure_capture() {
+                    view.state.error = true;
+                }
+            }
+            Some(RoutinesCaptureFixture::PrefilledEditor) => {
+                let target = view
+                    .seat_names
+                    .keys()
+                    .copied()
+                    .min()
+                    .unwrap_or_else(SeatId::new);
+                view.seat_names
+                    .entry(target)
+                    .or_insert_with(|| "Builder".to_owned());
+                view.open_new_routine(
+                    target,
+                    "Review the latest customer feedback".to_owned(),
+                    window,
+                    cx,
+                );
+            }
+            Some(RoutinesCaptureFixture::RefreshedConflict) => {
+                view.load_refreshed_conflict_capture();
+            }
+            None => view.reload(cx),
+        }
+        view
+    }
+
+    #[cfg(debug_assertions)]
+    fn load_later_page_failure_capture(&mut self) -> bool {
+        if !self.load_last_runs_capture() {
+            return false;
+        }
+        let previews = std::mem::take(&mut self.state.previews);
+        let rows = std::mem::take(&mut self.state.rows);
+        let last_runs = std::mem::take(&mut self.state.last_runs);
+        let selection = self.selection;
+        let first_request = CommandId::new();
+        self.state.begin(selection, first_request);
+        let first_page = RoutinePageLoadOutcome {
+            selection,
+            request: first_request,
+            offset: 0,
+            result: Ok(RoutineListPage {
+                routines: rows
+                    .iter()
+                    .cloned()
+                    .map(|definition| RoutineListItem {
+                        last_run: last_runs.get(&definition.id).copied().flatten(),
+                        definition,
+                        deleted_at: None,
+                    })
+                    .collect(),
+                next_offset: Some(rows.len()),
+            }),
+        };
+        if !self.state.apply(first_page) {
+            return false;
+        }
+        self.state.previews = previews;
+        let offset = self.state.next_offset.unwrap_or_default();
+        let failed_request = CommandId::new();
+        self.state.begin_page(selection, failed_request, offset);
+        let failure = RoutinePageLoadOutcome {
+            selection,
+            request: failed_request,
+            offset,
+            result: Err(ProjectLoadError::from(
+                hull_runtime::RuntimeError::ShuttingDown,
+            )),
+        };
+        self.state.apply(failure)
+    }
+
+    #[cfg(debug_assertions)]
+    fn retry_later_page_capture(&mut self, offset: usize, cx: &mut Context<Self>) {
+        if !self.state.error || self.state.next_offset != Some(offset) {
+            return;
+        }
+        let Some(first) = self.state.rows.first().cloned() else {
+            return;
+        };
+        let mut second = first.clone();
+        second.id = RoutineId::new();
+        "Confirm the follow-up review".clone_into(&mut second.work.outcome);
+        let second_id = second.id;
+        let selection = self.selection;
+        let request = CommandId::new();
+        self.state.begin_page(selection, request, offset);
+        let outcome = RoutinePageLoadOutcome {
+            selection,
+            request,
+            offset,
+            result: Ok(RoutineListPage {
+                routines: vec![
+                    RoutineListItem {
+                        definition: first,
+                        deleted_at: None,
+                        last_run: None,
+                    },
+                    RoutineListItem {
+                        definition: second,
+                        deleted_at: None,
+                        last_run: None,
+                    },
+                ],
+                next_offset: None,
+            }),
+        };
+        if self.state.apply(outcome) {
+            self.state
+                .previews
+                .insert(second_id, Ok(RoutineNextRunPreview::Unavailable));
+            cx.notify();
+        }
     }
 
     #[cfg(debug_assertions)]
@@ -470,6 +580,11 @@ impl RoutinesView {
                         self.state.error = true;
                     }
                 }
+                Some(RoutinesCaptureFixture::LaterPageFailure) => {
+                    if !self.load_later_page_failure_capture() {
+                        self.state.error = true;
+                    }
+                }
                 Some(RoutinesCaptureFixture::PrefilledEditor) => {}
                 Some(RoutinesCaptureFixture::RefreshedConflict) => {
                     self.load_refreshed_conflict_capture();
@@ -586,6 +701,14 @@ impl RoutinesView {
     }
 
     fn load_page(&mut self, offset: usize, cx: &mut Context<Self>) {
+        #[cfg(debug_assertions)]
+        if matches!(
+            self.capture_fixture,
+            Some(RoutinesCaptureFixture::LaterPageFailure)
+        ) {
+            self.retry_later_page_capture(offset, cx);
+            return;
+        }
         #[cfg(debug_assertions)]
         if self.capture_fixture.is_some() {
             return;
@@ -1056,10 +1179,16 @@ impl RoutinesView {
                     cx.notify();
                     return;
                 };
+                let Ok(scope) = Scope::new(project, None, None) else {
+                    view.mutation_busy = false;
+                    view.mutation_error = Some("Couldn't prepare the routine. Try again.");
+                    cx.notify();
+                    return;
+                };
                 let definition = RoutineDefinition {
                     id: RoutineId::new(),
                     revision: RoutineRevision::FIRST,
-                    scope: Scope::new(project, None, None).expect("project scope is valid"),
+                    scope,
                     target: author.target,
                     work: PinnedRoutineWork {
                         outcome: author.title,

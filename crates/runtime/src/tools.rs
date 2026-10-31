@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 pub(crate) mod delegation;
 pub(crate) mod handoff;
 pub(crate) mod routine;
+pub(crate) mod work_outcome;
 
 /// Boxed future for an immutable Runtime-owned tool implementation.
 pub type ToolFuture<'a> =
@@ -198,7 +199,13 @@ pub(crate) enum ToolBackend {
     ProjectHandoffWork {
         project: ProjectId,
     },
+    ProjectCompleteWork {
+        project: ProjectId,
+    },
     ProjectListSeats {
+        project: ProjectId,
+    },
+    ProjectReadSeatPlan {
         project: ProjectId,
     },
     ProjectCreateRoutine {
@@ -232,6 +239,7 @@ impl ToolBackend {
             | Self::ProjectSetSeatPod { project }
             | Self::ProjectDelegateWork { project }
             | Self::ProjectListSeats { project }
+            | Self::ProjectReadSeatPlan { project }
             | Self::ProjectCreateRoutine { project } => Some(*project),
             _ => None,
         }
@@ -269,7 +277,9 @@ impl ToolRegistration {
             | ToolBackend::ProjectSetSeatPod { project }
             | ToolBackend::ProjectDelegateWork { project }
             | ToolBackend::ProjectHandoffWork { project }
+            | ToolBackend::ProjectCompleteWork { project }
             | ToolBackend::ProjectListSeats { project }
+            | ToolBackend::ProjectReadSeatPlan { project }
             | ToolBackend::ProjectCreateRoutine { project }
             | ToolBackend::BoundedProcess { project, .. }
             | ToolBackend::Mcp { project, .. } => Some(*project),
@@ -449,34 +459,18 @@ impl ToolRegistration {
                     "max_entries": {"type": "integer"},
                     "cursor": {
                         "type": "object",
-                        "oneOf": [
-                            {
-                                "properties": {
-                                    "version": {"type": "integer", "enum": [1]},
-                                    "root": {"type": "string"},
-                                    "scope": {"type": "string"},
-                                    "depth": {"type": "integer"},
-                                    "after": {"type": "string"}
-                                },
-                                "required": ["version", "root", "scope", "depth", "after"],
-                                "additionalProperties": false
-                            },
-                            {
-                                "properties": {
-                                    "version": {"type": "integer", "enum": [2]},
-                                    "root": {"type": "string"},
-                                    "scope": {"type": "string"},
-                                    "depth": {"type": "integer"},
-                                    "walk_after": {"type": "string"},
-                                    "replay": {"type": "boolean"},
-                                    "shown": {"type": "array", "items": {"type": "string"}},
-                                    "seen_directories": {"type": "array", "items": {"type": "string"}},
-                                    "seen_collapsed": {"type": "array", "items": {"type": "string"}}
-                                },
-                                "required": ["version", "root", "scope", "depth", "walk_after"],
-                                "additionalProperties": false
-                            }
-                        ]
+                        "description": "The continuation cursor returned by a previous listing. Pass it unchanged.",
+                        "properties": {
+                            "version": {"type": "integer"},
+                            "root": {"type": "string"},
+                            "scope": {"type": "string"},
+                            "depth": {"type": "integer"},
+                            "walk_after": {"type": "string"},
+                            "replay": {"type": "boolean"},
+                            "shown": {"type": "array", "items": {"type": "string"}},
+                            "seen_directories": {"type": "array", "items": {"type": "string"}},
+                            "seen_collapsed": {"type": "array", "items": {"type": "string"}}
+                        }
                     }
                 },
                 "additionalProperties": false
@@ -656,6 +650,26 @@ impl ToolRegistration {
         );
         Self {
             backend: ToolBackend::ProjectListSeats { project },
+            schema,
+        }
+    }
+
+    /// Registers a read-only saved-plan lookup for the designated project lead.
+    #[must_use]
+    pub fn project_read_seat_plan(project: ProjectId) -> Self {
+        let schema = schema(
+            "project.read_seat_plan",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "seat_id": {"type": "string", "description": "ID of a seat in the current project."}
+                },
+                "required": ["seat_id"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectReadSeatPlan { project },
             schema,
         }
     }
@@ -845,29 +859,9 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn project_list_dir_cursor_schema_accepts_both_cursor_shapes() {
+    fn project_list_dir_cursor_schema_accepts_returned_cursor_objects() {
         let registration =
             ToolRegistration::project_list_dir(ProjectId::new(), PathBuf::from("/fixture/project"));
-        let variants = registration.schema().schema["properties"]["cursor"]["oneOf"]
-            .as_array()
-            .expect("cursor schema must enumerate supported versions");
-        assert_eq!(variants.len(), 2);
-        assert_eq!(
-            variants[0]["required"],
-            serde_json::json!(["version", "root", "scope", "depth", "after"])
-        );
-        assert_eq!(
-            variants[0]["properties"]["version"]["enum"],
-            serde_json::json!([1])
-        );
-        assert_eq!(
-            variants[1]["required"],
-            serde_json::json!(["version", "root", "scope", "depth", "walk_after"])
-        );
-        assert_eq!(
-            variants[1]["properties"]["version"]["enum"],
-            serde_json::json!([2])
-        );
         for cursor in [
             serde_json::json!({
                 "version": 1,
@@ -965,6 +959,28 @@ mod tests {
         assert_eq!(
             registration.schema().schema["properties"],
             serde_json::json!({})
+        );
+    }
+
+    #[test]
+    fn project_read_seat_plan_is_project_scoped_and_lead_only() {
+        let project = ProjectId::new();
+        let registration = ToolRegistration::project_read_seat_plan(project);
+
+        assert_eq!(registration.schema().name, "project.read_seat_plan");
+        assert_eq!(registration.project_scope(), Some(project));
+        assert_eq!(registration.backend.requires_project_lead(), Some(project));
+        assert_eq!(
+            registration.schema().schema["required"],
+            serde_json::json!(["seat_id"])
+        );
+        assert_eq!(registration.schema().schema["additionalProperties"], false);
+        assert_eq!(
+            registration.schema().schema["properties"]
+                .as_object()
+                .unwrap()
+                .len(),
+            1
         );
     }
 }

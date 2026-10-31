@@ -17,5 +17,9 @@ thiserror.workspace = true
 cpal = "=0.18.2"
 ringbuf = "=0.4.8"
 
+[dev-dependencies]
+serde_json.workspace = true
+sha2.workspace = true
+
 [lints]
 workspace = true

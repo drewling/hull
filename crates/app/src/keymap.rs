@@ -12,6 +12,7 @@ pub(crate) enum ActionId {
     SwitchProject,
     NewWork,
     StartWork,
+    Dictate,
     ScheduleWork,
     SeatControl,
     AcceptInbox,
@@ -21,6 +22,7 @@ pub(crate) enum ActionId {
     SnoozeInbox,
     RejectInbox,
     RetryInbox,
+    RetryStoppedRun,
     OpenInbox,
 }
 
@@ -33,6 +35,7 @@ impl ActionId {
             Self::SwitchProject => "switch_project",
             Self::NewWork => "new_work",
             Self::StartWork => "start_work",
+            Self::Dictate => "dictate",
             Self::ScheduleWork => "schedule_work",
             Self::SeatControl => "seat_control",
             Self::AcceptInbox => "accept_inbox",
@@ -42,6 +45,7 @@ impl ActionId {
             Self::SnoozeInbox => "snooze_inbox",
             Self::RejectInbox => "reject_inbox",
             Self::RetryInbox => "retry_inbox",
+            Self::RetryStoppedRun => "retry_stopped_run",
             Self::OpenInbox => "open_inbox",
         }
     }
@@ -94,6 +98,13 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         section: "Work",
         chord: "secondary-enter",
         context: "New Work is open",
+    },
+    ActionBinding {
+        id: ActionId::Dictate,
+        label: "Dictate",
+        section: "Composer",
+        chord: "secondary-shift-d",
+        context: "Composer focused",
     },
     ActionBinding {
         id: ActionId::ScheduleWork,
@@ -164,6 +175,13 @@ pub(crate) const ACTION_BINDINGS: &[ActionBinding] = &[
         section: "Inbox",
         chord: "secondary-i",
         context: "Anywhere",
+    },
+    ActionBinding {
+        id: ActionId::RetryStoppedRun,
+        label: "Retry stopped run",
+        section: "Inbox",
+        chord: "secondary-shift-r",
+        context: "In the Inbox when a stopped run can be retried",
     },
     ActionBinding {
         id: ActionId::SwitchProject,
@@ -376,11 +394,13 @@ impl KeymapState {
 }
 
 fn inbox_local_key_conflict(id: ActionId, chord: &Keystroke) -> bool {
-    matches!(id, ActionId::RejectInbox | ActionId::RetryInbox)
-        && ["1", "2", "up", "down", "j", "k"]
-            .iter()
-            .filter_map(|key| Keystroke::parse(key).ok())
-            .any(|local_key| &local_key == chord)
+    matches!(
+        id,
+        ActionId::RejectInbox | ActionId::RetryInbox | ActionId::RetryStoppedRun
+    ) && ["1", "2", "up", "down", "j", "k"]
+        .iter()
+        .filter_map(|key| Keystroke::parse(key).ok())
+        .any(|local_key| &local_key == chord)
 }
 
 fn contexts_overlap(left: &str, right: &str) -> bool {
@@ -389,9 +409,18 @@ fn contexts_overlap(left: &str, right: &str) -> bool {
     context_is_global(left)
         || context_is_global(right)
         || (left_in_inbox && right_in_inbox)
+        || (left == "Composer focused" && context_has_composer(right))
+        || (right == "Composer focused" && context_has_composer(left))
         || left == right
         || context_contains(left, right)
         || context_contains(right, left)
+}
+
+fn context_has_composer(context: &str) -> bool {
+    matches!(
+        context,
+        "New Work is open" | "Selected Inbox question" | "Selected seat" | "In the Inbox"
+    )
 }
 
 fn context_is_global(context: &str) -> bool {
@@ -405,6 +434,7 @@ fn context_contains(parent: &str, child: &str) -> bool {
             "Selected Inbox question"
                 | "In the Inbox when a proposal can be rejected"
                 | "In the Inbox when retry is available"
+                | "In the Inbox when a stopped run can be retried"
         )
 }
 
@@ -501,6 +531,38 @@ mod tests {
             assert!(Keystroke::parse(binding.chord).is_ok(), "{}", binding.label);
         }
         assert_eq!(KeymapState::default().conflicts(), Vec::new());
+        assert_eq!(chord(ActionId::Dictate), Some("secondary-shift-d"));
+        for action in [
+            ActionId::NewWork,
+            ActionId::StartWork,
+            ActionId::AnswerInbox,
+        ] {
+            assert!(contexts_overlap(
+                binding(ActionId::Dictate).unwrap().context,
+                binding(action).unwrap().context
+            ));
+        }
+    }
+
+    #[test]
+    fn persisted_start_work_collision_keeps_existing_dispatch_precedence() {
+        let directory = tempfile::tempdir().expect("temporary keymap directory");
+        let path = directory.path().join("keymap.json");
+        std::fs::write(&path, r#"{"start_work":"secondary-shift-d"}"#)
+            .expect("write prior keymap override");
+        let state = KeymapState::load_from_path(path);
+        let event = KeyDownEvent {
+            keystroke: Keystroke::parse("secondary-shift-d").expect("Dictate parses"),
+            is_held: false,
+            prefer_character_input: false,
+        };
+
+        assert!(state.conflicts().iter().any(|(left, right)| {
+            (*left == ActionId::StartWork && *right == ActionId::Dictate)
+                || (*left == ActionId::Dictate && *right == ActionId::StartWork)
+        }));
+        assert!(matches_state(&event, ActionId::StartWork, &state));
+        assert!(!matches_state(&event, ActionId::Dictate, &state));
     }
 
     #[test]
@@ -558,7 +620,11 @@ mod tests {
         let directory = tempfile::tempdir().expect("temporary keymap directory");
         let mut state = KeymapState::with_path(directory.path().join("keymap.json"));
 
-        for action in [ActionId::RejectInbox, ActionId::RetryInbox] {
+        for action in [
+            ActionId::RejectInbox,
+            ActionId::RetryInbox,
+            ActionId::RetryStoppedRun,
+        ] {
             for chord in ["1", "2", "up", "down", "j", "k"] {
                 assert_eq!(
                     state.set(action, Some(chord.to_owned())),

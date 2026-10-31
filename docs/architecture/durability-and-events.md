@@ -30,8 +30,8 @@ Snapshot 2026-10-31, main `94424b14` (`CURRENT_SCHEMA_VERSION = 42`). Candidate 
 | 40 | Store schema before durable work outcomes | Store | Historical; no longer current |
 | 41 | Durable work outcomes | core-store-split | #884 merged 2026-10-30; migration runs from v40 to v41 |
 | 42 | Routine send operations and admission receipts | core-store-split | #930 merged 2026-10-30; migration runs from v41 to v42; current on main |
-| Candidate next versions | Dispatch certainty (proposed v43) and blocked-run marker/trigger (proposed v44) | core-store-split | Active uncommitted candidate; numbers change if another reviewed migration lands first. No final allocation. |
-| Candidate next version | Learning enable cursor and revision | core-lint-and-panics | `feat/slice06-learning-cursor-20261030` still claims v42 from v41 and is stale against current main; no version reserved. Renumber according to landing order. |
+| Candidate next versions | Dispatch certainty (proposed v43) and blocked-run marker/trigger (proposed v44) | core-store-split | Active uncommitted candidate; not reserved. If another reviewed migration lands first, merge updated main and renumber. |
+| Candidate next version | Learning enable cursor and revision | core-lint-and-panics | `feat/slice06-learning-cursor-20261030` now uses v43 from current main v42; not reserved. If another reviewed migration lands first, merge updated main and renumber. |
 | None | Saved-plan Runtime continuity | core-runtime-split | Runtime confirms it adds no Store migration and consumes the Store admission/replay API. |
 | TBD | Routine catch-up continuation, if migration needed | core-runtime-split | Planned; migration necessity and version not confirmed |
 | TBD | Durable tool activity, if migration needed | core-store-split | Planned; migration necessity and version not confirmed |

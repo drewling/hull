@@ -167,6 +167,10 @@ pub(crate) struct NewWorkComposer {
     voice_draft_text: Option<String>,
     #[cfg(target_os = "macos")]
     voice_draft_edited: bool,
+    #[cfg(target_os = "macos")]
+    dictate_key_phase: crate::voice_controls::DictateKeyPhase,
+    #[cfg(target_os = "macos")]
+    dictate_key_generation: u64,
 }
 
 impl NewWorkComposer {
@@ -380,6 +384,7 @@ impl NewWorkComposer {
         Self::build(data, shell, window, cx, false)
     }
 
+    #[allow(clippy::too_many_lines)] // Keeps composer entity, event subscription, and initial state setup together.
     fn build(
         data: RuntimeProjectData,
         shell: gpui::WeakEntity<AppShell>,
@@ -475,6 +480,10 @@ impl NewWorkComposer {
             voice_draft_text: None,
             #[cfg(target_os = "macos")]
             voice_draft_edited: false,
+            #[cfg(target_os = "macos")]
+            dictate_key_phase: crate::voice_controls::DictateKeyPhase::Idle,
+            #[cfg(target_os = "macos")]
+            dictate_key_generation: 0,
         };
         if load_projects {
             composer.select_project(
@@ -538,7 +547,12 @@ impl NewWorkComposer {
 
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(target_os = "macos")]
-        self.invalidate_voice(cx);
+        {
+            self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
+            self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
+            self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
+            self.invalidate_voice(cx);
+        }
         self.open = false;
         self.status.error = None;
         let _ = self.shell.update(cx, |shell, cx| {
@@ -588,6 +602,10 @@ impl NewWorkComposer {
     }
 
     fn render_handlers(cx: &mut Context<Self>) -> ComposerPillHandlers {
+        #[cfg(target_os = "macos")]
+        let hold_to_talk_enabled = cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .is_none_or(|preferences| preferences.hold_to_talk);
         ComposerPillHandlers {
             project: Some(Rc::new(
                 cx.listener(|this, _, window, cx| this.next_project(window, cx)),
@@ -612,6 +630,12 @@ impl NewWorkComposer {
             )),
             send: Some(Rc::new(cx.listener(|this, _, _, cx| this.begin_submit(cx)))),
             retry: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                let picker_has_error = this.model_picker.read(cx).error.is_some();
+                if picker_has_error {
+                    this.model_picker
+                        .update(cx, |picker, cx| picker.set_open(true, cx));
+                    return;
+                }
                 if let Some(input) = this.status.pending.clone() {
                     this.submit(input, cx);
                 }
@@ -640,6 +664,15 @@ impl NewWorkComposer {
             voice_cancel: None,
             #[cfg(not(target_os = "macos"))]
             voice_discard: None,
+            #[cfg(target_os = "macos")]
+            voice_hold_press: hold_to_talk_enabled.then(|| voice::hold_press_handler(cx)),
+            #[cfg(target_os = "macos")]
+            voice_hold_release: Some(voice::hold_release_handler(cx)),
+            #[cfg(not(target_os = "macos"))]
+            voice_hold_press: None,
+            #[cfg(not(target_os = "macos"))]
+            voice_hold_release: None,
+            #[cfg(target_os = "macos")]
             capture_key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
                 this.handle_capture_key_down(event, window, cx);
             }))),
@@ -694,7 +727,9 @@ impl Render for NewWorkComposer {
                 .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice: None,
             error: model_picker.error.clone().or(presentation.error),
-            notice: model_picker.notice(),
+            notice: model_picker
+                .notice()
+                .or_else(|| self.status.routine_notice.clone()),
             send_disabled_reason: model_picker
                 .submission_blocker()
                 .map(str::to_owned)
@@ -841,6 +876,50 @@ mod tests {
                     .focus_handle
                     .contains_focused(window, cx)
             );
+        });
+    }
+
+    #[gpui::test]
+    fn model_picker_retry_reopens_picker_without_submitting_work(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| cx.set_global(KeymapState::default()));
+        let (_root, _executor, data) = close_test_data();
+        let (harness, window) = close_test_harness(test_cx, &data);
+
+        let composer = window.update(|_, cx| harness.read(cx).composer.clone());
+        window.update(|_, cx| {
+            let picker = composer.read(cx).model_picker.clone();
+            picker.update(cx, |picker, cx| {
+                picker.error =
+                    Some("Could not load the saved model selection. Try again.".to_owned());
+                cx.notify();
+            });
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let retry = window
+            .debug_bounds("composer-retry")
+            .expect("picker error exposes a Retry button");
+        window.simulate_click(retry.center(), gpui::Modifiers::default());
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        window.update(|window, cx| {
+            let composer = composer.read(cx);
+            assert!(composer.model_picker.read(cx).open);
+            assert!(composer.status.pending.is_none());
+            let menu = composer
+                .model_picker
+                .read(cx)
+                .menu
+                .borrow()
+                .clone()
+                .expect("Retry reopens the model menu");
+            assert!(menu.focus_handle(cx).is_focused(window));
         });
     }
 

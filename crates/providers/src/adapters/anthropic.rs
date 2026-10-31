@@ -2,13 +2,14 @@ use super::{
     AnthropicOAuthError, AnthropicOAuthSessionManager, AuthError, CredentialSource,
     EnvCredentialSource,
     anthropic_oauth::{API_BASE_URL, HULL_USER_AGENT},
+    shared::{tool_result_text, wire_tool_name, wire_tool_names},
 };
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderErrorClass, ProviderEvent,
     ProviderFuture, ProviderId, ProviderProtocolDiagnostic, ProviderRateLimitWindow,
     ProviderRequest, ProviderStream, RateLimitWindowKind,
 };
-use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolOutcome, ToolSchema};
+use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolOutcome};
 use reqwest::{Client, Response};
 use serde_json::{Value, json};
 use std::{
@@ -281,7 +282,7 @@ impl Provider for AnthropicAdapter {
             {
                 return Err(ProviderError::InvalidRequest);
             }
-            let tool_names = anthropic_tool_names(request.tools())?;
+            let tool_names = wire_tool_names(request.tools())?;
             let credential_ref = request
                 .route()
                 .credential
@@ -375,7 +376,7 @@ pub(super) fn map_anthropic_session_expiry_error(source: AnthropicOAuthError) ->
 }
 
 pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
-    anthropic_tool_names(request.tools())?;
+    wire_tool_names(request.tools())?;
     let mut system = Vec::new();
     let mut messages = Vec::new();
     let mut provider_call_ids = HashMap::new();
@@ -464,7 +465,7 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
                 .iter()
                 .map(|tool| {
                     json!({
-                        "name":anthropic_tool_name(&tool.name),
+                        "name":wire_tool_name(&tool.name),
                         "input_schema":tool.schema,
                     })
                 })
@@ -472,53 +473,6 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
         );
     }
     Ok(body)
-}
-
-fn anthropic_tool_name(name: &str) -> String {
-    if !name.starts_with("hull_")
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-    {
-        return name.to_owned();
-    }
-    let mut encoded = String::with_capacity(5 + name.len() * 2);
-    encoded.push_str("hull_");
-    for byte in name.bytes() {
-        const HEX: &[u8; 16] = b"0123456789abcdef";
-        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
-    }
-    encoded
-}
-
-fn anthropic_tool_names(tools: &[ToolSchema]) -> Result<HashMap<String, String>, ProviderError> {
-    let mut names = HashMap::new();
-    for tool in tools {
-        if names
-            .insert(anthropic_tool_name(&tool.name), tool.name.clone())
-            .is_some()
-        {
-            return Err(ProviderError::InvalidRequest);
-        }
-    }
-    Ok(names)
-}
-
-fn tool_result_text(outcome: &ToolOutcome) -> String {
-    match outcome {
-        ToolOutcome::Success { content } => content
-            .iter()
-            .filter_map(|block| match block {
-                ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-        ToolOutcome::Error { message, .. } => message.clone(),
-        ToolOutcome::Denied { reason } | ToolOutcome::Unknown { reason } => reason.clone(),
-        ToolOutcome::Cancelled => "Tool call cancelled".to_owned(),
-    }
 }
 
 fn anthropic_error_type(body: &[u8]) -> &'static str {
@@ -563,7 +517,7 @@ struct AnthropicStreamState {
     pending: VecDeque<Result<ProviderEvent, ProviderError>>,
     tools: BTreeMap<u32, ActiveTool>,
     ignored_blocks: HashSet<u32>,
-    tool_names: HashMap<String, String>,
+    tool_names: BTreeMap<String, String>,
     event_types: Vec<&'static str>,
     stop_reason: Option<&'static str>,
     stop_seen: bool,
@@ -577,7 +531,7 @@ impl AnthropicStreamState {
     fn new(
         response: Response,
         cancellation: CancellationToken,
-        tool_names: HashMap<String, String>,
+        tool_names: BTreeMap<String, String>,
         http_status: u16,
         rate_limits: Vec<ProviderRateLimitWindow>,
     ) -> Self {
@@ -750,13 +704,13 @@ impl AnthropicStreamState {
                     .pointer("/usage/cache_read_input_tokens")
                     .and_then(Value::as_u64)
                 {
-                    self.usage.cache_read = cache_read;
+                    self.usage.cache_read = Some(cache_read);
                 }
                 if let Some(cache_write) = event
                     .pointer("/usage/cache_creation_input_tokens")
                     .and_then(Value::as_u64)
                 {
-                    self.usage.cache_write = cache_write;
+                    self.usage.cache_write = Some(cache_write);
                 }
                 if let Some(details) = event
                     .pointer("/usage")
@@ -822,14 +776,10 @@ impl AnthropicStreamState {
             .pointer("/message/usage")
             .ok_or(ProviderError::Protocol)?;
         self.usage.input = number(usage, "input_tokens")?;
-        self.usage.cache_read = usage
-            .get("cache_read_input_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
+        self.usage.cache_read = usage.get("cache_read_input_tokens").and_then(Value::as_u64);
         self.usage.cache_write = usage
             .get("cache_creation_input_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
+            .and_then(Value::as_u64);
         self.usage.cache_write_details = anthropic_cache_write_details(usage);
         Ok(())
     }

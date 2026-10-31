@@ -11,8 +11,8 @@ use hull_core::{
     HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason, HeldDeliveryRecord,
     HeldDeliveryRetirementReason, HeldDeliverySource, LastActivity, QuiescenceState, SeatAttention,
     SeatControlOutcome, SeatControlReason, SeatDeliveryControl, SeatTaskSummary, SeatUsage,
-    SeatView, SeatViewSnapshot, TokenUsage, TranscriptCursor, TranscriptPage, TranscriptRecord,
-    UsageCoverage, ViewAvailability,
+    SeatView, SeatViewSnapshot, TerminalReason, TokenUsage, TranscriptCursor, TranscriptPage,
+    TranscriptRecord, UsageCoverage, ViewAvailability,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -648,7 +648,7 @@ fn project_seat_view(
     let generation = current_occupant_generation(transaction, seat, observed_at)?;
     let (attention, current_run, current_task, route_label) =
         run_projection(transaction, project, seat)?;
-    let usage = aggregate_usage(transaction, project, seat)?;
+    let (usage, _) = aggregate_usage(transaction, project, seat, false)?;
     let policy: Option<String> = transaction
         .query_row(
             "SELECT desired_policy FROM seat_delivery_controls WHERE project_id=?1 AND seat_id=?2",
@@ -1033,8 +1033,14 @@ struct UsageAccumulator {
     cost_complete: bool,
     status: UsageStatus,
     token_record_count: usize,
+    cache_completeness: CacheUsageCompleteness,
     cache_write_details: Option<CacheWriteDetails>,
-    cache_write_details_complete: bool,
+}
+
+struct CacheUsageCompleteness {
+    read: bool,
+    write: bool,
+    write_details: bool,
 }
 
 impl UsageAccumulator {
@@ -1048,8 +1054,12 @@ impl UsageAccumulator {
             cost_complete: true,
             status: UsageStatus::ProviderReported,
             token_record_count: 0,
+            cache_completeness: CacheUsageCompleteness {
+                read: true,
+                write: true,
+                write_details: true,
+            },
             cache_write_details: None,
-            cache_write_details_complete: true,
         }
     }
 
@@ -1068,36 +1078,48 @@ impl UsageAccumulator {
                 .output
                 .checked_add(tokens.output)
                 .ok_or(StoreError::MalformedRecord)?;
-            self.token_total.cache_read = self
-                .token_total
-                .cache_read
-                .checked_add(tokens.cache_read)
-                .ok_or(StoreError::MalformedRecord)?;
-            self.token_total.cache_write = self
-                .token_total
-                .cache_write
-                .checked_add(tokens.cache_write)
-                .ok_or(StoreError::MalformedRecord)?;
+            if let Some(cache_read) = tokens.cache_read {
+                let total = self.token_total.cache_read.unwrap_or_default();
+                self.token_total.cache_read = Some(
+                    total
+                        .checked_add(cache_read)
+                        .ok_or(StoreError::MalformedRecord)?,
+                );
+            } else {
+                self.cache_completeness.read = false;
+            }
+            if let Some(cache_write) = tokens.cache_write {
+                let total = self.token_total.cache_write.unwrap_or_default();
+                self.token_total.cache_write = Some(
+                    total
+                        .checked_add(cache_write)
+                        .ok_or(StoreError::MalformedRecord)?,
+                );
+            } else {
+                self.cache_completeness.write = false;
+            }
             self.token_record_count += 1;
             self.cache_write_details = match (self.cache_write_details, tokens.cache_write_details)
             {
-                (None, Some(details)) if self.cache_write_details_complete => Some(details),
-                (Some(current), Some(details)) if self.cache_write_details_complete => {
+                (None, Some(details)) if self.cache_completeness.write_details => Some(details),
+                (Some(current), Some(details)) if self.cache_completeness.write_details => {
                     if let Some(total) = add_cache_write_details(current, details)? {
                         Some(total)
                     } else {
-                        self.cache_write_details_complete = false;
+                        self.cache_completeness.write_details = false;
                         None
                     }
                 }
                 _ => {
-                    self.cache_write_details_complete = false;
+                    self.cache_completeness.write_details = false;
                     None
                 }
             };
         } else {
             self.token_complete = false;
-            self.cache_write_details_complete = false;
+            self.cache_completeness.read = false;
+            self.cache_completeness.write = false;
+            self.cache_completeness.write_details = false;
         }
         if let Some(cost) = &record.cost {
             let amount = self
@@ -1120,6 +1142,9 @@ impl UsageAccumulator {
         if self.attempts_with_usage.len() != attempt_count {
             self.token_complete = false;
             self.cost_complete = false;
+            self.cache_completeness.read = false;
+            self.cache_completeness.write = false;
+            self.cache_completeness.write_details = false;
         }
         let coverage = |complete| {
             if has_records && complete {
@@ -1141,9 +1166,16 @@ impl UsageAccumulator {
             })
             .collect::<Result<Vec<_>, StoreError>>()?;
         self.token_total.cache_write_details = self
-            .cache_write_details_complete
+            .cache_completeness
+            .write_details
             .then_some(self.cache_write_details)
             .flatten();
+        if !self.cache_completeness.read {
+            self.token_total.cache_read = None;
+        }
+        if !self.cache_completeness.write {
+            self.token_total.cache_write = None;
+        }
         if !has_records {
             self.status = UsageStatus::Unknown;
         }
@@ -1158,11 +1190,12 @@ impl UsageAccumulator {
     }
 }
 
-fn aggregate_usage(
+pub(crate) fn aggregate_usage(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,
-) -> Result<SeatUsage, StoreError> {
+    include_latest_completed: bool,
+) -> Result<(SeatUsage, Option<UsageRecord>), StoreError> {
     let attempt_count: i64 = transaction.query_row(
         "SELECT COUNT(*) FROM attempts a JOIN runs r ON r.id=a.run_id WHERE r.project_id=?1 AND r.owner_seat=?2",
         params![project.to_string(), seat.to_string()],
@@ -1171,14 +1204,17 @@ fn aggregate_usage(
     let attempt_count = usize::try_from(attempt_count)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
     if attempt_count == 0 {
-        return Ok(SeatUsage {
-            status: UsageStatus::Unknown,
-            token_coverage: UsageCoverage::Unknown,
-            tokens: None,
-            cost_coverage: UsageCoverage::Unknown,
-            costs: Vec::new(),
-            catalog_revisions: Vec::new(),
-        });
+        return Ok((
+            SeatUsage {
+                status: UsageStatus::Unknown,
+                token_coverage: UsageCoverage::Unknown,
+                tokens: None,
+                cost_coverage: UsageCoverage::Unknown,
+                costs: Vec::new(),
+                catalog_revisions: Vec::new(),
+            },
+            None,
+        ));
     }
     let mut statement = transaction.prepare(
         "SELECT u.payload_json FROM usage_records u JOIN runs r ON r.id=u.run_id WHERE r.project_id=?1 AND r.owner_seat=?2 ORDER BY u.run_id,u.attempt_id,u.report_key",
@@ -1188,12 +1224,17 @@ fn aggregate_usage(
     })?;
     let mut usage = UsageAccumulator::new();
     let mut has_records = false;
+    let mut latest_completed = None;
     for row in rows {
         let record = serde_json::from_str::<UsageRecord>(&row?)?;
         usage.add_record(&record)?;
+        if include_latest_completed && record.terminal_reason == TerminalReason::Completed {
+            // The query is ordered by the same composite keys as latest_completed, ascending.
+            latest_completed = Some(record);
+        }
         has_records = true;
     }
-    usage.finish(attempt_count, has_records)
+    Ok((usage.finish(attempt_count, has_records)?, latest_completed))
 }
 
 fn less_certain_usage_status(current: UsageStatus, next: UsageStatus) -> UsageStatus {

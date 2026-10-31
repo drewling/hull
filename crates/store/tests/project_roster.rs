@@ -295,8 +295,8 @@ fn version_thirty_one_backfills_missing_seat_lifecycle_from_creation_time() {
             )
             .unwrap();
         connection
-                .execute_batch(
-                "DROP INDEX manual_compact_caller_requests_by_seat; DROP TABLE manual_compact_caller_requests; DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns;",
+            .execute_batch(
+                "DROP TABLE work_outcomes; ALTER TABLE work_acceptances DROP COLUMN outcome_revision; DROP INDEX manual_compact_caller_requests_by_seat; DROP TABLE manual_compact_caller_requests; DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns; DROP TABLE routine_send_command_reservations; DROP TABLE routine_send_operations; DROP TABLE user_behavior_cursors;",
             )
             .unwrap();
         connection.pragma_update(None, "user_version", 31).unwrap();

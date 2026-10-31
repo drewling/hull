@@ -179,6 +179,13 @@ fn fixture() -> Fixture {
     }
 }
 
+fn journal_head(store: &Store, project: ProjectId) -> EventCursor {
+    store
+        .events_after(project, EventCursor::new(0), 100)
+        .unwrap()
+        .next_cursor
+}
+
 fn source(fixture: &Fixture, id: ModelSourceId) -> ModelSource {
     ModelSource::new(
         id,
@@ -343,6 +350,7 @@ fn source_registration_starts_at_head_and_reenable_moves_learning_floor() {
             controls: LearningControls::new(false, true),
         })
         .unwrap();
+    let disabled_head = journal_head(&fixture.store, project);
     assert!(matches!(
         fixture
             .store
@@ -372,8 +380,8 @@ fn source_registration_starts_at_head_and_reenable_moves_learning_floor() {
         .store
         .user_behavior_cursor(project, fixture.model, source.id())
         .unwrap();
-    assert_eq!(reenabled.enable_cursor, next_event);
-    assert_eq!(reenabled.checkpoint_cursor, next_event);
+    assert_eq!(reenabled.enable_cursor, disabled_head);
+    assert_eq!(reenabled.checkpoint_cursor, disabled_head);
     assert_eq!(reenabled.control_revision, advanced.control_revision + 2);
 }
 
@@ -444,18 +452,16 @@ fn retry_of_committed_answer_does_not_reactivate_removed_learning_source() {
         .user_model_snapshot(fixture.model, fixture.scope.clone())
         .unwrap()
         .state_revision;
+    let head_before_reactivation = journal_head(&fixture.store, project);
     register_source(&fixture, &source, expected_state, None, true);
     let cursor = fixture
         .store
         .user_behavior_cursor(project, fixture.model, source.id())
         .unwrap();
-    let project_head = fixture
-        .store
-        .events_after(project, EventCursor::new(0), 100)
-        .unwrap()
-        .next_cursor;
-    assert_eq!(cursor.enable_cursor, project_head);
-    assert_eq!(cursor.checkpoint_cursor, project_head);
+    let project_head = journal_head(&fixture.store, project);
+    assert_eq!(cursor.enable_cursor, head_before_reactivation);
+    assert_eq!(cursor.checkpoint_cursor, head_before_reactivation);
+    assert!(project_head > head_before_reactivation);
     assert!(cursor.control_revision > original_cursor.control_revision);
     assert!(matches!(
         fixture
@@ -473,7 +479,7 @@ fn retry_of_committed_answer_does_not_reactivate_removed_learning_source() {
 }
 
 #[test]
-fn schema_41_migration_backfills_active_source_cursor_without_history() {
+fn schema_42_migration_backfills_active_source_cursor_without_history() {
     let fixture = fixture();
     let project = match &fixture.scope {
         ModelScope::Project(project) => *project,
@@ -498,7 +504,10 @@ fn schema_41_migration_backfills_active_source_cursor_without_history() {
     let database = fixture.database.clone();
     drop(fixture.store);
     let connection = rusqlite::Connection::open(&database).unwrap();
-    connection.pragma_update(None, "user_version", 41).unwrap();
+    connection
+        .execute("DROP TABLE user_behavior_cursors", [])
+        .unwrap();
+    connection.pragma_update(None, "user_version", 42).unwrap();
     drop(connection);
 
     let migrated = Store::open(&database).unwrap();
@@ -1571,6 +1580,7 @@ fn schema_seventeen_migrates_user_model_tables_without_changing_journal_high_wat
          DROP TABLE seat_turn_limits;
          DROP TABLE user_model_revisions;
          DROP TABLE user_model_episodes;
+         DROP TABLE user_behavior_cursors;
          DROP TABLE user_model_sources;
          DROP TABLE user_model_aggregates;
          DROP TABLE routine_occurrences;
@@ -1592,7 +1602,7 @@ fn schema_seventeen_migrates_user_model_tables_without_changing_journal_high_wat
         .unwrap();
     connection
         .execute_batch(
-            "DROP INDEX manual_compact_caller_requests_by_seat; DROP TABLE manual_compact_caller_requests; DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns;",
+            "DROP TABLE work_outcomes; ALTER TABLE work_acceptances DROP COLUMN outcome_revision; DROP INDEX manual_compact_caller_requests_by_seat; DROP TABLE manual_compact_caller_requests; DROP TABLE host_conversation_draft; DROP TABLE host_conversation_turns; DROP TABLE routine_send_command_reservations; DROP TABLE routine_send_operations;",
         )
         .unwrap();
     connection.pragma_update(None, "user_version", 17).unwrap();
@@ -1644,10 +1654,14 @@ fn schema_v37_with_seat_model_columns_gains_missing_undo_marker_before_v38() {
     connection
         .execute_batch(
             "ALTER TABLE staged_writes DROP COLUMN undo_unavailable_round_id;
+             DROP TABLE work_outcomes; ALTER TABLE work_acceptances DROP COLUMN outcome_revision;
              DROP TABLE host_conversation_draft;
              DROP TABLE host_conversation_turns;
              DROP INDEX manual_compact_caller_requests_by_seat;
              DROP TABLE manual_compact_caller_requests;
+             DROP TABLE routine_send_command_reservations;
+             DROP TABLE routine_send_operations;
+             DROP TABLE user_behavior_cursors;
              PRAGMA user_version=37;",
         )
         .unwrap();

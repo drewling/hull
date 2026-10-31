@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{Store, StoreError};
 use hull_core::{Actor, DecisionId, EventCursor, EventEnvelope, ProjectId};
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 
 fn load_inbox_candidates(
     transaction: &Transaction<'_>,

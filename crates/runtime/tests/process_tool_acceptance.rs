@@ -10,7 +10,7 @@ use hull_providers::{
     RouteCapabilities, RouteId,
 };
 use hull_runtime::{
-    ProcessLimits, ProviderRegistration, Runtime, RuntimeCommand, ToolRegistration,
+    ProcessLimits, ProviderRegistration, Runtime, RuntimeCommand, RuntimeError, ToolRegistration,
 };
 use hull_store::Store;
 use std::{
@@ -137,8 +137,8 @@ impl Provider for ProcessProvider {
                     Ok(ProviderEvent::Usage(TokenUsage {
                         input: 4,
                         output: 2,
-                        cache_read: 0,
-                        cache_write: 0,
+                        cache_read: Some(0),
+                        cache_write: Some(0),
                         cache_write_details: None,
                     })),
                     Ok(ProviderEvent::Completed),
@@ -345,6 +345,17 @@ async fn public_runtime_process_uses_fixed_executable_and_stdin_and_returns_outp
             hull_core::ContentBlock::Text { text } if text.contains("plain stdin; not a command")
         ))
     ));
+    let events = h
+        .runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .events;
+    assert!(events.iter().any(|event| matches!(
+        &event.event,
+        hull_core::DomainEvent::EffectSettled { outcome: ToolOutcome::Success { content }, .. }
+            if content.iter().any(|block| matches!(block, hull_core::ContentBlock::Text { text } if text.contains("plain stdin; not a command")))
+    )));
 }
 
 #[tokio::test]
@@ -385,6 +396,17 @@ async fn public_runtime_process_output_limit_is_a_recorded_error() {
         h.provider.observed_result.lock().unwrap().as_ref(),
         Some(ToolOutcome::Error { code, .. }) if code == "process_output_limit"
     ));
+    let events = h
+        .runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap()
+        .events;
+    assert!(events.iter().any(|event| matches!(
+        &event.event,
+        hull_core::DomainEvent::EffectSettled { outcome: ToolOutcome::Error { code, .. }, .. }
+            if code == "process_output_limit"
+    )));
 }
 
 #[tokio::test]
@@ -477,7 +499,7 @@ async fn public_runtime_process_timeout_is_unknown_and_returns_promptly() {
         "timeout must terminate promptly"
     );
     assert!(
-        result.is_err(),
+        matches!(result, Err(RuntimeError::EffectOutcomeUncertain)),
         "an uncertain timed-out effect must not be reported as successful generation"
     );
     let events = h
@@ -640,7 +662,7 @@ async fn public_runtime_process_drain_deadline_marks_detached_descendant_unknown
         .unwrap();
     assert!(started.elapsed() < Duration::from_secs(20));
     assert!(
-        result.is_err(),
+        matches!(result, Err(RuntimeError::EffectOutcomeUncertain)),
         "unfinished descendant pipes must not be a success"
     );
     let events = h

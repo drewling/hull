@@ -10,7 +10,7 @@ use hull_core::{
     AttemptId, AttemptRouteSnapshot, CommandId, ContentBlock, Message, MessageId, OwnerFence, Role,
     RunContext, RunId, Scope, SeatId, SourceRevision, Timestamp,
 };
-use hull_providers::{ProviderEffort, RouteId};
+use hull_providers::ProviderEffort;
 use hull_store::{CommitReceipt, GenerateAdmission, GeneratePayloadHashV1, OwnerLease};
 use std::sync::Arc;
 use tokio::sync::Mutex as AsyncMutex;
@@ -32,7 +32,6 @@ pub(super) struct GenerationActivation {
     pub(super) max_output_tokens: Option<u32>,
     pub(super) effort: Option<ProviderEffort>,
     pub(super) retry_interrupted: bool,
-    pub(super) route_plan: Option<Vec<(AttemptId, RouteId)>>,
     pub(super) tool_dispatch: ToolDispatchMode,
     pub(super) rewrite_pin: Option<UserModelRewriteDispatchPin>,
     pub(super) seat_message: Option<hull_store::SeatMessageAdmissionInput>,
@@ -75,7 +74,6 @@ async fn activate_prepared(
         input,
         payload_hash: external_payload_hash,
         routes: prepared_routes,
-        route_plan,
         admission,
         lease,
         transcript_history,
@@ -94,6 +92,7 @@ async fn activate_prepared(
         max_output_tokens,
         effort,
         retry_interrupted,
+        decision_retry,
         tool_dispatch,
         rewrite_pin,
         seat_message,
@@ -109,7 +108,7 @@ async fn activate_prepared(
     } = prepared_routes;
     let GenerateAdmission {
         receipt: admission_receipt,
-        context,
+        mut context,
         attempt: _,
         newly_admitted,
     } = admission;
@@ -119,6 +118,10 @@ async fn activate_prepared(
             admission_receipt,
         )));
     }
+
+    // An interrupted retry may acquire a newer owner generation than the one persisted in the
+    // original RunContext. Use the admitted lease fence for all live effect and transcript writes.
+    context.owner = lease.fence;
 
     let (default_system_message, default_system_is_persisted) =
         default_system_message(&transcript_history);
@@ -141,6 +144,7 @@ async fn activate_prepared(
             attempt,
             route_snapshot,
             retry_interrupted,
+            decision_retry,
             fence: lease.fence,
             project: scope.project(),
             holder_for_lease: holder_for_lease.clone(),
@@ -179,7 +183,6 @@ async fn activate_prepared(
         max_output_tokens,
         effort,
         retry_interrupted,
-        route_plan,
         tool_dispatch,
         rewrite_pin,
         seat_message,
@@ -267,6 +270,7 @@ struct AttemptStartInput {
     attempt: AttemptId,
     route_snapshot: AttemptRouteSnapshot,
     retry_interrupted: bool,
+    decision_retry: Option<hull_store::InterruptedRunDecisionLink>,
     fence: OwnerFence,
     project: hull_core::ProjectId,
     holder_for_lease: String,
@@ -284,6 +288,7 @@ async fn start_attempt(
         attempt,
         route_snapshot,
         retry_interrupted,
+        decision_retry,
         fence,
         project,
         holder_for_lease,
@@ -294,7 +299,17 @@ async fn start_attempt(
     let start_attempt = runtime
         .store_call(move |store| {
             store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
-            if retry_interrupted {
+            if let Some(pin) = decision_retry.as_ref() {
+                store.admit_interrupted_generate_for_decision(
+                    command_id,
+                    &external_payload_hash,
+                    pin,
+                    attempt,
+                    &route_snapshot,
+                    fence,
+                    &operation_ref,
+                )
+            } else if retry_interrupted {
                 store.admit_interrupted_generate(
                     command_id,
                     &external_payload_hash,

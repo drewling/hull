@@ -7,6 +7,8 @@ use hull_core::{
 };
 use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
 
+pub mod benchmark;
+
 #[cfg(target_os = "macos")]
 mod capture;
 
@@ -38,6 +40,12 @@ impl ParakeetModelFiles {
             joiner: joiner.into(),
             tokens: tokens.into(),
         }
+    }
+
+    /// Returns whether all required model assets are present as regular files.
+    #[must_use]
+    pub fn assets_present(&self) -> bool {
+        self.validate().is_ok()
     }
 
     fn validate(&self) -> Result<[String; 4], TranscribeError> {

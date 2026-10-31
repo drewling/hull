@@ -31,6 +31,8 @@ mod sidebar;
 mod theme;
 mod transcript;
 mod user_model_view;
+mod voice_controls;
+mod voice_preferences;
 mod waiting_mark;
 
 use about::AboutWindow;
@@ -78,6 +80,7 @@ fn main() {
         .run(move |cx: &mut App| {
             gpui_kit::init(cx);
             install_app_commands(cx);
+            cx.set_global(voice_preferences::VoicePreferences::default());
             #[cfg(feature = "offscreen-capture")]
             if let Some(offscreen) = &offscreen {
                 offscreen.configure(cx);

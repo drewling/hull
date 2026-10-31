@@ -302,7 +302,7 @@ pub struct UserBehaviorCursor {
 }
 
 /// CAS update for a single source's exclusive project-journal checkpoint.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AdvanceUserBehaviorCursorInput {
     /// Project/model/source cursor identity.
     pub project: ProjectId,

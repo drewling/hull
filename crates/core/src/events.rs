@@ -322,6 +322,15 @@ pub enum DomainEvent {
         item: crate::QueueItemId,
         artifact: crate::ArtifactRef,
     },
+    WorkOutcomeDeclared {
+        task: TaskId,
+        item: QueueItemId,
+        run: RunId,
+        attempt: AttemptId,
+        revision: u64,
+        result: String,
+        evidence: Vec<ArtifactRef>,
+    },
     WorkAccepted {
         task: crate::TaskId,
         revision: u64,
@@ -386,6 +395,13 @@ pub enum DomainEvent {
     ContextCheckpointInvalidated {
         revision: u64,
         reason: CheckpointInvalidationReason,
+    },
+    ContextCheckpointAutomaticallyAdmitted {
+        revision: u64,
+        checkpoint_hash: crate::ContentHash,
+        parent_hash: Option<crate::ContentHash>,
+        source_run: RunId,
+        source_attempt: AttemptId,
     },
     ContextCheckpointManuallyAdmitted {
         revision: u64,

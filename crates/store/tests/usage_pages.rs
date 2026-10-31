@@ -19,13 +19,9 @@ fn assert_initial_page_boundaries(
         store.seat_usage_page(project, foreign, None, 1),
         Err(StoreError::SeatNotFound)
     ));
-    assert_eq!(
-        store
-            .seat_usage_page(project, empty, None, 1)
-            .unwrap()
-            .records,
-        Vec::<UsageRecord>::new()
-    );
+    let empty_page = store.seat_usage_page(project, empty, None, 1).unwrap();
+    assert_eq!(empty_page.records, Vec::<UsageRecord>::new());
+    assert!(empty_page.latest_completed.is_none());
     assert!(matches!(
         store.seat_usage_page(project, seat, None, 101),
         Err(StoreError::InvalidUsageCursor)
@@ -71,8 +67,11 @@ fn recorded_usage_pages_preserve_unknowns_and_reject_changed_or_foreign_snapshot
         status: UsageStatus::Unknown,
         terminal_reason: TerminalReason::Completed,
     };
-    for key in ["c", "a", "b"] {
+    for key in ["b", "a", "c"] {
         report.report_key = key.into();
+        if key == "c" {
+            report.terminal_reason = TerminalReason::Failed;
+        }
         store
             .record_usage(
                 CommandId::new(),
@@ -83,6 +82,7 @@ fn recorded_usage_pages_preserve_unknowns_and_reject_changed_or_foreign_snapshot
             .unwrap();
     }
     let first = store.seat_usage_page(project, seat, None, 1).unwrap();
+    assert_eq!(first.latest_completed.unwrap().report_key, "b");
     assert_eq!(first.records[0].report_key, "a");
     assert_eq!(first.records[0].tokens, None);
     assert_eq!(first.records[0].cost, None);
@@ -104,12 +104,14 @@ fn recorded_usage_pages_preserve_unknowns_and_reject_changed_or_foreign_snapshot
         store.seat_usage_page(project, empty, Some(&cursor), 1),
         Err(StoreError::InvalidUsageCursor)
     ));
+    report.report_key = "b".into();
+    report.terminal_reason = TerminalReason::Completed;
     report.status = UsageStatus::ProviderReported;
     report.tokens = Some(TokenUsage {
         input: 10,
         output: 2,
-        cache_read: 0,
-        cache_write: 0,
+        cache_read: Some(0),
+        cache_write: Some(0),
         cache_write_details: None,
     });
     store

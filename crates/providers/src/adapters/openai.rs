@@ -1,5 +1,6 @@
 use super::{
     AuthError, CredentialSource, EnvCredentialSource, OpenAiSiwcError, OpenAiSiwcSessionManager,
+    shared::{tool_result_text, wire_tool_name, wire_tool_names},
 };
 use crate::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderErrorClass, ProviderEvent,
@@ -7,7 +8,7 @@ use crate::{
     RateLimitWindowKind,
 };
 use futures_util::StreamExt;
-use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage, ToolOutcome, ToolSchema};
+use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage};
 use reqwest::{Client, Response};
 use serde_json::{Value, json};
 use std::{
@@ -327,7 +328,7 @@ impl Provider for OpenAiAdapter {
             {
                 return Err(ProviderError::InvalidRequest);
             }
-            let tool_names = openai_tool_names(request.tools())?;
+            let tool_names = wire_tool_names(request.tools())?;
             let credential_ref = request
                 .route()
                 .credential
@@ -418,7 +419,7 @@ fn response_u32(value: u64) -> Result<u32, ProviderError> {
 }
 
 fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Value, ProviderError> {
-    openai_tool_names(request.tools())?;
+    wire_tool_names(request.tools())?;
     let input = request_input(request, siwc)?;
     let mut body = json!({
         "model": request.route().model,
@@ -457,7 +458,7 @@ fn request_body(request: &ProviderRequest, siwc: bool) -> Result<Value, Provider
                 .map(|tool| {
                     json!({
                         "type": "function",
-                        "name": openai_tool_name(&tool.name),
+                        "name": wire_tool_name(&tool.name),
                         "parameters": tool.schema,
                         "strict": false,
                     })
@@ -506,7 +507,7 @@ fn request_input(request: &ProviderRequest, siwc: bool) -> Result<Vec<Value>, Pr
                     input.push(json!({
                         "type": "function_call",
                         "call_id": call_id,
-                        "name": openai_tool_name(call.name()),
+                        "name": wire_tool_name(call.name()),
                         "arguments": call.arguments().to_string(),
                     }));
                 }
@@ -529,53 +530,6 @@ fn request_input(request: &ProviderRequest, siwc: bool) -> Result<Vec<Value>, Pr
     }
 
     Ok(input)
-}
-
-fn openai_tool_name(name: &str) -> String {
-    if !name.starts_with("hull_")
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-    {
-        return name.to_owned();
-    }
-    let mut encoded = String::with_capacity(5 + name.len() * 2);
-    encoded.push_str("hull_");
-    for byte in name.bytes() {
-        const HEX: &[u8; 16] = b"0123456789abcdef";
-        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
-    }
-    encoded
-}
-
-fn openai_tool_names(tools: &[ToolSchema]) -> Result<BTreeMap<String, String>, ProviderError> {
-    let mut names = BTreeMap::new();
-    for tool in tools {
-        if names
-            .insert(openai_tool_name(&tool.name), tool.name.clone())
-            .is_some()
-        {
-            return Err(ProviderError::InvalidRequest);
-        }
-    }
-    Ok(names)
-}
-
-fn tool_result_text(outcome: &ToolOutcome) -> String {
-    match outcome {
-        ToolOutcome::Success { content } => content
-            .iter()
-            .filter_map(|block| match block {
-                ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-        ToolOutcome::Error { message, .. } => message.clone(),
-        ToolOutcome::Denied { reason } | ToolOutcome::Unknown { reason } => reason.clone(),
-        ToolOutcome::Cancelled => "Tool call cancelled".to_owned(),
-    }
 }
 
 struct ActiveTool {
@@ -694,12 +648,10 @@ impl OpenAiStreamState {
                     let input_details = usage.get("input_tokens_details");
                     self.usage.cache_read = input_details
                         .and_then(|details| details.get("cached_tokens"))
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0);
+                        .and_then(Value::as_u64);
                     self.usage.cache_write = input_details
                         .and_then(|details| details.get("cache_write_tokens"))
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0);
+                        .and_then(Value::as_u64);
                     self.usage.cache_write_details = input_details
                         .and_then(|details| details.get("cache_write_tokens_details"))
                         .map(|details| hull_core::CacheWriteDetails::OpenAi {
@@ -808,8 +760,7 @@ impl OpenAiStreamState {
             return Err(ProviderError::Protocol);
         };
         if item.get("call_id").and_then(Value::as_str) != Some(tool.call_id.as_str())
-            || item.get("name").and_then(Value::as_str)
-                != Some(openai_tool_name(&tool.name).as_str())
+            || item.get("name").and_then(Value::as_str) != Some(wire_tool_name(&tool.name).as_str())
         {
             return Err(ProviderError::Protocol);
         }
