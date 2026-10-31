@@ -255,46 +255,69 @@ async fn blocked_run_requires_explicit_safe_resume_and_replays_without_redispatc
         ProjectRelativePath::new("route.toml").unwrap(),
         ContentHash::sha256(b"fixture route"),
     );
+    let scope = Scope::new(project, None, None).unwrap();
+    let original_command_id = CommandId::new();
+    let original_message_id = MessageId::new();
+    let original_text = "resume this blocked run";
+    let original_messages = vec![Message::new(
+        original_message_id,
+        Role::User,
+        vec![ContentBlock::Text {
+            text: original_text.to_owned(),
+        }],
+    )];
+    let payload_bytes = serde_json::to_vec(&(
+        run,
+        blocked_attempt,
+        task,
+        &scope,
+        seat,
+        "scripted-route",
+        &route_source,
+        &original_messages,
+        Some(16),
+    ))
+    .unwrap();
+    let payload_hash = GeneratePayloadHashV1(ContentHash::sha256(&payload_bytes));
     let now = Timestamp::from_utc(chrono::Utc::now());
     let holder = format!("hull-runtime:{run}");
-    let lease = runtime
-        .acquire_owner(
-            project,
-            seat,
-            holder.clone(),
-            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
-        )
-        .await
-        .unwrap();
-    let context = RunContext::new(
-        run,
-        task,
-        Scope::new(project, None, None).unwrap(),
-        lease.fence,
-        vec![route_source.clone()],
-    );
+    let expiry = Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS));
     let route = AttemptRouteSnapshot {
         provider: "scripted".into(),
         route: "scripted-route".into(),
         model: "test-model".into(),
-        source_revision: route_source,
+        source_revision: route_source.clone(),
         credential_ref: None,
     };
     let operation = runtime.begin_project_operation(project).await.unwrap();
     let operation_ref = operation.reference();
     let start_operation = operation_ref.clone();
-    runtime
+    let admission_operation = operation_ref.clone();
+    let admission_holder = holder.clone();
+    let fence = runtime
         .store_call(move |store| {
-            store.begin_run(CommandId::new(), context, &start_operation)?;
+            let admission = store.admit_generate(
+                original_command_id,
+                &payload_hash,
+                run,
+                blocked_attempt,
+                task,
+                &scope,
+                vec![route_source.clone()],
+                seat,
+                &admission_holder,
+                expiry,
+                &admission_operation,
+            )?;
             store.start_attempt_with_dispatch_tracking(
                 CommandId::new(),
                 run,
                 blocked_attempt,
                 route,
-                lease.fence,
+                admission.context.owner,
                 &start_operation,
             )?;
-            Ok(())
+            Ok(admission.context.owner)
         })
         .await
         .unwrap();
@@ -307,7 +330,7 @@ async fn blocked_run_requires_explicit_safe_resume_and_replays_without_redispatc
         command_id: CommandId::new(),
         run,
         attempt: blocked_attempt,
-        fence: lease.fence,
+        fence,
         transcript_records,
         transcript_snapshot,
     };
@@ -320,10 +343,7 @@ async fn blocked_run_requires_explicit_safe_resume_and_replays_without_redispatc
     operation.complete_generation(&runtime).await.unwrap();
     drop(operation);
     drop(operation_ref);
-    runtime
-        .release_owner(project, lease.fence, holder)
-        .await
-        .unwrap();
+    runtime.release_owner(project, fence, holder).await.unwrap();
     runtime.reconcile_startup(project, 100).await.unwrap();
     assert!(
         runtime
@@ -332,6 +352,24 @@ async fn blocked_run_requires_explicit_safe_resume_and_replays_without_redispatc
             .unwrap()
             .is_some()
     );
+
+    let original_replay = runtime
+        .submit(generate_command(
+            original_command_id,
+            run,
+            blocked_attempt,
+            task,
+            scope,
+            seat,
+            original_message_id,
+            original_text,
+            Some(16),
+        ))
+        .await;
+    assert!(matches!(
+        original_replay,
+        Err(RuntimeError::BlockedRunRequiresSafeResume)
+    ));
 
     let generic_retry = RuntimeCommand::RetryInterrupted {
         command_id: CommandId::new(),

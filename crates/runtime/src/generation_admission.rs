@@ -635,6 +635,13 @@ async fn validate_replayed_terminal_state(
     attempt_state: Option<AttemptState>,
     check_attempt_terminal_state: bool,
 ) -> Result<(), RuntimeError> {
+    let run_state = runtime
+        .run_terminal_state(input.scope.project(), input.run, cursor)
+        .await?;
+    if matches!(run_state, Some(RunState::Blocked)) {
+        return Err(RuntimeError::BlockedRunRequiresSafeResume);
+    }
+
     if check_attempt_terminal_state {
         match attempt_state {
             Some(AttemptState::Failed) => return Err(RuntimeError::PreviousRunFailed),
@@ -650,10 +657,7 @@ async fn validate_replayed_terminal_state(
         }
     }
 
-    match runtime
-        .run_terminal_state(input.scope.project(), input.run, cursor)
-        .await?
-    {
+    match run_state {
         Some(RunState::Failed) => Err(RuntimeError::PreviousRunFailed),
         Some(RunState::Cancelled) => Err(RuntimeError::Provider(
             hull_providers::ProviderError::Cancelled,
