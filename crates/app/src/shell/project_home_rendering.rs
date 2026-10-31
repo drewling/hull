@@ -233,7 +233,7 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
             );
         }
         if let Some(issue) = model.recovery_issue {
-            metadata = metadata.child(issue.wake_admission_message());
+            metadata = metadata.child("·").child(issue.wake_admission_message());
         }
     }
     metadata

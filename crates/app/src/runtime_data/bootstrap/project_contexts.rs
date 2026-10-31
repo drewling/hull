@@ -58,7 +58,7 @@ impl ProjectRecoveryIssue {
                 "New scheduled wakes are paused while Hull retries startup recovery."
             }
             Self::MissingRoot | Self::RootUnavailable | Self::ContextUnavailable => {
-                "New scheduled wakes are paused while Hull retries opening this project."
+                "New scheduled wakes are paused while this project is unavailable."
             }
         }
     }
@@ -528,6 +528,14 @@ mod tests {
     use super::*;
     use hull_core::CommandId;
     use hull_runtime::{RuntimeCommand, Store};
+
+    #[test]
+    fn missing_root_wake_status_does_not_claim_hull_retries_opening() {
+        assert_eq!(
+            ProjectRecoveryIssue::MissingRoot.wake_admission_message(),
+            "New scheduled wakes are paused while this project is unavailable."
+        );
+    }
 
     #[tokio::test]
     async fn legacy_rootless_project_recovers_when_fallback_folder_returns() {
