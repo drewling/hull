@@ -1219,11 +1219,11 @@ impl DecisionsView {
                         cx.emit(InboxCountInvalidated {
                             snoozed_decisions: this.state.snoozed.clone(),
                         });
-                        this.reload(false, cx);
+                        this.reload_after_answer(cx);
                     }
                     Err(AnswerSubmissionError::Rejected(reason)) => {
                         if this.state.finish_rejected_answer(command, reason) {
-                            this.reload(false, cx);
+                            this.reload_after_answer(cx);
                         }
                     }
                     Err(AnswerSubmissionError::RetrySameCommand(error)) => {
@@ -1244,15 +1244,17 @@ impl DecisionsView {
     }
 
     fn retry(&mut self, cx: &mut Context<Self>) {
-        if let Some((project, decision)) = self.direct_decision_target.filter(|(_, decision)| {
-            self.state.selected == Some(*decision)
-                && self.state.direct_detail_id() == Some(*decision)
-        }) {
+        if let Some(input) = self.state.retry_answer() {
+            self.submit(input, cx);
+        } else if let Some((project, decision)) =
+            self.direct_decision_target.filter(|(_, decision)| {
+                self.state.selected == Some(*decision)
+                    && self.state.direct_detail_id() == Some(*decision)
+            })
+        {
             self.load_direct_decision(project, decision, cx);
         } else if self.proposal_transition.is_some() {
             self.submit_proposal_transition(cx);
-        } else if let Some(input) = self.state.retry_answer() {
-            self.submit(input, cx);
         } else if let Some(key) = self.state.selected().and_then(|snapshot| {
             snapshot
                 .model_proposal
@@ -1263,6 +1265,16 @@ impl DecisionsView {
             self.reload(false, cx);
         } else {
             self.reload(false, cx);
+        }
+    }
+
+    fn reload_after_answer(&mut self, cx: &mut Context<Self>) {
+        self.reload(false, cx);
+        if let Some((project, decision)) = self.direct_decision_target.filter(|(_, decision)| {
+            self.state.selected == Some(*decision)
+                && self.state.direct_detail_id() == Some(*decision)
+        }) {
+            self.load_direct_decision(project, decision, cx);
         }
     }
 }

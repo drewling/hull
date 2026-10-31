@@ -386,8 +386,8 @@ impl InboxState {
             && !self
                 .selected
                 .is_some_and(|id| self.reconciliation_unknown.contains(&id))
-            && !self.selected_is_direct_detail()
-            && self.filter == DecisionInboxFilter::WaitingOnYou
+            && (self.selected_is_direct_detail()
+                || self.filter == DecisionInboxFilter::WaitingOnYou)
             && self.selected().is_some_and(|r| {
                 r.request.state == DecisionState::Open
                     && r.request
@@ -732,6 +732,32 @@ pub(crate) mod tests {
         assert_eq!(state.direct_detail_id(), None);
         assert_eq!(state.rows.len(), 1);
         assert_eq!(state.next, cursor);
+    }
+
+    #[test]
+    fn direct_waiting_decision_stays_read_only_while_reconciliation_is_unknown() {
+        let (snapshot, _) = fixture();
+        let decision = snapshot.request.id;
+        let mut state = InboxState {
+            status: InboxStatus::Ready,
+            filter: DecisionInboxFilter::Answered,
+            ..InboxState::default()
+        };
+
+        assert!(state.begin_direct_detail(decision));
+        assert!(state.finish_direct_detail(decision, Some(snapshot)));
+        assert!(state.can_answer());
+
+        let reconciliation = state
+            .begin_reconciliation(decision)
+            .expect("selected direct decision can reconcile");
+        assert!(!state.can_answer());
+        assert!(state.finish_reconciliation(
+            decision,
+            reconciliation,
+            Err("runtime unavailable".into())
+        ));
+        assert!(!state.can_answer());
     }
 
     #[test]
