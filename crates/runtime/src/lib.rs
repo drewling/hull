@@ -6,6 +6,7 @@
 
 pub mod auth;
 mod auto_seat;
+mod blocked_run_continuity;
 mod bounded_process;
 pub mod cli;
 mod command_submission;
@@ -77,6 +78,7 @@ mod store_workers;
 mod team_composition;
 pub mod terminal;
 mod todo;
+mod todo_nudge;
 mod tool_activity;
 mod tool_dispatch;
 mod tool_failure_loop;
@@ -112,6 +114,9 @@ pub use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, Provider,
     ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
     Route, RouteCapabilities, RouteId,
+};
+pub use hull_store::{
+    BlockedRunResumeEligibility, BlockedRunResumeStatus, BlockedRunResumeUnavailableReason,
 };
 pub use hull_store::{ContextCheckpointDivider, ContextCheckpointDividerKind};
 pub use project_active_work::{
@@ -363,6 +368,16 @@ mod fallback_shutdown_regression {
             .await
             .unwrap();
         runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat: owner,
+                name: "Shutdown fallback owner".into(),
+                role: "implementer".into(),
+            })
+            .await
+            .unwrap();
+        runtime
             .submit(RuntimeCommand::CreateTask {
                 command_id: CommandId::new(),
                 project,
@@ -374,7 +389,7 @@ mod fallback_shutdown_regression {
             .await
             .unwrap();
 
-        let generation = {
+        let mut generation = {
             let runtime = runtime.clone();
             tokio::spawn(async move {
                 runtime
@@ -398,7 +413,17 @@ mod fallback_shutdown_regression {
                     .await
             })
         };
-        started.notified().await;
+        tokio::select! {
+            () = started.notified() => {}
+            result = &mut generation => {
+                panic!("generation ended before provider start: {result:?}");
+            }
+            () = tokio::time::sleep(std::time::Duration::from_secs(3)) => {
+                generation.abort();
+                let result = generation.await;
+                panic!("provider did not start before timeout: {result:?}");
+            }
+        }
         let finalization = runtime
             .inner
             .active
@@ -1207,6 +1232,7 @@ impl Runtime {
             let mut context_window_retry_pending = false;
             let mut context_window_retry_original = None;
             let mut retry_call_kind = None;
+            let mut completed_work_landing = None;
             let mut generation_activity_started = false;
             let mut committed_turn = false;
             let mut stop_continuation_used = false;
@@ -1241,9 +1267,15 @@ impl Runtime {
                     return Ok(());
                 }
                 'generation_turns: loop {
-                    let call_kind = retry_call_kind
-                        .take()
-                        .unwrap_or_else(|| turn_loop.next_call());
+                    let completed_landing = completed_work_landing.take();
+                    let completed_work_landing_turn = completed_landing.is_some();
+                    let call_kind = if completed_landing.is_some() {
+                        turn_loop::CallKind::Landing
+                    } else {
+                        retry_call_kind
+                            .take()
+                            .unwrap_or_else(|| turn_loop.next_call())
+                    };
                     if call_kind == turn_loop::CallKind::Stop {
                         provider_error = Some(RuntimeError::ToolRoundLimit);
                         break;
@@ -1253,12 +1285,20 @@ impl Runtime {
                         && tool_dispatch != ToolDispatchMode::Disabled
                         && !todo_nudge_sent
                         && !cancellation.is_cancelled()
-                        && let Some(nudge) = self.unfinished_todo_nudge(project, owner).await
-                        && !cancellation.is_cancelled()
                     {
-                        conversation.push(nudge.clone());
-                        todo_nudge = Some(nudge);
-                        todo_nudge_sent = true;
+                        let nudge = self
+                            .unfinished_todo_nudge(project, owner)
+                            .await
+                            .map_err(|error| {
+                                RuntimeError::SavedPlanRefreshFailed(Box::new(error))
+                            })?;
+                        if !cancellation.is_cancelled()
+                            && let Some(nudge) = nudge
+                        {
+                            conversation.push(nudge.clone());
+                            todo_nudge = Some(nudge);
+                            todo_nudge_sent = true;
+                        }
                     }
                     if let Some(pin) = &rewrite_pin {
                         self.validate_user_model_rewrite_pin(pin).await?;
@@ -1280,6 +1320,9 @@ impl Runtime {
                     let mut compaction_required_this_turn = false;
                     let mut checkpoint_repaired_this_turn = false;
                     'prepare_compaction: {
+                    if completed_work_landing_turn {
+                        break 'prepare_compaction;
+                    }
                     let compaction_limits = context_compaction::CompactionLimits::for_model(
                         &route.model,
                         call_output_tokens,
@@ -1433,6 +1476,13 @@ impl Runtime {
                                     effort,
                                     what_to_keep,
                                     cancellation: cancellation.clone(),
+                                    dispatch_context: crate::blocked_run_continuity::ProviderDispatchContext::Store {
+                                        project,
+                                        seat: owner,
+                                        fence: lease.fence,
+                                        operation: operation_ref.clone(),
+                                        certainty: crate::blocked_run_continuity::DispatchCertainty::Track,
+                                    },
                                 })
                                 .await;
                             let (summary, summary_usage) = match summary_result {
@@ -1562,6 +1612,9 @@ impl Runtime {
                         }
                     }
                     }
+                    if completed_work_landing_turn {
+                        context_window_retry_pending = false;
+                    }
                     if context_window_retry_pending {
                         if compaction_applied {
                             context_window_retry_pending = false;
@@ -1580,6 +1633,15 @@ impl Runtime {
                         provider_error = Some(RuntimeError::ContextCheckpointRecoveryRequired);
                         break 'generation_turns;
                     }
+                    let dispatch_certainty = completed_landing.map_or(
+                        crate::blocked_run_continuity::DispatchCertainty::Track,
+                        |(completion_command_id, outcome_revision)| {
+                            crate::blocked_run_continuity::DispatchCertainty::CompletedWorkLanding {
+                                completion_command_id,
+                                outcome_revision,
+                            }
+                        },
+                    );
                     let turn = self
                         .run_provider(
                             run,
@@ -1592,6 +1654,14 @@ impl Runtime {
                             effort,
                             cancellation.clone(),
                             true,
+                            crate::blocked_run_continuity::ProviderDispatchContext::Store {
+                                project,
+                                seat: owner,
+                                fence: lease.fence,
+                                operation: operation_ref.clone(),
+                                certainty: dispatch_certainty,
+                            },
+                            call_kind != turn_loop::CallKind::Landing,
                         )
                         .await;
                     let turn = match turn {
@@ -1612,6 +1682,7 @@ impl Runtime {
                                 usage_counts_overflow(tokens.as_ref(), partial.tokens.as_ref());
                             tokens = merge_usage(tokens, partial.tokens);
                             if retryable_context_error
+                                && completed_landing.is_none()
                                 && !context_window_retry_used
                                 && !generation_activity_started
                             {
@@ -1632,14 +1703,22 @@ impl Runtime {
                     tokens = merge_usage(tokens, turn.tokens);
                     if call_kind == turn_loop::CallKind::Landing {
                         if !turn.tool_calls.is_empty() {
+                            let notice = if completed_work_landing_turn {
+                                format!(
+                                    "Work was completed before this final landing turn. The response proposed {} tool call(s), but tools were unavailable and none were dispatched. Start a new turn if more work is needed.",
+                                    turn.tool_calls.len()
+                                )
+                            } else {
+                                format!(
+                                    "Unattended turn limit reached. The final response requested {} tool call(s), but none were dispatched. Start a new turn if more work is needed.",
+                                    turn.tool_calls.len()
+                                )
+                            };
                             let note = Message::new(
                                 MessageId::new(),
                                 Role::System,
                                 vec![ContentBlock::Text {
-                                    text: format!(
-                                        "Unattended turn limit reached. The final response requested {} tool call(s), but none were dispatched. Start a new turn if more work is needed.",
-                                        turn.tool_calls.len()
-                                    ),
+                                    text: notice,
                                 }],
                             );
                             transcript_sequence = transcript_sequence.saturating_add(1);
@@ -1655,7 +1734,15 @@ impl Runtime {
                             .await?;
                         }
                         final_text = turn.text;
-                        provider_error = Some(RuntimeError::ToolRoundLimit);
+                        if !turn.tool_calls.is_empty() {
+                            provider_error = Some(if completed_work_landing_turn {
+                                RuntimeError::TextOnlyToolCall
+                            } else {
+                                RuntimeError::ToolRoundLimit
+                            });
+                        } else if !completed_work_landing_turn {
+                            provider_error = Some(RuntimeError::ToolRoundLimit);
+                        }
                         break;
                     }
                     if turn.tool_calls.is_empty() {
@@ -1792,10 +1879,24 @@ impl Runtime {
                     conversation.push(assistant_message);
                     let tool_round = turn_loop.current_tool_round();
                     for call in turn.tool_calls {
+                        let completion_landing_already_pending =
+                            completed_work_landing.is_some();
                         let blocked_before_dispatch = tool_failure_loop.is_blocked(&call);
                         let blocked_after_feedback = blocked_before_dispatch
                             && tool_failure_loop.was_blocked_after_provider_feedback(&call);
-                        let (effective_call, tool_result) = if blocked_before_dispatch {
+                        let (effective_call, tool_result) = if completion_landing_already_pending {
+                            (
+                                call.clone(),
+                                ToolResult::new(
+                                    call.id(),
+                                    hull_core::EffectId::new(),
+                                    ToolOutcome::Error {
+                                        code: "run_completed".to_owned(),
+                                        message: "This tool call was not dispatched because the work was already completed in this provider turn.".to_owned(),
+                                    },
+                                ),
+                            )
+                        } else if blocked_before_dispatch {
                             tool_failure_loop.record_blocked_feedback(&call);
                             loop_stop_requested |= blocked_after_feedback;
                             let message = if blocked_after_feedback {
@@ -1852,6 +1953,9 @@ impl Runtime {
                             }
                         };
                         let outcome = tool_result.outcome().clone();
+                        let completed_work_tool_succeeded =
+                            effective_call.name() == "project.complete_work"
+                                && matches!(&outcome, ToolOutcome::Success { .. });
                         let uncertain = matches!(
                             tool_result.outcome(),
                             ToolOutcome::Unknown { .. } | ToolOutcome::Cancelled
@@ -1905,9 +2009,30 @@ impl Runtime {
                         if loop_stop_requested {
                             continue;
                         }
+                        if completion_landing_already_pending {
+                            continue;
+                        }
                         if uncertain {
                             provider_error = Some(RuntimeError::EffectOutcomeUncertain);
                             break;
+                        }
+                        if completed_work_tool_succeeded {
+                            let task = context.task;
+                            let Some(outcome_revision) =
+                                crate::blocked_run_continuity::completed_work_outcome_revision(
+                                    self, project, task, run, attempt, owner,
+                                )
+                                .await?
+                            else {
+                                provider_error = Some(RuntimeError::Store(
+                                    hull_store::StoreError::WrongOwner,
+                                ));
+                                break;
+                            };
+                            completed_work_landing = Some((
+                                CommandId::from_uuid(effective_call.id().as_uuid()),
+                                outcome_revision,
+                            ));
                         }
                         let feedback = self
                             .run_post_tool_use_hooks(
@@ -1969,6 +2094,9 @@ impl Runtime {
             );
             let effect_uncertain =
                 matches!(provider_error, Some(RuntimeError::EffectOutcomeUncertain));
+            let blocked_predispatch_failure = provider_error
+                .as_ref()
+                .is_some_and(crate::blocked_run_continuity::is_pre_dispatch_failure);
             let takeover_finished = stopped_for_takeover && !cancelled && !provider_cancelled;
             let was_cancelled = cancelled || provider_cancelled || stopped_for_takeover;
             let mut completed = provider_error.is_none() && !loop_stop_requested;
@@ -2063,7 +2191,7 @@ impl Runtime {
                                 lease.fence,
                                 Timestamp::from_utc(chrono::Utc::now()),
                             )?;
-                            store.start_attempt(
+                            store.start_attempt_with_dispatch_tracking(
                                 CommandId::new(),
                                 run,
                                 next_attempt_id,
@@ -2149,7 +2277,7 @@ impl Runtime {
 
             let terminal_reason = if was_cancelled {
                 TerminalReason::Cancelled
-            } else if effect_uncertain || loop_stop_requested {
+            } else if effect_uncertain || loop_stop_requested || blocked_predispatch_failure {
                 TerminalReason::Interrupted
             } else if completed {
                 TerminalReason::Completed
@@ -2206,6 +2334,21 @@ impl Runtime {
                     Err(error) => {
                         finalization_error.get_or_insert(error);
                     }
+                }
+            } else if blocked_predispatch_failure {
+                let operation = operation_ref.clone();
+                if let Err(error) = crate::blocked_run_continuity::block_interrupted_run(
+                    self,
+                    run,
+                    attempt,
+                    lease.fence,
+                    &operation,
+                )
+                .await
+                {
+                    finalization_error.get_or_insert(error);
+                } else {
+                    active_run.terminal_persisted.store(true, Ordering::Release);
                 }
             } else if let Some(error) = generation_finalization::persist_terminal_state(
                 self,

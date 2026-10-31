@@ -132,7 +132,9 @@ pub(super) async fn prepare(
     let wake_admission = input.wake_admission.take();
     let mut route_registry = input.route_registry.take();
 
-    let replay = if input.seat_message.is_none() {
+    let replay = if input.safe_blocked_resume {
+        replay_blocked_existing(runtime, &input, payload_hash.clone()).await
+    } else if input.seat_message.is_none() {
         replay_existing(runtime, &input, route_plan.is_none(), payload_hash.clone()).await
     } else {
         Ok(None)
@@ -149,6 +151,20 @@ pub(super) async fn prepare(
             operation.complete_without_generation(runtime).await?;
         }
         return Ok(AdmissionResult::Replayed(outcome));
+    }
+
+    if !input.safe_blocked_resume {
+        let blocked = match runtime.blocked_run_resume_status(input.run).await {
+            Ok(status) => status.is_some(),
+            Err(error) => {
+                complete_operation_without_generation(runtime, &mut input).await?;
+                return Err(error);
+            }
+        };
+        if blocked {
+            complete_operation_without_generation(runtime, &mut input).await?;
+            return Err(RuntimeError::BlockedRunRequiresSafeResume);
+        }
     }
 
     add_portable_instructions(runtime, &mut input).await?;
@@ -192,7 +208,16 @@ pub(super) async fn prepare(
     };
     let operation_ref = operation.reference();
 
-    let state_result = if input.retry_interrupted {
+    let state_result = if input.safe_blocked_resume {
+        prepare_blocked_resume_admission(
+            runtime,
+            &input,
+            &routes,
+            payload_hash.clone(),
+            &operation_ref,
+        )
+        .await
+    } else if input.retry_interrupted {
         prepare_retry_admission(runtime, &input, &routes, &operation_ref).await
     } else if input.use_seat_model_selection {
         match prepare_selected_first_admission_with_retry(
@@ -258,6 +283,103 @@ pub(super) async fn prepare(
             operation,
         },
     )))
+}
+
+async fn prepare_blocked_resume_admission(
+    runtime: &Runtime,
+    input: &GenerateInnerInput,
+    routes: &PreparedGenerationRoutes,
+    payload_hash: GeneratePayloadHashV1,
+    operation: &ProjectOperationRef,
+) -> Result<AdmissionState, RuntimeError> {
+    let project = input.scope.project();
+    let run = input.run;
+    let attempt = input.attempt;
+    let snapshot = runtime
+        .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
+        .await?;
+    let run_record = snapshot
+        .run
+        .as_ref()
+        .ok_or(RuntimeError::StartupReconciliationRequired)?;
+    if run_record.context.task != input.task
+        || run_record.context.scope != input.scope
+        || run_record.context.owner.seat != input.owner
+    {
+        return Err(RuntimeError::StartupReconciliationRequired);
+    }
+
+    let route = AttemptRouteSnapshot {
+        provider: routes.provider.name.clone(),
+        route: routes.route.id.as_str().to_owned(),
+        model: routes.route.model.clone(),
+        source_revision: input.route_source.clone(),
+        credential_ref: None,
+    };
+    let prior_attempt = snapshot
+        .latest_attempt
+        .as_ref()
+        .ok_or(RuntimeError::StartupReconciliationRequired)?;
+    if prior_attempt.route != route {
+        return Err(RuntimeError::StartupReconciliationRequired);
+    }
+
+    let (transcript_records, transcript_snapshot) = runtime
+        .store_call(move |store| store.context_transcripts_with_snapshot(run))
+        .await?;
+    let transcript_history = runtime
+        .load_transcript_records(transcript_records.clone())
+        .await?;
+    let prior_transcript_sequence = transcript_snapshot.high_water.unwrap_or_default();
+    let holder = routes.admission_holder.clone();
+    let expiry = routes.expiry;
+    let owner = input.owner;
+    let operation_ref = operation.clone();
+    let lease = runtime
+        .store_call(move |store| store.acquire_owner(owner, &holder, expiry, &operation_ref))
+        .await?;
+
+    let resume_input = hull_store::ResumeBlockedGenerateInput {
+        command_id: input.command_id,
+        external_payload_hash: payload_hash,
+        run,
+        attempt,
+        route,
+        fence: lease.fence,
+        transcript_records,
+        transcript_snapshot,
+    };
+    let operation_ref = operation.clone();
+    let admission = match runtime
+        .store_call(move |store| store.admit_blocked_generate(&resume_input, &operation_ref))
+        .await
+    {
+        Ok(admission) => admission,
+        Err(error) => {
+            let _ = runtime
+                .store_call({
+                    let holder = routes.admission_holder.clone();
+                    let operation = operation.clone();
+                    move |store| store.release_owner(lease.fence, &holder, &operation)
+                })
+                .await;
+            return Err(error);
+        }
+    };
+    if !admission.newly_admitted {
+        let holder = routes.admission_holder.clone();
+        let operation = operation.clone();
+        runtime
+            .store_call(move |store| store.release_owner(lease.fence, &holder, &operation))
+            .await?;
+    }
+
+    Ok(AdmissionState {
+        admission,
+        lease,
+        transcript_history,
+        prior_transcript_sequence,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -433,6 +555,22 @@ async fn complete_operation_without_generation(
     Ok(())
 }
 
+async fn replay_blocked_existing(
+    runtime: &Runtime,
+    input: &GenerateInnerInput,
+    payload_hash: GeneratePayloadHashV1,
+) -> Result<Option<GenerateOutcome>, RuntimeError> {
+    let command_id = input.command_id;
+    let run = input.run;
+    let attempt = input.attempt;
+    let admission = runtime
+        .store_call(move |store| {
+            store.replay_blocked_generate(command_id, &payload_hash, run, attempt)
+        })
+        .await?;
+    Ok(admission.map(|admission| GenerateOutcome::Submitted(admission.receipt)))
+}
+
 async fn replay_existing(
     runtime: &Runtime,
     input: &GenerateInnerInput,
@@ -441,11 +579,24 @@ async fn replay_existing(
 ) -> Result<Option<GenerateOutcome>, RuntimeError> {
     let command_id = input.command_id;
     let decision_retry = input.decision_retry.clone();
+    let dispatch_tracking = input.retry_interrupted || decision_retry.is_some();
     let admission = runtime
-        .store_call(move |store| match decision_retry.as_ref() {
-            Some(pin) => store.replay_generate_for_decision(command_id, &payload_hash, pin),
-            None => store.replay_generate(command_id, &payload_hash),
-        })
+        .store_call(
+            move |store| match (decision_retry.as_ref(), dispatch_tracking) {
+                (Some(pin), true) => store.replay_generate_for_decision_with_dispatch_tracking(
+                    command_id,
+                    &payload_hash,
+                    pin,
+                ),
+                (Some(pin), false) => {
+                    store.replay_generate_for_decision(command_id, &payload_hash, pin)
+                }
+                (None, true) => {
+                    store.replay_generate_with_dispatch_tracking(command_id, &payload_hash)
+                }
+                (None, false) => store.replay_generate(command_id, &payload_hash),
+            },
+        )
         .await?;
     let Some(admission) = admission else {
         return Ok(None);
@@ -484,6 +635,13 @@ async fn validate_replayed_terminal_state(
     attempt_state: Option<AttemptState>,
     check_attempt_terminal_state: bool,
 ) -> Result<(), RuntimeError> {
+    let run_state = runtime
+        .run_terminal_state(input.scope.project(), input.run, cursor)
+        .await?;
+    if matches!(run_state, Some(RunState::Blocked)) {
+        return Err(RuntimeError::BlockedRunRequiresSafeResume);
+    }
+
     if check_attempt_terminal_state {
         match attempt_state {
             Some(AttemptState::Failed) => return Err(RuntimeError::PreviousRunFailed),
@@ -499,14 +657,12 @@ async fn validate_replayed_terminal_state(
         }
     }
 
-    match runtime
-        .run_terminal_state(input.scope.project(), input.run, cursor)
-        .await?
-    {
+    match run_state {
         Some(RunState::Failed) => Err(RuntimeError::PreviousRunFailed),
         Some(RunState::Cancelled) => Err(RuntimeError::Provider(
             hull_providers::ProviderError::Cancelled,
         )),
+        Some(RunState::Blocked) => Err(RuntimeError::BlockedRunRequiresSafeResume),
         Some(RunState::Interrupted | RunState::Uncertain) => {
             Err(RuntimeError::PreviousRunUncertain)
         }
