@@ -566,6 +566,7 @@ struct ActiveRun {
     terminal_persisted: Arc<AtomicBool>,
     provider_stopped: Arc<AtomicBool>,
     provider_stopped_notify: Arc<Notify>,
+    generation_finished: Arc<AtomicBool>,
     cancel_waiters: Arc<AtomicUsize>,
     finalization: Arc<AsyncMutex<()>>,
     operation: crate::project_operation::ProjectOperationOwner,
@@ -590,7 +591,9 @@ struct ActiveRunGuard {
     run: RunId,
     provider_stopped: Arc<AtomicBool>,
     provider_stopped_notify: Arc<Notify>,
+    generation_finished: Arc<AtomicBool>,
     cancel_waiters: Arc<AtomicUsize>,
+    finalization: Arc<AsyncMutex<()>>,
 }
 
 struct LeaseHeartbeat {
@@ -626,10 +629,16 @@ impl Drop for ActiveRunGuard {
     fn drop(&mut self) {
         self.provider_stopped.store(true, Ordering::Release);
         self.provider_stopped_notify.notify_waiters();
+        self.generation_finished.store(true, Ordering::Release);
         if let Ok(mut active) = self.inner.active.lock()
             && self.cancel_waiters.load(Ordering::Acquire) == 0
         {
-            active.remove(&self.run);
+            let same_run = active
+                .get(&self.run)
+                .is_some_and(|active| Arc::ptr_eq(&active.finalization, &self.finalization));
+            if same_run {
+                active.remove(&self.run);
+            }
         }
         self.inner.changed.notify_one();
     }
@@ -691,13 +700,16 @@ struct RuntimeInner {
     #[cfg(test)]
     cli_task_created_hook: Mutex<Option<CliTaskCreatedHook>>,
     #[cfg(test)]
-    cancel_after_provider_stop_hook: Mutex<
-        Option<(
-            tokio::sync::oneshot::Sender<()>,
-            tokio::sync::oneshot::Receiver<()>,
-        )>,
-    >,
+    cancel_after_provider_stop_hook: Mutex<Option<RuntimeTestGate>>,
+    #[cfg(test)]
+    generation_after_provider_stop_hook: Mutex<Option<RuntimeTestGate>>,
 }
+
+#[cfg(test)]
+type RuntimeTestGate = (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
 
 #[cfg(test)]
 type WakeAfterClaimHook = Box<
@@ -2108,8 +2120,12 @@ impl Runtime {
             if cancellation.is_cancelled() || provider_cancelled {
                 active_run.provider_stopped.store(true, Ordering::Release);
                 active_run.provider_stopped_notify.notify_waiters();
+                #[cfg(test)]
+                self.hold_test_gate(&self.inner.generation_after_provider_stop_hook)
+                    .await;
             }
             let finalization_guard = finalization.lock().await;
+
             let cancelled = cancellation.is_cancelled();
             let cancellation_committed = active_run.cancellation_committed.load(Ordering::Acquire);
             let effect_uncertain =
@@ -2233,6 +2249,7 @@ impl Runtime {
                                 terminal_persisted: active_run.terminal_persisted.clone(),
                                 provider_stopped: active_run.provider_stopped.clone(),
                                 provider_stopped_notify: active_run.provider_stopped_notify.clone(),
+                                generation_finished: active_run.generation_finished.clone(),
                                 cancel_waiters: active_run.cancel_waiters.clone(),
                                 finalization: active_run.finalization.clone(),
                                 operation: operation_owner.clone(),
