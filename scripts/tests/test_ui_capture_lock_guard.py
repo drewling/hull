@@ -40,7 +40,7 @@ class CaptureLockGuardTests(unittest.TestCase):
             "lsappinfo": """#!/bin/sh
 case "$1" in
   front) status=${LSAPPINFO_FRONT_STATUS:-0}; output=${LSAPPINFO_FRONT_OUTPUT-ASN:0x0-0x1234:} ;;
-  info) status=${LSAPPINFO_INFO_STATUS:-0}; output=${LSAPPINFO_INFO_OUTPUT-'"Finder" ASN:0x0-0x1234:'} ;;
+  info) status=${LSAPPINFO_INFO_STATUS:-0}; output=${LSAPPINFO_INFO_OUTPUT-'"LSDisplayName"="Finder"'} ;;
   *) exit 99 ;;
 esac
 [ "$status" -eq 0 ] || exit "$status"
@@ -68,7 +68,7 @@ exit 0
         front_status: int = 0,
         front_output: str = "ASN:0x0-0x1234:",
         info_status: int = 0,
-        info_output: str = '"Finder" ASN:0x0-0x1234:',
+        info_output: str = '"LSDisplayName"="Finder"',
     ) -> tuple[subprocess.CompletedProcess[str], Path]:
         run = self.scratch / name
         run.mkdir()
@@ -115,27 +115,27 @@ exit 0
 
     def test_probe_failures_and_unknown_states_stop_before_launch(self) -> None:
         cases = (
-            ("front-command-failed", 23, "ASN:0x0-0x1234:", 0, '"Finder" ASN:0x0-0x1234:'),
-            ("front-empty", 0, "", 0, '"Finder" ASN:0x0-0x1234:'),
+            ("front-command-failed", 23, "ASN:0x0-0x1234:", 0, '"LSDisplayName"="Finder"'),
+            ("front-empty", 0, "", 0, '"LSDisplayName"="Finder"'),
             (
                 "front-multiline",
                 0,
                 "ASN:0x0-0x1234:\nASN:0x0-0x5678:",
                 0,
-                '"Finder" ASN:0x0-0x1234:',
+                '"LSDisplayName"="Finder"',
             ),
-            ("front-malformed", 0, "not-an-asn", 0, '"Finder" ASN:0x0-0x1234:'),
-            ("front-short-token", 0, "0x1234", 0, '"Finder" ASN:0x0-0x1234:'),
-            ("info-command-failed", 0, "ASN:0x0-0x1234:", 23, '"Finder" ASN:0x0-0x1234:'),
+            ("front-malformed", 0, "not-an-asn", 0, '"LSDisplayName"="Finder"'),
+            ("front-short-token", 0, "0x1234", 0, '"LSDisplayName"="Finder"'),
+            ("info-command-failed", 0, "ASN:0x0-0x1234:", 23, '"LSDisplayName"="Finder"'),
             ("info-empty", 0, "ASN:0x0-0x1234:", 0, ""),
             ("info-malformed", 0, "ASN:0x0-0x1234:", 0, "front application unavailable"),
-            ("info-unclosed-name", 0, "ASN:0x0-0x1234:", 0, '"Finder ASN:0x0-0x1234:'),
+            ("info-unclosed-name", 0, "ASN:0x0-0x1234:", 0, '"LSDisplayName"="Finder'),
             (
                 "info-ambiguous-name",
                 0,
                 "ASN:0x0-0x1234:",
                 0,
-                '"Finder" ASN:0x0-0x1234: "Safari" ASN:0x0-0x5678:',
+                '"LSDisplayName"="Finder" "LSDisplayName"="Safari"',
             ),
             (
                 "info-mixed-valid-malformed",
@@ -144,18 +144,25 @@ exit 0
                 0,
                 'ASN:0x1234 name="Finder" name=broken',
             ),
-            ("info-asn-mismatch", 0, "ASN:0x0-0x1234:", 0, '"Finder" ASN:0x0-0x5678:'),
+            ("info-wrong-key", 0, "ASN:0x0-0x1234:", 0, '"name"="Finder"'),
+            (
+                "info-extra-field",
+                0,
+                "ASN:0x0-0x1234:",
+                0,
+                '"LSDisplayName"="Finder" extra=broken',
+            ),
             (
                 "info-multiline",
                 0,
                 "ASN:0x0-0x1234:",
                 0,
-                '"Finder" ASN:0x0-0x1234:\n"Safari" ASN:0x0-0x5678:',
+                '"LSDisplayName"="Finder"\n"LSDisplayName"="Safari"',
             ),
-            ("loginwindow", 0, "ASN:0x0-0x1234:", 0, '"loginwindow" ASN:0x0-0x1234:'),
-            ("screen-saver", 0, "ASN:0x0-0x1234:", 0, '"ScreenSaverEngine" ASN:0x0-0x1234:'),
-            ("security-agent", 0, "ASN:0x0-0x1234:", 0, '"SecurityAgent" ASN:0x0-0x1234:'),
-            ("lock-screen", 0, "ASN:0x0-0x1234:", 0, '"Lock Screen" ASN:0x0-0x1234:'),
+            ("loginwindow", 0, "ASN:0x0-0x1234:", 0, '"LSDisplayName"="loginwindow"'),
+            ("screen-saver", 0, "ASN:0x0-0x1234:", 0, '"LSDisplayName"="ScreenSaverEngine"'),
+            ("security-agent", 0, "ASN:0x0-0x1234:", 0, '"LSDisplayName"="SecurityAgent"'),
+            ("lock-screen", 0, "ASN:0x0-0x1234:", 0, '"LSDisplayName"="Lock Screen"'),
         )
         for name, front_status, front_output, info_status, info_output in cases:
             with self.subTest(name=name):

@@ -147,16 +147,13 @@ fi
 if ! FRONT_INFO=$(lsappinfo info -only name "$FRONT_ASN" 2>/dev/null); then
   echo "could not read front application state; refusing to launch" >&2; exit 3
 fi
-if ! FRONT_NAME=$(printf '%s\n' "$FRONT_INFO" | awk -v expected="$FRONT_ASN" '
+if ! FRONT_NAME=$(printf '%s\n' "$FRONT_INFO" | awk '
   {
-    if (NR != 1 || $0 !~ /^"[^"]+"[[:space:]]+ASN:0x[[:xdigit:]]+-0x[[:xdigit:]]+:[[:space:]]*([(]in front[)])?$/) exit 1
+    if (NR != 1 || $0 !~ /^"LSDisplayName"="[^"]+"$/) exit 1
     name = $0
-    sub(/^"/, "", name)
-    sub(/".*$/, "", name)
-    actual = $0
-    sub(/^"[^"]+"[[:space:]]+/, "", actual)
-    sub(/[[:space:]]*[(]in front[)]$/, "", actual)
-    if (name == "" || tolower(actual) != tolower(expected)) exit 1
+    sub(/^"LSDisplayName"="/, "", name)
+    sub(/"$/, "", name)
+    if (name == "") exit 1
     valid = 1
   }
   END {
@@ -164,7 +161,7 @@ if ! FRONT_NAME=$(printf '%s\n' "$FRONT_INFO" | awk -v expected="$FRONT_ASN" '
     print name
   }
 '); then
-  echo "front application state is missing one valid, matching name; refusing to launch" >&2; exit 3
+  echo "front application name is missing or malformed; refusing to launch" >&2; exit 3
 fi
 if ! FRONT_NAME_LOWER=$(printf '%s' "$FRONT_NAME" | tr '[:upper:]' '[:lower:]'); then
   echo "could not normalize front application state; refusing to launch" >&2; exit 3
