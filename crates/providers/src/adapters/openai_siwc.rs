@@ -839,30 +839,12 @@ struct RefreshResponse {
     scope: Option<String>,
 }
 
+#[derive(Deserialize)]
 struct IdTokenClaims {
+    #[serde(rename = "sub")]
     subject: String,
     nonce: String,
     email: Option<String>,
-}
-
-impl<'de> Deserialize<'de> for IdTokenClaims {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        struct Claims {
-            sub: String,
-            nonce: String,
-            email: Option<String>,
-        }
-        let claims = Claims::deserialize(deserializer)?;
-        Ok(Self {
-            subject: claims.sub,
-            nonce: claims.nonce,
-            email: claims.email,
-        })
-    }
 }
 
 struct ValidatedIdentity {
