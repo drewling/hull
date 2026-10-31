@@ -879,6 +879,69 @@ mod tests {
         });
     }
 
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn simulated_dictate_shortcut_does_not_dispatch_new_work_capture() {
+        crate::voice_controls::run_keyboard_fixture_child(
+            "shell::runtime_data::bootstrap::new_work::tests::simulated_dictate_shortcut_child",
+        );
+    }
+
+    #[gpui::test]
+    #[ignore = "subprocess helper isolates the process-global voice preview fixture"]
+    #[cfg(target_os = "macos")]
+    fn simulated_dictate_shortcut_child(test_cx: &mut gpui::TestAppContext) {
+        use hull_runtime::{Runtime, Store};
+
+        test_cx.executor().allow_parking();
+        test_cx.update(gpui_kit::init);
+        test_cx.update(|cx| {
+            cx.set_global(KeymapState::default());
+            cx.set_global(crate::voice_preferences::VoicePreferences {
+                hold_to_talk: false,
+            });
+        });
+        let root = tempfile::tempdir().expect("voice keyboard test directory");
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("voice keyboard test executor");
+        let project = ProjectId::new();
+        let runtime = Runtime::new(
+            Store::open(root.path().join("hull.sqlite")).expect("voice keyboard test store"),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .expect("voice keyboard test runtime");
+        assert!(!runtime.voice_model_assets_present().unwrap());
+        let data = RuntimeProjectData::for_test(
+            runtime,
+            executor.handle().clone(),
+            project,
+            "Keyboard preview test",
+        );
+        let (harness, window) = close_test_harness(test_cx, &data);
+        let composer = window.update(|_, cx| harness.read(cx).composer.clone());
+        window.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.open_for_project(project, "Keyboard preview test", window, cx);
+            });
+        });
+
+        window.simulate_keystrokes("cmd-shift-d");
+        window.run_until_parked();
+        window.update(|_, cx| {
+            let composer = harness.read(cx).composer.read(cx);
+            assert!(
+                composer.voice_attempt > 0,
+                "Dictate shortcut reached New Work"
+            );
+            assert!(matches!(composer.voice_state, voice::VoiceState::Idle));
+            assert!(composer.voice_context.is_none());
+        });
+    }
+
     #[gpui::test]
     fn model_picker_retry_reopens_picker_without_submitting_work(
         test_cx: &mut gpui::TestAppContext,

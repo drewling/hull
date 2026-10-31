@@ -39,6 +39,25 @@ pub(crate) fn capture_fixture_busy() -> bool {
     )
 }
 
+#[cfg(test)]
+pub(crate) fn run_keyboard_fixture_child(test_name: &str) {
+    let output =
+        std::process::Command::new(std::env::current_exe().expect("test executable is available"))
+            .args(["--ignored", "--exact", test_name, "--nocapture"])
+            .env("HULL_VOICE_CAPTURE", "ready")
+            .output()
+            .expect("voice fixture keyboard child starts");
+    let test_passed = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .any(|line| line.starts_with(&format!("test {test_name} ")) && line.ends_with(" ... ok"));
+    assert!(
+        output.status.success() && test_passed,
+        "voice fixture keyboard child did not pass {test_name}:\n{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 pub(super) fn render(
     props: &VoiceControlProps<'_>,
     state: VoiceControlState,
