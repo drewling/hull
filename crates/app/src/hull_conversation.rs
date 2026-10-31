@@ -4,14 +4,11 @@ mod composer;
 mod stream;
 
 use stream::{
-    HistoryAction, StreamAction, StreamSnapshot, reduce_event, reduce_history, reduce_lag,
-    submission_error_needs_reconciliation,
+    HistoryAction, ReconcileResult, StreamAction, StreamDisposition, StreamSnapshot,
+    reconcile_stream, reduce_event, reduce_history, submission_error_needs_reconciliation,
 };
 
-use std::{
-    collections::{HashMap, HashSet},
-    time::Duration,
-};
+use std::collections::{HashMap, HashSet};
 
 use gpui::{
     ClipboardItem, Context, Entity, FocusHandle, Focusable, FollowMode, ListAlignment, ListState,
@@ -56,14 +53,6 @@ enum HistoryLoad {
     Loading,
     Ready,
     Failed,
-}
-
-#[derive(Clone, Copy)]
-enum StreamDisposition {
-    Ignored,
-    Applied,
-    Reconcile,
-    Settled,
 }
 
 pub(crate) struct HullConversationView {
@@ -344,81 +333,6 @@ impl HullConversationView {
                     cx.notify();
                 }
             });
-        }));
-    }
-
-    fn start_stream(
-        &mut self,
-        command: CommandId,
-        mut events: tokio::sync::broadcast::Receiver<HostConversationStreamEvent>,
-        generation: u64,
-        cx: &mut Context<Self>,
-    ) {
-        let controller = self.controller.clone();
-        let weak = cx.entity().downgrade();
-        let _ = self.stream_task.replace(cx.spawn(async move |this, cx| {
-            let mut backoff = Duration::from_secs(1);
-            let mut receiver_closed = false;
-            loop {
-                if !stream_is_relevant(&weak, cx, command, generation) {
-                    break;
-                }
-                tokio::select! {
-                    event = events.recv(), if !receiver_closed => match event {
-                        Ok(event) if event.command_id == command => {
-                            let disposition = this
-                                .update(cx, |this, cx| {
-                                    this.apply_stream_event(command, generation, event, cx)
-                                })
-                                .unwrap_or(StreamDisposition::Ignored);
-                            match disposition {
-                                StreamDisposition::Settled => break,
-                                StreamDisposition::Reconcile => {
-                                    match reconcile_stream(&weak, &controller, command, generation, cx).await {
-                                        ReconcileResult::Settled => break,
-                                        ReconcileResult::Pending | ReconcileResult::Unavailable => {
-                                            backoff = (backoff * 2).min(Duration::from_secs(8));
-                                        }
-                                    }
-                                }
-                                StreamDisposition::Ignored | StreamDisposition::Applied => {}
-                            }
-                        }
-                        Ok(_) => {}
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                            mark_stream_reconciling(&weak, cx, command, generation);
-                            match reconcile_stream(&weak, &controller, command, generation, cx).await {
-                                ReconcileResult::Settled => break,
-                                ReconcileResult::Pending | ReconcileResult::Unavailable => {
-                                    backoff = (backoff * 2).min(Duration::from_secs(8));
-                                }
-                            }
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                            receiver_closed = true;
-                            mark_stream_reconciling(&weak, cx, command, generation);
-                            match reconcile_stream(&weak, &controller, command, generation, cx).await {
-                                ReconcileResult::Settled => break,
-                                ReconcileResult::Pending | ReconcileResult::Unavailable => {
-                                    backoff = (backoff * 2).min(Duration::from_secs(8));
-                                }
-                            }
-                        }
-                    },
-                    () = tokio::time::sleep(backoff) => {
-                        if stream_needs_reconciliation(&weak, cx, command, generation) {
-                            match reconcile_stream(&weak, &controller, command, generation, cx).await {
-                                ReconcileResult::Settled => break,
-                                ReconcileResult::Pending | ReconcileResult::Unavailable => {
-                                    backoff = (backoff * 2).min(Duration::from_secs(8));
-                                }
-                            }
-                        } else {
-                            backoff = Duration::from_secs(1);
-                        }
-                    }
-                }
-            }
         }));
     }
 
@@ -979,144 +893,6 @@ impl Render for HullConversationView {
 impl Focusable for HullConversationView {
     fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
         self.focus.clone()
-    }
-}
-
-enum ReconcileResult {
-    Pending,
-    Settled,
-    Unavailable,
-}
-
-fn stream_is_relevant(
-    view: &gpui::WeakEntity<HullConversationView>,
-    cx: &mut gpui::AsyncApp,
-    command: CommandId,
-    generation: u64,
-) -> bool {
-    view.update(cx, |view, _| {
-        view.streaming_command == Some(command) && view.stream_generation == generation
-    })
-    .unwrap_or(false)
-}
-
-fn stream_needs_reconciliation(
-    view: &gpui::WeakEntity<HullConversationView>,
-    cx: &mut gpui::AsyncApp,
-    command: CommandId,
-    generation: u64,
-) -> bool {
-    view.update(cx, |view, _| {
-        view.streaming_command == Some(command)
-            && view.stream_generation == generation
-            && view.stream_reconciling.contains(&command)
-    })
-    .unwrap_or(false)
-}
-
-fn mark_stream_reconciling(
-    view: &gpui::WeakEntity<HullConversationView>,
-    cx: &mut gpui::AsyncApp,
-    command: CommandId,
-    generation: u64,
-) {
-    let _ = view.update(cx, |view, cx| {
-        if view.streaming_command == Some(command) && view.stream_generation == generation {
-            let snapshot = StreamSnapshot {
-                command,
-                generation,
-                last_sequence: view.stream_sequence,
-                reconciling: view.stream_reconciling.contains(&command),
-            };
-            let (snapshot, _) = reduce_lag(snapshot);
-            view.stream_reconciling = HashSet::from([command]);
-            view.stream_sequence = snapshot.last_sequence;
-            view.streaming_text.clear();
-            view.refresh_turn_row(command);
-            cx.notify();
-        }
-    });
-}
-
-async fn reconcile_stream(
-    view: &gpui::WeakEntity<HullConversationView>,
-    controller: &HullConversationController,
-    command: CommandId,
-    generation: u64,
-    cx: &mut gpui::AsyncApp,
-) -> ReconcileResult {
-    let state = view
-        .update(cx, |view, _| {
-            (
-                view.streaming_command == Some(command) && view.stream_generation == generation,
-                view.send_completed_for == Some(command),
-            )
-        })
-        .unwrap_or((false, false));
-    if !state.0 {
-        return ReconcileResult::Settled;
-    }
-    if !state.1 {
-        return ReconcileResult::Pending;
-    }
-
-    match controller.load_turn_after_store_idle(command).await {
-        Ok(Some(turn)) => view
-            .update(cx, |view, cx| {
-                view.apply_history_action(command, generation, reduce_history(Ok(Some(turn))), cx)
-            })
-            .unwrap_or(ReconcileResult::Unavailable),
-        Ok(None) => {
-            let submitted_draft = view
-                .update(cx, |view, _| {
-                    view.unadmitted_recovery_text(command, generation)
-                })
-                .ok()
-                .flatten();
-            let Some(submitted_draft) = submitted_draft else {
-                return view
-                    .update(cx, |view, cx| {
-                        view.apply_history_action(command, generation, HistoryAction::Missing, cx)
-                    })
-                    .unwrap_or(ReconcileResult::Unavailable);
-            };
-
-            match controller
-                .record_unadmitted_host_conversation_turn(
-                    command,
-                    submitted_draft.clone(),
-                    UNADMITTED_TURN_FAILURE.to_owned(),
-                )
-                .await
-            {
-                Ok(outcome) => view
-                    .update(cx, |view, cx| {
-                        view.apply_unadmitted_recovery(
-                            command,
-                            generation,
-                            outcome,
-                            &submitted_draft,
-                            cx,
-                        )
-                    })
-                    .unwrap_or(ReconcileResult::Unavailable),
-                Err(_) => view
-                    .update(cx, |view, cx| {
-                        view.apply_history_action(
-                            command,
-                            generation,
-                            HistoryAction::ShowUnavailable,
-                            cx,
-                        )
-                    })
-                    .unwrap_or(ReconcileResult::Unavailable),
-            }
-        }
-        Err(_) => view
-            .update(cx, |view, cx| {
-                view.apply_history_action(command, generation, HistoryAction::ShowUnavailable, cx)
-            })
-            .unwrap_or(ReconcileResult::Unavailable),
     }
 }
 
