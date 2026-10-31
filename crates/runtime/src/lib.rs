@@ -1965,35 +1965,6 @@ impl Runtime {
             let was_cancelled = cancelled || provider_cancelled || stopped_for_takeover;
             let mut completed = provider_error.is_none() && !loop_stop_requested;
             let mut finalization_error = None;
-            let make_usage_record = |report_key: String,
-                                     terminal_reason: TerminalReason,
-                                     usage_provider: &str,
-                                     usage_model: &str| {
-                UsageRecord {
-                    report_key,
-                    run,
-                    attempt,
-                    scope,
-                    seat: owner,
-                    route: UsageRoute {
-                        provider: usage_provider.to_owned(),
-                        model: usage_model.to_owned(),
-                        price_catalog_revision: Some(PRICE_CATALOG_REVISION.to_owned()),
-                    },
-                    tokens,
-                    cost: (!usage_aggregation_overflowed && every_provider_turn_reported_usage)
-                        .then_some(tokens)
-                        .flatten()
-                        .and_then(|usage| calculate_usage_cost(usage_provider, usage_model, usage)),
-                    status: if tokens.is_some() {
-                        UsageStatus::ProviderReported
-                    } else {
-                        UsageStatus::Unknown
-                    },
-                    terminal_reason,
-                }
-            };
-
             let may_fallback = route_index + 1 < candidate_routes.len()
                 && !was_cancelled
                 && !cancellation_committed
@@ -2012,12 +1983,30 @@ impl Runtime {
                 });
             let mut attempt_settled_for_fallback = false;
             if may_fallback {
-                let usage = make_usage_record(
-                    format!("provider-attempt-{route_index}"),
-                    TerminalReason::Failed,
-                    &provider.name,
-                    &route.model,
-                );
+                let cost = (!usage_aggregation_overflowed && every_provider_turn_reported_usage)
+                    .then_some(tokens)
+                    .flatten()
+                    .and_then(|usage| calculate_usage_cost(&provider.name, &route.model, usage));
+                let usage = UsageRecord {
+                    report_key: format!("provider-attempt-{route_index}"),
+                    run,
+                    attempt,
+                    scope,
+                    seat: owner,
+                    route: UsageRoute {
+                        provider: provider.name.clone(),
+                        model: route.model.clone(),
+                        price_catalog_revision: Some(PRICE_CATALOG_REVISION.to_owned()),
+                    },
+                    tokens,
+                    cost,
+                    status: if tokens.is_some() {
+                        UsageStatus::ProviderReported
+                    } else {
+                        UsageStatus::Unknown
+                    },
+                    terminal_reason: TerminalReason::Failed,
+                };
                 let operation = operation_ref.clone();
                 if let Err(error) = self
                     .store_call(move |store| {
@@ -2160,12 +2149,30 @@ impl Runtime {
                 TerminalReason::Failed
             };
             if !attempt_settled_for_fallback {
-                let usage = make_usage_record(
-                    "provider-final".to_owned(),
+                let cost = (!usage_aggregation_overflowed && every_provider_turn_reported_usage)
+                    .then_some(tokens)
+                    .flatten()
+                    .and_then(|usage| calculate_usage_cost(&provider_name, &model_name, usage));
+                let usage = UsageRecord {
+                    report_key: "provider-final".to_owned(),
+                    run,
+                    attempt,
+                    scope,
+                    seat: owner,
+                    route: UsageRoute {
+                        provider: provider_name,
+                        model: model_name,
+                        price_catalog_revision: Some(PRICE_CATALOG_REVISION.to_owned()),
+                    },
+                    tokens,
+                    cost,
+                    status: if tokens.is_some() {
+                        UsageStatus::ProviderReported
+                    } else {
+                        UsageStatus::Unknown
+                    },
                     terminal_reason,
-                    &provider_name,
-                    &model_name,
-                );
+                };
                 let operation = operation_ref.clone();
                 if let Err(error) = self
                     .store_call(move |store| {
