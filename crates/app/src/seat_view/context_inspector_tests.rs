@@ -92,15 +92,93 @@ async fn wait_for_preview_phase(
         if window.update(|_, cx| predicate(panel.read(cx), cx)) {
             return;
         }
+        let current_state = window.update(|_, cx| match &panel.read(cx).state {
+            PreviewState::Loading => "Loading".to_owned(),
+            PreviewState::Ready(_) => "Ready".to_owned(),
+            PreviewState::Failed(error) => format!("Failed: {error}"),
+        });
         assert!(
             started.elapsed() < Duration::from_secs(10),
-            "timed out waiting for prompt preview phase: {phase}"
+            "timed out waiting for prompt preview phase: {phase}; current state: {current_state}"
         );
 
         let notification = panel.condition::<gpui::DismissEvent>(window, predicate);
         let poll = window.executor().timer(Duration::from_millis(50));
         let _ = futures_util::future::select(Box::pin(notification), Box::pin(poll)).await;
     }
+}
+
+fn focus_context_button(
+    window: &mut gpui::VisualTestContext,
+    panel: &Entity<ContextInspector>,
+    label: &str,
+) {
+    window.update(|window, cx| {
+        let focus = panel.read(cx).focus.clone();
+        focus.focus(window, cx);
+        window.draw(cx).clear(cx);
+    });
+    for _ in 0..8 {
+        let focused = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .any(|snapshot| {
+                    snapshot.label() == Some(label)
+                        && snapshot.role() == Some(gpui::Role::Button)
+                        && snapshot.focused() == Some(true)
+                })
+        });
+        if focused {
+            return;
+        }
+        window.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+        });
+    }
+    panic!("keyboard focus did not reach button {label:?}");
+}
+
+fn activate_focused_button(window: &mut gpui::VisualTestContext, key: &str) {
+    let keystroke = gpui::Keystroke::parse(key).expect("valid keyboard activation key");
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke });
+}
+
+fn repaired_instruction_fixture() -> String {
+    use std::fmt::Write as _;
+
+    let mut instructions = String::new();
+    for line in 0..120 {
+        writeln!(
+            &mut instructions,
+            "Recovered project instruction line {line}"
+        )
+        .expect("writing to a String cannot fail");
+    }
+    instructions
+}
+
+fn assert_retry_keeps_preview_open_and_focused(
+    window: &mut gpui::VisualTestContext,
+    view: &Entity<SeatView>,
+    panel: &Entity<ContextInspector>,
+) {
+    window.update(|window, cx| {
+        assert!(
+            panel.read(cx).focus.is_focused(window),
+            "the prompt preview should retain focus after Retry finishes"
+        );
+        assert!(
+            view.read(cx).context_open,
+            "the preview stays open after Retry"
+        );
+        window.draw(cx).clear(cx);
+    });
 }
 
 fn assert_typed_context_opens_read_only(
@@ -201,6 +279,171 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
         );
     });
     assert_typed_context_opens_read_only(window, &view);
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn prompt_preview_opens_from_slash_typing_and_keyboard_copy_copies_the_layer(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, target, seat) = preview_fixture(root.path(), &executor);
+    let project_instructions = "Copy the entire project prompt layer, including its trailing text.";
+    std::fs::write(root.path().join("AGENTS.md"), project_instructions).unwrap();
+    let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        SeatHarness(
+            cx.new(|cx| SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx)),
+        )
+    });
+    let view = window.update(|_, cx| harness.read(cx).0.clone());
+    window.update(|window, cx| view.read(cx).editor.focus_handle(cx).focus(window, cx));
+    assert_typed_context_opens_read_only(window, &view);
+    let panel = window.update(|_, cx| view.read(cx).context_inspector.clone().unwrap());
+    wait_for_preview_phase("initial Ready snapshot", window, &panel, |panel, _| {
+        matches!(&panel.state, PreviewState::Ready(_))
+    })
+    .await;
+
+    let project_layer = window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "/context\n");
+        assert!(!view.composer_sending);
+        let panel = panel.read(cx);
+        let PreviewState::Ready(snapshot) = &panel.state else {
+            panic!("preview should be ready")
+        };
+        snapshot
+            .layers
+            .iter()
+            .position(|layer| layer.kind == PromptLayerKind::ProjectInstructions)
+            .expect("fixture should include project instructions")
+    });
+    let navigation = format!("{}right", "down ".repeat(project_layer));
+    window.simulate_keystrokes(&navigation);
+    window.update(|_, cx| assert_eq!(panel.read(cx).expanded, Some(project_layer)));
+
+    focus_context_button(window, &panel, "Copy");
+    activate_focused_button(window, "enter");
+    window.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some(project_instructions)
+        );
+        assert!(view.read(cx).context_open);
+        assert!(!view.read(cx).composer_sending);
+    });
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn prompt_preview_keyboard_retry_recovers_inside_a_small_scrollable_window(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(gpui_kit::init);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, target, seat) = preview_fixture(root.path(), &executor);
+    let instructions = root.path().join("AGENTS.md");
+    std::fs::write(&instructions, [0xff]).unwrap();
+    let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        SeatHarness(
+            cx.new(|cx| SeatView::new(data.clone(), target, seat.clone(), &theme, window, cx)),
+        )
+    });
+    let view = window.update(|_, cx| harness.read(cx).0.clone());
+    window.simulate_resize(gpui::size(gpui::px(640.), gpui::px(480.)));
+    window.update(|window, cx| view.read(cx).editor.focus_handle(cx).focus(window, cx));
+    assert_typed_context_opens_read_only(window, &view);
+    let panel = window.update(|_, cx| view.read(cx).context_inspector.clone().unwrap());
+    wait_for_preview_phase("invalid-source failure", window, &panel, |panel, _| {
+        matches!(&panel.state, PreviewState::Failed(_))
+    })
+    .await;
+
+    let repaired_instructions = repaired_instruction_fixture();
+    std::fs::write(&instructions, &repaired_instructions).unwrap();
+    focus_context_button(window, &panel, "Retry");
+    activate_focused_button(window, "enter");
+    window.update(|window, cx| {
+        assert!(
+            matches!(&panel.read(cx).state, PreviewState::Loading),
+            "activating Retry should start a fresh preview load"
+        );
+        assert!(
+            panel.read(cx).focus.is_focused(window),
+            "Retry should return keyboard focus to the prompt preview"
+        );
+    });
+    wait_for_preview_phase("Retry reload to Ready", window, &panel, |panel, _| {
+        matches!(&panel.state, PreviewState::Ready(_))
+    })
+    .await;
+    window.run_until_parked();
+    assert_retry_keeps_preview_open_and_focused(window, &view, &panel);
+
+    let bounds = window
+        .debug_bounds("seat-context-preview")
+        .expect("the prompt preview should render in the narrow window");
+    assert!(f32::from(bounds.origin.x) >= 0.);
+    assert!(f32::from(bounds.origin.y) >= 0.);
+    assert!(f32::from(bounds.origin.x + bounds.size.width) <= 640.);
+    assert!(f32::from(bounds.origin.y + bounds.size.height) <= 480.);
+
+    let project_layer = window.update(|_, cx| {
+        let panel = panel.read(cx);
+        let PreviewState::Ready(snapshot) = &panel.state else {
+            panic!("retry should load the repaired preview")
+        };
+        assert!(
+            snapshot
+                .layers
+                .iter()
+                .any(|layer| layer.content == repaired_instructions)
+        );
+        snapshot
+            .layers
+            .iter()
+            .position(|layer| layer.kind == PromptLayerKind::ProjectInstructions)
+            .expect("fixture should include project instructions")
+    });
+    let navigation = format!("{}right", "down ".repeat(project_layer));
+    window.simulate_keystrokes(&navigation);
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(panel.read(cx).expanded, Some(project_layer));
+        assert!(f32::from(panel.read(cx).scroll.max_offset().y) > 0.);
+    });
+    let layers_bounds = window
+        .debug_bounds("prompt-layers")
+        .expect("prompt layers should be inside the scroll viewport");
+    assert!(f32::from(layers_bounds.origin.x) >= f32::from(bounds.origin.x));
+    assert!(f32::from(layers_bounds.origin.y) >= f32::from(bounds.origin.y));
+    assert!(
+        f32::from(layers_bounds.origin.x + layers_bounds.size.width)
+            <= f32::from(bounds.origin.x + bounds.size.width)
+    );
+    assert!(
+        f32::from(layers_bounds.origin.y + layers_bounds.size.height)
+            <= f32::from(bounds.origin.y + bounds.size.height)
+    );
+
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
