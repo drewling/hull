@@ -31,6 +31,14 @@ PROVISIONAL_TARGETS = {
 }
 REQUEST_TIMEOUT_SECONDS = 30
 MAX_AUDIO_DOWNLOAD_BYTES = 32 * 1024 * 1024
+MAX_METADATA_RESPONSE_BYTES = 16 * 1024 * 1024
+METADATA_PAGE_SIZE = 100
+MAX_METADATA_PAGES = 100
+MAX_METADATA_ROWS = METADATA_PAGE_SIZE * MAX_METADATA_PAGES
+MAX_AUDIO_DURATION_SECONDS = 120
+MAX_PCM_BYTES = SAMPLE_RATE * 2 * MAX_AUDIO_DURATION_SECONDS
+MAX_WAV_BYTES = MAX_PCM_BYTES + 44
+FFMPEG_TIMEOUT_SECONDS = 60
 TRUSTED_HOSTS = {
     "datasets-server.huggingface.co",
     "huggingface.co",
@@ -76,6 +84,16 @@ def open_huggingface_url(url: str, *, timeout: int = REQUEST_TIMEOUT_SECONDS):
 
 def download_audio(url: str, target: pathlib.Path) -> None:
     with open_huggingface_url(url) as response, target.open("wb") as output:
+        content_length = response.headers.get("Content-Length")
+        if content_length is not None:
+            try:
+                content_length = int(content_length)
+            except ValueError as error:
+                raise ValueError("audio response has an invalid Content-Length") from error
+            if content_length < 0:
+                raise ValueError("audio response has a negative Content-Length")
+            if content_length > MAX_AUDIO_DOWNLOAD_BYTES:
+                raise ValueError("audio download exceeds the 32 MiB per-clip limit")
         total = 0
         while True:
             chunk = response.read(64 * 1024)
@@ -85,6 +103,20 @@ def download_audio(url: str, target: pathlib.Path) -> None:
             if total > MAX_AUDIO_DOWNLOAD_BYTES:
                 raise ValueError("audio download exceeds the 32 MiB per-clip limit")
             output.write(chunk)
+
+
+def read_limited(response, limit: int, description: str) -> bytes:
+    chunks = []
+    total = 0
+    while True:
+        chunk = response.read(min(64 * 1024, limit - total + 1))
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > limit:
+            raise ValueError(f"{description} exceeds the {limit}-byte limit")
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def read_manifest(path: pathlib.Path) -> list[dict[str, object]]:
@@ -143,7 +175,8 @@ def dry_run(manifest: pathlib.Path) -> None:
 def get_row_metadata(wanted: dict[str, dict[str, object]]) -> dict[str, dict[str, object]]:
     offset = 0
     found: dict[str, dict[str, object]] = {}
-    while len(found) < len(wanted):
+    pages_read = 0
+    while len(found) < len(wanted) and pages_read < MAX_METADATA_PAGES:
         query = urllib.parse.urlencode({
             "dataset": DATASET,
             "config": "clean",
@@ -156,7 +189,9 @@ def get_row_metadata(wanted: dict[str, dict[str, object]]) -> dict[str, dict[str
         for attempt in range(4):
             try:
                 with open_huggingface_url(url) as response:
-                    payload = json.load(response)
+                    payload = json.loads(read_limited(
+                        response, MAX_METADATA_RESPONSE_BYTES, "metadata response"
+                    ))
                 break
             except urllib.error.HTTPError as error:
                 if error.code < 500 or attempt == 3:
@@ -166,18 +201,31 @@ def get_row_metadata(wanted: dict[str, dict[str, object]]) -> dict[str, dict[str
                 if attempt == 3:
                     raise
                 time.sleep(2**attempt)
+        if not isinstance(payload, dict):
+            raise ValueError("metadata response must be a JSON object")
         page = payload.get("rows", [])
+        if not isinstance(page, list) or len(page) > METADATA_PAGE_SIZE:
+            raise ValueError("metadata response has an invalid or oversized rows page")
         if not page:
             break
+        if offset + len(page) > MAX_METADATA_ROWS:
+            raise ValueError("metadata pagination exceeds the 10000-row limit")
         for entry in page:
+            if not isinstance(entry, dict) or not isinstance(entry.get("row"), dict):
+                raise ValueError("metadata response has an invalid row entry")
             row = entry.get("row", {})
             utterance_id = row.get("id")
             if utterance_id in wanted:
                 found[utterance_id] = row
         offset += len(page)
-        total = int(payload.get("num_rows_total", 0))
+        pages_read += 1
+        total = payload.get("num_rows_total", 0)
+        if not isinstance(total, int) or isinstance(total, bool) or total < 0:
+            raise ValueError("metadata response has an invalid total row count")
         if not total or offset >= total:
             break
+    if len(found) < len(wanted) and pages_read >= MAX_METADATA_PAGES:
+        raise ValueError(f"metadata pagination exceeded the {MAX_METADATA_PAGES}-page limit")
     missing = sorted(set(wanted) - set(found))
     if missing:
         raise ValueError(f"dataset revision did not return manifest IDs: {', '.join(missing[:5])}")
@@ -223,12 +271,9 @@ def prepare(manifest: pathlib.Path, output_dir: pathlib.Path) -> None:
                     if attempt == 3:
                         raise
                     time.sleep(2**attempt)
-            subprocess.run([
-                ffmpeg, "-nostdin", "-v", "error", "-i", str(flac_path),
-                "-f", "s16le", "-acodec", "pcm_s16le", "-ac", "1", "-ar", str(SAMPLE_RATE),
-                str(pcm_path),
-            ], check=True)
-            pcm = pcm_path.read_bytes()
+            convert_audio(ffmpeg, flac_path, pcm_path)
+            with pcm_path.open("rb") as decoded_audio:
+                pcm = read_limited(decoded_audio, MAX_PCM_BYTES, "decoded PCM")
             actual_hash = hashlib.sha256(pcm).hexdigest()
             if actual_hash != row["pcm_sha256"]:
                 raise ValueError(f"PCM SHA-256 mismatch for {utterance_id}: {actual_hash}")
@@ -252,13 +297,30 @@ def prepare(manifest: pathlib.Path, output_dir: pathlib.Path) -> None:
 
 def wav_matches(path: pathlib.Path, expected_hash: str) -> bool:
     try:
+        if path.stat().st_size > MAX_WAV_BYTES:
+            return False
         with wave.open(str(path), "rb") as wav:
             if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, SAMPLE_RATE):
+                return False
+            if wav.getnframes() * 2 > MAX_PCM_BYTES:
                 return False
             pcm = wav.readframes(wav.getnframes())
         return hashlib.sha256(pcm).hexdigest() == expected_hash
     except (OSError, wave.Error):
         return False
+
+
+def convert_audio(ffmpeg: str, source: pathlib.Path, destination: pathlib.Path) -> None:
+    try:
+        subprocess.run([
+            ffmpeg, "-nostdin", "-v", "error", "-i", str(source),
+            "-f", "s16le", "-acodec", "pcm_s16le", "-ac", "1", "-ar", str(SAMPLE_RATE),
+            "-fs", str(MAX_PCM_BYTES), str(destination),
+        ], check=True, timeout=FFMPEG_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as error:
+        raise ValueError(f"ffmpeg conversion exceeded the {FFMPEG_TIMEOUT_SECONDS}-second limit") from error
+    if destination.stat().st_size > MAX_PCM_BYTES:
+        raise ValueError(f"decoded PCM exceeds the {MAX_AUDIO_DURATION_SECONDS}-second limit")
 
 
 def main() -> int:

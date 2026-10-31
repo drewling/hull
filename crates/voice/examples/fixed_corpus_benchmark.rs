@@ -19,6 +19,8 @@ use sha2::{Digest, Sha256};
 const SAMPLE_RATE_HZ: u32 = 16_000;
 const CHUNK_SAMPLES: usize = 1_600;
 const MAX_AUDIO_SECONDS: u64 = 30;
+const MAX_AUDIO_PCM_BYTES: u64 = SAMPLE_RATE_HZ as u64 * 2 * MAX_AUDIO_SECONDS;
+const MAX_WAV_FILE_BYTES: u64 = MAX_AUDIO_PCM_BYTES + 1_024;
 const MAX_CHUNK_SECONDS: u64 = 2;
 const MAX_TRANSCRIPT_BYTES: u64 = 64 * 1024;
 const SHERPA_ONNX_VERSION: &str = "2.0.0";
@@ -73,7 +75,7 @@ async fn run_benchmark(options: &Options) -> Result<Value, Box<dyn Error>> {
         })
         .collect::<Vec<_>>();
     let provenance = json!({
-        "git_revision": git_revision()?,
+        "runtime_checkout": runtime_checkout_provenance()?,
         "manifest_sha256": sha256_file(&options.manifest)?,
         "model_files_sha256": model_file_hashes(&options.model_dir)?,
         "sherpa_onnx_version": SHERPA_ONNX_VERSION,
@@ -161,7 +163,7 @@ fn report_json(
         .ok_or_else(|| invalid_input("raw WER counts are too large"))?;
     let provisional_targets_met = p50 <= 1000.0 && p95 <= 2000.0;
     Ok(json!({
-        "schema_version": 1,
+        "schema_version": 2,
         "provenance": provenance,
         "dataset": {
             "name": "LibriSpeech test-clean",
@@ -300,7 +302,13 @@ async fn transcribe(
 }
 
 fn read_wav_pcm(path: &Path) -> Result<(Vec<i16>, String), Box<dyn Error>> {
-    let bytes = fs::read(path)?;
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_WAV_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_WAV_FILE_BYTES {
+        return Err(invalid_input("WAV exceeds the 30-second input limit").into());
+    }
     if bytes.get(0..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"WAVE") {
         return Err(invalid_input(format!("{} is not a RIFF/WAVE file", path.display())).into());
     }
@@ -337,6 +345,9 @@ fn read_wav_pcm(path: &Path) -> Result<(Vec<i16>, String), Box<dyn Error>> {
     let data = data.ok_or_else(|| invalid_input("WAV data chunk is missing"))?;
     if data.is_empty() || !data.len().is_multiple_of(2) {
         return Err(invalid_input("WAV data must contain complete non-empty samples").into());
+    }
+    if data.len() as u64 > MAX_AUDIO_PCM_BYTES {
+        return Err(invalid_input("WAV PCM exceeds the 30-second input limit").into());
     }
     let samples = data
         .as_chunks::<2>()
@@ -396,19 +407,28 @@ fn model_file_hashes(model_dir: &Path) -> Result<Value, Box<dyn Error>> {
     Ok(Value::Object(hashes))
 }
 
-fn git_revision() -> Result<String, Box<dyn Error>> {
+fn runtime_checkout_provenance() -> Result<Value, Box<dyn Error>> {
+    let revision = git_output(&["rev-parse", "HEAD"])?;
+    if revision.is_empty() {
+        return Err(invalid_input("runtime checkout revision is empty").into());
+    }
+    let status = git_output(&["status", "--porcelain", "--untracked-files=normal"])?;
+    Ok(json!({
+        "scope": "runtime checkout metadata only; does not identify the source used to build a prebuilt binary",
+        "git_revision": revision,
+        "working_tree_dirty": !status.trim().is_empty(),
+    }))
+}
+
+fn git_output(arguments: &[&str]) -> Result<String, Box<dyn Error>> {
     let output = Command::new("git")
-        .args(["rev-parse", "HEAD"])
+        .args(arguments)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()?;
     if !output.status.success() {
-        return Err(invalid_input("could not determine the source git revision").into());
+        return Err(invalid_input("could not determine runtime checkout metadata").into());
     }
-    let revision = String::from_utf8(output.stdout)?.trim().to_owned();
-    if revision.is_empty() {
-        return Err(invalid_input("source git revision is empty").into());
-    }
-    Ok(revision)
+    Ok(String::from_utf8(output.stdout)?.trim().to_owned())
 }
 
 fn result_json(row: &ResultRow) -> Value {
@@ -423,4 +443,32 @@ fn result_json(row: &ResultRow) -> Value {
         "normalized_word_edits": row.normalized_edits,
         "normalized_reference_words": row.normalized_reference_words,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_wav_is_rejected_before_parsing() -> Result<(), Box<dyn Error>> {
+        let path = env::temp_dir().join(format!(
+            "hull-voice-benchmark-oversized-{}.wav",
+            std::process::id()
+        ));
+        let file = fs::File::create(&path)?;
+        file.set_len(MAX_WAV_FILE_BYTES + 1)?;
+        drop(file);
+
+        let result = read_wav_pcm(&path);
+        fs::remove_file(&path)?;
+        let error = result
+            .err()
+            .ok_or_else(|| invalid_input("oversized WAV was accepted"))?;
+        assert!(
+            error
+                .to_string()
+                .contains("WAV exceeds the 30-second input limit")
+        );
+        Ok(())
+    }
 }
