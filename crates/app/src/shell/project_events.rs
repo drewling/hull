@@ -133,7 +133,25 @@ impl AppShell {
             .filter(|scope| scope.project() == data.project());
         let selection = ProjectSelection::new_with_scope(data.project(), scope, CommandId::new());
         let snoozed = self.session_snoozed_decisions.clone();
+        let previous_root_recovery = self
+            .project_home
+            .as_ref()
+            .filter(|home| home.project == selection.project())
+            .map(|home| {
+                (
+                    home.root_recovery_issue,
+                    home.root_recovery_path.clone(),
+                    home.root_recovery_feedback,
+                    home.legacy_rootless_fallback_path.clone(),
+                )
+            });
         let mut home = ProjectHomeModel::new(selection, data.project_name().to_owned());
+        if let Some((issue, path, feedback, legacy_fallback_path)) = previous_root_recovery {
+            home.root_recovery_issue = issue;
+            home.root_recovery_path = path;
+            home.root_recovery_feedback = feedback;
+            home.legacy_rootless_fallback_path = legacy_fallback_path;
+        }
         home.snoozed = snoozed;
         self.project_home = Some(home);
         let project_name = data.project_name().to_owned();

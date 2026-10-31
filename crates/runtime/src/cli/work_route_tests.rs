@@ -1,5 +1,13 @@
 use crate::{Runtime, ShutdownMode, Store};
 
+#[test]
+fn cli_labels_blocked_runs_explicitly() {
+    assert_eq!(
+        super::run_state_name(hull_core::RunState::Blocked),
+        "blocked"
+    );
+}
+
 #[tokio::test]
 async fn work_list_continues_beyond_one_run_lookup_batch() {
     let directory = tempfile::tempdir().expect("temporary CLI data directory");

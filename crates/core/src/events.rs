@@ -375,6 +375,10 @@ pub enum DomainEvent {
         attempt: AttemptId,
         state: AttemptState,
     },
+    ProviderInvocationMayHaveDispatched {
+        run: RunId,
+        attempt: AttemptId,
+    },
     EffectIntent {
         run: RunId,
         attempt: AttemptId,
@@ -617,6 +621,7 @@ pub enum QueueItemCloseReason {
 pub enum RunState {
     Running,
     Interrupted,
+    Blocked,
     Completed,
     Failed,
     Cancelled,

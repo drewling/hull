@@ -52,6 +52,9 @@ impl AppShell {
     }
 
     pub(super) fn set_destination(&mut self, destination: AppDestination, cx: &mut Context<Self>) {
+        if self.destination != destination {
+            self.destination_generation = self.destination_generation.wrapping_add(1);
+        }
         if self.destination == AppDestination::HullConversation
             && destination != AppDestination::HullConversation
             && let Some(view) = &self.hull_conversation
