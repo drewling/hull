@@ -183,6 +183,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
     let data_dir = temp.path().join("data");
     fs::create_dir_all(project_root.join("src")).unwrap();
     fs::create_dir_all(&data_dir).unwrap();
+    fs::write(data_dir.join("web-search.json"), br#"{"providers":[]}"#).unwrap();
     fs::write(project_root.join("src/main.rs"), "fn main() { BEFORE }\n").unwrap();
     let project = ProjectId::new();
     let candidate_seat = SeatId::new();
@@ -312,17 +313,14 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
         "project.glob",
         "project.list_dir",
         "shell",
+        "web_search",
+        "web_fetch",
     ] {
         assert!(
             offered.iter().any(|name| name == required),
             "missing {required}"
         );
     }
-    assert!(
-        !offered
-            .iter()
-            .any(|name| matches!(name.as_str(), "web_search" | "web_fetch"))
-    );
     assert_eq!(
         fs::read_to_string(project_root.join("src/main.rs")).unwrap(),
         "fn main() { AFTER }\n"
@@ -357,7 +355,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
         .transcript_content_page(project, started.run, None, 50, 64 * 1024)
         .await
         .unwrap();
-    let legacy_call_id = transcript
+    let search_call_id = transcript
         .blocks
         .iter()
         .flat_map(|block| block.message.content())
@@ -365,21 +363,26 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
             ContentBlock::ToolCall(call) if call.name() == "web_search" => Some(call.id()),
             _ => None,
         })
-        .expect("legacy web call remains in the transcript");
-    let legacy_result = transcript
+        .expect("web search call remains in the transcript");
+    let search_result = transcript
         .blocks
         .iter()
         .flat_map(|block| block.message.content())
         .find_map(|content| match content {
-            ContentBlock::ToolResult(result) if result.call_id() == legacy_call_id => Some(result),
+            ContentBlock::ToolResult(result) if result.call_id() == search_call_id => Some(result),
             _ => None,
         })
-        .expect("legacy web call gets an explicit compatibility result");
-    assert!(matches!(
-        legacy_result.outcome(),
-        ToolOutcome::Error { code, message }
-            if code == "tool_unavailable" && message.contains("not executed")
-    ));
+        .expect("web search call gets a durable result");
+    let search_output = match search_result.outcome() {
+        ToolOutcome::Success { content } => content.iter().find_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        }),
+        _ => None,
+    }
+    .expect("empty provider configuration returns a structured search result");
+    let search_output: Value = serde_json::from_str(search_output).unwrap();
+    assert_eq!(search_output["status"], "unavailable");
     let transcript_dump = format!("{:?}", transcript.blocks);
     for expected in [
         "todo",
