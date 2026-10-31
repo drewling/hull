@@ -151,16 +151,7 @@ fn project_home_active_work_row(
                         .child(pending)
                         .child("·")
                         .child(running),
-                )
-                .when_some(recovery_issue, |row, issue| {
-                    row.child(
-                        div()
-                            .w_full()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child(issue.wake_admission_message()),
-                    )
-                }),
+                ),
         )
 }
 
