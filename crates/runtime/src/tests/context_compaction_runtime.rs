@@ -241,12 +241,12 @@ impl Provider for LegacyRetryCompactionProvider {
                             .iter()
                             .map(|part| match part {
                                 ContentBlock::Text { text } => text.chars().count(),
-                                _ => 32,
+                                ContentBlock::Image { .. } => 32,
                             })
                             .sum(),
                         _ => 32,
                     },
-                    _ => 32,
+                    ContentBlock::Image { .. } => 32,
                 })
                 .sum::<usize>();
             Ok(u32::try_from(characters).unwrap_or(u32::MAX))
@@ -355,12 +355,12 @@ impl Provider for CountingCompactionProvider {
                             .iter()
                             .map(|part| match part {
                                 ContentBlock::Text { text } => text.chars().count(),
-                                _ => 32,
+                                ContentBlock::Image { .. } => 32,
                             })
                             .sum(),
                         _ => 32,
                     },
-                    _ => 32,
+                    ContentBlock::Image { .. } => 32,
                 })
                 .sum::<usize>();
             Ok(u32::try_from(characters / 4).unwrap_or(u32::MAX))
