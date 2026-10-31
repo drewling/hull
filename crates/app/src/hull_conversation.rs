@@ -1797,7 +1797,7 @@ mod tests {
                                 let key = character.to_string();
                                 window.dispatch_keystroke(
                                     gpui::Keystroke {
-                                        modifiers: Modifiers::default(),
+                                        modifiers: gpui::Modifiers::default(),
                                         key: key.clone(),
                                         key_char: Some(key),
                                     },
