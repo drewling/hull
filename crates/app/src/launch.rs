@@ -125,6 +125,16 @@ impl AppLaunch {
         if fixture.is_some() && data_dir.is_none() {
             return Err("--capture-fixture requires --data-dir".to_owned());
         }
+        #[cfg(feature = "footprint-proof")]
+        if let Some(socket) = footprint_proof_socket_from_environment() {
+            if fixture.is_some() {
+                return Err("footprint proof cannot be combined with --capture-fixture".to_owned());
+            }
+            let data_dir = data_dir
+                .as_deref()
+                .ok_or_else(|| "footprint proof requires --data-dir".to_owned())?;
+            validate_footprint_proof_paths(&socket, data_dir)?;
+        }
         let fixture = fixture.map(|screen| {
             fixture_snapshot_with_seat_count(screen, seat_count.unwrap_or(DEFAULT_SEAT_COUNT))
         });
@@ -230,6 +240,32 @@ fn resolve_path(path: &Path) -> Result<PathBuf, String> {
 
 pub fn usage() -> &'static str {
     "Usage: hull [--data-dir PATH] [--capture-decision UUID] [--capture-answered] [--capture-retry-proposal] [--capture-fixture populated|disconnected|no-project|no-seats|loading|error] [--capture-usage-fixture 80|95] [--seat-count 1..1000]"
+}
+
+#[cfg(feature = "footprint-proof")]
+pub(crate) fn footprint_proof_socket_from_environment() -> Option<PathBuf> {
+    env::var_os("HULL_FOOTPRINT_PROOF_SOCKET").map(PathBuf::from)
+}
+
+#[cfg(feature = "footprint-proof")]
+fn validate_footprint_proof_paths(socket: &Path, data_dir: &Path) -> Result<(), String> {
+    let home = env::var_os("HOME").ok_or_else(|| "Home directory is unavailable".to_owned())?;
+    let scratch = env::var_os("JCODE_SCRATCH_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(home).join(".jcode/scratch"));
+    let resolved_scratch = resolve_path(&scratch)?;
+    let resolved_data = resolve_path(data_dir)?;
+    let resolved_socket = resolve_path(socket)?;
+    if !resolved_data.starts_with(&resolved_scratch) || resolved_data == resolved_scratch {
+        return Err("footprint proof data must be inside the Jcode scratch directory".to_owned());
+    }
+    if !resolved_socket.starts_with(&resolved_data) || resolved_socket == resolved_data {
+        return Err("footprint proof socket must be inside its data directory".to_owned());
+    }
+    if resolved_socket.exists() {
+        return Err("footprint proof socket path already exists".to_owned());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

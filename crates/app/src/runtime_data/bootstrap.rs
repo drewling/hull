@@ -2,6 +2,9 @@
 mod compact;
 #[path = "decisions.rs"]
 mod decisions;
+#[cfg(feature = "footprint-proof")]
+#[path = "bootstrap/footprint_proof.rs"]
+mod footprint_proof;
 #[path = "loop_stop_retry.rs"]
 mod loop_stop_retry;
 #[path = "model_picker.rs"]
@@ -40,6 +43,8 @@ mod wake_consumer;
 #[path = "bootstrap/work_start_error.rs"]
 mod work_start_error;
 pub(crate) use decisions::{AnswerSubmissionError, InboxCountOutcome, ProposalTransitionError};
+#[cfg(feature = "footprint-proof")]
+pub(crate) use footprint_proof::FootprintProofControl;
 pub(crate) use portable_project::PortableProjectFolderOutcome;
 pub(crate) use project_home::{ProjectHomeLoadOutcome, ProjectHomeTodo};
 pub use runtime_host::RuntimeHost;

@@ -86,6 +86,8 @@ use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
 use crate::user_model_view::UserModelView;
 pub(in crate::shell) use destination_navigation::AppDestination;
 use destination_navigation::initial_destination;
+#[cfg(feature = "footprint-proof")]
+use runtime_data::FootprintProofControl;
 use runtime_data::new_work::NewWorkComposer;
 use runtime_data::{
     PortableProjectFolderOutcome, ProjectListSnapshotLoadOutcome, ProjectLoadError,
@@ -184,6 +186,8 @@ pub struct AppShell {
     snapshot: AppSnapshot,
     capture_mode: bool,
     runtime_data_dir: Option<std::path::PathBuf>,
+    #[cfg(feature = "footprint-proof")]
+    footprint_proof_controller: Option<FootprintProofControl>,
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_data: Option<RuntimeProjectData>,
     provider_usage: Vec<crate::provider_usage::ProviderUsage>,
@@ -374,6 +378,8 @@ impl AppShell {
             runtime_data_dir: launch.data_dir,
             runtime_host: None,
             runtime_data: None,
+            #[cfg(feature = "footprint-proof")]
+            footprint_proof_controller: None,
             provider_usage,
             provider_usage_task: None,
             project_items: Vec::new(),
@@ -471,6 +477,13 @@ impl AppShell {
                 shell.runtime_bootstrap_task = None;
                 if let Ok(host) = result {
                     shell.runtime_data = host.selected_project_data();
+                    #[cfg(feature = "footprint-proof")]
+                    if let Some(socket) = crate::launch::footprint_proof_socket_from_environment() {
+                        match host.start_footprint_proof(socket) {
+                            Ok(controller) => shell.footprint_proof_controller = Some(controller),
+                            Err(error) => eprintln!("Hull footprint proof setup failed: {error}"),
+                        }
+                    }
                     shell.runtime_host = Some(host);
                     if shell.runtime_data.is_none() {
                         shell.set_destination(AppDestination::HullConversation, cx);
