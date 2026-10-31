@@ -62,6 +62,15 @@ enum TransportKind {
     StreamableHttp,
 }
 
+impl TransportKind {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Stdio => "MCP stdio",
+            Self::StreamableHttp => "Streamable HTTP",
+        }
+    }
+}
+
 impl fmt::Debug for SessionKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SessionKey")
@@ -366,28 +375,7 @@ impl McpSession {
                 source,
             )
         })?;
-        let cancellation = cancellation.child_token();
-        let service = initialize(transport, cancellation.clone())
-            .await
-            .map_err(|source| {
-                McpError::caused(
-                    McpError::Connection("MCP stdio initialization failed".into()),
-                    source,
-                )
-            })?;
-        let negotiated_protocol_version = service
-            .peer_info()
-            .map(|info| info.protocol_version.as_str().to_owned())
-            .ok_or_else(|| {
-                McpError::Connection("server did not negotiate a protocol version".into())
-            })?;
-        Ok(Self {
-            key,
-            service: Mutex::new(service),
-            catalog: RwLock::new(Catalog::default()),
-            cancellation,
-            negotiated_protocol_version,
-        })
+        Self::from_transport(key, transport, cancellation).await
     }
 
     /// Connect to a Streamable HTTP MCP endpoint. `bearer_token` is kept out
@@ -415,20 +403,43 @@ impl McpSession {
         config.allow_stateless = false;
         config.auth_header = bearer_token;
         let transport = StreamableHttpClientTransport::from_config(config);
+        Self::from_transport(key, transport, cancellation).await
+    }
+
+    async fn from_transport<T, E>(
+        key: SessionKey,
+        transport: T,
+        cancellation: CancellationToken,
+    ) -> Result<Self, McpError>
+    where
+        T: rmcp::transport::IntoTransport<RoleClient, E, TransportAdapterIdentity> + Send + 'static,
+        E: std::error::Error + Send + Sync + 'static,
+    {
+        let kind = key.endpoint.kind;
         let cancellation = cancellation.child_token();
-        let service = initialize(transport, cancellation.clone())
-            .await
-            .map_err(|source| {
-                McpError::caused(
-                    McpError::Connection("Streamable HTTP initialization failed".into()),
-                    source,
-                )
-            })?;
+        let lifecycle = ClientLifecycleMode::Auto {
+            preferred_versions: vec![ProtocolVersion::LATEST],
+            legacy_version: Some(ProtocolVersion::LATEST_WITH_INITIALIZE),
+        };
+        let service = tokio::select! {
+            () = cancellation.cancelled() => Err(McpError::Closed),
+            result = ().serve_with_lifecycle(transport, lifecycle) => {
+                result.map_err(|source| {
+                    McpError::caused(
+                        McpError::Connection(format!("{} initialization failed", kind.label())),
+                        source,
+                    )
+                })
+            }
+        }?;
         let negotiated_protocol_version = service
             .peer_info()
             .map(|info| info.protocol_version.as_str().to_owned())
             .ok_or_else(|| {
-                McpError::Connection("Streamable HTTP version negotiation failed".into())
+                McpError::Connection(format!(
+                    "{} server did not negotiate a protocol version",
+                    kind.label()
+                ))
             })?;
         Ok(Self {
             key,
@@ -461,12 +472,13 @@ impl McpSession {
             tokio::select! {
                 () = self.cancellation.cancelled() => return Err(McpError::Closed),
                 result = service.peer().list_all_tools() => result.map_err(|source| {
-                    let message = if self.key.endpoint.kind == TransportKind::StreamableHttp {
-                        "Streamable HTTP tool discovery failed".to_owned()
-                    } else {
-                        "MCP stdio tool discovery failed".to_owned()
-                    };
-                    McpError::caused(McpError::Discovery(message), source)
+                    McpError::caused(
+                        McpError::Discovery(format!(
+                            "{} tool discovery failed",
+                            self.key.endpoint.kind.label()
+                        )),
+                        source,
+                    )
                 })?,
             }
         };
@@ -582,11 +594,7 @@ impl McpSession {
             () = tokio::time::sleep_until(deadline) => return Err(InvocationError::Uncertain { effect_id, reason: "deadline elapsed after dispatch".into(), source: None }),
             result = service.call_tool_once(request) => result.map_err(|source| InvocationError::Uncertain {
                 effect_id,
-                reason: if self.key.endpoint.kind == TransportKind::StreamableHttp {
-                    "Streamable HTTP tool call failed".to_owned()
-                } else {
-                    "MCP stdio tool call failed".to_owned()
-                },
+                reason: format!("{} tool call failed", self.key.endpoint.kind.label()),
                 source: Some(McpErrorSource::new(source)),
             })?,
         };
@@ -685,43 +693,14 @@ impl McpSession {
             .await
             .map(|_| ())
             .map_err(|source| {
-                if self.key.endpoint.kind == TransportKind::StreamableHttp {
-                    McpError::caused(
-                        McpError::Connection("Streamable HTTP close failed".into()),
-                        source,
-                    )
-                } else {
-                    McpError::caused(
-                        McpError::Connection("MCP stdio close failed".into()),
-                        source,
-                    )
-                }
-            })
-    }
-}
-
-async fn initialize<T, E>(
-    transport: T,
-    cancellation: CancellationToken,
-) -> Result<Service, McpError>
-where
-    T: rmcp::transport::IntoTransport<RoleClient, E, TransportAdapterIdentity> + Send + 'static,
-    E: std::error::Error + Send + Sync + 'static,
-{
-    let lifecycle = ClientLifecycleMode::Auto {
-        preferred_versions: vec![ProtocolVersion::LATEST],
-        legacy_version: Some(ProtocolVersion::LATEST_WITH_INITIALIZE),
-    };
-    tokio::select! {
-        () = cancellation.cancelled() => Err(McpError::Closed),
-        result = ().serve_with_lifecycle(transport, lifecycle) => {
-            result.map_err(|source| {
                 McpError::caused(
-                    McpError::Connection("MCP transport initialization failed".into()),
+                    McpError::Connection(format!(
+                        "{} close failed",
+                        self.key.endpoint.kind.label()
+                    )),
                     source,
                 )
             })
-        }
     }
 }
 
