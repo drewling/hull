@@ -14,24 +14,60 @@ use hull_providers::{
     ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route, RouteCapabilities, RouteId,
 };
 use hull_runtime::{
-    DecisionReadContext, GenerateDecisionProposalInput, ImportCandidateState, ProviderRegistration,
-    RewriteUserModelInput, Runtime, RuntimeCommand, RuntimeError, TransitionDecisionProposalInput,
+    DecisionReadContext, GenerateDecisionProposalInput, ImportCandidateState,
+    ManualAnswerLearningStatus, ProviderRegistration, RewriteUserModelInput, Runtime,
+    RuntimeCommand, RuntimeError, ShutdownMode, TransitionDecisionProposalInput,
 };
 use hull_store::{
     AdoptImportedEvidenceInput, AdvanceDecisionRouteInput, AnswerDecisionInput,
     CreateDecisionInput, CreateWorkInput, ImportedEvidenceSource, SetLearningControlsInput, Store,
     StoreError,
 };
-use std::fs;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
+use std::{fs, future::Future, pin::Pin};
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 const REWRITE_ROUTE: &str = "rewrite-route";
 const REWRITE_OUTPUT: &str = r#"{"beliefs":[{"dimension":"Priorities","condition":"when choosing between clear options","belief":"prefers the reversible option","supporting":[0],"counterexamples":[],"uncertainty":"Supported"}],"insufficient_dimensions":["Tradeoffs","Risk","Taste","Communication"]}"#;
 const PROPOSAL_OUTPUT: &str = r#"{"selected_option":0,"payload":{"kind":"choose","value":{"value":{"kind":"text","value":"keep"}}},"basis":"The cited choice supports keeping the current choice in this instance.","evidence":[0]}"#;
+
+#[derive(Default)]
+struct RetrySignalClock {
+    first_retry_started: Notify,
+    release_first_retry: Notify,
+    second_retry_started: Notify,
+    release_second_retry: Notify,
+    sleep_count: AtomicUsize,
+}
+
+impl hull_runtime::SchedulerClock for RetrySignalClock {
+    fn now(&self) -> Timestamp {
+        Timestamp::now()
+    }
+
+    fn sleep_until<'a>(
+        &'a self,
+        _wall_deadline: Timestamp,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            match self.sleep_count.fetch_add(1, Ordering::SeqCst) {
+                0 => {
+                    self.first_retry_started.notify_one();
+                    self.release_first_retry.notified().await;
+                }
+                1 => {
+                    self.second_retry_started.notify_one();
+                    self.release_second_retry.notified().await;
+                }
+                _ => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
+            }
+        })
+    }
+}
 
 struct RewriteProvider {
     saw_text_only_low_effort: Arc<AtomicBool>,
@@ -715,6 +751,397 @@ async fn ingestion_records_only_manual_answers_and_replay_does_not_duplicate_evi
         evidence.episodes[0].trust(),
         hull_core::EvidenceTrust::ObservedUserChoice
     );
+}
+
+#[tokio::test]
+async fn durable_cursor_ingests_only_answers_committed_after_source_registration() {
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = Box::pin(ingestion_fixture(&directory)).await;
+    let answer = answer_payload(
+        &fixture.manual,
+        Actor::User,
+        hull_core::AnswerOrigin::Manual,
+    );
+    fixture
+        .runtime
+        .register_user_behavior_source(hull_store::RegisterModelSourceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            model: fixture.model,
+            scope: fixture.scope.clone(),
+            expected_state: fixture.before_answers.state_revision,
+            before_answer: Some(answer.answer.command),
+            reactivate_removed: false,
+            source: fixture.source.clone(),
+        })
+        .await
+        .unwrap();
+    let answer_receipt = fixture
+        .runtime
+        .submit(RuntimeCommand::AnswerDecision(answer))
+        .await
+        .unwrap();
+
+    let expected_state = fixture
+        .runtime
+        .user_model_snapshot(fixture.model, fixture.scope.clone())
+        .await
+        .unwrap()
+        .state_revision;
+    let project = match fixture.scope {
+        ModelScope::Project(project) => project,
+        ModelScope::OwnerGlobal => unreachable!("ingestion fixture is project-scoped"),
+    };
+    let progress = fixture
+        .runtime
+        .ingest_user_behavior_from_cursor(
+            CommandId::new(),
+            fixture.model,
+            ModelScope::Project(project),
+            fixture.source.clone(),
+            expected_state,
+            100,
+        )
+        .await
+        .unwrap();
+    assert_eq!(progress.recorded, 1);
+    assert_eq!(progress.next_cursor, answer_receipt.last_cursor.unwrap());
+
+    let cursor = fixture
+        .runtime
+        .user_behavior_cursor(project, fixture.model, fixture.source.id())
+        .await
+        .unwrap();
+    assert_eq!(cursor.checkpoint_cursor, progress.next_cursor);
+    assert_eq!(cursor.checkpoint_revision, 1);
+    let evidence = fixture
+        .runtime
+        .user_model_evidence_page(
+            fixture.model,
+            ModelScope::Project(project),
+            None,
+            10,
+            16 * 1024,
+        )
+        .await
+        .unwrap();
+    assert_eq!(evidence.episodes.len(), 1);
+    assert_eq!(evidence.episodes[0].selection_or_correction(), "keep");
+}
+
+#[tokio::test]
+async fn direct_runtime_answer_registers_before_commit_and_replay_does_not_duplicate_learning() {
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = Box::pin(ingestion_fixture(&directory)).await;
+    let default_model = fixture
+        .runtime
+        .get_or_create_default_user_model(fixture.scope.clone())
+        .await
+        .unwrap();
+    fixture
+        .runtime
+        .set_user_model_controls(
+            CommandId::new(),
+            default_model.model,
+            default_model.scope.clone(),
+            default_model.state_revision,
+            LearningControls::new(true, false),
+        )
+        .await
+        .unwrap();
+
+    let answer = answer_payload(
+        &fixture.manual,
+        Actor::User,
+        hull_core::AnswerOrigin::Manual,
+    );
+    fixture
+        .runtime
+        .submit(RuntimeCommand::AnswerDecision(answer.clone()))
+        .await
+        .unwrap();
+
+    let sources = fixture
+        .runtime
+        .user_model_sources_page(default_model.model, fixture.scope.clone(), None, 10)
+        .await
+        .unwrap();
+    assert_eq!(sources.sources.len(), 1);
+    let evidence = fixture
+        .runtime
+        .user_model_evidence_page(
+            default_model.model,
+            fixture.scope.clone(),
+            None,
+            10,
+            16 * 1024,
+        )
+        .await
+        .unwrap();
+    assert_eq!(evidence.episodes.len(), 1);
+
+    let replay = fixture
+        .runtime
+        .answer_decision_with_learning(answer)
+        .await
+        .unwrap();
+    assert_eq!(replay.learning, ManualAnswerLearningStatus::Drained);
+    let replayed_evidence = fixture
+        .runtime
+        .user_model_evidence_page(default_model.model, fixture.scope, None, 10, 16 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(replayed_evidence.episodes.len(), 1);
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn answer_learning_is_bounded_and_resumes_from_its_durable_cursor_after_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = Box::pin(ingestion_fixture(&directory)).await;
+    let default_model = fixture
+        .runtime
+        .get_or_create_default_user_model(fixture.scope.clone())
+        .await
+        .unwrap();
+    fixture
+        .runtime
+        .set_user_model_controls(
+            CommandId::new(),
+            default_model.model,
+            default_model.scope.clone(),
+            default_model.state_revision,
+            LearningControls::new(true, false),
+        )
+        .await
+        .unwrap();
+
+    let first_answer = answer_payload(
+        &fixture.manual,
+        Actor::User,
+        hull_core::AnswerOrigin::Manual,
+    );
+    let first = fixture
+        .runtime
+        .answer_decision_with_learning(first_answer)
+        .await
+        .unwrap();
+    assert_eq!(first.learning, ManualAnswerLearningStatus::Drained);
+
+    let project = fixture.manual.scope.project();
+    for _ in 0..250 {
+        fixture
+            .runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat: SeatId::new(),
+                name: "Unrelated event".into(),
+                role: "worker".into(),
+            })
+            .await
+            .unwrap();
+    }
+
+    let fixed_head = fixture.store.project_event_head(project).unwrap();
+    fixture
+        .runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat: SeatId::new(),
+            name: "Beyond fixed high-water".into(),
+            role: "worker".into(),
+        })
+        .await
+        .unwrap();
+    let bounded_page = fixture
+        .store
+        .events_after_through(
+            project,
+            first.receipt.last_cursor.unwrap(),
+            fixed_head,
+            1_000,
+        )
+        .unwrap();
+    assert!(
+        bounded_page
+            .events
+            .iter()
+            .all(|event| event.cursor <= fixed_head)
+    );
+    assert_eq!(bounded_page.next_cursor, fixed_head);
+
+    let connection =
+        rusqlite::Connection::open(directory.path().join("user-model.sqlite3")).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER hold_learning_cursor
+             BEFORE UPDATE OF checkpoint_cursor ON user_behavior_cursors
+             WHEN NEW.checkpoint_cursor > OLD.checkpoint_cursor
+             BEGIN SELECT RAISE(IGNORE); END;",
+        )
+        .unwrap();
+
+    let second_answer = answer_payload(
+        &fixture.automatic,
+        Actor::User,
+        hull_core::AnswerOrigin::Manual,
+    );
+    let second = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        fixture.runtime.answer_decision_with_learning(second_answer),
+    )
+    .await
+    .expect("answer submission must not wait for persistent cursor conflicts")
+    .unwrap();
+    assert_eq!(second.learning, ManualAnswerLearningStatus::Unavailable);
+
+    let answer_cursor = second.receipt.last_cursor.unwrap();
+    let registration = fixture
+        .runtime
+        .prepare_manual_answer_learning(project, CommandId::new())
+        .await
+        .unwrap()
+        .unwrap();
+    let cursor = fixture
+        .runtime
+        .user_behavior_cursor(project, default_model.model, registration.source.id())
+        .await
+        .unwrap();
+    assert!(cursor.checkpoint_cursor < answer_cursor);
+    let initial_checkpoint = cursor.checkpoint_cursor;
+    connection
+        .execute_batch("DROP TRIGGER hold_learning_cursor;")
+        .unwrap();
+    let model = default_model.model;
+    let source_id = registration.source.id();
+    let scope = fixture.scope.clone();
+    drop(connection);
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(fixture);
+
+    let reopened = Runtime::new(
+        Store::open(directory.path().join("user-model.sqlite3")).unwrap(),
+        directory.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let fault_connection =
+        rusqlite::Connection::open(directory.path().join("user-model.sqlite3")).unwrap();
+    fault_connection
+        .execute_batch("ALTER TABLE events RENAME TO events_retry_fault;")
+        .unwrap();
+    let clock = Arc::new(RetrySignalClock::default());
+    reopened
+        .start_routine_scheduler_with_clock(clock.clone())
+        .unwrap();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        clock.first_retry_started.notified(),
+    )
+    .await
+    .expect("head-read failure should schedule an idle-scheduler retry");
+    fault_connection
+        .execute_batch("ALTER TABLE events_retry_fault RENAME TO events;")
+        .unwrap();
+    clock.release_first_retry.notify_one();
+
+    tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        clock.second_retry_started.notified(),
+    )
+    .await
+    .expect("bounded recovery should schedule another retry while backlog remains");
+    let cursor = reopened
+        .user_behavior_cursor(project, model, source_id)
+        .await
+        .unwrap();
+    assert!(
+        cursor.checkpoint_cursor > initial_checkpoint && cursor.checkpoint_cursor < answer_cursor,
+        "one bounded recovery scan should advance the cursor but leave backlog for the next retry"
+    );
+    clock.release_second_retry.notify_one();
+
+    let mut resumed = false;
+    for _ in 0..100 {
+        let cursor = reopened
+            .user_behavior_cursor(project, model, source_id)
+            .await
+            .unwrap();
+        if cursor.checkpoint_cursor >= answer_cursor {
+            resumed = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(
+        resumed,
+        "startup scheduler should resume the persisted cursor"
+    );
+
+    let evidence = reopened
+        .user_model_evidence_page(model, scope, None, 10, 16 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(evidence.episodes.len(), 2);
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn failed_learning_registration_is_reported_without_blocking_manual_answer() {
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = Box::pin(ingestion_fixture(&directory)).await;
+    let default_model = fixture
+        .runtime
+        .get_or_create_default_user_model(fixture.scope.clone())
+        .await
+        .unwrap();
+    fixture
+        .runtime
+        .set_user_model_controls(
+            CommandId::new(),
+            default_model.model,
+            default_model.scope.clone(),
+            default_model.state_revision,
+            LearningControls::new(true, false),
+        )
+        .await
+        .unwrap();
+
+    let connection =
+        rusqlite::Connection::open(directory.path().join("user-model.sqlite3")).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER reject_learning_source
+             BEFORE INSERT ON user_model_sources
+             BEGIN SELECT RAISE(FAIL, 'fixture rejects learning registration'); END;",
+        )
+        .unwrap();
+    drop(connection);
+
+    let answer = answer_payload(
+        &fixture.manual,
+        Actor::User,
+        hull_core::AnswerOrigin::Manual,
+    );
+    let submission = fixture
+        .runtime
+        .answer_decision_with_learning(answer)
+        .await
+        .unwrap();
+    assert_eq!(submission.learning, ManualAnswerLearningStatus::Unavailable);
+
+    let project = fixture.manual.scope.project();
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let decision = fixture
+        .runtime
+        .get_decision(&context, project, fixture.manual.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(decision.request.state, DecisionState::Answered);
 }
 
 #[tokio::test]

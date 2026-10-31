@@ -149,6 +149,7 @@ pub enum BriefingKind {
     WorkCompleted,
     DecisionAnswered,
     Failure,
+    Blocked,
     Waiting,
     Uncertain,
 }

@@ -1,14 +1,48 @@
 //! Runtime admission, cancellation, and shutdown lifecycle.
 
+#[cfg(test)]
+use super::RuntimeTestGate;
 use super::{
     ActiveRun, CommandId, CommandReceipt, RunId, RunState, Runtime, RuntimeError, RuntimeInner,
     ShutdownMode, ShutdownReport, close_mcp_sessions,
 };
 use hull_store::HostConversationTurn;
+#[cfg(test)]
+use std::sync::Mutex;
 use std::sync::{Arc, atomic::Ordering};
 
 pub(super) struct RuntimeOperationGuard {
     inner: Arc<RuntimeInner>,
+}
+
+struct CancelWaiterGuard {
+    inner: Arc<RuntimeInner>,
+    run: RunId,
+    active_run: ActiveRun,
+}
+
+impl Drop for CancelWaiterGuard {
+    fn drop(&mut self) {
+        let Ok(mut active_runs) = self.inner.active.lock() else {
+            return;
+        };
+        let previous = self.active_run.cancel_waiters.try_update(
+            Ordering::AcqRel,
+            Ordering::Acquire,
+            |waiters| waiters.checked_sub(1),
+        );
+        if previous != Ok(1) || !self.active_run.generation_finished.load(Ordering::Acquire) {
+            return;
+        }
+        let same_run = active_runs
+            .get(&self.run)
+            .is_some_and(|active| Arc::ptr_eq(&active.finalization, &self.active_run.finalization));
+        let removed = same_run && active_runs.remove(&self.run).is_some();
+        drop(active_runs);
+        if removed {
+            self.inner.changed.notify_one();
+        }
+    }
 }
 
 impl Drop for RuntimeOperationGuard {
@@ -171,16 +205,43 @@ impl Runtime {
         command_id: CommandId,
         run: RunId,
     ) -> Result<CommandReceipt, RuntimeError> {
-        let initial_active = self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
-            .get(&run)
-            .cloned()
-            .ok_or(RuntimeError::RunNotActive)?;
+        let initial_active = {
+            let active_runs = self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            let active = active_runs
+                .get(&run)
+                .cloned()
+                .ok_or(RuntimeError::RunNotActive)?;
+            active.cancel_waiters.fetch_add(1, Ordering::AcqRel);
+            active
+        };
+        let _cancel_waiter = CancelWaiterGuard {
+            inner: self.inner.clone(),
+            run,
+            active_run: initial_active.clone(),
+        };
         let finalization = initial_active.finalization.clone();
-        let _finalization = finalization.lock().await;
+        let finalization_guard = finalization.lock().await;
+        if initial_active
+            .cancellation_committed
+            .load(Ordering::Acquire)
+        {
+            let receipt = initial_active
+                .cancellation_receipt
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .clone()
+                .ok_or(RuntimeError::StoreWorkerFailed)?;
+            drop(finalization_guard);
+            wait_for_provider_stop(&initial_active).await;
+            #[cfg(test)]
+            self.hold_test_gate(&self.inner.cancel_after_provider_stop_hook)
+                .await;
+            return Ok(receipt);
+        }
         let active = {
             let active_runs = self
                 .inner
@@ -201,8 +262,25 @@ impl Runtime {
                 }
             }
         };
-        self.cancel_persisted_with_id(command_id, run, &active)
-            .await
+        let result = self
+            .cancel_persisted_with_id(command_id, run, &active)
+            .await;
+        drop(finalization_guard);
+        let receipt = result?;
+        wait_for_provider_stop(&active).await;
+        #[cfg(test)]
+        self.hold_test_gate(&self.inner.cancel_after_provider_stop_hook)
+            .await;
+        Ok(receipt)
+    }
+
+    #[cfg(test)]
+    pub(super) async fn hold_test_gate(&self, hook: &Mutex<Option<RuntimeTestGate>>) {
+        let hook = hook.lock().ok().and_then(|mut hook| hook.take());
+        if let Some((reached, release)) = hook {
+            let _ = reached.send(());
+            let _ = release.await;
+        }
     }
 
     async fn cancel_persisted(&self, run: RunId, active: &ActiveRun) -> Result<(), RuntimeError> {
@@ -229,6 +307,10 @@ impl Runtime {
                 }
             })
             .await?;
+        *active
+            .cancellation_receipt
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)? = Some(receipt.clone());
         active.cancellation_committed.store(true, Ordering::Release);
         active.terminal_persisted.store(true, Ordering::Release);
         active.cancellation.cancel();
@@ -255,5 +337,17 @@ impl Runtime {
 
     async fn wait_for_store_calls(&self) {
         self.inner.store_workers.wait_for_idle().await;
+    }
+}
+
+async fn wait_for_provider_stop(active: &ActiveRun) {
+    loop {
+        let notified = active.provider_stopped_notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if active.provider_stopped.load(Ordering::Acquire) {
+            return;
+        }
+        notified.await;
     }
 }

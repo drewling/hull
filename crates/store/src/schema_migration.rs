@@ -608,5 +608,76 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         )?;
         transaction.commit()?;
     }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 42 {
+        // Per-source learning cursors are v43 on the merged main base.
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        // Existing attempts have unknown dispatch history and must not be promoted to safe.
+        transaction.execute_batch(
+            "CREATE TABLE user_behavior_cursors(
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 model_id TEXT NOT NULL,
+                 source_id TEXT NOT NULL,
+                 checkpoint_cursor INTEGER NOT NULL CHECK(checkpoint_cursor>=0),
+                 enable_cursor INTEGER NOT NULL CHECK(enable_cursor>=0),
+                 checkpoint_revision INTEGER NOT NULL CHECK(checkpoint_revision>=0),
+                 control_revision INTEGER NOT NULL CHECK(control_revision>0),
+                 PRIMARY KEY(project_id,model_id,source_id),
+                 FOREIGN KEY(model_id,source_id)
+                     REFERENCES user_model_sources(model_id,source_id),
+                 CHECK(checkpoint_cursor>=enable_cursor)
+             );
+             INSERT INTO user_behavior_cursors(
+                 project_id,model_id,source_id,checkpoint_cursor,enable_cursor,
+                 checkpoint_revision,control_revision
+             )
+             SELECT aggregate.project_id,source.model_id,source.source_id,
+                    COALESCE((SELECT MAX(event.cursor) FROM events event
+                               WHERE event.project_id=aggregate.project_id),0),
+                    COALESCE((SELECT MAX(event.cursor) FROM events event
+                               WHERE event.project_id=aggregate.project_id),0),
+                    0,1
+               FROM user_model_sources source
+               JOIN user_model_aggregates aggregate ON aggregate.model_id=source.model_id
+              WHERE aggregate.project_id IS NOT NULL
+                AND json_extract(source.source_json,'$.status')='Active';
+             PRAGMA user_version=43;",
+        )?;
+        transaction.commit()?;
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 43 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        // Existing attempts have unknown dispatch history and must not be promoted to safe.
+        transaction.execute_batch(
+            "ALTER TABLE attempts ADD COLUMN provider_dispatch_certainty TEXT
+                 CHECK(provider_dispatch_certainty IS NULL OR provider_dispatch_certainty IN
+                    ('not_dispatched','may_have_dispatched'));
+             CREATE TABLE blocked_run_resumes(
+                 run_id TEXT PRIMARY KEY REFERENCES runs(id),
+                 attempt_id TEXT NOT NULL,
+                 transcript_high_water INTEGER CHECK(transcript_high_water IS NULL OR transcript_high_water >= 0),
+                 transcript_fingerprint TEXT NOT NULL,
+                 block_command_id TEXT NOT NULL UNIQUE REFERENCES receipts(command_id),
+                 FOREIGN KEY(run_id,attempt_id) REFERENCES attempts(run_id,attempt_id)
+             );
+             PRAGMA user_version=44;",
+        )?;
+        transaction.commit()?;
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 44 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TRIGGER blocked_run_resumes_reject_generic_attempts
+                 BEFORE INSERT ON attempts
+                 WHEN EXISTS(SELECT 1 FROM blocked_run_resumes WHERE run_id=NEW.run_id)
+                 BEGIN
+                     SELECT RAISE(ABORT, 'blocked run requires explicit safe admission');
+                 END;
+             PRAGMA user_version=45;",
+        )?;
+        transaction.commit()?;
+    }
     Ok(())
 }

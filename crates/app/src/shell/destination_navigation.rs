@@ -53,6 +53,9 @@ impl AppShell {
     }
 
     pub(super) fn set_destination(&mut self, destination: AppDestination, cx: &mut Context<Self>) {
+        if self.destination != destination {
+            self.destination_generation = self.destination_generation.wrapping_add(1);
+        }
         self.prepare_away_navigation_change(self.destination, destination);
         if self.destination == AppDestination::HullConversation
             && destination != AppDestination::HullConversation
