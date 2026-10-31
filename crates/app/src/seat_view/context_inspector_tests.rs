@@ -118,6 +118,7 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
     test_cx.update(gpui_kit::init);
     let root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .build()
         .unwrap();
@@ -212,6 +213,7 @@ fn successful_send_clears_voice_draft_and_allows_dictation_again(
     test_cx.update(gpui_kit::init);
     let root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .build()
         .unwrap();
