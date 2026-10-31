@@ -4,7 +4,7 @@ use crate::CredentialRef;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
 use reqwest::{Client, StatusCode};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -616,25 +616,15 @@ impl OpenAiSiwcSessionManager {
         verifier: &str,
         redirect_uri: &str,
     ) -> Result<TokenResponse, OpenAiSiwcError> {
-        self.inner
-            .client
-            .post(self.inner.endpoints.token.clone())
-            .form(&[
-                ("grant_type", "authorization_code"),
-                ("client_id", client_id),
-                ("code", code),
-                ("code_verifier", verifier),
-                ("redirect_uri", redirect_uri),
-                ("resource", RESOURCE),
-            ])
-            .send()
-            .await
-            .map_err(OpenAiSiwcError::with_source)?
-            .error_for_status()
-            .map_err(OpenAiSiwcError::with_source)?
-            .json()
-            .await
-            .map_err(OpenAiSiwcError::with_source)
+        let form = [
+            ("grant_type", "authorization_code"),
+            ("client_id", client_id),
+            ("code", code),
+            ("code_verifier", verifier),
+            ("redirect_uri", redirect_uri),
+            ("resource", RESOURCE),
+        ];
+        self.token_request(&form).await
     }
 
     async fn refresh(
@@ -642,15 +632,23 @@ impl OpenAiSiwcSessionManager {
         client_id: &str,
         refresh_token: &str,
     ) -> Result<RefreshResponse, OpenAiSiwcError> {
+        let form = [
+            ("grant_type", "refresh_token"),
+            ("client_id", client_id),
+            ("refresh_token", refresh_token),
+            ("resource", RESOURCE),
+        ];
+        self.token_request(&form).await
+    }
+
+    async fn token_request<T>(&self, form: &[(&str, &str)]) -> Result<T, OpenAiSiwcError>
+    where
+        T: DeserializeOwned,
+    {
         self.inner
             .client
             .post(self.inner.endpoints.token.clone())
-            .form(&[
-                ("grant_type", "refresh_token"),
-                ("client_id", client_id),
-                ("refresh_token", refresh_token),
-                ("resource", RESOURCE),
-            ])
+            .form(form)
             .send()
             .await
             .map_err(OpenAiSiwcError::with_source)?
@@ -822,6 +820,7 @@ struct StoredProfile {
     host_id: String,
 }
 
+#[derive(Deserialize)]
 struct TokenResponse {
     access_token: String,
     refresh_token: String,
@@ -831,62 +830,13 @@ struct TokenResponse {
     scope: String,
 }
 
-impl<'de> Deserialize<'de> for TokenResponse {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        struct Response {
-            access_token: String,
-            refresh_token: String,
-            id_token: String,
-            token_type: String,
-            expires_in: u64,
-            scope: String,
-        }
-        let response = Response::deserialize(deserializer)?;
-        Ok(Self {
-            access_token: response.access_token,
-            refresh_token: response.refresh_token,
-            id_token: response.id_token,
-            token_type: response.token_type,
-            expires_in: response.expires_in,
-            scope: response.scope,
-        })
-    }
-}
-
+#[derive(Deserialize)]
 struct RefreshResponse {
     access_token: String,
     refresh_token: Option<String>,
     token_type: String,
     expires_in: u64,
     scope: Option<String>,
-}
-
-impl<'de> Deserialize<'de> for RefreshResponse {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        struct Response {
-            access_token: String,
-            refresh_token: Option<String>,
-            token_type: String,
-            expires_in: u64,
-            scope: Option<String>,
-        }
-        let response = Response::deserialize(deserializer)?;
-        Ok(Self {
-            access_token: response.access_token,
-            refresh_token: response.refresh_token,
-            token_type: response.token_type,
-            expires_in: response.expires_in,
-            scope: response.scope,
-        })
-    }
 }
 
 struct IdTokenClaims {
