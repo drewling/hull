@@ -1,29 +1,22 @@
 use super::{host_tool_registrations, load_project_mcp_servers};
 use crate::{
-    ProviderRegistration, Runtime, RuntimeCommand, ShutdownMode, ToolExecutionContext, ToolFuture,
-    ToolRegistration,
+    Runtime, RuntimeCommand, ShutdownMode, ToolExecutionContext, ToolFuture, ToolRegistration,
 };
-use futures_util::stream;
 use hull_core::{
     AttemptId, CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
     ProjectRelativePath, QueueItemId, Role, RunId, Scope, SeatId, SourceRevision, TaskId,
     ToolSchema,
 };
 use hull_core::{ToolCall, ToolOutcome};
+use hull_providers::CredentialRef;
 use hull_providers::adapters::{AuthError, CredentialSource, Secret};
-use hull_providers::{
-    Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, Provider,
-    ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
-    Route, RouteCapabilities, RouteId,
-};
 use hull_store::Store;
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
-    path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicUsize, Ordering},
     },
 };
