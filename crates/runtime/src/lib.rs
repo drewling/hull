@@ -113,6 +113,7 @@ pub use hull_providers::{
     ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
     Route, RouteCapabilities, RouteId,
 };
+pub use hull_store::{ContextCheckpointDivider, ContextCheckpointDividerKind};
 pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
 };

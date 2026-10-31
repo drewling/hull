@@ -1628,6 +1628,25 @@ async fn automatic_checkpoint_can_extend_manual_checkpoint_lineage() {
         references[1].checkpoint_hash,
         automatic_candidate.content_hash
     );
+    let dividers = runtime
+        .context_checkpoint_dividers(project, seat)
+        .await
+        .unwrap();
+    assert_eq!(dividers.len(), 2);
+    assert_eq!(dividers[0].revision, 1);
+    assert_eq!(
+        dividers[0].kind,
+        hull_store::ContextCheckpointDividerKind::Manual
+    );
+    assert_eq!(dividers[0].source_run, source_run);
+    assert_eq!(dividers[1].revision, 2);
+    assert_eq!(
+        dividers[1].kind,
+        hull_store::ContextCheckpointDividerKind::Automatic
+    );
+    assert_eq!(dividers[1].source_run, automatic_run);
+    assert!(dividers[0].cursor < dividers[1].cursor);
+    assert!(dividers.iter().all(|divider| !divider.invalidated));
     let automatic_child: context_compaction::SummaryCheckpoint =
         serde_json::from_slice(&std::fs::read(&references[1].path).unwrap()).unwrap();
     assert_eq!(
@@ -1711,6 +1730,24 @@ async fn automatic_checkpoint_can_extend_manual_checkpoint_lineage() {
     );
     assert_eq!(manual_child.covered_message_count, 1);
     assert!(manual_child.owner_generation > automatic_child.owner_generation);
+    let reopened_dividers = reopened
+        .context_checkpoint_dividers(project, seat)
+        .await
+        .unwrap();
+    assert_eq!(reopened_dividers.len(), 3);
+    assert_eq!(reopened_dividers[2].revision, 3);
+    assert_eq!(
+        reopened_dividers[2].kind,
+        hull_store::ContextCheckpointDividerKind::Manual
+    );
+    assert_eq!(reopened_dividers[2].source_run, automatic_run);
+    assert!(reopened_dividers[0].cursor < reopened_dividers[1].cursor);
+    assert!(reopened_dividers[1].cursor < reopened_dividers[2].cursor);
+    assert_eq!(
+        reopened_dividers[..2],
+        dividers,
+        "admitted divider history is reconstructed from Store events after restart"
+    );
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
