@@ -53,6 +53,15 @@ pub(crate) enum VoiceControlState {
     Failed,
 }
 
+impl VoiceControlState {
+    pub(crate) const fn is_busy(self) -> bool {
+        matches!(
+            self,
+            Self::Starting | Self::Cancelling | Self::Recording | Self::Transcribing
+        )
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum VoiceToggleAction {
     Start,
@@ -72,6 +81,24 @@ pub(crate) fn voice_toggle_action(state: VoiceControlState) -> VoiceToggleAction
         | VoiceControlState::Draft
         | VoiceControlState::DraftEdited => VoiceToggleAction::Ignore,
     }
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn capture_fixture_state() -> Option<VoiceControlState> {
+    match std::env::var("HULL_VOICE_CAPTURE").as_deref() {
+        Ok("ready") => Some(VoiceControlState::Ready),
+        Ok("recording") => Some(VoiceControlState::Recording),
+        Ok("transcribing") => Some(VoiceControlState::Transcribing),
+        _ => None,
+    }
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn capture_fixture_busy() -> bool {
+    matches!(
+        capture_fixture_state(),
+        Some(VoiceControlState::Recording | VoiceControlState::Transcribing)
+    )
 }
 
 #[derive(Clone, Default)]
@@ -320,6 +347,42 @@ fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
 }
 
 pub(crate) fn render_voice_controls(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
+    #[cfg(debug_assertions)]
+    if let Some(state) = capture_fixture_state() {
+        let inert: Listener = Rc::new(|_: &ClickEvent, _: &mut Window, _: &mut gpui::App| {});
+        let handlers = VoiceControlHandlers {
+            record: Some(inert.clone()),
+            stop: Some(inert.clone()),
+            cancel: Some(inert.clone()),
+            discard: Some(inert.clone()),
+            hold_press: Some(inert.clone()),
+            hold_release: Some(inert),
+        };
+        let status = match state {
+            VoiceControlState::Recording => Some("Recording".to_owned()),
+            VoiceControlState::Transcribing => Some("Transcribing…".to_owned()),
+            _ => None,
+        };
+        let fixture = VoiceControlProps {
+            id_prefix: props.id_prefix,
+            state,
+            status,
+            disabled_reason: None,
+            shortcut: props.shortcut.clone(),
+            handlers: &handlers,
+            record_enabled: true,
+            focus_handles: props.focus_handles,
+            action_focus: props.action_focus,
+            stop_focus: props.stop_focus,
+            theme: props.theme,
+            window: props.window,
+        };
+        return render_voice_controls_inner(&fixture);
+    }
+    render_voice_controls_inner(props)
+}
+
+fn render_voice_controls_inner(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     if props.state == VoiceControlState::Hidden {
         return None;
     }
