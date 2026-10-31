@@ -2,10 +2,13 @@
 
 Status: active. The five owner-priority items remain in progress until each has evidence in its PR. This slice is not accepted.
 
-## Lane 4: Backend size audit and trim (provider adapter contribution)
+## Lane 4: Backend size audit and trim
 
-- [x] Consolidated the identical OpenAI and Anthropic wire tool-name encoding, collision check, and tool-outcome text conversion in the shared adapter module. This supports GOAL item 3, broad model-provider support, by keeping tool-call semantics consistent across providers. It prevents adapter drift that could alias wire names or lose error, denial, unknown, or cancellation details. Request-send ordering, provider call/result correlation, persistence, and file mutation behavior are unchanged. Removed 47 duplicated helper lines from each adapter (94 total) and replaced them with 50 shared production lines. Including import and call-site edits, the production source is 39 lines shorter. Added one regression test for success, error, denied, unknown, and cancelled results. This is a scoped provider contribution, not completion of the wider Runtime/Store audit.
-- [x] Ran `cargo fmt --all`, strict Clippy for `hull-providers`, and all-target provider tests. All 152 tests passed.
+- [x] Simplify MCP transport initialization for GOAL's "Latest MCP support" requirement. Sharing setup prevents stdio and Streamable HTTP lifecycle, cancellation, and negotiated-version handling from drifting. This PR removes 21 net lines and preserves transport-specific options.
+- [x] Trimmed duplicated capture-supervisor completion state in `crates/voice/src/capture.rs`: removed the `Arc<AtomicBool>` and `SetAtomicOnDrop`, deriving completion from the owned `JoinHandle`. Net source reduction: 10 lines. Stream ownership, cancellation admission, bounded ring, duration bounds, errors, and all existing capture regression tests remain. This is one voice-module trim, not completion of the broader audit.
+- [x] Consolidated the identical OpenAI and Anthropic wire tool-name encoding, collision check, and tool-outcome text conversion in the shared adapter module. This supports GOAL.md item 3, broad model-provider support, by keeping tool-call semantics consistent across providers. It prevents adapter drift that could alias wire names or lose error, denial, unknown, or cancellation details. Request-send ordering, provider call/result correlation, persistence, and file mutation behavior are unchanged. Removed 47 duplicated helper lines from each adapter (94 total) and replaced them with 50 shared production lines. Including import and call-site edits, the production source is 39 lines shorter. Added one regression test for success, error, denied, unknown, and cancelled results. This is a scoped provider contribution, not completion of the wider Runtime/Store audit.
+- [x] Validated the provider adapter contribution with `cargo fmt --all --check`, `git diff --check`, strict `hull-providers` Clippy, and all-target provider tests (152 passed).
+- [ ] Complete the wider backend audit. For each module, name the GOAL requirement and failure it serves, then report safe removals per PR.
 
 ## Lane 5: Footprint baseline
 
