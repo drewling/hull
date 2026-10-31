@@ -23,7 +23,7 @@ Slice 08 remains in progress. Runtime and New Work have a bounded macOS capture-
 
 ## Acceptance gaps
 
-Owners: core-impl-2 owns the integrated dictation and fixed-corpus work, core-qa owns current-head capture and live-flow evidence, and the designer owns visual review. Main-lead coordinates an awake, authorized microphone session and slice acceptance. No current-head voice proof is claimed.
+Owners: core-impl-2 owns the integrated dictation and fixed-corpus work, and the designer owns visual review. Core-qa is currently assigned to the Slice 13 near-merge matrix, not voice proof. Main-lead must sequence and assign current-head capture and live-flow evidence, coordinate an awake, authorized microphone session, and close slice acceptance. No current-head voice proof is claimed.
 
 - Tayo confirmed on 2026-10-28 that dictation inserted editable text in both New Work and Inbox on the pinned signed candidate built from source `e9189c1a`. This is live microphone evidence for that earlier UI only, not for the current compact controls at `a07595d2`. Current-head visual captures and live microphone verification of the compact controls, including cross-window behavior, remain unverified.
 - Fixed-corpus latency and accuracy measurements and a recorded demo have not been produced.
