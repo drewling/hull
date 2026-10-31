@@ -51,7 +51,7 @@ impl HullConversationView {
 
     fn render_composer_status(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let has_load_retry = self.history_load == HistoryLoad::Failed;
-        if self.draft_save_error.is_none() && !has_load_retry {
+        if self.draft_save_error.is_none() && self.submission_notice.is_none() && !has_load_retry {
             return None;
         }
 
@@ -63,6 +63,14 @@ impl HullConversationView {
                 .flex_col()
                 .gap(px(spacing::SM))
                 .when_some(self.draft_save_error.clone(), |this, text| {
+                    this.child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.status_error)
+                            .child(text),
+                    )
+                })
+                .when_some(self.submission_notice.clone(), |this, text| {
                     this.child(
                         div()
                             .text_size(px(META_SIZE))
