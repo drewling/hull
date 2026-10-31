@@ -610,8 +610,9 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     }
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version == 42 {
-        // The current base is v42; per-source learning cursors become v43 on this branch.
+        // Per-source learning cursors are v43 on the merged main base.
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        // Existing attempts have unknown dispatch history and must not be promoted to safe.
         transaction.execute_batch(
             "CREATE TABLE user_behavior_cursors(
                  project_id TEXT NOT NULL REFERENCES projects(id),
@@ -641,6 +642,40 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
               WHERE aggregate.project_id IS NOT NULL
                 AND json_extract(source.source_json,'$.status')='Active';
              PRAGMA user_version=43;",
+        )?;
+        transaction.commit()?;
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 43 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        // Existing attempts have unknown dispatch history and must not be promoted to safe.
+        transaction.execute_batch(
+            "ALTER TABLE attempts ADD COLUMN provider_dispatch_certainty TEXT
+                 CHECK(provider_dispatch_certainty IS NULL OR provider_dispatch_certainty IN
+                    ('not_dispatched','may_have_dispatched'));
+             CREATE TABLE blocked_run_resumes(
+                 run_id TEXT PRIMARY KEY REFERENCES runs(id),
+                 attempt_id TEXT NOT NULL,
+                 transcript_high_water INTEGER CHECK(transcript_high_water IS NULL OR transcript_high_water >= 0),
+                 transcript_fingerprint TEXT NOT NULL,
+                 block_command_id TEXT NOT NULL UNIQUE REFERENCES receipts(command_id),
+                 FOREIGN KEY(run_id,attempt_id) REFERENCES attempts(run_id,attempt_id)
+             );
+             PRAGMA user_version=44;",
+        )?;
+        transaction.commit()?;
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 44 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TRIGGER blocked_run_resumes_reject_generic_attempts
+                 BEFORE INSERT ON attempts
+                 WHEN EXISTS(SELECT 1 FROM blocked_run_resumes WHERE run_id=NEW.run_id)
+                 BEGIN
+                     SELECT RAISE(ABORT, 'blocked run requires explicit safe admission');
+                 END;
+             PRAGMA user_version=45;",
         )?;
         transaction.commit()?;
     }

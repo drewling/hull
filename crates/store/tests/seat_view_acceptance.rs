@@ -1171,6 +1171,9 @@ fn schema_ten_migrates_additively_without_changing_roster_or_event_cursor() {
         connection
             .execute_batch(
                 "PRAGMA foreign_keys=OFF;
+             DROP TRIGGER IF EXISTS blocked_run_resumes_reject_generic_attempts;
+             DROP TABLE IF EXISTS blocked_run_resumes;
+             ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
              DROP TABLE seat_turn_limits;
              DROP TABLE held_deliveries;
              DROP TABLE seat_delivery_controls;
