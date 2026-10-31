@@ -24,6 +24,7 @@ def run_fake_cargo(
     for variable in (
         "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
         "RUSTC_WORKSPACE_WRAPPER",
+        "HULL_CARGO_GATE_TIMINGS",
     ):
         env.pop(variable, None)
     env.update(
