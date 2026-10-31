@@ -610,6 +610,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     }
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version == 42 {
+        // Per-source learning cursors are v43 on the merged main base.
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
         // Existing attempts have unknown dispatch history and must not be promoted to safe.
         transaction.execute_batch(
@@ -647,6 +648,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version == 43 {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        // Existing attempts have unknown dispatch history and must not be promoted to safe.
         transaction.execute_batch(
             "ALTER TABLE attempts ADD COLUMN provider_dispatch_certainty TEXT
                  CHECK(provider_dispatch_certainty IS NULL OR provider_dispatch_certainty IN

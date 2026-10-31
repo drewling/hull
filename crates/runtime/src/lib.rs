@@ -368,6 +368,16 @@ mod fallback_shutdown_regression {
             .await
             .unwrap();
         runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat: owner,
+                name: "Shutdown fallback owner".into(),
+                role: "implementer".into(),
+            })
+            .await
+            .unwrap();
+        runtime
             .submit(RuntimeCommand::CreateTask {
                 command_id: CommandId::new(),
                 project,
@@ -379,7 +389,7 @@ mod fallback_shutdown_regression {
             .await
             .unwrap();
 
-        let generation = {
+        let mut generation = {
             let runtime = runtime.clone();
             tokio::spawn(async move {
                 runtime
@@ -403,7 +413,17 @@ mod fallback_shutdown_regression {
                     .await
             })
         };
-        started.notified().await;
+        tokio::select! {
+            _ = started.notified() => {}
+            result = &mut generation => {
+                panic!("generation ended before provider start: {result:?}");
+            }
+            _ = tokio::time::sleep(std::time::Duration::from_secs(3)) => {
+                generation.abort();
+                let result = generation.await;
+                panic!("provider did not start before timeout: {result:?}");
+            }
+        }
         let finalization = runtime
             .inner
             .active
