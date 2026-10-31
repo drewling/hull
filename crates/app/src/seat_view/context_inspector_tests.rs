@@ -145,11 +145,35 @@ fn activate_focused_button(window: &mut gpui::VisualTestContext, key: &str) {
 }
 
 fn repaired_instruction_fixture() -> String {
+    use std::fmt::Write as _;
+
     let mut instructions = String::new();
     for line in 0..120 {
-        instructions.push_str(&format!("Recovered project instruction line {line}\n"));
+        writeln!(
+            &mut instructions,
+            "Recovered project instruction line {line}"
+        )
+        .expect("writing to a String cannot fail");
     }
     instructions
+}
+
+fn assert_retry_keeps_preview_open_and_focused(
+    window: &mut gpui::VisualTestContext,
+    view: &Entity<SeatView>,
+    panel: &Entity<ContextInspector>,
+) {
+    window.update(|window, cx| {
+        assert!(
+            panel.read(cx).focus.is_focused(window),
+            "the prompt preview should retain focus after Retry finishes"
+        );
+        assert!(
+            view.read(cx).context_open,
+            "the preview stays open after Retry"
+        );
+        window.draw(cx).clear(cx);
+    });
 }
 
 fn assert_typed_context_opens_read_only(
@@ -338,6 +362,7 @@ async fn prompt_preview_keyboard_retry_recovers_inside_a_small_scrollable_window
         )
     });
     let view = window.update(|_, cx| harness.read(cx).0.clone());
+    window.simulate_resize(gpui::size(gpui::px(640.), gpui::px(480.)));
     window.update(|window, cx| view.read(cx).editor.focus_handle(cx).focus(window, cx));
     assert_typed_context_opens_read_only(window, &view);
     let panel = window.update(|_, cx| view.read(cx).context_inspector.clone().unwrap());
@@ -348,19 +373,24 @@ async fn prompt_preview_keyboard_retry_recovers_inside_a_small_scrollable_window
 
     let repaired_instructions = repaired_instruction_fixture();
     std::fs::write(&instructions, &repaired_instructions).unwrap();
-    window.simulate_resize(gpui::size(gpui::px(640.), gpui::px(480.)));
     focus_context_button(window, &panel, "Retry");
     activate_focused_button(window, "enter");
-    window.update(|_, cx| {
+    window.update(|window, cx| {
         assert!(
             matches!(&panel.read(cx).state, PreviewState::Loading),
             "activating Retry should start a fresh preview load"
+        );
+        assert!(
+            panel.read(cx).focus.is_focused(window),
+            "Retry should return keyboard focus to the prompt preview"
         );
     });
     wait_for_preview_phase("Retry reload to Ready", window, &panel, |panel, _| {
         matches!(&panel.state, PreviewState::Ready(_))
     })
     .await;
+    window.run_until_parked();
+    assert_retry_keeps_preview_open_and_focused(window, &view, &panel);
 
     let bounds = window
         .debug_bounds("seat-context-preview")
