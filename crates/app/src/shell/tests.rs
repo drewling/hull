@@ -156,6 +156,19 @@ fn delayed_root_recovery_does_not_restore_focus_after_navigation_away_and_back(
             shell.runtime_data = Some(runtime_data);
             shell.set_destination(super::AppDestination::Inbox, cx);
             shell.set_destination(super::AppDestination::ProjectHome, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            assert!(
+                !super::project_root_recovery::project_home_recovery_should_restore_focus(
+                    shell, project, selection, generation, true,
+                ),
+                "navigation away and back invalidates the Retry route generation"
+            );
             assert!(
                 shell
                     .finish_project_root_recovery(
@@ -168,21 +181,6 @@ fn delayed_root_recovery_does_not_restore_focus_after_navigation_away_and_back(
                     )
                     .is_none(),
                 "a delayed completion must not return focus after navigation away and back"
-            );
-            assert!(!retry_focus.is_focused(window));
-            shell.focus_handle.focus(window, cx);
-            assert!(
-                !super::project_root_recovery::project_home_recovery_should_restore_focus(
-                    shell,
-                    project,
-                    shell
-                        .project_home
-                        .as_ref()
-                        .expect("Project Home model")
-                        .selection,
-                    shell.destination_generation,
-                    retry_focus.is_focused(window),
-                )
             );
         });
     });
@@ -270,7 +268,28 @@ fn successful_root_recovery_restores_focus_to_project_home_title(
             .focused(cx)
             .expect("retry button receives click focus")
     });
-    window.run_until_parked();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        executor.block_on(async {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        });
+        window.run_until_parked();
+        let recovery_finished = window.update(|_, cx| {
+            harness
+                .read(cx)
+                .shell
+                .read(cx)
+                .project_root_recovery_task
+                .is_none()
+        });
+        if recovery_finished {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "mounted Retry did not finish project root recovery"
+        );
+    }
     window.update(|window, cx| {
         let shell = harness.read(cx).shell.read(cx);
         let home = shell.project_home.as_ref().expect("Project Home model");

@@ -41,18 +41,18 @@ impl AppShell {
         retry_still_owns_focus: bool,
         cx: &mut Context<Self>,
     ) -> Option<gpui::FocusHandle> {
-        self.project_root_recovery_task.take();
-        let same_project = self
+        let same_selection = self
             .project_home
             .as_ref()
-            .is_some_and(|home| home.project == project)
+            .is_some_and(|home| home.project == project && home.selection == selection)
             && self
                 .runtime_data
                 .as_ref()
                 .is_some_and(|data| data.project() == project);
-        if !same_project {
+        if !same_selection {
             return None;
         }
+        self.project_root_recovery_task.take();
 
         if let Some(home) = self.project_home.as_mut() {
             home.finish_root_recovery(outcome);
@@ -126,6 +126,63 @@ pub(super) fn project_root_recovery_notice(
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> Option<AnyElement> {
+    if model.root_recovery_issue.is_none() {
+        let path = model
+            .legacy_rootless_fallback_path
+            .as_deref()?
+            .display()
+            .to_string();
+        return Some(
+            div()
+                .id("legacy-rootless-project-notice")
+                .role(gpui::Role::Status)
+                .w_full()
+                .flex()
+                .items_start()
+                .gap(px(spacing::SM))
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .size(px(ICON_SIZE))
+                        .text_color(theme.status_waiting),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(spacing::XXS))
+                        .child(
+                            div()
+                                .text_size(px(BODY_SIZE))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.status_waiting)
+                                .child("Legacy project folder"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child("Hull is using this project’s original startup folder because no folder is saved:"),
+                        )
+                        .child(
+                            div()
+                                .id("legacy-rootless-project-path")
+                                .min_w_0()
+                                .text_size(px(META_SIZE))
+                                .font_family("monospace")
+                                .truncate()
+                                .text_color(theme.text_muted)
+                                .child(path.clone())
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(path.clone()).build(window, cx)
+                                }),
+                        ),
+                )
+                .into_any_element(),
+        );
+    }
+
     let issue = model.root_recovery_issue?;
     let path = model.root_recovery_path.as_deref()?.display().to_string();
     let checking = model.root_recovery_feedback == ProjectRootRecoveryFeedback::Checking;

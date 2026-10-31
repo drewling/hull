@@ -265,6 +265,13 @@ impl ProjectRuntimeContexts {
         self.recovery_issues.read().await.get(&project).copied()
     }
 
+    pub(crate) fn legacy_rootless_fallback_path(&self, project: ProjectId) -> Option<PathBuf> {
+        self.legacy_rootless_project
+            .as_ref()
+            .filter(|(saved_project, _)| *saved_project == project)
+            .map(|(_, root)| root.clone())
+    }
+
     pub async fn retry_project_root_recovery(
         &self,
         project: ProjectId,
