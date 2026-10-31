@@ -6,6 +6,7 @@ Status: active. The five owner-priority items remain in progress until each has 
 
 - [x] Run the existing five-sample 1/5/20-seat matrix with raw observations. The 2026-10-31 run passed QA artifact and provenance review. Its active Runtime-facade path and idle production-CLI path are split, so it is scoped production-path evidence, not an accepted GOAL 13 baseline.
 - [x] Fix the fixture lifecycle reader to use a WAL-aware SQLite open with `PRAGMA query_only=ON` for its fixed SELECT statements. The disposable-database scope and possible WAL/SHM side effects are recorded in the run provenance.
+- [x] Fix the isolated desktop fixture seeder to verify both the seeded seat and the default designated Lead created during normal Runtime startup. Exact-head strict Clippy and fresh-seed smoke passed; this verifies fixture state only, not desktop acceptance.
 - [ ] Establish one production desktop/launcher host path for both idle and active states and report MCP session/connection counts by pooling key.
 - [ ] Complete the required isolation and 1-to-20-to-1 growth/shrink checks on the accepted host path, then set memory budgets from that comparable baseline.
 
