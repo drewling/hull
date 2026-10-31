@@ -451,7 +451,7 @@ impl AppShell {
                         shell.set_destination(AppDestination::HullConversation, cx);
                     }
                     shell.request_project_list(cx);
-                    shell.request_project_home_load(cx);
+                    shell.request_project_entry_load(cx);
                     shell.request_provider_usage_snapshot(cx);
                 } else {
                     shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
@@ -648,7 +648,7 @@ impl AppShell {
             self.selected_index = None;
             self.started_seat_to_select = None;
             self.seat_view_target = None;
-            self.request_project_home_load(cx);
+            self.request_project_entry_load(cx);
             cx.notify();
             return;
         }
@@ -659,7 +659,7 @@ impl AppShell {
             self.selected_index = None;
             self.started_seat_to_select = None;
             self.seat_view_target = None;
-            self.request_project_home_load(cx);
+            self.request_project_entry_load(cx);
             cx.notify();
         }
     }
@@ -768,7 +768,7 @@ impl AppShell {
                             shell.set_destination(AppDestination::ProjectHome, cx);
                             shell.selected_index = None;
                             shell.seat_view_target = None;
-                            shell.request_project_home_load(cx);
+                            shell.request_project_entry_load(cx);
                         }
                         shell.request_project_list(cx);
                     }
@@ -1141,7 +1141,7 @@ impl AppShell {
                             host.data()
                                 .for_project(project, started.project_name.clone()),
                         );
-                        shell.request_project_home_load(cx);
+                        shell.request_project_entry_load(cx);
                     }
                 }
                 shell.set_destination(AppDestination::Seats, cx);
@@ -1177,7 +1177,7 @@ impl AppShell {
                     if let Some(host) = shell.runtime_host.as_ref() {
                         shell.runtime_data =
                             Some(host.data().for_project(queued.project, queued.project_name));
-                        shell.request_project_home_load(cx);
+                        shell.request_project_entry_load(cx);
                     }
                 }
                 shell.set_destination(AppDestination::Seats, cx);

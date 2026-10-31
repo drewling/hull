@@ -953,11 +953,18 @@ fn broken_project_mcp_leaves_host_chat_available() {
         .selected_project_data()
         .expect("saved project selection remains available");
     assert_eq!(selected.project(), project);
-    let contexts = selected.project_contexts.clone();
-    let executor = selected.executor.clone();
-    let result =
-        block_on_without_tokio(executor.spawn(async move { contexts.ensure(project).await }));
-    assert!(result.unwrap().is_err(), "project context fails closed");
+    assert!(
+        block_on_without_tokio(selected.ensure_project_context()).is_err(),
+        "project context fails closed"
+    );
+    let outcome = block_on_without_tokio(
+        selected.load_project_home(ProjectSelection::new(project, CommandId::new())),
+    );
+    assert!(outcome.roster.is_ok(), "Project Home remains readable");
+    assert_eq!(
+        outcome.recovery_issue,
+        Some(super::ProjectRecoveryIssue::ContextUnavailable)
+    );
 
     let chat = host.hull_conversation_controller();
     block_on_without_tokio(chat.save_draft(1, "Host still available".into())).unwrap();
