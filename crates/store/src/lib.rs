@@ -24,6 +24,7 @@ use std::time::Duration;
 use thiserror::Error;
 
 mod away;
+mod blocked_run;
 mod briefing;
 mod context_compaction;
 mod decision;
@@ -79,6 +80,10 @@ mod work_lifecycle;
 mod work_outcome;
 mod work_snapshot;
 mod work_validation;
+pub use blocked_run::{
+    BlockInterruptedRunInput, BlockedRunResumeEligibility, BlockedRunResumeStatus,
+    BlockedRunResumeUnavailableReason, ProviderDispatchCertainty, ResumeBlockedGenerateInput,
+};
 pub use context_compaction::{
     AdmitContextCheckpointInput, ContextCheckpointAdmission, ContextCheckpointDivider,
     ContextCheckpointDividerKind, ContextCheckpointInvalidationReceipt, ContextTranscriptSnapshot,
@@ -209,7 +214,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 43;
+pub const CURRENT_SCHEMA_VERSION: i64 = 45;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -720,15 +725,35 @@ pub enum WakeState {
     Stopped,
 }
 
+fn ensure_no_blocked_run_resume(
+    transaction: &rusqlite::Transaction<'_>,
+    run: RunId,
+) -> Result<(), StoreError> {
+    let is_blocked_resume: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM blocked_run_resumes WHERE run_id=?1)",
+        [run.to_string()],
+        |row| row.get(0),
+    )?;
+    if is_blocked_resume {
+        return Err(StoreError::InvalidTransition);
+    }
+    Ok(())
+}
+
 fn start_attempt_in_transaction(
     transaction: &rusqlite::Transaction<'_>,
     command_id: CommandId,
     run: RunId,
     attempt: AttemptId,
     route: &AttemptRouteSnapshot,
-    fence: OwnerFence,
+    admission: AttemptAdmission,
     receipt_hash: &ContentHash,
 ) -> Result<(CommitReceipt, RunContext), StoreError> {
+    let AttemptAdmission {
+        fence,
+        initial_dispatch_certainty,
+    } = admission;
+    ensure_no_blocked_run_resume(transaction, run)?;
     let (project, retrying_interrupted_run) =
         validate_run_owner_fence_for_attempt_start(transaction, run, fence)?;
     seat_view::ensure_automatic_admission(transaction, project, fence.seat, Timestamp::now())?;
@@ -753,51 +778,32 @@ fn start_attempt_in_transaction(
     if has_unsettled_effect {
         return Err(StoreError::InvalidTransition);
     }
+    let has_running_attempt: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
+        [run.to_string()],
+        |row| row.get(0),
+    )?;
+    if has_running_attempt {
+        return Err(StoreError::InvalidTransition);
+    }
     let mut first_cursor = None;
     if retrying_interrupted_run {
-        let has_running_attempt: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='running')",
-            [run.to_string()],
-            |row| row.get(0),
-        )?;
-        let has_interrupted_attempt: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='interrupted')",
-            [run.to_string()],
-            |row| row.get(0),
-        )?;
-        if has_running_attempt || !has_interrupted_attempt {
-            return Err(StoreError::InvalidTransition);
-        }
-        let changed = transaction.execute(
-            "UPDATE runs SET state='running' WHERE id=?1 AND state='interrupted'",
-            [run.to_string()],
-        )?;
-        if changed != 1 {
-            return Err(StoreError::InvalidTransition);
-        }
-        routine::occurrence_started(transaction, project, context.task, run, Timestamp::now())?;
-        first_cursor = Some(append_event(
+        first_cursor = Some(restart_interrupted_run(
             transaction,
-            &context.scope,
-            AggregateId::Run(run),
-            next_aggregate_version(transaction, "run", &run.to_string())?,
             command_id,
-            Actor::Seat(fence.seat),
-            DomainEvent::RunTransitioned {
-                run,
-                state: RunState::Running,
-            },
+            run,
+            &context,
+            project,
+            fence.seat,
         )?);
     }
-    transaction.execute(
-        "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation) VALUES(?1,?2,'running',?3,?4,?5)",
-        params![
-            run.to_string(),
-            attempt.to_string(),
-            serde_json::to_string(route)?,
-            fence.seat.to_string(),
-            i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-        ],
+    insert_running_attempt(
+        transaction,
+        run,
+        attempt,
+        route,
+        fence,
+        initial_dispatch_certainty,
     )?;
     let pinned = transaction.execute(
         "UPDATE runs SET current_attempt_id=?2 WHERE id=?1 AND state='running'",
@@ -828,6 +834,72 @@ fn start_attempt_in_transaction(
     };
     save_receipt(transaction, receipt_hash, &receipt)?;
     Ok((receipt, context))
+}
+
+#[derive(Clone, Copy)]
+struct AttemptAdmission {
+    fence: OwnerFence,
+    initial_dispatch_certainty: Option<&'static str>,
+}
+
+fn restart_interrupted_run(
+    transaction: &rusqlite::Transaction<'_>,
+    command_id: CommandId,
+    run: RunId,
+    context: &RunContext,
+    project: ProjectId,
+    seat: SeatId,
+) -> Result<EventCursor, StoreError> {
+    let has_interrupted_attempt: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attempts WHERE run_id=?1 AND state='interrupted')",
+        [run.to_string()],
+        |row| row.get(0),
+    )?;
+    if !has_interrupted_attempt {
+        return Err(StoreError::InvalidTransition);
+    }
+    let changed = transaction.execute(
+        "UPDATE runs SET state='running' WHERE id=?1 AND state='interrupted'",
+        [run.to_string()],
+    )?;
+    if changed != 1 {
+        return Err(StoreError::InvalidTransition);
+    }
+    routine::occurrence_started(transaction, project, context.task, run, Timestamp::now())?;
+    append_event(
+        transaction,
+        &context.scope,
+        AggregateId::Run(run),
+        next_aggregate_version(transaction, "run", &run.to_string())?,
+        command_id,
+        Actor::Seat(seat),
+        DomainEvent::RunTransitioned {
+            run,
+            state: RunState::Running,
+        },
+    )
+}
+
+fn insert_running_attempt(
+    transaction: &rusqlite::Transaction<'_>,
+    run: RunId,
+    attempt: AttemptId,
+    route: &AttemptRouteSnapshot,
+    fence: OwnerFence,
+    dispatch_certainty: Option<&'static str>,
+) -> Result<(), StoreError> {
+    transaction.execute(
+        "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation,provider_dispatch_certainty) VALUES(?1,?2,'running',?3,?4,?5,?6)",
+        params![
+            run.to_string(),
+            attempt.to_string(),
+            serde_json::to_string(route)?,
+            fence.seat.to_string(),
+            i64::try_from(fence.generation.get()).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            dispatch_certainty,
+        ],
+    )?;
+    Ok(())
 }
 
 impl Store {
