@@ -611,6 +611,7 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version == 42 {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        // Existing attempts have unknown dispatch history and must not be promoted to safe.
         transaction.execute_batch(
             "CREATE TABLE user_behavior_cursors(
                  project_id TEXT NOT NULL REFERENCES projects(id),
@@ -659,6 +660,20 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
                  FOREIGN KEY(run_id,attempt_id) REFERENCES attempts(run_id,attempt_id)
              );
              PRAGMA user_version=44;",
+        )?;
+        transaction.commit()?;
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 44 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TRIGGER blocked_run_resumes_reject_generic_attempts
+                 BEFORE INSERT ON attempts
+                 WHEN EXISTS(SELECT 1 FROM blocked_run_resumes WHERE run_id=NEW.run_id)
+                 BEGIN
+                     SELECT RAISE(ABORT, 'blocked run requires explicit safe admission');
+                 END;
+             PRAGMA user_version=45;",
         )?;
         transaction.commit()?;
     }

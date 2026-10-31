@@ -1,3 +1,4 @@
+use super::run_state::project_blocked_run_state;
 use super::{
     AttemptId, AttemptRecord, ContentHash, EffectRecord, EffectState, EventCursor, Generation,
     GenerationRetrySnapshot, HumanControlLeaseRecord, OwnerFence, OwnerLease, PendingStagedWrite,
@@ -8,7 +9,6 @@ use super::{
     parse_wake_state, parse_wake_stop_reason,
 };
 use hull_core::{AttemptState, RunState};
-use super::run_state::project_blocked_run_state;
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::collections::HashSet;
 
@@ -829,7 +829,11 @@ fn load_runs(
          FROM runs WHERE project_id=?1 ORDER BY rowid LIMIT ?2",
     )?;
     let rows = statement.query_map(params![project_text, query_limit], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?))
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, bool>(2)?,
+        ))
     })?;
     let mut records = Vec::new();
     for row in rows {

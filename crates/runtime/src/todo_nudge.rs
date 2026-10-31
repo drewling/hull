@@ -50,6 +50,15 @@ pub(super) fn unfinished_plan_nudge(plan: &TodoPlan) -> Option<Message> {
     ))
 }
 
+pub(super) fn is_saved_plan_nudge(message: &Message) -> bool {
+    message.role() == Role::System
+        && matches!(
+            message.content(),
+            [ContentBlock::Text { text }]
+                if text.starts_with("The saved work plan is at Store revision ")
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::unfinished_plan_nudge;

@@ -644,8 +644,7 @@ pub(super) fn load_run_context(
 pub(super) fn run_state_text(state: RunState) -> &'static str {
     match state {
         RunState::Running => "running",
-        RunState::Interrupted => "interrupted",
-        RunState::Blocked => "interrupted",
+        RunState::Interrupted | RunState::Blocked => "interrupted",
         RunState::Completed => "completed",
         RunState::Failed => "failed",
         RunState::Cancelled => "cancelled",
@@ -665,10 +664,7 @@ pub(super) fn parse_run_state(value: &str) -> Result<RunState, StoreError> {
     }
 }
 
-pub(super) fn project_blocked_run_state(
-    state: RunState,
-    has_blocked_marker: bool,
-) -> RunState {
+pub(super) fn project_blocked_run_state(state: RunState, has_blocked_marker: bool) -> RunState {
     if state != RunState::Interrupted {
         return state;
     }

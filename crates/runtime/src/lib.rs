@@ -6,6 +6,7 @@
 
 pub mod auth;
 mod auto_seat;
+mod blocked_run_continuity;
 mod bounded_process;
 pub mod cli;
 mod command_submission;
@@ -113,6 +114,9 @@ pub use hull_providers::{
     Capability, CapabilityAvailability, CapabilityRequirements, CredentialRef, Provider,
     ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest, ProviderStream,
     Route, RouteCapabilities, RouteId,
+};
+pub use hull_store::{
+    BlockedRunResumeEligibility, BlockedRunResumeStatus, BlockedRunResumeUnavailableReason,
 };
 pub use hull_store::{ContextCheckpointDivider, ContextCheckpointDividerKind};
 pub use project_active_work::{
@@ -1254,12 +1258,20 @@ impl Runtime {
                         && tool_dispatch != ToolDispatchMode::Disabled
                         && !todo_nudge_sent
                         && !cancellation.is_cancelled()
-                        && let Some(nudge) = self.unfinished_todo_nudge(project, owner).await
-                        && !cancellation.is_cancelled()
                     {
-                        conversation.push(nudge.clone());
-                        todo_nudge = Some(nudge);
-                        todo_nudge_sent = true;
+                        let nudge = self
+                            .unfinished_todo_nudge(project, owner)
+                            .await
+                            .map_err(|error| {
+                                RuntimeError::SavedPlanRefreshFailed(Box::new(error))
+                            })?;
+                        if !cancellation.is_cancelled()
+                            && let Some(nudge) = nudge
+                        {
+                            conversation.push(nudge.clone());
+                            todo_nudge = Some(nudge);
+                            todo_nudge_sent = true;
+                        }
                     }
                     if let Some(pin) = &rewrite_pin {
                         self.validate_user_model_rewrite_pin(pin).await?;
@@ -1434,6 +1446,13 @@ impl Runtime {
                                     effort,
                                     what_to_keep,
                                     cancellation: cancellation.clone(),
+                                    dispatch_context: crate::blocked_run_continuity::ProviderDispatchContext::Store {
+                                        project,
+                                        seat: owner,
+                                        fence: lease.fence,
+                                        operation: operation_ref.clone(),
+                                        certainty: crate::blocked_run_continuity::DispatchCertainty::Track,
+                                    },
                                 })
                                 .await;
                             let (summary, summary_usage) = match summary_result {
@@ -1593,6 +1612,14 @@ impl Runtime {
                             effort,
                             cancellation.clone(),
                             true,
+                            crate::blocked_run_continuity::ProviderDispatchContext::Store {
+                                project,
+                                seat: owner,
+                                fence: lease.fence,
+                                operation: operation_ref.clone(),
+                                certainty: crate::blocked_run_continuity::DispatchCertainty::Track,
+                            },
+                            call_kind != turn_loop::CallKind::Landing,
                         )
                         .await;
                     let turn = match turn {
@@ -1970,6 +1997,9 @@ impl Runtime {
             );
             let effect_uncertain =
                 matches!(provider_error, Some(RuntimeError::EffectOutcomeUncertain));
+            let blocked_predispatch_failure = provider_error
+                .as_ref()
+                .is_some_and(crate::blocked_run_continuity::is_pre_dispatch_failure);
             let takeover_finished = stopped_for_takeover && !cancelled && !provider_cancelled;
             let was_cancelled = cancelled || provider_cancelled || stopped_for_takeover;
             let mut completed = provider_error.is_none() && !loop_stop_requested;
@@ -2064,7 +2094,7 @@ impl Runtime {
                                 lease.fence,
                                 Timestamp::from_utc(chrono::Utc::now()),
                             )?;
-                            store.start_attempt(
+                            store.start_attempt_with_dispatch_tracking(
                                 CommandId::new(),
                                 run,
                                 next_attempt_id,
@@ -2150,7 +2180,7 @@ impl Runtime {
 
             let terminal_reason = if was_cancelled {
                 TerminalReason::Cancelled
-            } else if effect_uncertain || loop_stop_requested {
+            } else if effect_uncertain || loop_stop_requested || blocked_predispatch_failure {
                 TerminalReason::Interrupted
             } else if completed {
                 TerminalReason::Completed
@@ -2207,6 +2237,21 @@ impl Runtime {
                     Err(error) => {
                         finalization_error.get_or_insert(error);
                     }
+                }
+            } else if blocked_predispatch_failure {
+                let operation = operation_ref.clone();
+                if let Err(error) = crate::blocked_run_continuity::block_interrupted_run(
+                    self,
+                    run,
+                    attempt,
+                    lease.fence,
+                    &operation,
+                )
+                .await
+                {
+                    finalization_error.get_or_insert(error);
+                } else {
+                    active_run.terminal_persisted.store(true, Ordering::Release);
                 }
             } else if let Some(error) = generation_finalization::persist_terminal_state(
                 self,

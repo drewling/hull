@@ -103,6 +103,360 @@ async fn explicit_retry_uses_new_attempt_and_replays_without_redispatch() {
 #[tokio::test]
 #[allow(
     clippy::too_many_lines,
+    reason = "Exercises dispatch certainty, a post-summary plan failure, and fail-closed blocked-run admission as one recovery flow."
+)]
+async fn summary_dispatch_then_plan_refresh_failure_is_not_safe_to_resume() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let invalid_seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    let route_source = SourceRevision::new(
+        ProjectRelativePath::new("route.toml").unwrap(),
+        ContentHash::sha256(b"fixture route"),
+    );
+    let now = Timestamp::from_utc(chrono::Utc::now());
+    let holder = format!("hull-runtime:{run}");
+    let lease = runtime
+        .acquire_owner(
+            project,
+            seat,
+            holder,
+            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
+        )
+        .await
+        .unwrap();
+    let context = RunContext::new(
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        lease.fence,
+        vec![route_source.clone()],
+    );
+    let route = AttemptRouteSnapshot {
+        provider: "scripted".into(),
+        route: "scripted-route".into(),
+        model: "test-model".into(),
+        source_revision: route_source,
+        credential_ref: None,
+    };
+    let operation = runtime.begin_project_operation(project).await.unwrap();
+    let operation_ref = operation.reference();
+    runtime
+        .store_call(move |store| {
+            store.begin_run(CommandId::new(), context, &operation_ref)?;
+            store.start_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                route,
+                lease.fence,
+                &operation_ref,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let dispatch = crate::blocked_run_continuity::ProviderDispatchContext::Store {
+        project,
+        seat,
+        fence: lease.fence,
+        operation: operation.reference(),
+        certainty: crate::blocked_run_continuity::DispatchCertainty::Track,
+    };
+    crate::blocked_run_continuity::prepare_dispatch(
+        &runtime,
+        run,
+        attempt,
+        Vec::new(),
+        &dispatch,
+        false,
+    )
+    .await
+    .unwrap();
+
+    // Model the external summary call, then fail the later generation turn's plan refresh.
+    let summary_calls = Arc::new(AtomicUsize::new(0));
+    summary_calls.fetch_add(1, Ordering::SeqCst);
+    let plan_failure = crate::blocked_run_continuity::ProviderDispatchContext::Store {
+        project,
+        seat: invalid_seat,
+        fence: lease.fence,
+        operation: operation.reference(),
+        certainty: crate::blocked_run_continuity::DispatchCertainty::Track,
+    };
+    let failure = crate::blocked_run_continuity::prepare_dispatch(
+        &runtime,
+        run,
+        attempt,
+        Vec::new(),
+        &plan_failure,
+        true,
+    )
+    .await;
+    assert!(matches!(
+        failure,
+        Err(RuntimeError::SavedPlanRefreshFailed(_))
+    ));
+    assert_eq!(summary_calls.load(Ordering::SeqCst), 1);
+
+    operation.bind_generation(run, attempt).unwrap();
+    crate::blocked_run_continuity::block_interrupted_run(
+        &runtime,
+        run,
+        attempt,
+        lease.fence,
+        &operation.reference(),
+    )
+    .await
+    .unwrap();
+    let status = runtime
+        .blocked_run_resume_status(run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        status.eligibility,
+        hull_store::BlockedRunResumeEligibility::Unavailable { ref reasons }
+            if reasons.contains(&hull_store::BlockedRunResumeUnavailableReason::ProviderMayHaveDispatched)
+    ));
+    operation.complete_generation(&runtime).await.unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Verifies blocked-run rejection, atomic continuation, exact replay, and payload/attempt conflicts in one recovery flow."
+)]
+async fn blocked_run_requires_explicit_safe_resume_and_replays_without_redispatch() {
+    let root = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(ScriptedProvider {
+            calls: Some(calls.clone()),
+        }),
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let blocked_attempt = AttemptId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+
+    let route_source = SourceRevision::new(
+        ProjectRelativePath::new("route.toml").unwrap(),
+        ContentHash::sha256(b"fixture route"),
+    );
+    let now = Timestamp::from_utc(chrono::Utc::now());
+    let holder = format!("hull-runtime:{run}");
+    let lease = runtime
+        .acquire_owner(
+            project,
+            seat,
+            holder.clone(),
+            Timestamp::from_utc(now.as_utc() + chrono::Duration::seconds(OWNER_LEASE_SECONDS)),
+        )
+        .await
+        .unwrap();
+    let context = RunContext::new(
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        lease.fence,
+        vec![route_source.clone()],
+    );
+    let route = AttemptRouteSnapshot {
+        provider: "scripted".into(),
+        route: "scripted-route".into(),
+        model: "test-model".into(),
+        source_revision: route_source,
+        credential_ref: None,
+    };
+    let operation = runtime.begin_project_operation(project).await.unwrap();
+    let operation_ref = operation.reference();
+    let start_operation = operation_ref.clone();
+    runtime
+        .store_call(move |store| {
+            store.begin_run(CommandId::new(), context, &start_operation)?;
+            store.start_attempt_with_dispatch_tracking(
+                CommandId::new(),
+                run,
+                blocked_attempt,
+                route,
+                lease.fence,
+                &start_operation,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let (transcript_records, transcript_snapshot) = runtime
+        .store_call(move |store| store.context_transcripts_with_snapshot(run))
+        .await
+        .unwrap();
+    let block_input = hull_store::BlockInterruptedRunInput {
+        command_id: CommandId::new(),
+        run,
+        attempt: blocked_attempt,
+        fence: lease.fence,
+        transcript_records,
+        transcript_snapshot,
+    };
+    let block_operation = operation_ref.clone();
+    runtime
+        .store_call(move |store| store.block_interrupted_run(&block_input, &block_operation))
+        .await
+        .unwrap();
+    operation.bind_generation(run, blocked_attempt).unwrap();
+    operation.complete_generation(&runtime).await.unwrap();
+    drop(operation);
+    drop(operation_ref);
+    runtime
+        .release_owner(project, lease.fence, holder)
+        .await
+        .unwrap();
+    runtime.reconcile_startup(project, 100).await.unwrap();
+    assert!(
+        runtime
+            .blocked_run_resume_status(run)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    let generic_retry = RuntimeCommand::RetryInterrupted {
+        command_id: CommandId::new(),
+        project,
+        run,
+        attempt: AttemptId::new(),
+        messages: Vec::new(),
+        max_output_tokens: Some(16),
+    };
+    let generic_retry_result = runtime.submit(generic_retry).await;
+    assert!(
+        matches!(
+            &generic_retry_result,
+            Err(RuntimeError::BlockedRunRequiresSafeResume)
+        ),
+        "generic retry of a blocked run returned {generic_retry_result:?}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    let command_id = CommandId::new();
+    let resumed_attempt = AttemptId::new();
+    let resume = || {
+        runtime.resume_blocked_run(
+            command_id,
+            project,
+            run,
+            resumed_attempt,
+            Vec::new(),
+            Some(16),
+            None,
+        )
+    };
+    let first = resume().await.unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let reopened = test_runtime_with(
+        root.path(),
+        Arc::new(ScriptedProvider {
+            calls: Some(calls.clone()),
+        }),
+    );
+    let replay = reopened
+        .resume_blocked_run(
+            command_id,
+            project,
+            run,
+            resumed_attempt,
+            Vec::new(),
+            Some(16),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(first, replay);
+    let changed_payload = reopened
+        .resume_blocked_run(
+            command_id,
+            project,
+            run,
+            resumed_attempt,
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "changed resume payload".to_owned(),
+                }],
+            )],
+            Some(16),
+            None,
+        )
+        .await;
+    assert!(matches!(
+        changed_payload,
+        Err(RuntimeError::Store(
+            hull_store::StoreError::CommandPayloadConflict
+        ))
+    ));
+    let changed_attempt = reopened
+        .resume_blocked_run(
+            command_id,
+            project,
+            run,
+            AttemptId::new(),
+            Vec::new(),
+            Some(16),
+            None,
+        )
+        .await;
+    assert!(matches!(
+        changed_attempt,
+        Err(RuntimeError::Store(
+            hull_store::StoreError::CommandPayloadConflict
+        ))
+    ));
+    let changed_project = reopened
+        .resume_blocked_run(
+            command_id,
+            ProjectId::new(),
+            run,
+            resumed_attempt,
+            Vec::new(),
+            Some(16),
+            None,
+        )
+        .await;
+    assert!(matches!(
+        changed_project,
+        Err(RuntimeError::Store(
+            hull_store::StoreError::CommandPayloadConflict
+        ))
+    ));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(
+        reopened
+            .blocked_run_resume_status(run)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[allow(
+    clippy::too_many_lines,
     reason = "Verifies retry receipt replay, committed tool history, human-control blocking, and preservation of the original uncertain attempt in one recovery flow."
 )]
 async fn generate_retry_has_own_command_receipt_and_preserves_original_uncertainty() {
