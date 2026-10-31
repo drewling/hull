@@ -487,20 +487,6 @@ impl Provider for SkillToolProvider {
     }
 }
 
-struct DetachedChildCleanup(std::path::PathBuf);
-
-impl Drop for DetachedChildCleanup {
-    fn drop(&mut self) {
-        let Ok(pid) = std::fs::read_to_string(&self.0) else {
-            return;
-        };
-        let _ = std::process::Command::new("/bin/kill")
-            .args(["-KILL", pid.trim()])
-            .stderr(std::process::Stdio::null())
-            .status();
-    }
-}
-
 struct DuplicateNativeIdProvider {
     calls: Arc<AtomicUsize>,
 }
