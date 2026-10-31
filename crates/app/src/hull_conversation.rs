@@ -45,6 +45,7 @@ const MIN_COMPOSER_LINES: usize = 3;
 const MAX_COMPOSER_LINES: usize = 10;
 const DRAFT_SAVE_WARNING: &str =
     "Hull could not save this draft. Keep a copy before closing the app.";
+const UNADMITTED_SEND_NOTICE: &str = "This message was not sent. It remains in your draft.";
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum HistoryLoad {
@@ -71,6 +72,7 @@ pub(crate) struct HullConversationView {
     history_load: HistoryLoad,
     sending: bool,
     draft_save_error: Option<String>,
+    submission_notice: Option<String>,
     load_task: Option<Task<()>>,
     send_task: Option<Task<()>>,
     draft_save_task: Option<Task<()>>,
@@ -106,6 +108,7 @@ impl HullConversationView {
         let focus = cx.focus_handle().tab_stop(true);
         let editor_subscription = cx.subscribe(&editor, move |this, _, event, cx| match event {
             InputEvent::Change => {
+                this.submission_notice = None;
                 this.save_draft(cx);
                 cx.notify();
             }
@@ -124,6 +127,7 @@ impl HullConversationView {
             history_load: HistoryLoad::Loading,
             sending: false,
             draft_save_error: None,
+            submission_notice: None,
             load_task: None,
             send_task: None,
             draft_save_task: None,
@@ -251,6 +255,7 @@ impl HullConversationView {
         if text.is_empty() {
             return;
         }
+        self.submission_notice = None;
         let command = CommandId::new();
         let events = self.controller.subscribe();
         let cancellation = CancellationToken::new();
@@ -461,6 +466,93 @@ impl HullConversationView {
             self.stream_sequence = 0;
             self.stop_requested_for = None;
         }
+    }
+
+    fn apply_history_action(
+        &mut self,
+        command: CommandId,
+        generation: u64,
+        action: HistoryAction,
+        cx: &mut Context<Self>,
+    ) -> ReconcileResult {
+        match action {
+            HistoryAction::Poll(turn) => {
+                if self.streaming_command == Some(command) && self.stream_generation == generation {
+                    self.stream_unavailable.remove(&command);
+                    self.replace_turn(turn);
+                    cx.notify();
+                }
+                ReconcileResult::Pending
+            }
+            HistoryAction::Replace(turn) => {
+                if self.streaming_command == Some(command) && self.stream_generation == generation {
+                    self.accept_settled_turn(command, turn);
+                    cx.notify();
+                }
+                ReconcileResult::Settled
+            }
+            HistoryAction::Missing => {
+                if self.streaming_command != Some(command) || self.stream_generation != generation {
+                    return ReconcileResult::Settled;
+                }
+                if self.recover_unadmitted_send(command, generation) {
+                    cx.notify();
+                    return ReconcileResult::Settled;
+                }
+                self.stream_unavailable.insert(command);
+                self.refresh_turn_row(command);
+                cx.notify();
+                ReconcileResult::Unavailable
+            }
+            HistoryAction::ShowUnavailable => {
+                if self.streaming_command == Some(command) && self.stream_generation == generation {
+                    self.stream_unavailable.insert(command);
+                    self.refresh_turn_row(command);
+                    cx.notify();
+                }
+                ReconcileResult::Unavailable
+            }
+        }
+    }
+
+    fn recover_unadmitted_send(&mut self, command: CommandId, generation: u64) -> bool {
+        // Runtime persists the command before provider dispatch. A successful history read with
+        // no row after a send error proves dispatch never began. A failed read or any streamed
+        // text remains ambiguous, so those paths keep the composer locked.
+        if self.streaming_command != Some(command)
+            || self.stream_generation != generation
+            || !self.local_errors.contains(&command)
+            || self.partial_text.contains_key(&command)
+            || !self.streaming_text.is_empty()
+        {
+            return false;
+        }
+
+        if let Some(index) = self
+            .turns
+            .iter()
+            .position(|turn| turn.command_id == command)
+        {
+            if self.turns[index].state != HostConversationTurnState::Pending {
+                return false;
+            }
+            self.turns.remove(index);
+            self.list.splice(index..index + 1, 0);
+        }
+
+        self.streaming_command = None;
+        self.stream_generation = self.stream_generation.wrapping_add(1);
+        self.stream_sequence = 0;
+        self.streaming_text.clear();
+        self.stream_reconciling.remove(&command);
+        self.stream_unavailable.remove(&command);
+        self.local_errors.remove(&command);
+        self.partial_text.remove(&command);
+        self.cancellation = None;
+        self.stop_requested_for = None;
+        self.sending = false;
+        self.submission_notice = Some(UNADMITTED_SEND_NOTICE.to_owned());
+        true
     }
 
     fn clear_submitted_draft(&self, submitted_draft: &str, cx: &mut Context<Self>) {
@@ -875,43 +967,15 @@ async fn reconcile_stream(
     generation: u64,
     cx: &mut gpui::AsyncApp,
 ) -> ReconcileResult {
-    let history = controller.load().await;
-    let history_turn = history
-        .ok()
-        .and_then(|history| history.into_iter().find(|turn| turn.command_id == command));
-    let action = reduce_history(Ok(history_turn));
-    let turn = match action {
-        HistoryAction::Poll(turn) => {
-            let _ = view.update(cx, |view, cx| {
-                if view.streaming_command == Some(command) && view.stream_generation == generation {
-                    view.stream_unavailable.remove(&command);
-                    view.replace_turn(turn);
-                    cx.notify();
-                }
-            });
-            return ReconcileResult::Pending;
-        }
-        HistoryAction::Replace(turn) => turn,
-        HistoryAction::ShowUnavailable => {
-            let _ = view.update(cx, |view, cx| {
-                if view.streaming_command == Some(command) && view.stream_generation == generation {
-                    view.stream_unavailable.insert(command);
-                    view.refresh_turn_row(command);
-                    cx.notify();
-                }
-            });
-            return ReconcileResult::Unavailable;
-        }
+    let history = match controller.load().await {
+        Ok(history) => Ok(history.into_iter().find(|turn| turn.command_id == command)),
+        Err(_) => Err(()),
     };
-    {
-        let _ = view.update(cx, |view, cx| {
-            if view.streaming_command == Some(command) && view.stream_generation == generation {
-                view.accept_settled_turn(command, turn);
-                cx.notify();
-            }
-        });
-        ReconcileResult::Settled
-    }
+    let action = reduce_history(history);
+    view.update(cx, |view, cx| {
+        view.apply_history_action(command, generation, action, cx)
+    })
+    .unwrap_or(ReconcileResult::Unavailable)
 }
 
 fn render_turn(
@@ -1292,5 +1356,66 @@ mod tests {
                 false,
             )
         );
+    }
+
+    #[gpui::test]
+    fn missing_send_row_unlocks_only_after_history_recovers_and_preserves_draft(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, controller) = test_controller();
+        let command = CommandId::new();
+        let (host, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
+            ConversationHost { view }
+        });
+
+        window.update(|window, cx| {
+            let entity = host.read(cx).view.clone();
+            entity.update(cx, |view, cx| {
+                view.history_load = HistoryLoad::Ready;
+                view.streaming_command = Some(command);
+                view.stream_generation = 1;
+                view.sending = true;
+                view.stream_reconciling.insert(command);
+                view.editor.update(cx, |editor, cx| {
+                    editor.set_value("original draft", window, cx);
+                });
+                view.turns.push(HostConversationTurn {
+                    command_id: command,
+                    user_text: "original draft".into(),
+                    assistant_text: None,
+                    state: HostConversationTurnState::Pending,
+                    failure: None,
+                });
+                view.list.splice(0..0, 1);
+                view.apply_submission(
+                    Err(hull_runtime::RuntimeError::StoreWorkerFailed),
+                    command,
+                    1,
+                    "original draft",
+                    cx,
+                );
+
+                assert!(matches!(
+                    view.apply_history_action(command, 1, reduce_history(Err(())), cx),
+                    ReconcileResult::Unavailable
+                ));
+                assert_eq!(view.streaming_command, Some(command));
+                assert_eq!(view.turns.len(), 1);
+
+                assert!(matches!(
+                    view.apply_history_action(command, 1, reduce_history(Ok(None)), cx),
+                    ReconcileResult::Settled
+                ));
+                assert_eq!(view.streaming_command, None);
+                assert!(view.turns.is_empty());
+                assert_eq!(view.editor.read(cx).value().as_str(), "original draft");
+                assert_eq!(
+                    view.submission_notice.as_deref(),
+                    Some(UNADMITTED_SEND_NOTICE)
+                );
+            });
+        });
     }
 }

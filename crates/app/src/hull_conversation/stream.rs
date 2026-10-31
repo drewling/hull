@@ -65,6 +65,7 @@ pub(super) fn reduce_lag(mut snapshot: StreamSnapshot) -> (StreamSnapshot, Strea
 pub(super) enum HistoryAction {
     Poll(HostConversationTurn),
     Replace(HostConversationTurn),
+    Missing,
     ShowUnavailable,
 }
 
@@ -88,7 +89,8 @@ pub(super) fn reduce_history(result: Result<Option<HostConversationTurn>, ()>) -
             HistoryAction::Poll(turn)
         }
         Ok(Some(turn)) => HistoryAction::Replace(turn),
-        Ok(None) | Err(()) => HistoryAction::ShowUnavailable,
+        Ok(None) => HistoryAction::Missing,
+        Err(()) => HistoryAction::ShowUnavailable,
     }
 }
 
@@ -352,14 +354,11 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_or_missing_history_is_recoverable_not_success() {
+    fn unavailable_history_is_distinct_from_a_confirmed_missing_turn() {
         assert!(matches!(
             reduce_history(Err(())),
             HistoryAction::ShowUnavailable
         ));
-        assert!(matches!(
-            reduce_history(Ok(None)),
-            HistoryAction::ShowUnavailable
-        ));
+        assert!(matches!(reduce_history(Ok(None)), HistoryAction::Missing));
     }
 }
