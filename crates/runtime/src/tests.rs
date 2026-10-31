@@ -3,7 +3,7 @@ use crate::commands::{CommandError, CommandKind, CommandScope};
 use futures_util::stream;
 use hull_core::{
     ContentHash, EffectId, HeldDeliveryId, MessageId, ProjectRelativePath, ProviderCallId,
-    QueueItemCloseReason, Role, ToolCallId, ToolResult, ToolSchema,
+    QueueItemCloseReason, QuiescenceState, Role, ToolCallId, ToolResult, ToolSchema,
 };
 use hull_providers::{
     CapabilityAvailability, CredentialRef, ProviderFuture, ProviderId, ProviderRateLimitWindow,
@@ -3180,6 +3180,23 @@ async fn public_generate_replay_returns_original_receipt_without_lease_leak() {
     drop(runtime);
 }
 
+async fn cancel_test_run(runtime: &Runtime, run: RunId) -> CommandReceipt {
+    runtime
+        .submit(RuntimeCommand::Cancel {
+            command_id: CommandId::new(),
+            run,
+        })
+        .await
+        .unwrap()
+}
+
+async fn assert_seat_quiescence_pending(runtime: &Runtime, project: ProjectId, seat: SeatId) {
+    let snapshot = runtime.seat_view_snapshot(project, 10).await.unwrap();
+    assert!(snapshot.seats.iter().any(|seat_view| {
+        seat_view.seat == seat && seat_view.delivery.quiescence == QuiescenceState::Pending
+    }));
+}
+
 #[tokio::test]
 async fn public_cancel_persists_cancelled_run_and_unknown_usage() {
     let root = tempfile::tempdir().unwrap();
@@ -3222,15 +3239,6 @@ async fn public_cancel_persists_cancelled_run_and_unknown_usage() {
         })
     };
     started.notified().await;
-    let cancel = |runtime: Runtime| async move {
-        runtime
-            .submit(RuntimeCommand::Cancel {
-                command_id: CommandId::new(),
-                run,
-            })
-            .await
-            .unwrap()
-    };
     let (reached_tx, reached_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = tokio::sync::oneshot::channel();
     *runtime
@@ -3238,7 +3246,10 @@ async fn public_cancel_persists_cancelled_run_and_unknown_usage() {
         .cancel_after_provider_stop_hook
         .lock()
         .unwrap() = Some((reached_tx, release_rx));
-    let first_cancel = tokio::spawn(cancel(runtime.clone()));
+    let first_cancel = {
+        let runtime = runtime.clone();
+        tokio::spawn(async move { cancel_test_run(&runtime, run).await })
+    };
     reached_rx
         .await
         .expect("first Stop should pause after provider teardown");
@@ -3254,10 +3265,25 @@ async fn public_cancel_persists_cancelled_run_and_unknown_usage() {
         runtime.inner.active.lock().unwrap().contains_key(&run),
         "the active snapshot must remain available while a Stop caller is still returning"
     );
-    let second_receipt = cancel(runtime.clone()).await;
+    let second_receipt = cancel_test_run(&runtime, run).await;
     assert!(
         !first_cancel.is_finished(),
         "the first Stop should still be held at the controlled post-provider gate"
+    );
+    let events = runtime
+        .events_after(project, EventCursor::ZERO)
+        .await
+        .unwrap();
+    assert_cancelled_event_order(&events.events, run, attempt);
+    let shutdown_runtime = runtime.clone();
+    let shutdown =
+        tokio::spawn(async move { shutdown_runtime.shutdown(ShutdownMode::Drain).await });
+    while !runtime.inner.shutting_down.load(Ordering::Acquire) {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        !shutdown.is_finished(),
+        "Drain must wait while the first Stop caller is still returning"
     );
     release_tx
         .send(())
@@ -3269,19 +3295,113 @@ async fn public_cancel_persists_cancelled_run_and_unknown_usage() {
         !runtime.inner.active.lock().unwrap().contains_key(&run),
         "the active snapshot should be removed after the final Stop caller returns"
     );
-    let events = runtime
-        .events_after(project, EventCursor::ZERO)
-        .await
-        .unwrap();
-    assert_cancelled_event_order(&events.events, run, attempt);
-    assert_eq!(
+    assert_eq!(shutdown.await.unwrap().unwrap().still_running, 0);
+}
+
+#[tokio::test]
+async fn stop_waiter_does_not_remove_run_before_generation_finishes() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let stream_dropped = Arc::new(AtomicBool::new(false));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(StopObservedProvider {
+            started: started.clone(),
+            stream_dropped: stream_dropped.clone(),
+        }),
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let attempt = AttemptId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    let (reached_tx, reached_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    *runtime
+        .inner
+        .generation_after_provider_stop_hook
+        .lock()
+        .unwrap() = Some((reached_tx, release_rx));
+    let generation = {
+        let runtime = runtime.clone();
+        tokio::spawn(async move {
+            runtime
+                .submit(RuntimeCommand::Generate {
+                    command_id: CommandId::new(),
+                    run,
+                    attempt,
+                    task,
+                    scope: Scope::new(project, None, None).unwrap(),
+                    owner: seat,
+                    route: RouteId::from("scripted-route"),
+                    route_source: SourceRevision::new(
+                        ProjectRelativePath::new("route.toml").unwrap(),
+                        ContentHash::sha256(b"route"),
+                    ),
+                    messages: Vec::new(),
+                    effort: None,
+                    max_output_tokens: Some(16),
+                })
+                .await
+        })
+    };
+    started.notified().await;
+    let cancel = |runtime: Runtime| async move {
         runtime
-            .shutdown(ShutdownMode::Drain)
+            .submit(RuntimeCommand::Cancel {
+                command_id: CommandId::new(),
+                run,
+            })
             .await
             .unwrap()
-            .still_running,
-        0
+    };
+
+    let first_receipt = cancel(runtime.clone()).await;
+    reached_rx
+        .await
+        .expect("generation should pause after provider teardown");
+    assert!(stream_dropped.load(Ordering::SeqCst));
+    assert!(
+        runtime.inner.active.lock().unwrap().contains_key(&run),
+        "the active snapshot must remain registered until generation completion after provider teardown"
     );
+    assert_seat_quiescence_pending(&runtime, project, seat).await;
+
+    let second_receipt = cancel(runtime.clone()).await;
+    assert_eq!(first_receipt, second_receipt);
+    assert!(
+        runtime.inner.active.lock().unwrap().contains_key(&run),
+        "the last Stop waiter must leave the run registered until generation completion"
+    );
+
+    let shutdown_runtime = runtime.clone();
+    let shutdown =
+        tokio::spawn(async move { shutdown_runtime.shutdown(ShutdownMode::Drain).await });
+    while !runtime.inner.shutting_down.load(Ordering::Acquire) {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        !shutdown.is_finished(),
+        "Drain must wait while generation finalization is held"
+    );
+
+    release_tx
+        .send(())
+        .expect("generation should still own its finalization gate");
+    let generation_result = generation.await.unwrap();
+    assert!(
+        matches!(
+            generation_result,
+            Err(RuntimeError::Provider(ProviderError::Cancelled))
+        ),
+        "generation result: {generation_result:?}"
+    );
+    assert!(
+        !runtime.inner.active.lock().unwrap().contains_key(&run),
+        "generation cleanup should remove the run after finalization"
+    );
+    shutdown.await.unwrap().unwrap();
 }
 
 #[tokio::test]

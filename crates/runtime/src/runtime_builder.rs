@@ -276,6 +276,8 @@ impl Runtime {
                 cli_task_created_hook: Mutex::new(None),
                 #[cfg(test)]
                 cancel_after_provider_stop_hook: Mutex::new(None),
+                #[cfg(test)]
+                generation_after_provider_stop_hook: Mutex::new(None),
             }),
         })
     }
