@@ -18,6 +18,14 @@ Learned polish follow-up on `slice-11/learned-polish-20261030` consolidates the 
 
 ## Next
 
+Slice 13 acceptance gaps, not a designer pass:
+
+- **Learned:** core-impl-2 and core-qa: fix the 700pt scrolling/focus defect and recheck Show fewer and failure states on the final head. Designer reviews the resulting frames.
+- **Inbox:** ui-impl-2 and core-qa: capture and review Answered, empty/loading/error, narrow and larger-text states, plus Refresh keyboard activation.
+- **Sidebar:** ui-impl owns clipped Needs you titles on the existing sidebar carrier after #932. QA and designer recheck narrow states.
+- **Hull chat and Settings:** core-qa supplies a populated chat bubble fixture and current-head Settings frames; ui-impl-2 owns fixes and designer review remains open.
+- **Whole app:** designer and core-qa complete the reference comparison, light/dark click-through and screenshot refresh. Main-lead owns slice review and acceptance. Earlier partial frames and simulated loader captures do not establish whole-app proof.
+
 Inbox keyboard follow-through: `3633cf7d` passes the mounted actual-header activation regression, strict App Clippy and full App suite (386 passed, one ignored), but its test initially focused the header programmatically. Native attempts after capture-route recovery did not reach Refresh. Source inspection found that Cmd-I focuses a row while the custom detail Tab cycle excludes header and footer controls. The source-only correction uses rendered native traversal and extends mounted tests to start at row entry and check reversible traversal through Undo. It has not yet been compiled or natively accepted. This follows gpui-component's `crates/base/src/root.rs` traversal and [W3C focus-order guidance](https://www.w3.org/WAI/WCAG22/Understanding/focus-order.html); old three-Tab Undo captures remain historical, not proof of the new sequence.
 
 Loader 2 replaces the composer start spinner and renders truthful transcript Working/tool activity from the Runtime contract. At `34dc3074`, strict App Clippy and full tests passed in default (376 passed, one ignored) and offscreen-capture (377 passed, one ignored) builds. Designer and reviewer accepted simulated production-consumer light/dark, narrow, reduced-motion and finish geometry evidence in PR #864 comment 6496526452. Static contrast is above 3:1 in both themes and synthetic Finished preserves transcript position. These frames do not prove actual terminal projection/history refresh, composer-start visuals, native motion smoothness, or provider/tool execution. The isolated real `hi` attempt failed at the provider HTTP-response boundary. Normal integration of newer main retains Inbox editor Tab bindings in centralized startup setup; integration checks remain pending. PR #864 stays draft, with standalone demo and earlier rejected captures stale.
