@@ -260,6 +260,7 @@ impl DecisionsView {
             render_voice_controls(&crate::voice_controls::VoiceControlProps {
                 id_prefix: "inbox",
                 state,
+                simulated_preview: false,
                 status,
                 disabled_reason: (!can_record)
                     .then(|| "Voice input is unavailable for this question".to_owned()),
@@ -313,7 +314,13 @@ impl DecisionsView {
         let window = self.window_handle;
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = data.begin_voice_capture(target, cancellation).await;
+            let result = data
+                .begin_voice_capture(
+                    target,
+                    cancellation,
+                    crate::voice_controls::capture_fixture_active(),
+                )
+                .await;
             match result {
                 Ok(session) => {
                     let accepted = this
@@ -353,28 +360,38 @@ impl DecisionsView {
                 }
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        if this
-                            .inbox_voice
-                            .context
-                            .as_ref()
-                            .is_none_or(|context| context.attempt != attempt)
-                        {
-                            return;
-                        }
-                        if matches!(this.inbox_voice.state, VoiceState::CancellingStart) {
-                            this.inbox_voice.context = None;
-                            this.inbox_voice.state = VoiceState::Idle;
-                        } else {
-                            this.inbox_voice.context = None;
-                            this.inbox_voice.state = VoiceState::Failed;
-                            this.state.answer_status = Some(voice_error_message(&error));
-                        }
-                        cx.notify();
+                        this.finish_answer_capture_start_error(attempt, &error, cx);
                     });
                 }
             }
         })
         .detach();
+    }
+
+    fn finish_answer_capture_start_error(
+        &mut self,
+        attempt: VoiceTargetId,
+        error: &crate::shell::runtime_data::VoiceTaskError,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .inbox_voice
+            .context
+            .as_ref()
+            .is_none_or(|context| context.attempt != attempt)
+        {
+            return;
+        }
+        self.inbox_voice.context = None;
+        if matches!(self.inbox_voice.state, VoiceState::CancellingStart)
+            || error.is_simulated_preview()
+        {
+            self.inbox_voice.state = VoiceState::Idle;
+        } else {
+            self.inbox_voice.state = VoiceState::Failed;
+            self.state.answer_status = Some(voice_error_message(error));
+        }
+        cx.notify();
     }
 
     fn monitor(
