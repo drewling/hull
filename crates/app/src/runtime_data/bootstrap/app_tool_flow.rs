@@ -64,7 +64,7 @@ impl Provider for AppToolFlowProvider {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        if turn > 0 && system_text.contains("saved work plan has unfinished items") {
+        if turn > 0 && system_text.contains("The saved work plan is at Store revision ") {
             self.observed_nudges.lock().unwrap().push(system_text);
         }
 
