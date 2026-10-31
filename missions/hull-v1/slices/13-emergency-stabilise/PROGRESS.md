@@ -1,0 +1,16 @@
+# Progress: Slice 13 Emergency stabilise
+
+Status: active. The five owner-priority items remain in progress until each has evidence in its PR. This slice is not accepted.
+
+## Lane 5: Footprint baseline
+
+- [x] Run the existing five-sample 1/5/20-seat matrix with raw observations. The 2026-10-31 run passed QA artifact and provenance review. Its active Runtime-facade path and idle production-CLI path are split, so it is scoped production-path evidence, not an accepted GOAL 13 baseline.
+- [x] Fix the fixture lifecycle reader to use a WAL-aware SQLite open with `PRAGMA query_only=ON` for its fixed SELECT statements. The disposable-database scope and possible WAL/SHM side effects are recorded in the run provenance.
+- [ ] Establish one production desktop/launcher host path for both idle and active states and report MCP session/connection counts by pooling key.
+- [ ] Complete the required isolation and 1-to-20-to-1 growth/shrink checks on the accepted host path, then set memory budgets from that comparable baseline.
+
+The 2026-10-31 medians, ranges, raw-artifact hashes, observed scaling deltas, and retained RSS drops are in [the footprint baseline](../../../../docs/qa/footprint-baseline.md#slice-13-split-path-rerun-2026-10-31). No approved absolute memory budget exists yet. The 20% proposal remains an investigation trigger, not a pass/fail cap. Do not claim GOAL 13 completion from these split-path measurements.
+
+## Next
+
+Build the smallest acceptance smoke first: launch one fixture seat through the actual desktop/launcher host, observe it idle and active in that same host, and expose read-only open-session counts by MCP pooling key. If that works, expand the same path to 1/5/20 seats and add the required isolation and grow/shrink evidence. Keep the Slice 04 U7 native app/frame workload separate.
