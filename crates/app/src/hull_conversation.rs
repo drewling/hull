@@ -89,6 +89,7 @@ pub(crate) struct HullConversationView {
     draft_text: String,
     cancellation: Option<CancellationToken>,
     stop_requested_for: Option<CommandId>,
+    stop_failure_for: Option<CommandId>,
     streaming_command: Option<CommandId>,
     streaming_text: String,
     stream_sequence: u64,
@@ -150,6 +151,7 @@ impl HullConversationView {
             draft_text: String::new(),
             cancellation: None,
             stop_requested_for: None,
+            stop_failure_for: None,
             streaming_command: None,
             streaming_text: String::new(),
             stream_sequence: 0,
@@ -271,6 +273,7 @@ impl HullConversationView {
             return;
         }
         self.submission_notice = None;
+        self.stop_failure_for = None;
         self.submitted_draft = Some(submitted_draft.to_string());
         self.submitted_draft_edit_generation = Some(self.composer_edit_generation);
         self.send_completed_for = None;
@@ -320,15 +323,17 @@ impl HullConversationView {
         if !self.sending {
             return;
         }
-        self.stop_requested_for = self
-            .turns
-            .iter()
-            .rev()
-            .find(|turn| turn.state == HostConversationTurnState::Pending)
-            .map(|turn| turn.command_id);
-        if let Some(cancellation) = &self.cancellation {
-            cancellation.cancel();
+        let Some(command) = self.streaming_command else {
+            return;
+        };
+        if self.stop_requested_for == Some(command) {
+            return;
         }
+        let Some(cancellation) = self.cancellation.clone() else {
+            return;
+        };
+        self.stop_requested_for = Some(command);
+        cancellation.cancel();
         cx.notify();
     }
 
@@ -480,6 +485,7 @@ impl HullConversationView {
             self.streaming_command = None;
             self.stream_sequence = 0;
             self.stop_requested_for = None;
+            self.stop_failure_for = None;
         }
     }
 
@@ -689,9 +695,12 @@ impl HullConversationView {
         if generation != self.stream_generation {
             return;
         }
+        let stop_requested = self.stop_requested_for == Some(command);
         self.send_completed_for = Some(command);
         self.sending = false;
         self.cancellation = None;
+        self.stop_requested_for = None;
+        self.stop_failure_for = None;
         match result {
             Ok(submission) => {
                 let turn = submission.turn;
@@ -722,6 +731,9 @@ impl HullConversationView {
                     }
                     cx.notify();
                     return;
+                }
+                if stop_requested {
+                    self.stop_failure_for = Some(command);
                 }
                 if !self.streaming_text.is_empty() {
                     self.partial_text
@@ -1209,6 +1221,7 @@ fn render_turn_status(
     local_error: bool,
     retry_status: bool,
 ) -> Option<gpui::Div> {
+    let retry_selector = format!("hull-refresh-status-{}", turn.command_id);
     let has_status = turn.state == HostConversationTurnState::Pending
         || retry_status
         || turn.state == HostConversationTurnState::Uncertain
@@ -1250,7 +1263,11 @@ fn render_turn_status(
                                 .child("Could not confirm the reply. This message was not resent."),
                         )
                         .child(
-                            Button::new(format!("hull-refresh-status-{}", turn.command_id))
+                            Button::new(retry_selector.clone())
+                                .debug_selector({
+                                    let retry_selector = retry_selector.clone();
+                                    move || retry_selector.clone()
+                                })
                                 .label("Check again")
                                 .small()
                                 .ghost()
@@ -1310,6 +1327,16 @@ mod tests {
         (root, executor, controller)
     }
 
+    fn pending_turn(command_id: CommandId) -> HostConversationTurn {
+        HostConversationTurn {
+            command_id,
+            user_text: "hello".into(),
+            assistant_text: None,
+            state: HostConversationTurnState::Pending,
+            failure: None,
+        }
+    }
+
     struct ConversationHost {
         view: Entity<HullConversationView>,
     }
@@ -1367,6 +1394,116 @@ mod tests {
                 .partial_text
                 .contains_key(&command)
         }));
+    }
+
+    #[gpui::test]
+    fn stop_stays_pending_until_runtime_send_completion(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, controller) = test_controller();
+        let command = CommandId::new();
+        let (host, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
+            ConversationHost { view }
+        });
+        let cancellation = CancellationToken::new();
+
+        window.update(|_, cx| {
+            let entity = host.read(cx).view.clone();
+            entity.update(cx, |view, cx| {
+                drop(view.load_task.take());
+                view.history_load = HistoryLoad::Ready;
+                view.stream_generation = 1;
+                view.streaming_command = Some(command);
+                view.sending = true;
+                view.cancellation = Some(cancellation.clone());
+                view.turns.push(pending_turn(command));
+                view.list.splice(0..0, 1);
+                view.stop(cx);
+                view.stop(cx);
+            });
+        });
+        assert!(cancellation.is_cancelled());
+        assert!(window.update(|_, cx| {
+            let view = host.read(cx).view.read(cx);
+            view.sending && view.stop_requested_for == Some(command)
+        }));
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(window.debug_bounds("hull-chat-stopping").is_some());
+
+        window.update(|_, cx| {
+            let entity = host.read(cx).view.clone();
+            entity.update(cx, |view, cx| {
+                let mut turn = pending_turn(command);
+                turn.state = HostConversationTurnState::Uncertain;
+                view.apply_submission(
+                    Ok(HostConversationSubmission {
+                        turn,
+                        admitted_new: true,
+                    }),
+                    command,
+                    1,
+                    cx,
+                );
+            });
+        });
+        assert!(window.update(|_, cx| {
+            let view = host.read(cx).view.read(cx);
+            !view.sending
+                && view.stop_requested_for.is_none()
+                && view.stop_failure_for.is_none()
+                && view.turns[0].state == HostConversationTurnState::Uncertain
+        }));
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(window.debug_bounds("hull-chat-stopping").is_none());
+    }
+
+    #[gpui::test]
+    fn failed_stop_shows_status_recovery_without_resending(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, controller) = test_controller();
+        let command = CommandId::new();
+        let retry_id: &'static str =
+            Box::leak(format!("hull-refresh-status-{command}").into_boxed_str());
+        let (host, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
+            ConversationHost { view }
+        });
+        let cancellation = CancellationToken::new();
+
+        window.update(|_, cx| {
+            let entity = host.read(cx).view.clone();
+            entity.update(cx, |view, cx| {
+                drop(view.load_task.take());
+                view.history_load = HistoryLoad::Ready;
+                view.stream_generation = 1;
+                view.streaming_command = Some(command);
+                view.sending = true;
+                view.cancellation = Some(cancellation);
+                view.turns.push(pending_turn(command));
+                view.list.splice(0..0, 1);
+                view.stop(cx);
+                view.apply_submission(
+                    Err(hull_runtime::RuntimeError::StoreWorkerFailed),
+                    command,
+                    1,
+                    cx,
+                );
+            });
+        });
+
+        assert!(window.update(|_, cx| {
+            let view = host.read(cx).view.read(cx);
+            !view.sending
+                && view.stop_requested_for.is_none()
+                && view.stop_failure_for == Some(command)
+                && view.local_errors.contains(&command)
+                && view.stream_reconciling.contains(&command)
+        }));
+        window.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(800.)));
+        window.run_until_parked();
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(window.debug_bounds("hull-chat-stop-failure").is_some());
+        assert!(window.debug_bounds(retry_id).is_some());
     }
 
     #[gpui::test]
