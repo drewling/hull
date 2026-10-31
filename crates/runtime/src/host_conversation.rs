@@ -6,7 +6,10 @@
 use crate::{ProviderEvent, ProviderRequest, Runtime, RuntimeError};
 use futures_util::StreamExt;
 use hull_core::{AttemptId, CommandId, ContentBlock, Message, MessageId, Role, RunId};
-use hull_store::{HostConversationDraft, HostConversationTurn, HostConversationTurnState};
+use hull_store::{
+    HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
+    HostConversationTurnState,
+};
 use tokio_util::sync::CancellationToken;
 
 #[path = "host_conversation/stream.rs"]
@@ -71,6 +74,27 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         self.store_call(|store| store.recover_pending_host_conversation_turns())
             .await
+    }
+
+    /// Records a local send failure only if the command has not already been persisted.
+    ///
+    /// Call after the send future completes and the post-Store-idle command lookup returns
+    /// `None`. Store performs this insert-or-existing check atomically with normal admission.
+    /// This method never dispatches a provider request or mutates the saved draft.
+    ///
+    /// # Errors
+    /// Returns an error if Runtime is shutting down or the Store transaction fails.
+    pub async fn record_unadmitted_host_conversation_turn(
+        &self,
+        command_id: CommandId,
+        user_text: String,
+        failure: String,
+    ) -> Result<HostConversationTurnRecovery, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.store_call(move |store| {
+            store.record_unadmitted_host_conversation_turn(command_id, &user_text, &failure)
+        })
+        .await
     }
 
     /// Persists a host-only turn before dispatch. Replayed commands never dispatch a second time.
@@ -288,6 +312,7 @@ mod tests {
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
+        mpsc,
     };
     use tokio::sync::broadcast;
 
@@ -329,6 +354,47 @@ mod tests {
             })
             .unwrap();
         runtime
+    }
+
+    #[tokio::test]
+    async fn host_turn_read_waits_for_previously_tracked_store_workers() {
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(
+            hull_store::Store::open(directory.path().join("store.sqlite")).unwrap(),
+            directory.path().join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let workers = runtime.inner.store_workers.clone();
+        let worker = tokio::spawn(async move {
+            workers
+                .track(move || {
+                    started_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    Ok::<(), RuntimeError>(())
+                })
+                .await
+        });
+        started_rx.await.unwrap();
+
+        let command_id = CommandId::new();
+        let read = runtime.host_conversation_turn_after_store_idle(command_id);
+        tokio::pin!(read);
+        let early_read = tokio::select! {
+            result = &mut read => Some(result),
+            () = tokio::time::sleep(std::time::Duration::from_millis(20)) => None,
+        };
+        release_tx.send(()).unwrap();
+        worker.await.unwrap().unwrap();
+        assert!(
+            early_read.is_none(),
+            "read returned before Store worker drained"
+        );
+        assert!(read.await.unwrap().is_none());
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 
     impl Provider for StreamingProvider {
