@@ -14,6 +14,20 @@ use std::{
 use tokio::sync::{Mutex as AsyncMutex, Semaphore, broadcast};
 use tokio_util::sync::CancellationToken;
 
+fn ensure_project_tool_names_do_not_collide(
+    tool_map: &HashMap<(Option<super::ProjectId>, String), ToolRegistration>,
+) -> Result<(), RuntimeError> {
+    if tool_map.keys().any(|(project, name)| {
+        project.is_none()
+            && tool_map
+                .keys()
+                .any(|(scope, other)| scope.is_some() && name == other)
+    }) {
+        return Err(RuntimeError::InvalidToolRegistration);
+    }
+    Ok(())
+}
+
 impl Runtime {
     /// Constructs a Runtime over a real Store, approved routes, provider adapters and artifact root.
     ///
@@ -206,14 +220,7 @@ impl Runtime {
                 return Err(RuntimeError::InvalidToolRegistration);
             }
         }
-        if tool_map.keys().any(|(project, name)| {
-            project.is_none()
-                && tool_map
-                    .keys()
-                    .any(|(scope, other)| scope.is_some() && name == other)
-        }) {
-            return Err(RuntimeError::InvalidToolRegistration);
-        }
+        ensure_project_tool_names_do_not_collide(&tool_map)?;
         let (provisional, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         let (admitted, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         let (host_conversation_provisional, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
@@ -233,6 +240,7 @@ impl Runtime {
                 project_host_contexts: RwLock::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
                 mcp_sessions,
+                mcp_session_ids: Mutex::new(HashMap::new()),
                 store_workers,
                 active: Mutex::new(HashMap::new()),
                 runtime_epoch: super::CommandId::new(),
