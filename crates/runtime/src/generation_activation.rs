@@ -389,12 +389,20 @@ fn register_active_run(
 ) -> Result<ActiveRunRegistration, RuntimeError> {
     let cancellation = CancellationToken::new();
     let finalization = Arc::new(AsyncMutex::new(()));
+    let provider_stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let provider_stopped_notify = Arc::new(tokio::sync::Notify::new());
+    let generation_finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let active_run = ActiveRun {
         cancellation: cancellation.clone(),
         fence: lease.fence,
         attempt: Some(attempt),
         cancellation_committed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        cancellation_receipt: Arc::new(std::sync::Mutex::new(None)),
         terminal_persisted: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        provider_stopped: provider_stopped.clone(),
+        provider_stopped_notify: provider_stopped_notify.clone(),
+        generation_finished: generation_finished.clone(),
+        cancel_waiters: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         finalization: finalization.clone(),
         operation: operation.clone(),
     };
@@ -413,6 +421,11 @@ fn register_active_run(
     let active_guard = ActiveRunGuard {
         inner: runtime.inner.clone(),
         run,
+        provider_stopped,
+        provider_stopped_notify,
+        generation_finished,
+        cancel_waiters: active_run.cancel_waiters.clone(),
+        finalization: finalization.clone(),
     };
     let heartbeat = runtime.start_lease_heartbeat(
         lease.fence,
