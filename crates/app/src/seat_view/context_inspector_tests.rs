@@ -136,10 +136,7 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
     .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        assert_eq!(
-            view.read(cx).editor.read(cx).value(),
-            "Keep my unsent draft"
-        );
+        assert_eq!(view.read(cx).editor.read(cx).value(), "Keep my unsent draft");
         assert!(!view.read(cx).composer_sending);
         assert_truncated_preview(panel.read(cx), window);
     });
@@ -177,10 +174,7 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
     window.update(|window, cx| {
         assert!(!view.read(cx).context_open);
         assert!(view.read(cx).editor.focus_handle(cx).is_focused(window));
-        assert_eq!(
-            view.read(cx).editor.read(cx).value(),
-            "Keep my unsent draft"
-        );
+        assert_eq!(view.read(cx).editor.read(cx).value(), "Keep my unsent draft");
     });
     // The local command must remain usable with no configured provider route.
     window.simulate_keystrokes("cmd-a backspace");
