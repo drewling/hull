@@ -8,6 +8,7 @@ use super::{
     parse_wake_state, parse_wake_stop_reason,
 };
 use hull_core::{AttemptState, RunState};
+use super::run_state::project_blocked_run_state;
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::collections::HashSet;
 
@@ -348,18 +349,19 @@ fn load_generation_retry_run(
     project: ProjectId,
     run: RunId,
 ) -> Result<Option<RunRecord>, StoreError> {
-    let row: Option<(String, String)> = transaction
+    let row: Option<(String, String, bool)> = transaction
         .query_row(
-            "SELECT context_json,state FROM runs WHERE project_id=?1 AND id=?2",
+            "SELECT context_json,state,
+                EXISTS(SELECT 1 FROM blocked_run_resumes b WHERE b.run_id=runs.id)
+             FROM runs WHERE project_id=?1 AND id=?2",
             params![project.to_string(), run.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    row.map(|(context, state)| {
-        Ok(RunRecord {
-            context: serde_json::from_str(&context)?,
-            state: parse_run_state(&state)?,
-        })
+    row.map(|(context, state, has_blocked_marker)| {
+        let context: RunContext = serde_json::from_str(&context)?;
+        let state = project_blocked_run_state(parse_run_state(&state)?, has_blocked_marker);
+        Ok(RunRecord { context, state })
     })
     .transpose()
 }
@@ -822,18 +824,19 @@ fn load_runs(
     max_records: usize,
 ) -> Result<Vec<RunRecord>, StoreError> {
     let mut statement = transaction.prepare(
-        "SELECT context_json,state FROM runs WHERE project_id=?1 ORDER BY rowid LIMIT ?2",
+        "SELECT context_json,state,
+            EXISTS(SELECT 1 FROM blocked_run_resumes b WHERE b.run_id=runs.id)
+         FROM runs WHERE project_id=?1 ORDER BY rowid LIMIT ?2",
     )?;
     let rows = statement.query_map(params![project_text, query_limit], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?))
     })?;
     let mut records = Vec::new();
     for row in rows {
-        let (context, state) = row?;
-        records.push(RunRecord {
-            context: serde_json::from_str(&context)?,
-            state: parse_run_state(&state)?,
-        });
+        let (context, state, has_blocked_marker) = row?;
+        let context: RunContext = serde_json::from_str(&context)?;
+        let state = project_blocked_run_state(parse_run_state(&state)?, has_blocked_marker);
+        records.push(RunRecord { context, state });
         check_projection_limit(records.len(), max_records)?;
     }
     Ok(records)
