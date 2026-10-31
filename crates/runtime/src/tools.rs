@@ -459,34 +459,18 @@ impl ToolRegistration {
                     "max_entries": {"type": "integer"},
                     "cursor": {
                         "type": "object",
-                        "oneOf": [
-                            {
-                                "properties": {
-                                    "version": {"type": "integer", "enum": [1]},
-                                    "root": {"type": "string"},
-                                    "scope": {"type": "string"},
-                                    "depth": {"type": "integer"},
-                                    "after": {"type": "string"}
-                                },
-                                "required": ["version", "root", "scope", "depth", "after"],
-                                "additionalProperties": false
-                            },
-                            {
-                                "properties": {
-                                    "version": {"type": "integer", "enum": [2]},
-                                    "root": {"type": "string"},
-                                    "scope": {"type": "string"},
-                                    "depth": {"type": "integer"},
-                                    "walk_after": {"type": "string"},
-                                    "replay": {"type": "boolean"},
-                                    "shown": {"type": "array", "items": {"type": "string"}},
-                                    "seen_directories": {"type": "array", "items": {"type": "string"}},
-                                    "seen_collapsed": {"type": "array", "items": {"type": "string"}}
-                                },
-                                "required": ["version", "root", "scope", "depth", "walk_after"],
-                                "additionalProperties": false
-                            }
-                        ]
+                        "description": "The continuation cursor returned by a previous listing. Pass it unchanged.",
+                        "properties": {
+                            "version": {"type": "integer"},
+                            "root": {"type": "string"},
+                            "scope": {"type": "string"},
+                            "depth": {"type": "integer"},
+                            "walk_after": {"type": "string"},
+                            "replay": {"type": "boolean"},
+                            "shown": {"type": "array", "items": {"type": "string"}},
+                            "seen_directories": {"type": "array", "items": {"type": "string"}},
+                            "seen_collapsed": {"type": "array", "items": {"type": "string"}}
+                        }
                     }
                 },
                 "additionalProperties": false
@@ -875,29 +859,9 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn project_list_dir_cursor_schema_accepts_both_cursor_shapes() {
+    fn project_list_dir_cursor_schema_accepts_returned_cursor_objects() {
         let registration =
             ToolRegistration::project_list_dir(ProjectId::new(), PathBuf::from("/fixture/project"));
-        let variants = registration.schema().schema["properties"]["cursor"]["oneOf"]
-            .as_array()
-            .expect("cursor schema must enumerate supported versions");
-        assert_eq!(variants.len(), 2);
-        assert_eq!(
-            variants[0]["required"],
-            serde_json::json!(["version", "root", "scope", "depth", "after"])
-        );
-        assert_eq!(
-            variants[0]["properties"]["version"]["enum"],
-            serde_json::json!([1])
-        );
-        assert_eq!(
-            variants[1]["required"],
-            serde_json::json!(["version", "root", "scope", "depth", "walk_after"])
-        );
-        assert_eq!(
-            variants[1]["properties"]["version"]["enum"],
-            serde_json::json!([2])
-        );
         for cursor in [
             serde_json::json!({
                 "version": 1,
