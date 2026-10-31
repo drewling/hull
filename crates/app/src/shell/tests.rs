@@ -1540,6 +1540,20 @@ fn rendered_shortcut_recording_accepts_modified_tab(test_cx: &mut gpui::TestAppC
             .map(str::to_owned)),
         Some("ctrl-tab".to_owned())
     );
+
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("Toggle Sidebar has a rendered key field");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("tab");
+    assert_eq!(
+        window.update(|_, cx| cx
+            .global::<crate::keymap::KeymapState>()
+            .chord(crate::keymap::ActionId::ToggleSidebar)
+            .map(str::to_owned)),
+        Some("tab".to_owned()),
+        "bare Tab is recorded rather than canceling recording or moving focus"
+    );
 }
 
 #[gpui::test]
