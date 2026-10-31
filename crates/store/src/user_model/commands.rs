@@ -569,6 +569,17 @@ impl super::super::Store {
                     serde_json::to_string(&input.actor)?
                 ],
             )?;
+            if controls.learn_enabled() != input.controls.learn_enabled() {
+                transaction.execute(
+                    "UPDATE user_behavior_cursors
+                     SET control_revision=control_revision+1,
+                         enable_cursor=CASE WHEN ?2 THEN MAX(enable_cursor, COALESCE((SELECT MAX(events.cursor) FROM events WHERE events.project_id=user_behavior_cursors.project_id),0)) ELSE enable_cursor END,
+                         checkpoint_cursor=CASE WHEN ?2 THEN MAX(checkpoint_cursor, COALESCE((SELECT MAX(events.cursor) FROM events WHERE events.project_id=user_behavior_cursors.project_id),0)) ELSE checkpoint_cursor END,
+                         checkpoint_revision=checkpoint_revision+CASE WHEN ?2 AND checkpoint_cursor < COALESCE((SELECT MAX(events.cursor) FROM events WHERE events.project_id=user_behavior_cursors.project_id),0) THEN 1 ELSE 0 END
+                     WHERE model_id=?1",
+                    params![input.model.to_string(), input.controls.learn_enabled()],
+                )?;
+            }
             let receipt = changed_receipt(
                 &transaction,
                 input.command_id,
@@ -770,6 +781,10 @@ impl super::super::Store {
                 input.model,
                 input.source,
                 active_revision_id.as_deref(),
+            )?;
+            transaction.execute(
+                "DELETE FROM user_behavior_cursors WHERE model_id=?1 AND source_id=?2",
+                params![input.model.to_string(), input.source.to_string()],
             )?;
             transaction.execute(
                 "UPDATE user_model_sources SET source_json=?3 WHERE model_id=?1 AND source_id=?2",

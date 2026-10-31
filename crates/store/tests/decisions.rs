@@ -471,6 +471,7 @@ fn schema_thirteen_migrates_event_rows_and_sequence_into_nullable_scope_schema()
                  DROP TABLE decision_snapshots;
                  DROP TABLE user_model_revisions;
                  DROP TABLE user_model_episodes;
+                 DROP TABLE user_behavior_cursors;
                  DROP TABLE user_model_sources;
                  DROP TABLE user_model_aggregates;
                  DROP TABLE context_compaction_checkpoints;
