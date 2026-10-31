@@ -71,6 +71,10 @@ impl VoiceRuntime {
         }
     }
 
+    pub(crate) fn model_assets_present(&self) -> bool {
+        self.model_files.assets_present()
+    }
+
     pub(crate) async fn begin(
         &self,
         target: VoiceTarget,
@@ -296,6 +300,17 @@ impl VoiceRuntime {
 }
 
 impl super::Runtime {
+    /// Checks whether all local voice model assets are present without loading the model.
+    ///
+    /// # Errors
+    /// Returns [`VoiceOperationError::RuntimeStopping`] if Runtime is shutting down.
+    pub fn voice_model_assets_present(&self) -> Result<bool, VoiceOperationError> {
+        let _operation = self
+            .begin_public_operation()
+            .map_err(|_| VoiceOperationError::RuntimeStopping)?;
+        Ok(self.inner.voice.model_assets_present())
+    }
+
     /// Starts a bounded microphone session after the app's explicit Record action.
     ///
     /// `cancellation` lets the caller cancel while local model loading or microphone startup is

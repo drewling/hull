@@ -108,6 +108,3 @@ impl RuntimeProjectData {
             .map_err(ProjectLoadError::from)
     }
 }
-
-#[allow(dead_code)]
-fn lease_type_is_confined_to_control_owner(_: Option<ControlLease>) {}

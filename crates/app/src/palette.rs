@@ -98,24 +98,21 @@ impl PaletteState {
     }
 
     pub fn selected_result(&self) -> Option<&PaletteResult> {
-        self.results
-            .iter()
-            .find(|result| Some(&result.id) == self.selected_id.as_ref())
+        self.selected_index()
+            .and_then(|index| self.results.get(index))
     }
 
     pub fn result_count(&self) -> usize {
-        if self.query.trim().is_empty() {
-            self.results.len() + self.seat_overflow
-        } else if self.results.len() == 1
+        if !self.query.trim().is_empty()
+            && self.results.len() == 1
             && matches!(
                 &self.results[0].id,
                 PaletteResultId::Command(PaletteCommandId::ClearSearch)
             )
         {
-            0
-        } else {
-            self.results.len() + self.seat_overflow
+            return 0;
         }
+        self.results.len() + self.seat_overflow
     }
 
     pub fn seat_overflow_count(&self) -> usize {
@@ -295,10 +292,7 @@ impl PaletteState {
     }
 
     fn activate_selected(&self) -> Option<PaletteEffect> {
-        let result = self
-            .results
-            .iter()
-            .find(|result| Some(&result.id) == self.selected_id.as_ref())?;
+        let result = self.selected_result()?;
         match &result.availability {
             Availability::Available => Some(PaletteEffect::Execute(result.id.clone())),
             Availability::Unavailable(reason) => Some(PaletteEffect::Unavailable(reason.clone())),

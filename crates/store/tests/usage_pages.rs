@@ -67,8 +67,11 @@ fn recorded_usage_pages_preserve_unknowns_and_reject_changed_or_foreign_snapshot
         status: UsageStatus::Unknown,
         terminal_reason: TerminalReason::Completed,
     };
-    for key in ["c", "a", "b"] {
+    for key in ["b", "a", "c"] {
         report.report_key = key.into();
+        if key == "c" {
+            report.terminal_reason = TerminalReason::Failed;
+        }
         store
             .record_usage(
                 CommandId::new(),
@@ -78,16 +81,8 @@ fn recorded_usage_pages_preserve_unknowns_and_reject_changed_or_foreign_snapshot
             )
             .unwrap();
     }
-    assert_eq!(
-        store
-            .seat_usage_page(project, seat, None, 1)
-            .unwrap()
-            .latest_completed
-            .unwrap()
-            .report_key,
-        "c"
-    );
     let first = store.seat_usage_page(project, seat, None, 1).unwrap();
+    assert_eq!(first.latest_completed.unwrap().report_key, "b");
     assert_eq!(first.records[0].report_key, "a");
     assert_eq!(first.records[0].tokens, None);
     assert_eq!(first.records[0].cost, None);
@@ -109,6 +104,8 @@ fn recorded_usage_pages_preserve_unknowns_and_reject_changed_or_foreign_snapshot
         store.seat_usage_page(project, empty, Some(&cursor), 1),
         Err(StoreError::InvalidUsageCursor)
     ));
+    report.report_key = "b".into();
+    report.terminal_reason = TerminalReason::Completed;
     report.status = UsageStatus::ProviderReported;
     report.tokens = Some(TokenUsage {
         input: 10,
