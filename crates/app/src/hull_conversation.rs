@@ -78,11 +78,14 @@ pub(crate) struct HullConversationView {
     draft_save_error: Option<String>,
     submission_notice: Option<String>,
     submitted_draft: Option<String>,
+    submitted_draft_edit_generation: Option<u64>,
+    completion_effects_for: Option<CommandId>,
     send_completed_for: Option<CommandId>,
     load_task: Option<Task<()>>,
     send_task: Option<Task<()>>,
     draft_save_task: Option<Task<()>>,
     draft_revision: u64,
+    composer_edit_generation: u64,
     draft_text: String,
     cancellation: Option<CancellationToken>,
     stop_requested_for: Option<CommandId>,
@@ -114,6 +117,7 @@ impl HullConversationView {
         let focus = cx.focus_handle().tab_stop(true);
         let editor_subscription = cx.subscribe(&editor, move |this, _, event, cx| match event {
             InputEvent::Change => {
+                this.composer_edit_generation = this.composer_edit_generation.wrapping_add(1);
                 this.submission_notice = None;
                 this.save_draft(cx);
                 cx.notify();
@@ -135,11 +139,14 @@ impl HullConversationView {
             draft_save_error: None,
             submission_notice: None,
             submitted_draft: None,
+            submitted_draft_edit_generation: None,
+            completion_effects_for: None,
             send_completed_for: None,
             load_task: None,
             send_task: None,
             draft_save_task: None,
             draft_revision: 0,
+            composer_edit_generation: 0,
             draft_text: String::new(),
             cancellation: None,
             stop_requested_for: None,
@@ -265,6 +272,7 @@ impl HullConversationView {
         }
         self.submission_notice = None;
         self.submitted_draft = Some(submitted_draft.to_string());
+        self.submitted_draft_edit_generation = Some(self.composer_edit_generation);
         self.send_completed_for = None;
         let command = CommandId::new();
         let events = self.controller.subscribe();
@@ -302,7 +310,7 @@ impl HullConversationView {
         self.send_task = Some(cx.spawn(async move |this, cx| {
             let result = controller.send(command, text, cancellation).await;
             let _ = this.update(cx, |this, cx| {
-                this.apply_submission(result, command, generation, &submitted_draft, cx);
+                this.apply_submission(result, command, generation, cx);
             });
         }));
         cx.notify();
@@ -444,7 +452,7 @@ impl HullConversationView {
                 StreamDisposition::Applied
             }
             StreamAction::Settle(turn) => {
-                self.accept_settled_turn(command, turn);
+                self.accept_settled_turn(command, turn, cx);
                 cx.notify();
                 StreamDisposition::Settled
             }
@@ -457,11 +465,20 @@ impl HullConversationView {
         }
     }
 
-    fn accept_settled_turn(&mut self, command: CommandId, turn: HostConversationTurn) {
+    fn accept_settled_turn(
+        &mut self,
+        command: CommandId,
+        turn: HostConversationTurn,
+        cx: &mut Context<Self>,
+    ) {
         if turn.command_id != command {
             return;
         }
+        if turn.state == HostConversationTurnState::Completed {
+            self.apply_completed_turn_effects(command, cx);
+        }
         self.submitted_draft = None;
+        self.submitted_draft_edit_generation = None;
         self.send_completed_for = None;
         self.stream_reconciling.remove(&command);
         self.stream_unavailable.remove(&command);
@@ -477,6 +494,22 @@ impl HullConversationView {
             self.streaming_command = None;
             self.stream_sequence = 0;
             self.stop_requested_for = None;
+        }
+    }
+
+    fn apply_completed_turn_effects(&mut self, command: CommandId, cx: &mut Context<Self>) {
+        if self.completion_effects_for == Some(command) {
+            return;
+        }
+        self.completion_effects_for = Some(command);
+        if let (Some(submitted_draft), Some(edit_generation)) = (
+            self.submitted_draft.clone(),
+            self.submitted_draft_edit_generation,
+        ) {
+            self.clear_submitted_draft(&submitted_draft, edit_generation, cx);
+        }
+        if !self.active {
+            self.unread = true;
         }
     }
 
@@ -498,12 +531,7 @@ impl HullConversationView {
             }
             HistoryAction::Replace(turn) => {
                 if self.streaming_command == Some(command) && self.stream_generation == generation {
-                    if turn.state == HostConversationTurnState::Completed {
-                        if let Some(submitted_draft) = self.submitted_draft.clone() {
-                            self.clear_submitted_draft(&submitted_draft, cx);
-                        }
-                    }
-                    self.accept_settled_turn(command, turn);
+                    self.accept_settled_turn(command, turn, cx);
                     cx.notify();
                 }
                 ReconcileResult::Settled
@@ -575,10 +603,14 @@ impl HullConversationView {
                         cx,
                     );
                 }
-                let draft_unchanged = self.editor.read(cx).value().as_str() == submitted_draft;
+                let submitted_edit_generation = self.submitted_draft_edit_generation;
+                let draft_unchanged = self.editor.read(cx).value().as_str() == submitted_draft
+                    && submitted_edit_generation == Some(self.composer_edit_generation);
                 self.submission_notice = Some(
                     if draft_unchanged {
-                        self.clear_submitted_draft(submitted_draft, cx);
+                        if let Some(edit_generation) = submitted_edit_generation {
+                            self.clear_submitted_draft(submitted_draft, edit_generation, cx);
+                        }
                         UNADMITTED_SEND_NOTICE
                     } else {
                         CHANGED_DRAFT_NOTICE
@@ -593,21 +625,33 @@ impl HullConversationView {
         }
     }
 
-    fn clear_submitted_draft(&self, submitted_draft: &str, cx: &mut Context<Self>) {
-        if self.editor.read(cx).value().as_str() != submitted_draft {
+    fn clear_submitted_draft(
+        &self,
+        submitted_draft: &str,
+        edit_generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if self.composer_edit_generation != edit_generation
+            || self.editor.read(cx).value().as_str() != submitted_draft
+        {
             return;
         }
 
+        let entity = cx.entity();
         let editor = self.editor.clone();
         let window_handle = self.window_handle;
         let submitted_draft = submitted_draft.to_owned();
         cx.defer(move |cx| {
             let result = window_handle.update(cx, |_, window, cx| {
-                editor.update(cx, |editor, editor_cx| {
-                    if editor.value().as_str() == submitted_draft {
-                        editor.set_value(String::new(), window, editor_cx);
-                    }
-                });
+                let generation_matches =
+                    entity.update(cx, |view, _| view.composer_edit_generation == edit_generation);
+                if generation_matches {
+                    editor.update(cx, |editor, editor_cx| {
+                        if editor.value().as_str() == submitted_draft {
+                            editor.set_value(String::new(), window, editor_cx);
+                        }
+                    });
+                }
             });
             match result {
                 Ok(()) => {}
@@ -649,7 +693,6 @@ impl HullConversationView {
         result: Result<HostConversationSubmission, hull_runtime::RuntimeError>,
         command: CommandId,
         generation: u64,
-        submitted_draft: &str,
         cx: &mut Context<Self>,
     ) {
         if generation != self.stream_generation {
@@ -662,16 +705,10 @@ impl HullConversationView {
             Ok(submission) => {
                 let turn = submission.turn;
                 self.local_errors.remove(&command);
-                if turn.state == HostConversationTurnState::Completed {
-                    self.clear_submitted_draft(submitted_draft, cx);
-                }
-                if turn.state == HostConversationTurnState::Completed && !self.active {
-                    self.unread = true;
-                }
                 if turn.state == HostConversationTurnState::Pending {
                     self.replace_turn(turn);
                 } else {
-                    self.accept_settled_turn(command, turn);
+                    self.accept_settled_turn(command, turn, cx);
                 }
             }
             Err(_error) => {
@@ -690,10 +727,7 @@ impl HullConversationView {
                     // reports an error after that terminal has already reached the view. Stale
                     // command results are ignored for the same reason.
                     if completed {
-                        self.clear_submitted_draft(submitted_draft, cx);
-                    }
-                    if completed && !self.active {
-                        self.unread = true;
+                        self.apply_completed_turn_effects(command, cx);
                     }
                     cx.notify();
                     return;
@@ -1361,9 +1395,11 @@ mod tests {
                 view.stream_generation = 1;
                 view.sending = true;
                 view.active = false;
+                view.submitted_draft = Some("first message".to_owned());
                 view.editor.update(cx, |editor, cx| {
                     editor.set_value("first message", window, cx);
                 });
+                view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
                 view.turns.push(HostConversationTurn {
                     command_id: first,
                     user_text: "first message".into(),
@@ -1375,7 +1411,6 @@ mod tests {
                     Err(hull_runtime::RuntimeError::StoreWorkerFailed),
                     first,
                     1,
-                    "first message",
                     cx,
                 );
             });
@@ -1390,6 +1425,248 @@ mod tests {
             )
         });
         assert_eq!(first_state, (String::new(), true, false));
+    }
+
+    #[gpui::test]
+    fn terminal_completion_effects_do_not_repeat_after_the_user_reads(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, controller) = test_controller();
+
+        for late_success in [false, true] {
+            let command = CommandId::new();
+            let (host, window) = test_cx.add_window_view(|window, cx| {
+                let view = cx.new(|cx| HullConversationView::new(controller.clone(), window, cx));
+                ConversationHost { view }
+            });
+
+            window.update(|window, cx| {
+                let entity = host.read(cx).view.clone();
+                entity.update(cx, |view, cx| {
+                    view.history_load = HistoryLoad::Ready;
+                    view.streaming_command = Some(command);
+                    view.stream_generation = 1;
+                    view.sending = true;
+                    view.active = false;
+                    view.submitted_draft = Some("submitted draft".to_owned());
+                    view.editor.update(cx, |editor, cx| {
+                        editor.set_value("submitted draft", window, cx);
+                    });
+                    view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
+                    view.turns.push(HostConversationTurn {
+                        command_id: command,
+                        user_text: "submitted draft".to_owned(),
+                        assistant_text: None,
+                        state: HostConversationTurnState::Pending,
+                        failure: None,
+                    });
+                    view.list.splice(0..0, 1);
+                });
+
+                entity.update(cx, |view, cx| {
+                    let disposition = view.apply_stream_event(
+                        command,
+                        1,
+                        HostConversationStreamEvent {
+                            command_id: command,
+                            sequence: 1,
+                            update: hull_runtime::HostConversationStreamUpdate::TurnSettled(
+                                HostConversationTurn {
+                                    command_id: command,
+                                    user_text: "submitted draft".to_owned(),
+                                    assistant_text: Some("completed reply".to_owned()),
+                                    state: HostConversationTurnState::Completed,
+                                    failure: None,
+                                },
+                            ),
+                        },
+                        cx,
+                    );
+                    assert!(matches!(disposition, StreamDisposition::Settled));
+                });
+            });
+            window.run_until_parked();
+            assert!(window.update(|_, cx| host.read(cx).view.read(cx).unread));
+
+            window.update(|_, cx| {
+                let entity = host.read(cx).view.clone();
+                entity.update(cx, |view, cx| view.set_active(true, cx));
+                entity.update(cx, |view, cx| view.set_active(false, cx));
+            });
+            assert!(!window.update(|_, cx| host.read(cx).view.read(cx).unread));
+            window.update(|_, cx| {
+                let entity = host.read(cx).view.clone();
+                entity.update(cx, |view, cx| {
+                    let submission = HostConversationSubmission {
+                        turn: HostConversationTurn {
+                            command_id: command,
+                            user_text: "submitted draft".to_owned(),
+                            assistant_text: Some("completed reply".to_owned()),
+                            state: HostConversationTurnState::Completed,
+                            failure: None,
+                        },
+                        admitted_new: true,
+                    };
+                    let result = if late_success {
+                        Ok(submission)
+                    } else {
+                        Err(hull_runtime::RuntimeError::StoreWorkerFailed)
+                    };
+                    view.apply_submission(result, command, 1, cx);
+                });
+            });
+
+            let final_state = window.update(|_, cx| {
+                let view = host.read(cx).view.read(cx);
+                (view.unread, view.completion_effects_for, view.sending)
+            });
+            assert_eq!(final_state, (false, Some(command), false));
+        }
+    }
+
+    #[gpui::test]
+    fn late_stream_completion_after_send_error_preserves_newer_draft_and_sets_unread(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, controller) = test_controller();
+        let command = CommandId::new();
+        let (host, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
+            ConversationHost { view }
+        });
+
+        window.update(|window, cx| {
+            let entity = host.read(cx).view.clone();
+            entity.update(cx, |view, cx| {
+                view.history_load = HistoryLoad::Ready;
+                view.streaming_command = Some(command);
+                view.stream_generation = 1;
+                view.sending = true;
+                view.active = false;
+                view.unread = false;
+                view.submitted_draft = Some("submitted draft".to_owned());
+                view.editor.update(cx, |editor, cx| {
+                    editor.set_value("newer draft", window, cx);
+                });
+                view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
+                view.turns.push(HostConversationTurn {
+                    command_id: command,
+                    user_text: "submitted draft".to_owned(),
+                    assistant_text: None,
+                    state: HostConversationTurnState::Pending,
+                    failure: None,
+                });
+                view.list.splice(0..0, 1);
+
+                view.apply_submission(
+                    Err(hull_runtime::RuntimeError::StoreWorkerFailed),
+                    command,
+                    1,
+                    cx,
+                );
+                let disposition = view.apply_stream_event(
+                    command,
+                    1,
+                    HostConversationStreamEvent {
+                        command_id: command,
+                        sequence: 1,
+                        update: hull_runtime::HostConversationStreamUpdate::TurnSettled(
+                            HostConversationTurn {
+                                command_id: command,
+                                user_text: "submitted draft".to_owned(),
+                                assistant_text: Some("completed reply".to_owned()),
+                                state: HostConversationTurnState::Completed,
+                                failure: None,
+                            },
+                        ),
+                    },
+                    cx,
+                );
+                assert!(matches!(disposition, StreamDisposition::Settled));
+            });
+        });
+        window.run_until_parked();
+
+        let settled = window.update(|_, cx| {
+            let view = host.read(cx).view.read(cx);
+            (
+                view.editor.read(cx).value().to_string(),
+                view.unread,
+                view.local_errors.contains(&command),
+                view.streaming_command,
+            )
+        });
+        assert_eq!(settled, ("newer draft".to_owned(), true, false, None));
+    }
+
+    #[gpui::test]
+    fn late_history_completion_after_send_error_clears_submitted_draft_and_sets_unread(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, controller) = test_controller();
+        let command = CommandId::new();
+        let (host, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
+            ConversationHost { view }
+        });
+
+        window.update(|window, cx| {
+            let entity = host.read(cx).view.clone();
+            entity.update(cx, |view, cx| {
+                view.history_load = HistoryLoad::Ready;
+                view.streaming_command = Some(command);
+                view.stream_generation = 1;
+                view.sending = true;
+                view.active = false;
+                view.unread = false;
+                view.submitted_draft = Some("submitted draft".to_owned());
+                view.editor.update(cx, |editor, cx| {
+                    editor.set_value("submitted draft", window, cx);
+                });
+                view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
+                view.turns.push(HostConversationTurn {
+                    command_id: command,
+                    user_text: "submitted draft".to_owned(),
+                    assistant_text: None,
+                    state: HostConversationTurnState::Pending,
+                    failure: None,
+                });
+                view.list.splice(0..0, 1);
+
+                view.apply_submission(
+                    Err(hull_runtime::RuntimeError::StoreWorkerFailed),
+                    command,
+                    1,
+                    cx,
+                );
+                let history = HostConversationTurn {
+                    command_id: command,
+                    user_text: "submitted draft".to_owned(),
+                    assistant_text: Some("completed reply".to_owned()),
+                    state: HostConversationTurnState::Completed,
+                    failure: None,
+                };
+                assert!(matches!(
+                    view.apply_history_action(command, 1, reduce_history(Ok(Some(history))), cx,),
+                    ReconcileResult::Settled
+                ));
+            });
+        });
+        window.run_until_parked();
+
+        let settled = window.update(|_, cx| {
+            let view = host.read(cx).view.read(cx);
+            (
+                view.editor.read(cx).value().to_string(),
+                view.unread,
+                view.local_errors.contains(&command),
+                view.streaming_command,
+            )
+        });
+        assert_eq!(settled, (String::new(), true, false, None));
     }
 
     #[gpui::test]
@@ -1411,9 +1688,11 @@ mod tests {
                 view.sending = true;
                 view.active = false;
                 view.unread = false;
+                view.submitted_draft = Some("second message".to_owned());
                 view.editor.update(cx, |editor, cx| {
                     editor.set_value("second message", window, cx);
                 });
+                view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
                 let editor = view.editor.clone();
                 let window_handle = view.window_handle;
                 cx.defer(move |cx| {
@@ -1435,7 +1714,6 @@ mod tests {
                     Err(hull_runtime::RuntimeError::StoreWorkerFailed),
                     second,
                     2,
-                    "second message",
                     cx,
                 );
             });
@@ -1462,6 +1740,112 @@ mod tests {
     }
 
     #[gpui::test]
+    fn same_text_retype_survives_completion_clear_before_or_during_defer(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, controller) = test_controller();
+
+        for retype_after_terminal in [false, true] {
+            let command = CommandId::new();
+            let (host, window) = test_cx.add_window_view(|window, cx| {
+                let view = cx.new(|cx| HullConversationView::new(controller.clone(), window, cx));
+                ConversationHost { view }
+            });
+
+            window.update(|window, cx| {
+                let entity = host.read(cx).view.clone();
+                entity.update(cx, |view, cx| {
+                    view.history_load = HistoryLoad::Ready;
+                    view.streaming_command = Some(command);
+                    view.stream_generation = 1;
+                    view.sending = true;
+                    view.submitted_draft = Some("same message".to_owned());
+                    view.editor.update(cx, |editor, cx| {
+                        editor.set_value("same message", window, cx);
+                    });
+                    view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
+                    view.focus_composer(window, cx);
+                    view.turns.push(HostConversationTurn {
+                        command_id: command,
+                        user_text: "same message".to_owned(),
+                        assistant_text: None,
+                        state: HostConversationTurnState::Pending,
+                        failure: None,
+                    });
+                    view.list.splice(0..0, 1);
+                });
+            });
+
+            if !retype_after_terminal {
+                window.simulate_keystrokes("cmd-a backspace");
+                window.simulate_input("same message");
+            }
+
+            window.update(|window, cx| {
+                let entity = host.read(cx).view.clone();
+                if retype_after_terminal {
+                    let window_handle = entity.read(cx).window_handle;
+                    cx.defer(move |cx| {
+                        let _ = window_handle.update(cx, |_, window, cx| {
+                            for keystroke in ["cmd-a", "backspace"] {
+                                let keystroke = gpui::Keystroke::parse(keystroke)
+                                    .expect("test keystroke should parse");
+                                window.dispatch_keystroke(keystroke, cx);
+                            }
+                            for character in "same message".chars() {
+                                let key = character.to_string();
+                                window.dispatch_keystroke(
+                                    gpui::Keystroke {
+                                        modifiers: Default::default(),
+                                        key: key.clone(),
+                                        key_char: Some(key),
+                                    },
+                                    cx,
+                                );
+                            }
+                        });
+                    });
+                }
+                entity.update(cx, |view, cx| {
+                    let disposition = view.apply_stream_event(
+                        command,
+                        1,
+                        HostConversationStreamEvent {
+                            command_id: command,
+                            sequence: 1,
+                            update: hull_runtime::HostConversationStreamUpdate::TurnSettled(
+                                HostConversationTurn {
+                                    command_id: command,
+                                    user_text: "same message".to_owned(),
+                                    assistant_text: Some("completed reply".to_owned()),
+                                    state: HostConversationTurnState::Completed,
+                                    failure: None,
+                                },
+                            ),
+                        },
+                        cx,
+                    );
+                    assert!(matches!(disposition, StreamDisposition::Settled));
+                });
+            });
+            window.run_until_parked();
+
+            let final_state = window.update(|_, cx| {
+                let view = host.read(cx).view.read(cx);
+                (
+                    view.editor.read(cx).value().to_string(),
+                    view.composer_edit_generation,
+                    view.completion_effects_for,
+                )
+            });
+            assert_eq!(final_state.0, "same message");
+            assert!(final_state.1 > 0);
+            assert_eq!(final_state.2, Some(command));
+        }
+    }
+
+    #[gpui::test]
     fn missing_send_row_does_not_unlock_without_durable_recovery(
         test_cx: &mut gpui::TestAppContext,
     ) {
@@ -1485,6 +1869,7 @@ mod tests {
                 view.editor.update(cx, |editor, cx| {
                     editor.set_value("original draft", window, cx);
                 });
+                view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
                 view.turns.push(HostConversationTurn {
                     command_id: command,
                     user_text: "original draft".into(),
@@ -1497,7 +1882,6 @@ mod tests {
                     Err(hull_runtime::RuntimeError::StoreWorkerFailed),
                     command,
                     1,
-                    "original draft",
                     cx,
                 );
 
@@ -1547,6 +1931,7 @@ mod tests {
                     view.editor.update(cx, |editor, cx| {
                         editor.set_value(current_draft.clone(), window, cx);
                     });
+                    view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
                     view.turns.push(HostConversationTurn {
                         command_id: command,
                         user_text: "original message".to_owned(),
@@ -1559,7 +1944,6 @@ mod tests {
                         Err(hull_runtime::RuntimeError::StoreWorkerFailed),
                         command,
                         1,
-                        "original message",
                         cx,
                     );
 
@@ -1620,6 +2004,7 @@ mod tests {
                 view.editor.update(cx, |editor, cx| {
                     editor.set_value("original message", window, cx);
                 });
+                view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
                 view.turns.push(HostConversationTurn {
                     command_id: command,
                     user_text: "original message".to_owned(),
@@ -1632,7 +2017,6 @@ mod tests {
                     Err(hull_runtime::RuntimeError::StoreWorkerFailed),
                     command,
                     1,
-                    "original message",
                     cx,
                 );
 
@@ -1696,6 +2080,7 @@ mod tests {
                 view.editor.update(cx, |editor, cx| {
                     editor.set_value("original message", window, cx);
                 });
+                view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
                 view.turns.push(HostConversationTurn {
                     command_id: command,
                     user_text: "original message".to_owned(),
@@ -1708,7 +2093,6 @@ mod tests {
                     Err(hull_runtime::RuntimeError::StoreWorkerFailed),
                     command,
                     1,
-                    "original message",
                     cx,
                 );
 
