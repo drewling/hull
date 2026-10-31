@@ -198,7 +198,7 @@ pub(super) fn validate_cancel_run_attempt_fence(
     }
 }
 
-fn ensure_no_unsettled_effects(
+pub(super) fn ensure_no_unsettled_effects(
     transaction: &Transaction<'_>,
     run: RunId,
 ) -> Result<(), StoreError> {
@@ -644,7 +644,7 @@ pub(super) fn load_run_context(
 pub(super) fn run_state_text(state: RunState) -> &'static str {
     match state {
         RunState::Running => "running",
-        RunState::Interrupted => "interrupted",
+        RunState::Interrupted | RunState::Blocked => "interrupted",
         RunState::Completed => "completed",
         RunState::Failed => "failed",
         RunState::Cancelled => "cancelled",
@@ -661,6 +661,17 @@ pub(super) fn parse_run_state(value: &str) -> Result<RunState, StoreError> {
         "cancelled" => Ok(RunState::Cancelled),
         "uncertain" => Ok(RunState::Uncertain),
         _ => Err(StoreError::MalformedRecord),
+    }
+}
+
+pub(super) fn project_blocked_run_state(state: RunState, has_blocked_marker: bool) -> RunState {
+    if state != RunState::Interrupted {
+        return state;
+    }
+    if has_blocked_marker {
+        RunState::Blocked
+    } else {
+        state
     }
 }
 
@@ -692,5 +703,27 @@ pub(super) fn parse_effect_state(value: &str) -> Result<EffectState, StoreError>
         "settled" => Ok(EffectState::Settled),
         "unknown" => Ok(EffectState::Unknown),
         _ => Err(StoreError::MalformedRecord),
+    }
+}
+
+#[cfg(test)]
+mod blocked_projection_tests {
+    use super::project_blocked_run_state;
+    use hull_core::RunState;
+
+    #[test]
+    fn only_marker_backed_interrupted_runs_project_as_blocked() {
+        assert_eq!(
+            project_blocked_run_state(RunState::Interrupted, false),
+            RunState::Interrupted
+        );
+        assert_eq!(
+            project_blocked_run_state(RunState::Interrupted, true),
+            RunState::Blocked
+        );
+        assert_eq!(
+            project_blocked_run_state(RunState::Completed, true),
+            RunState::Completed
+        );
     }
 }

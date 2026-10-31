@@ -54,7 +54,22 @@ impl Runtime {
         effort: Option<ProviderEffort>,
         cancellation: CancellationToken,
         publish_provisional: bool,
+        dispatch_context: crate::blocked_run_continuity::ProviderDispatchContext,
+        include_saved_plan: bool,
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
+        let messages = match crate::blocked_run_continuity::prepare_dispatch(
+            self,
+            run,
+            attempt,
+            messages,
+            &dispatch_context,
+            include_saved_plan,
+        )
+        .await
+        {
+            Ok(messages) => messages,
+            Err(error) => return Err((error, Box::new(empty_turn()))),
+        };
         let route_id = route.id.clone();
         let request = ProviderRequest::new(run, attempt, route, messages, tools, max_output_tokens)
             .with_effort(effort);
