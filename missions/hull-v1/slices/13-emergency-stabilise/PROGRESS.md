@@ -2,6 +2,11 @@
 
 Status: active. The five owner-priority items remain in progress until each has evidence in its PR. This slice is not accepted.
 
+## Lane 4: Backend size audit and trim
+
+- [x] Simplify MCP transport initialization for GOAL's "Latest MCP support" requirement. Sharing setup prevents stdio and Streamable HTTP lifecycle, cancellation, and negotiated-version handling from drifting. This PR removes 21 net lines and preserves transport-specific options.
+- [ ] Complete the wider backend audit. For each module, name the GOAL requirement and failure it serves, then report safe removals per PR.
+
 ## Lane 5: Footprint baseline
 
 - [x] Run the existing five-sample 1/5/20-seat matrix with raw observations. The 2026-10-31 run passed QA artifact and provenance review. Its active Runtime-facade path and idle production-CLI path are split, so it is scoped production-path evidence, not an accepted GOAL 13 baseline.
