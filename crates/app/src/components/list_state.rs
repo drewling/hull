@@ -6,11 +6,7 @@ use gpui::{
     App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
-use gpui_component::{
-    Disableable, Icon, IconName, Sizable,
-    button::{Button, ButtonVariants},
-    h_flex,
-};
+use gpui_component::{Disableable, Icon, IconName, Sizable, button::Button, h_flex};
 use gpui_kit::TestSupportExt;
 
 use crate::theme::{ICON_SIZE, META_SIZE, Theme, spacing};
@@ -93,7 +89,7 @@ fn error_state_inner(
     let retry_button = Button::new(retry_id)
         .label("Retry")
         .small()
-        .ghost()
+        .outline()
         .disabled(retry_disabled);
     let retry_button = if let Some(debug_selector) = debug_selector {
         retry_button
