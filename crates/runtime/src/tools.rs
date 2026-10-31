@@ -286,10 +286,6 @@ impl ToolRegistration {
         }
     }
 
-    pub(crate) fn is_mcp(&self) -> bool {
-        matches!(&self.backend, ToolBackend::Mcp { .. })
-    }
-
     #[must_use]
     pub fn new(tool: Arc<dyn RuntimeTool>) -> Self {
         let schema = tool.schema().clone();

@@ -123,12 +123,6 @@ impl Runtime {
                     ),
                 ));
             }
-            if crate::legacy_web_tools::is_legacy_web_tool(call.name()) {
-                return Ok((
-                    call.clone(),
-                    crate::legacy_web_tools::unavailable_result(&call),
-                ));
-            }
             return Err(RuntimeError::UnknownTool);
         };
         let required_lead_project = registration.backend.requires_project_lead();
