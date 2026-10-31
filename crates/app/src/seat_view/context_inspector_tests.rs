@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use super::*;
 use crate::seat_view::SeatView;
 use gpui::{Entity, Render};
@@ -79,6 +81,45 @@ fn assert_truncated_preview(panel: &ContextInspector, window: &Window) {
     assert!(panel.focus.is_focused(window));
 }
 
+async fn wait_for_preview_phase(
+    phase: &str,
+    window: &mut gpui::VisualTestContext,
+    panel: &Entity<ContextInspector>,
+    predicate: impl Fn(&ContextInspector, &gpui::App) -> bool + Copy,
+) {
+    let started = Instant::now();
+    loop {
+        if window.update(|_, cx| predicate(panel.read(cx), cx)) {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "timed out waiting for prompt preview phase: {phase}"
+        );
+
+        let notification = panel.condition::<gpui::DismissEvent>(window, predicate);
+        let poll = window.executor().timer(Duration::from_millis(50));
+        let _ = futures_util::future::select(Box::pin(notification), Box::pin(poll)).await;
+    }
+}
+
+fn assert_typed_context_opens_read_only(
+    window: &mut gpui::VisualTestContext,
+    view: &Entity<SeatView>,
+) {
+    window.simulate_keystrokes("cmd-a backspace");
+    for character in "/context".chars() {
+        window.simulate_input(&character.to_string());
+    }
+    window.simulate_keystrokes("enter");
+    window.update(|_, cx| {
+        assert!(view.read(cx).context_open);
+        assert_eq!(view.read(cx).editor.read(cx).value(), "/context\n");
+        assert!(!view.read(cx).composer_sending);
+    });
+}
+
+// The GPUI test simulates Return as a newline; send_message trims it before dispatch.
 #[gpui::test]
 async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure(
     test_cx: &mut gpui::TestAppContext,
@@ -87,6 +128,7 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
     test_cx.update(gpui_kit::init);
     let root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .build()
         .unwrap();
@@ -113,11 +155,10 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
             view.context_inspector.clone().unwrap()
         })
     });
-    window
-        .condition(&panel, |panel, _| {
-            matches!(panel.state, PreviewState::Ready(_))
-        })
-        .await;
+    wait_for_preview_phase("initial Ready snapshot", window, &panel, |panel, _| {
+        matches!(&panel.state, PreviewState::Ready(_))
+    })
+    .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert_eq!(
@@ -133,14 +174,12 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
         assert_eq!(panel.selected, Some(1));
         assert_eq!(panel.expanded, Some(1));
     });
-    // Invalid UTF-8 is a real source read failure, not an injected UI state.
     std::fs::write(&instructions, [0xff]).unwrap();
     window.update(|_, cx| panel.update(cx, ContextInspector::load));
-    window
-        .condition(&panel, |panel, _| {
-            matches!(panel.state, PreviewState::Failed(_))
-        })
-        .await;
+    wait_for_preview_phase("invalid-source failure", window, &panel, |panel, _| {
+        matches!(&panel.state, PreviewState::Failed(_))
+    })
+    .await;
     window.update(|_, cx| {
         assert!(
             matches!(&panel.read(cx).state, PreviewState::Failed(reason) if !reason.is_empty())
@@ -148,11 +187,10 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
     });
     std::fs::write(&instructions, "Repaired instructions").unwrap();
     window.update(|_, cx| panel.update(cx, ContextInspector::load));
-    window
-        .condition(&panel, |panel, _| {
-            matches!(panel.state, PreviewState::Ready(_))
-        })
-        .await;
+    wait_for_preview_phase("repaired Ready snapshot", window, &panel, |panel, _| {
+        matches!(&panel.state, PreviewState::Ready(_))
+    })
+    .await;
     window.simulate_keystrokes("escape");
     window.update(|window, cx| {
         assert!(!view.read(cx).context_open);
@@ -162,19 +200,7 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
             "Keep my unsent draft"
         );
     });
-    // The local command must remain usable with no configured provider route.
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.editor
-                .update(cx, |editor, cx| editor.set_value("/context", window, cx));
-            view.send_message(cx);
-        });
-    });
-    window.condition(&view, |view, _| view.context_open).await;
-    window.update(|_, cx| {
-        assert_eq!(view.read(cx).editor.read(cx).value(), "/context");
-        assert!(!view.read(cx).composer_sending);
-    });
+    assert_typed_context_opens_read_only(window, &view);
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
@@ -188,6 +214,7 @@ fn successful_send_clears_voice_draft_and_allows_dictation_again(
     test_cx.update(gpui_kit::init);
     let root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .build()
         .unwrap();
