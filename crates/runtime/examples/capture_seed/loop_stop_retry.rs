@@ -125,6 +125,7 @@ pub(super) async fn seed(root: &Path) -> Result<String, Box<dyn std::error::Erro
     if ContentHash::sha256(&persisted_route_config) != seeded.route_source.content_hash {
         return Err("provider route config changed after the attempt source was pinned".into());
     }
+    drop(reopened_store);
 
     let seed_source_hash = ContentHash::sha256(include_bytes!("loop_stop_retry.rs"));
     Ok(format!(
