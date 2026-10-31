@@ -3,7 +3,6 @@ use hull_runtime::{
     CommandId, HostConversationDraft, HostConversationStreamEvent, HostConversationSubmission,
     HostConversationTurn, HostConversationTurnRecovery, Runtime, RuntimeError,
 };
-use std::future::Future;
 use std::sync::Arc;
 use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
@@ -34,63 +33,40 @@ impl HullConversationController {
         }
     }
 
-    fn admit(
-        &self,
-        cancellation: Option<CancellationToken>,
-    ) -> Result<Option<ReadGuard>, RuntimeError> {
+    fn admit(&self) -> Result<Option<ReadGuard>, RuntimeError> {
         self.tracker
             .as_ref()
-            .map(|tracker| {
-                let guard = cancellation.map_or_else(
-                    || tracker.begin_operation(),
-                    |cancellation| tracker.begin_cancellable_operation(cancellation),
-                );
-                guard.ok_or(RuntimeError::ShuttingDown)
-            })
+            .map(|tracker| tracker.begin_operation().ok_or(RuntimeError::ShuttingDown))
             .transpose()
     }
 
-    fn run<T, F, Fut>(
-        &self,
-        guard: Result<Option<ReadGuard>, RuntimeError>,
-        operation: F,
-    ) -> impl Future<Output = Result<T, RuntimeError>> + Send + 'static
-    where
-        T: Send + 'static,
-        F: FnOnce(Runtime) -> Fut + Send + 'static,
-        Fut: Future<Output = Result<T, RuntimeError>> + Send + 'static,
-    {
-        let runtime = self.runtime.clone();
-        let executor = self.executor.clone();
-        async move {
-            let guard = guard?;
-            executor
-                .spawn(async move {
-                    let _guard = guard;
-                    operation(runtime).await
-                })
-                .await
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?
-        }
-    }
-
     pub(crate) async fn load(&self) -> Result<Vec<HostConversationTurn>, RuntimeError> {
-        self.run(self.admit(None), |runtime| async move {
-            runtime.host_conversation_history().await
-        })
-        .await
+        let runtime = self.runtime.clone();
+        let guard = self.admit()?;
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime.host_conversation_history().await
+            })
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 
     pub(crate) async fn load_turn_after_store_idle(
         &self,
         command_id: CommandId,
     ) -> Result<Option<HostConversationTurn>, RuntimeError> {
-        self.run(self.admit(None), move |runtime| async move {
-            runtime
-                .host_conversation_turn_after_store_idle(command_id)
-                .await
-        })
-        .await
+        let runtime = self.runtime.clone();
+        let guard = self.admit()?;
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime
+                    .host_conversation_turn_after_store_idle(command_id)
+                    .await
+            })
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 
     pub(crate) async fn record_unadmitted_host_conversation_turn(
@@ -99,19 +75,29 @@ impl HullConversationController {
         user_text: String,
         failure: String,
     ) -> Result<HostConversationTurnRecovery, RuntimeError> {
-        self.run(self.admit(None), move |runtime| async move {
-            runtime
-                .record_unadmitted_host_conversation_turn(command_id, user_text, failure)
-                .await
-        })
-        .await
+        let runtime = self.runtime.clone();
+        let guard = self.admit()?;
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime
+                    .record_unadmitted_host_conversation_turn(command_id, user_text, failure)
+                    .await
+            })
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 
     pub(crate) async fn load_draft(&self) -> Result<HostConversationDraft, RuntimeError> {
-        self.run(self.admit(None), |runtime| async move {
-            runtime.host_conversation_draft().await
-        })
-        .await
+        let runtime = self.runtime.clone();
+        let guard = self.admit()?;
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime.host_conversation_draft().await
+            })
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 
     pub(crate) fn save_draft(
@@ -120,7 +106,7 @@ impl HullConversationController {
         text: String,
     ) -> impl std::future::Future<Output = Result<(), RuntimeError>> + Send + 'static {
         let runtime = self.runtime.clone();
-        let guard = self.admit(None);
+        let guard = self.admit();
         let task = self.executor.spawn(async move {
             let _guard = guard?;
             runtime.save_host_conversation_draft(revision, text).await
@@ -130,10 +116,15 @@ impl HullConversationController {
 
     /// Recovers interrupted turns before the first view history load. Navigation never calls this.
     pub(crate) async fn recover_after_restart(&self) -> Result<usize, RuntimeError> {
-        self.run(self.admit(None), |runtime| async move {
-            runtime.recover_host_conversation_after_restart().await
-        })
-        .await
+        let runtime = self.runtime.clone();
+        let guard = self.admit()?;
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime.recover_host_conversation_after_restart().await
+            })
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 
     pub(crate) async fn send(
@@ -142,13 +133,25 @@ impl HullConversationController {
         text: String,
         cancellation: CancellationToken,
     ) -> Result<HostConversationSubmission, RuntimeError> {
-        let guard = self.admit(Some(cancellation.clone()));
-        self.run(guard, move |runtime| async move {
-            runtime
-                .send_host_conversation_message(command_id, text, cancellation)
-                .await
-        })
-        .await
+        let runtime = self.runtime.clone();
+        let guard = self
+            .tracker
+            .as_ref()
+            .map(|tracker| {
+                tracker
+                    .begin_cancellable_operation(cancellation.clone())
+                    .ok_or(RuntimeError::ShuttingDown)
+            })
+            .transpose()?;
+        self.executor
+            .spawn(async move {
+                let _guard: Option<ReadGuard> = guard;
+                runtime
+                    .send_host_conversation_message(command_id, text, cancellation)
+                    .await
+            })
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
 
     pub(crate) fn subscribe(
