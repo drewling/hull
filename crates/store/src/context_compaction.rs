@@ -8,6 +8,9 @@ use hull_core::MessageId;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
+mod dividers;
+pub use dividers::{ContextCheckpointDivider, ContextCheckpointDividerKind};
+
 /// Immutable metadata for a content-addressed prompt summary admitted for one seat.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContextCheckpointAdmission {
@@ -586,6 +589,25 @@ impl Store {
             let revision = current_revision
                 .checked_add(1)
                 .ok_or(StoreError::MalformedRecord)?;
+            let scope =
+                Scope::new(input.project, None, None).map_err(|_| StoreError::MalformedRecord)?;
+            let aggregate_version =
+                next_aggregate_version(&transaction, "seat", &input.seat.to_string())?;
+            append_event(
+                &transaction,
+                &scope,
+                AggregateId::Seat(input.seat),
+                aggregate_version,
+                CommandId::new(),
+                Actor::System,
+                DomainEvent::ContextCheckpointAutomaticallyAdmitted {
+                    revision,
+                    checkpoint_hash: input.checkpoint_hash.clone(),
+                    parent_hash: input.expected_parent.clone(),
+                    source_run: input.source_run,
+                    source_attempt: input.source_attempt,
+                },
+            )?;
             insert_checkpoint_row(&transaction, &input, revision)?;
             transaction.commit()?;
             Ok(ContextCheckpointAdmission {
@@ -1153,8 +1175,8 @@ fn positive_u32(value: i64) -> Result<u32, StoreError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AdmitContextCheckpointInput, InvalidateContextCheckpointInput, Store, StoreError,
-        checkpoint_frontier_advances,
+        AdmitContextCheckpointInput, ContextCheckpointDividerKind,
+        InvalidateContextCheckpointInput, Store, StoreError, checkpoint_frontier_advances,
     };
     use crate::ProjectOperationPermit;
     use hull_core::{
@@ -1654,6 +1676,128 @@ mod tests {
     }
 
     #[test]
+    fn automatic_checkpoint_admission_emits_one_atomic_durable_divider() {
+        let running = running_run();
+        let snapshot = running
+            .store
+            .context_transcript_snapshot(running.run)
+            .unwrap();
+        let input = admission_input(&running, 0, &snapshot);
+        let admitted = admit_checkpoint(&running, input.clone()).unwrap();
+        let events = running
+            .store
+            .events_after(running.project, EventCursor::ZERO, 10_000)
+            .unwrap();
+        let admissions: Vec<_> = events
+            .events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event.event,
+                    DomainEvent::ContextCheckpointAutomaticallyAdmitted { .. }
+                )
+            })
+            .collect();
+        assert_eq!(admissions.len(), 1);
+        let event = admissions[0];
+        assert_eq!(event.aggregate, AggregateId::Seat(running.seat));
+        assert_eq!(event.actor, Actor::System);
+        assert_eq!(event.scope.project(), Some(running.project));
+        assert!(matches!(
+            &event.event,
+            DomainEvent::ContextCheckpointAutomaticallyAdmitted {
+                revision: 1,
+                checkpoint_hash,
+                parent_hash: None,
+                source_run,
+                source_attempt,
+            } if checkpoint_hash == &admitted.checkpoint_hash
+                && *source_run == running.run
+                && *source_attempt == running.attempt
+        ));
+
+        let event_cursor = event.cursor;
+        let event_occurred_at = event.occurred_at;
+
+        assert!(matches!(
+            admit_checkpoint(&running, input),
+            Err(StoreError::RevisionConflict)
+        ));
+        let mut duplicate_hash = admission_input(&running, 1, &snapshot);
+        duplicate_hash.expected_parent = Some(admitted.checkpoint_hash.clone());
+        duplicate_hash.covered_message_count = 2;
+        assert!(admit_checkpoint(&running, duplicate_hash).is_err());
+        let events_after_retries = running
+            .store
+            .events_after(running.project, EventCursor::ZERO, 10_000)
+            .unwrap();
+        assert_eq!(
+            events_after_retries
+                .events
+                .iter()
+                .filter(|event| matches!(
+                    event.event,
+                    DomainEvent::ContextCheckpointAutomaticallyAdmitted { .. }
+                ))
+                .count(),
+            1,
+            "failed or replayed admissions must not append another divider"
+        );
+
+        let RunningRun {
+            _directory: directory,
+            operation,
+            store,
+            project,
+            seat,
+            ..
+        } = running;
+        drop(operation);
+        drop(store);
+        let reopened = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+        let dividers = reopened.context_checkpoint_dividers(project, seat).unwrap();
+        assert_eq!(dividers.len(), 1);
+        assert_eq!(dividers[0].project, project);
+        assert_eq!(dividers[0].seat, seat);
+        assert_eq!(dividers[0].revision, admitted.revision);
+        assert_eq!(dividers[0].checkpoint_hash, admitted.checkpoint_hash);
+        assert_eq!(dividers[0].cursor, event_cursor);
+        assert_eq!(dividers[0].occurred_at, event_occurred_at);
+        assert_eq!(dividers[0].kind, ContextCheckpointDividerKind::Automatic);
+        assert!(!dividers[0].invalidated);
+    }
+
+    #[test]
+    fn checkpoint_divider_read_is_scoped_to_the_requested_project_and_seat() {
+        let running = running_run();
+        let other_seat = SeatId::new();
+        running
+            .store
+            .create_seat(
+                CommandId::new(),
+                running.project,
+                other_seat,
+                "Other checkpoint seat",
+                "worker",
+            )
+            .unwrap();
+
+        assert_eq!(
+            running
+                .store
+                .context_checkpoint_dividers(running.project, other_seat)
+                .unwrap(),
+            Vec::new()
+        );
+        assert!(matches!(
+            running
+                .store
+                .context_checkpoint_dividers(ProjectId::new(), running.seat),
+            Err(StoreError::SeatNotFound)
+        ));
+    }
+
+    #[test]
     fn abandoned_checkpoint_call_keeps_recovery_closed_until_its_store_use_drains() {
         let running = running_run();
         let snapshot = running
@@ -1734,6 +1878,13 @@ mod tests {
                 .unwrap(),
             Vec::new()
         );
+        let dividers = running
+            .store
+            .context_checkpoint_dividers(running.project, running.seat)
+            .unwrap();
+        assert_eq!(dividers.len(), 2);
+        assert!(dividers.iter().all(|divider| divider.invalidated));
+        assert!(dividers[0].cursor < dividers[1].cursor);
         assert_eq!(
             running
                 .store
