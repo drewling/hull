@@ -957,16 +957,13 @@ impl RenderOnce for ComposerPill {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = self.props.theme;
         let ask = self.props.editor.read(cx).value().to_string();
+        let voice_busy = self.voice_state.is_busy();
+        #[cfg(debug_assertions)]
+        let voice_busy = voice_busy || crate::voice_controls::capture_fixture_busy();
         let mut presentation = presentation(
             &ask,
             self.props.sending,
-            matches!(
-                self.voice_state,
-                VoiceControlState::Starting
-                    | VoiceControlState::Cancelling
-                    | VoiceControlState::Recording
-                    | VoiceControlState::Transcribing
-            ),
+            voice_busy,
             self.handlers.send.is_some(),
             self.props.send_disabled_reason.as_deref(),
         );
