@@ -611,23 +611,19 @@ async fn seed_interrupted_compaction_run_with_history(
     run
 }
 
-#[tokio::test]
-async fn interrupted_retry_projects_legacy_calls_without_rewriting_checkpoint_source() {
-    let root = tempfile::tempdir().unwrap();
-    let calls = Arc::new(AtomicUsize::new(0));
-    let observed_requests = Arc::new(Mutex::new(Vec::new()));
-    let runtime = test_runtime_with(
-        root.path(),
-        Arc::new(LegacyRetryCompactionProvider {
-            calls: calls.clone(),
-            observed_requests: observed_requests.clone(),
-        }),
-    );
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
+struct LegacyRetryCompactionFixture {
+    run: RunId,
+    completed_call: ToolCall,
+    unresolved_call: ToolCall,
+    source_snapshot: hull_store::ContextTranscriptSnapshot,
+}
 
+async fn seed_legacy_retry_compaction_fixture(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+) -> LegacyRetryCompactionFixture {
     let completed_call = ToolCall::new(
         hull_core::ToolCallId::new(),
         "web_search",
@@ -661,7 +657,7 @@ async fn interrupted_retry_projects_legacy_calls_without_rewriting_checkpoint_so
         Message::new(
             MessageId::new(),
             Role::Tool,
-            vec![ContentBlock::ToolResult(completed_result.clone())],
+            vec![ContentBlock::ToolResult(completed_result)],
         ),
     ];
     retained_history.extend((0..18).map(|index| {
@@ -674,7 +670,7 @@ async fn interrupted_retry_projects_legacy_calls_without_rewriting_checkpoint_so
         )
     }));
     let run = seed_interrupted_compaction_run_with_history(
-        &runtime,
+        runtime,
         project,
         seat,
         task,
@@ -687,11 +683,71 @@ async fn interrupted_retry_projects_legacy_calls_without_rewriting_checkpoint_so
         .await
         .unwrap();
 
+    LegacyRetryCompactionFixture {
+        run,
+        completed_call,
+        unresolved_call,
+        source_snapshot,
+    }
+}
+
+fn assert_legacy_retry_provider_projection(
+    requests: &[Vec<Message>],
+    fixture: &LegacyRetryCompactionFixture,
+) {
+    assert!(
+        requests.iter().any(|request| {
+            request.iter().any(|message| {
+                message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text } if text.contains("Summarize the supplied conversation"))
+                })
+            })
+        }),
+        "the compaction summary is generated from the interrupted run"
+    );
+    assert!(
+        requests.iter().any(|request| {
+            request.iter().any(|message| {
+                message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::ToolCall(call) if call.id() == fixture.completed_call.id())
+                })
+            })
+        }),
+        "completed legacy calls remain eligible for provider context"
+    );
+    assert!(
+        requests.iter().all(|request| {
+            request.iter().flat_map(Message::content).all(|block| {
+                !matches!(block, ContentBlock::ToolCall(call) if call.id() == fixture.unresolved_call.id())
+            })
+        }),
+        "the uncertain legacy call is not replayed to the provider during retry or compaction"
+    );
+}
+
+#[tokio::test]
+async fn interrupted_retry_projects_legacy_calls_without_rewriting_checkpoint_source() {
+    let root = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed_requests = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(LegacyRetryCompactionProvider {
+            calls: calls.clone(),
+            observed_requests: observed_requests.clone(),
+        }),
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    create_project_and_task(&runtime, project, seat, task).await;
+    let fixture = seed_legacy_retry_compaction_fixture(&runtime, project, seat, task).await;
+
     runtime
         .submit(RuntimeCommand::RetryInterrupted {
             command_id: CommandId::new(),
             project,
-            run,
+            run: fixture.run,
             attempt: AttemptId::new(),
             messages: vec![Message::new(
                 MessageId::new(),
@@ -709,49 +765,20 @@ async fn interrupted_retry_projects_legacy_calls_without_rewriting_checkpoint_so
         calls.load(Ordering::SeqCst) >= 2,
         "the large interrupted history must be summarized before the retry answer"
     );
-    let requests = observed_requests.lock().unwrap();
-    assert!(
-        requests.iter().any(|request| {
-            request.iter().any(|message| {
-                message.content().iter().any(|block| {
-                    matches!(block, ContentBlock::Text { text } if text.contains("Summarize the supplied conversation"))
-                })
-            })
-        }),
-        "the compaction summary is generated from the interrupted run"
-    );
-    assert!(
-        requests.iter().any(|request| {
-            request.iter().any(|message| {
-                message.content().iter().any(|block| {
-                    matches!(block, ContentBlock::ToolCall(call) if call.id() == completed_call.id())
-                })
-            })
-        }),
-        "completed legacy calls remain eligible for provider context"
-    );
-    assert!(
-        requests.iter().all(|request| {
-            request.iter().flat_map(Message::content).all(|block| {
-                !matches!(block, ContentBlock::ToolCall(call) if call.id() == unresolved_call.id())
-            })
-        }),
-        "the uncertain legacy call is not replayed to the provider during retry or compaction"
-    );
-    drop(requests);
+    assert_legacy_retry_provider_projection(&observed_requests.lock().unwrap(), &fixture);
 
-    let durable_history = runtime.load_transcript_history(run).await.unwrap();
+    let durable_history = runtime.load_transcript_history(fixture.run).await.unwrap();
     assert!(
         durable_history.iter().any(|message| {
             message.content().iter().any(|block| {
-            matches!(block, ContentBlock::ToolCall(call) if call.id() == unresolved_call.id())
+            matches!(block, ContentBlock::ToolCall(call) if call.id() == fixture.unresolved_call.id())
         })
         }),
         "retry must preserve the unresolved call in durable transcript history"
     );
     assert!(durable_history.iter().any(|message| {
         message.content().iter().any(|block| {
-            matches!(block, ContentBlock::ToolResult(result) if result.call_id() == completed_call.id())
+            matches!(block, ContentBlock::ToolResult(result) if result.call_id() == fixture.completed_call.id())
         })
     }), "the completed legacy result remains durable");
 
@@ -761,11 +788,11 @@ async fn interrupted_retry_projects_legacy_calls_without_rewriting_checkpoint_so
         .unwrap();
     assert_eq!(admissions.len(), 1, "compaction crosses Store admission");
     assert_eq!(
-        admissions[0].source_transcript_fingerprint, source_snapshot.fingerprint,
+        admissions[0].source_transcript_fingerprint, fixture.source_snapshot.fingerprint,
         "checkpoint admission is anchored to the full pre-retry transcript, including the unresolved call"
     );
     assert_eq!(
-        admissions[0].source_high_water, source_snapshot.high_water,
+        admissions[0].source_high_water, fixture.source_snapshot.high_water,
         "checkpoint admission retains the authoritative transcript high-water mark"
     );
 
