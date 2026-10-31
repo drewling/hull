@@ -1247,13 +1247,19 @@ fn rendered_shortcut_conflict_waits_for_choice_then_swaps_dispatch(
 }
 
 fn tab_until_focused(window: &mut gpui::VisualTestContext, focus: &FocusHandle, label: &str) {
-    for _ in 0..32 {
+    let mut path = vec![window.update(|window, cx| format!("{:?}", window.focused(cx)))];
+    for _ in 0..128 {
         window.simulate_keystrokes("tab");
-        if window.update(|window, _| focus.is_focused(window)) {
+        let current = window.update(|window, cx| format!("{:?}", window.focused(cx)));
+        let focused = window.update(|window, _| focus.is_focused(window));
+        if focused {
             return;
         }
+        if path.last() != Some(&current) {
+            path.push(current);
+        }
     }
-    panic!("Tab did not reach {label}");
+    panic!("Tab did not reach {label}; focused-handle path: {path:?}");
 }
 
 #[gpui::test]
@@ -1359,6 +1365,92 @@ fn rendered_shortcut_conflict_choices_are_reachable_by_keyboard(
     );
     let saved_after_swap = std::fs::read(&path).expect("keyboard swap is persisted");
     assert_ne!(saved_after_swap, saved_before_conflict);
+}
+
+#[gpui::test]
+fn rendered_shortcut_activation_targets_the_tab_focused_chip(test_cx: &mut gpui::TestAppContext) {
+    let directory = tempfile::tempdir().expect("isolated keymap directory");
+    let path = directory.path().join("keymap.json");
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| {
+        cx.set_global(crate::keymap::KeymapState::with_path(path.clone()));
+    });
+    let (harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: new_shortcuts_shell(window, cx),
+    });
+    window.update(|window, _| window.resize(gpui::size(gpui::px(1200.), gpui::px(800.))));
+
+    window.simulate_keystrokes("cmd-,");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(window.update(|_, cx| {
+        harness.read(cx).shell.read(cx).destination == super::AppDestination::Settings
+    }));
+    let focus_filter = |window: &mut gpui::Window, cx: &mut gpui::App| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            if let Some(view) = shell.shortcuts_view.as_ref() {
+                view.update(cx, |view, cx| view.focus_filter(window, cx));
+            }
+        });
+    };
+    window.update(|window, cx| focus_filter(window, cx));
+    assert!(window.update(|window, cx| {
+        let shortcuts = harness.read(cx).shell.read(cx).shortcuts_view.clone();
+        shortcuts.is_some_and(|view| view.update(cx, |view, cx| view.filter_has_focus(window, cx)))
+    }));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    let first_action = crate::keymap::ACTION_BINDINGS[0].id;
+    for (action, activation, recording_key, expected_chord) in [
+        (
+            crate::keymap::ACTION_BINDINGS[1].id,
+            "enter",
+            "cmd-alt-shift-z",
+            "secondary-alt-shift-z",
+        ),
+        (
+            crate::keymap::ACTION_BINDINGS[2].id,
+            "space",
+            "cmd-alt-shift-x",
+            "secondary-alt-shift-x",
+        ),
+    ] {
+        assert_ne!(action, first_action, "the focused chip must not be first");
+        let first_chord_before = window.update(|_, cx| {
+            cx.global::<crate::keymap::KeymapState>()
+                .chord(first_action)
+                .map(str::to_owned)
+        });
+        let chip_focus = window.update(|_, cx| {
+            harness
+                .read(cx)
+                .shell
+                .read(cx)
+                .shortcuts_view
+                .as_ref()
+                .expect("Settings owns the Shortcuts view")
+                .read(cx)
+                .chip_focus_handle(action)
+                .expect("the action has a focusable shortcut chip")
+        });
+        window.update(|window, cx| focus_filter(window, cx));
+        tab_until_focused(window, &chip_focus, "the selected shortcut chip");
+        assert!(window.update(|window, _| chip_focus.is_focused(window)));
+
+        window.simulate_keystrokes(activation);
+        window.simulate_keystrokes(recording_key);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+
+        let (recorded_chord, first_chord_after) = window.update(|_, cx| {
+            let keymap = cx.global::<crate::keymap::KeymapState>();
+            (
+                keymap.chord(action).map(str::to_owned),
+                keymap.chord(first_action).map(str::to_owned),
+            )
+        });
+        assert_eq!(recorded_chord.as_deref(), Some(expected_chord));
+        assert_eq!(first_chord_after, first_chord_before);
+    }
 }
 
 #[gpui::test]
