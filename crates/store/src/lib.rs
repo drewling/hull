@@ -80,8 +80,9 @@ mod work_outcome;
 mod work_snapshot;
 mod work_validation;
 pub use context_compaction::{
-    AdmitContextCheckpointInput, ContextCheckpointAdmission, ContextCheckpointInvalidationReceipt,
-    ContextTranscriptSnapshot, InvalidateContextCheckpointInput,
+    AdmitContextCheckpointInput, ContextCheckpointAdmission, ContextCheckpointDivider,
+    ContextCheckpointDividerKind, ContextCheckpointInvalidationReceipt, ContextTranscriptSnapshot,
+    InvalidateContextCheckpointInput,
 };
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
