@@ -17,7 +17,24 @@ pub(crate) enum ProjectRecoveryIssue {
     StartupRecoveryPaused,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ProjectRootRecoveryOutcome {
+    Recovered,
+    StillMissing,
+    StillUnavailable,
+    CouldNotCheck,
+    CouldNotFinishRecovery,
+}
+
 impl ProjectRecoveryIssue {
+    fn from_root_health(health: RootHealth) -> Self {
+        match health {
+            RootHealth::Missing => Self::MissingRoot,
+            RootHealth::Unavailable => Self::RootUnavailable,
+            RootHealth::Unknown => Self::ContextUnavailable,
+        }
+    }
+
     pub(crate) fn safe_message(self) -> &'static str {
         match self {
             Self::MissingRoot => {
@@ -26,9 +43,7 @@ impl ProjectRecoveryIssue {
             Self::RootUnavailable => {
                 "The original project folder is unavailable. Restore it to resume work."
             }
-            Self::ContextUnavailable => {
-                "Project recovery is paused while Hull retries opening this project."
-            }
+            Self::ContextUnavailable => "The project runtime context is unavailable.",
             Self::StartupRecoveryPaused => {
                 "Project recovery is paused while Hull retries startup recovery."
             }
@@ -41,16 +56,8 @@ impl ProjectRecoveryIssue {
                 "New scheduled wakes are paused while Hull retries startup recovery."
             }
             Self::MissingRoot | Self::RootUnavailable | Self::ContextUnavailable => {
-                "New scheduled wakes are paused while Hull retries opening this project."
+                "New scheduled wakes are paused while this project is unavailable."
             }
-        }
-    }
-
-    pub(crate) fn observed_folder_label(self) -> Option<&'static str> {
-        match self {
-            Self::MissingRoot => Some("Folder missing"),
-            Self::RootUnavailable => Some("Folder unavailable"),
-            Self::ContextUnavailable | Self::StartupRecoveryPaused => None,
         }
     }
 }
@@ -194,8 +201,9 @@ impl ProjectRuntimeContexts {
             .clone()
             .or_else(|| fallback_root.map(PathBuf::from))
             .ok_or(ProjectRecoveryIssue::MissingRoot)?;
-        let project_root = std::fs::canonicalize(project_root)
-            .map_err(|_| ProjectRecoveryIssue::RootUnavailable)?;
+        let project_root = canonical_project_root(project_root)
+            .await
+            .map_err(ProjectRecoveryIssue::from_root_health)?;
         let registration = match fallback_root {
             Some(fallback_root) => {
                 self.root_runtime
@@ -215,18 +223,17 @@ impl ProjectRuntimeContexts {
             }
             Err(_) => return Err(ProjectRecoveryIssue::ContextUnavailable),
         }
-        let verified_root = self
-            .root_runtime
-            .project_roster(project, 1)
-            .await
-            .ok()
-            .and_then(|roster| {
-                roster
-                    .project
-                    .root
-                    .or_else(|| fallback_root.map(PathBuf::from))
-            })
-            .and_then(|root| std::fs::canonicalize(root).ok());
+        let verified_root = match self.root_runtime.project_roster(project, 1).await {
+            Ok(roster) => match roster
+                .project
+                .root
+                .or_else(|| fallback_root.map(PathBuf::from))
+            {
+                Some(root) => canonical_project_root(root).await.ok(),
+                None => None,
+            },
+            Err(_) => None,
+        };
         if verified_root.as_ref() != Some(&project_root) {
             return Err(ProjectRecoveryIssue::RootUnavailable);
         }
@@ -254,6 +261,106 @@ impl ProjectRuntimeContexts {
 
     pub async fn recovery_issue(&self, project: ProjectId) -> Option<ProjectRecoveryIssue> {
         self.recovery_issues.read().await.get(&project).copied()
+    }
+
+    pub(crate) fn legacy_rootless_fallback_path(&self, project: ProjectId) -> Option<PathBuf> {
+        self.legacy_rootless_project
+            .as_ref()
+            .filter(|(saved_project, _)| *saved_project == project)
+            .map(|(_, root)| root.clone())
+    }
+
+    pub async fn retry_project_root_recovery(
+        &self,
+        project: ProjectId,
+    ) -> ProjectRootRecoveryOutcome {
+        if self.closed.load(Ordering::SeqCst) {
+            return ProjectRootRecoveryOutcome::CouldNotCheck;
+        }
+        let roster = match self.root_runtime.project_roster(project, 1).await {
+            Ok(roster) if roster.project.id == project => roster,
+            Ok(_) | Err(_) => return ProjectRootRecoveryOutcome::CouldNotCheck,
+        };
+        let fallback_root = if roster.project.root.is_none() {
+            self.legacy_rootless_project
+                .as_ref()
+                .filter(|(saved_project, _)| *saved_project == project)
+                .map(|(_, root)| root.as_path())
+        } else {
+            None
+        };
+        let Some(root) = roster
+            .project
+            .root
+            .clone()
+            .or_else(|| fallback_root.map(PathBuf::from))
+        else {
+            self.record_reconciliation(project, Some(ProjectRecoveryIssue::MissingRoot))
+                .await;
+            return ProjectRootRecoveryOutcome::StillMissing;
+        };
+        match canonical_project_root(root).await {
+            Ok(_) => {}
+            Err(RootHealth::Missing) => {
+                self.record_reconciliation(project, Some(ProjectRecoveryIssue::MissingRoot))
+                    .await;
+                return ProjectRootRecoveryOutcome::StillMissing;
+            }
+            Err(RootHealth::Unavailable) => {
+                self.record_reconciliation(project, Some(ProjectRecoveryIssue::RootUnavailable))
+                    .await;
+                return ProjectRootRecoveryOutcome::StillUnavailable;
+            }
+            Err(RootHealth::Unknown) => return ProjectRootRecoveryOutcome::CouldNotCheck,
+        }
+
+        let Some(data_dir) = self.data_dir.as_deref() else {
+            self.record_reconciliation(project, Some(ProjectRecoveryIssue::ContextUnavailable))
+                .await;
+            return ProjectRootRecoveryOutcome::CouldNotFinishRecovery;
+        };
+        let registration = match fallback_root {
+            Some(fallback_root) => {
+                self.root_runtime
+                    .register_host_project_context_with_fallback(data_dir, project, fallback_root)
+                    .await
+            }
+            None => {
+                self.root_runtime
+                    .register_host_project_context(data_dir, project)
+                    .await
+            }
+        };
+        match registration {
+            Ok(()) => {}
+            Err(hull_runtime::OpenHostRuntimeError::ProjectRoot(_)) => {
+                self.record_reconciliation(project, Some(ProjectRecoveryIssue::RootUnavailable))
+                    .await;
+                return ProjectRootRecoveryOutcome::StillUnavailable;
+            }
+            Err(_) => {
+                self.record_reconciliation(project, Some(ProjectRecoveryIssue::ContextUnavailable))
+                    .await;
+                return ProjectRootRecoveryOutcome::CouldNotFinishRecovery;
+            }
+        }
+
+        let Ok(context) = self.ensure(project).await else {
+            return ProjectRootRecoveryOutcome::CouldNotFinishRecovery;
+        };
+        if let Err(error) = context.runtime.reconcile_startup(project, 10_000).await {
+            self.record_reconciliation(project, Some(ProjectRecoveryIssue::StartupRecoveryPaused))
+                .await;
+            report_runtime_error(
+                Severity::Error,
+                Some(project),
+                "project_root_retry_reconciliation",
+                &error,
+            );
+            return ProjectRootRecoveryOutcome::CouldNotFinishRecovery;
+        }
+        self.record_reconciliation(project, None).await;
+        ProjectRootRecoveryOutcome::Recovered
     }
 
     pub async fn opened(&self) -> Vec<ProjectRuntimeContext> {
@@ -389,11 +496,101 @@ impl ProjectRuntimeContexts {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum RootHealth {
+    Missing,
+    Unavailable,
+    Unknown,
+}
+
+pub(super) async fn canonical_project_root(root: PathBuf) -> Result<PathBuf, RootHealth> {
+    tokio::task::spawn_blocking(move || {
+        let canonical = match std::fs::canonicalize(root) {
+            Ok(root) => root,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(RootHealth::Missing);
+            }
+            Err(_) => return Err(RootHealth::Unavailable),
+        };
+        if !canonical.is_dir() || std::fs::read_dir(&canonical).is_err() {
+            return Err(RootHealth::Unavailable);
+        }
+        Ok(canonical)
+    })
+    .await
+    .map_err(|_| RootHealth::Unknown)?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use hull_core::CommandId;
     use hull_runtime::{RuntimeCommand, Store};
+
+    #[test]
+    fn context_unavailable_message_does_not_claim_automatic_retry() {
+        assert_eq!(
+            ProjectRecoveryIssue::ContextUnavailable.safe_message(),
+            "The project runtime context is unavailable."
+        );
+    }
+
+    #[test]
+    fn missing_root_wake_status_does_not_claim_hull_retries_opening() {
+        assert_eq!(
+            ProjectRecoveryIssue::MissingRoot.wake_admission_message(),
+            "New scheduled wakes are paused while this project is unavailable."
+        );
+    }
+
+    #[tokio::test]
+    async fn legacy_rootless_project_recovers_when_fallback_folder_returns() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        let fallback_root = temp.path().join("legacy-project");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let project = ProjectId::new();
+        let runtime = Runtime::new_with_tools(
+            Store::open(data_dir.join("hull.sqlite")).unwrap(),
+            data_dir.join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        runtime
+            .submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Legacy rootless project".to_owned(),
+                root: None,
+            })
+            .await
+            .unwrap();
+        let contexts = ProjectRuntimeContexts::new(
+            data_dir,
+            None,
+            Some((project, fallback_root.clone())),
+            runtime,
+            HostProviderRouteSettings::default(),
+        );
+
+        assert!(contexts.ensure(project).await.is_err());
+        assert_eq!(
+            contexts.recovery_issue(project).await,
+            Some(ProjectRecoveryIssue::MissingRoot)
+        );
+
+        std::fs::create_dir_all(&fallback_root).unwrap();
+
+        assert_eq!(
+            contexts.retry_project_root_recovery(project).await,
+            ProjectRootRecoveryOutcome::Recovered
+        );
+        assert_eq!(contexts.recovery_issue(project).await, None);
+        assert_eq!(contexts.opened().await.len(), 1);
+        contexts.shutdown().await;
+    }
 
     #[tokio::test]
     async fn secondary_project_without_a_root_fails_closed() {

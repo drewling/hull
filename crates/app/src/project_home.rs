@@ -1,8 +1,10 @@
 //! Data model for the project home screen. Rendering and shell navigation remain shell-owned.
 
+mod root_recovery;
+
 use crate::shell::runtime_data::{
     ProjectHomeLoadOutcome, ProjectHomeTodo, ProjectLoadError, ProjectRecoveryIssue,
-    ProjectSelection,
+    ProjectRootRecoveryOutcome, ProjectSelection,
 };
 use hull_core::{
     CostAmount, DecisionSnapshot, PodId, ProjectId, SeatId, SeatView, SeatViewSnapshot,
@@ -12,7 +14,7 @@ use hull_runtime::{ActiveWorkSeatFreshness, ProjectActiveWorkSnapshot, ProjectLe
 use hull_runtime::{PodRecord, ProjectMissionSnapshot, ProjectRecentlyDoneSnapshot, ProjectRecord};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 #[derive(Debug)]
@@ -28,6 +30,17 @@ pub(crate) enum ProjectLeadRestoreState {
     Idle,
     Restoring,
     Failed(String),
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum ProjectRootRecoveryFeedback {
+    #[default]
+    Idle,
+    Checking,
+    StillMissing,
+    StillUnavailable,
+    CouldNotCheck,
+    CouldNotFinishRecovery,
 }
 
 #[derive(Clone, Debug)]
@@ -136,6 +149,10 @@ pub(crate) struct ProjectHomeModel {
     pub active_work: ProjectHomeSection<ProjectActiveWorkSnapshot>,
     pub folder_issue: Option<ProjectRecoveryIssue>,
     pub recovery_issue: Option<ProjectRecoveryIssue>,
+    pub root_recovery_issue: Option<ProjectRecoveryIssue>,
+    pub root_recovery_path: Option<PathBuf>,
+    pub root_recovery_feedback: ProjectRootRecoveryFeedback,
+    pub legacy_rootless_fallback_path: Option<PathBuf>,
     pub lead_designation: ProjectHomeSection<ProjectLeadDesignation>,
     pub lead_restore: ProjectLeadRestoreState,
     pub seats: ProjectHomeSection<Vec<ProjectHomeSeat>>,
@@ -216,6 +233,10 @@ impl ProjectHomeModel {
             active_work: ProjectHomeSection::Loading,
             folder_issue: None,
             recovery_issue: None,
+            root_recovery_issue: None,
+            root_recovery_path: None,
+            root_recovery_feedback: ProjectRootRecoveryFeedback::Idle,
+            legacy_rootless_fallback_path: None,
             lead_designation: ProjectHomeSection::Loading,
             lead_restore: ProjectLeadRestoreState::Idle,
             seats: ProjectHomeSection::Loading,
@@ -298,6 +319,38 @@ impl ProjectHomeModel {
         self.lead_restore = ProjectLeadRestoreState::Idle;
     }
 
+    pub(crate) fn begin_root_recovery(&mut self) -> bool {
+        if self.root_recovery_issue.is_none()
+            || self.root_recovery_feedback == ProjectRootRecoveryFeedback::Checking
+        {
+            return false;
+        }
+        self.root_recovery_feedback = ProjectRootRecoveryFeedback::Checking;
+        true
+    }
+
+    pub(crate) fn finish_root_recovery(&mut self, outcome: ProjectRootRecoveryOutcome) {
+        if outcome == ProjectRootRecoveryOutcome::Recovered {
+            self.root_recovery_issue = None;
+            self.root_recovery_path = None;
+        }
+        self.root_recovery_feedback = match outcome {
+            ProjectRootRecoveryOutcome::Recovered => ProjectRootRecoveryFeedback::Idle,
+            ProjectRootRecoveryOutcome::StillMissing => {
+                self.root_recovery_issue = Some(ProjectRecoveryIssue::MissingRoot);
+                ProjectRootRecoveryFeedback::StillMissing
+            }
+            ProjectRootRecoveryOutcome::StillUnavailable => {
+                self.root_recovery_issue = Some(ProjectRecoveryIssue::RootUnavailable);
+                ProjectRootRecoveryFeedback::StillUnavailable
+            }
+            ProjectRootRecoveryOutcome::CouldNotCheck => ProjectRootRecoveryFeedback::CouldNotCheck,
+            ProjectRootRecoveryOutcome::CouldNotFinishRecovery => {
+                ProjectRootRecoveryFeedback::CouldNotFinishRecovery
+            }
+        };
+    }
+
     /// Applies independent home sections without allowing an older load to replace a newer
     /// seats/cost projection supplied by the live project-event consumer. Results for a stale
     /// selection token are ignored, and independent sections retain their own failure state.
@@ -355,6 +408,10 @@ impl ProjectHomeModel {
         metadata_cursor: Option<hull_core::EventCursor>,
         snapshot_cursor: Option<hull_core::EventCursor>,
     ) -> bool {
+        let apply_metadata = home_seat_snapshot_is_current(metadata_cursor, self.metadata_cursor);
+        if apply_metadata {
+            root_recovery::apply(self, &outcome);
+        }
         let ProjectHomeLoadOutcome {
             roster,
             seat_view,
@@ -364,15 +421,12 @@ impl ProjectHomeModel {
             needs_you,
             todo_plans,
             recently_done,
-            folder_issue,
+            folder_issue: _,
+            folder_health_confirmed: _,
             recovery_issue,
             observed_at,
             ..
         } = outcome;
-        let apply_metadata = home_seat_snapshot_is_current(metadata_cursor, self.metadata_cursor);
-        if apply_metadata {
-            self.folder_issue = folder_issue;
-        }
         let apply_todo_plans =
             home_seat_snapshot_is_current(snapshot_cursor, self.todo_plans_cursor);
         let apply_lead_designation =
@@ -857,6 +911,168 @@ mod tests {
 
         assert!(!home.apply_sections(stale, true));
         assert!(matches!(home.mission_tree, ProjectHomeSection::Loading));
+    }
+
+    #[test]
+    fn unknown_root_check_keeps_warning_and_confirmed_health_clears_it() {
+        let project = ProjectId::new();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let mut home = ProjectHomeModel::new(selection, "Project");
+        home.root_recovery_issue = Some(ProjectRecoveryIssue::MissingRoot);
+        home.root_recovery_path = Some(std::path::PathBuf::from("/original/project"));
+        home.root_recovery_feedback = ProjectRootRecoveryFeedback::StillMissing;
+
+        let failed = home_outcome(
+            selection,
+            snapshot(project, hull_core::EventCursor::ZERO, Vec::new()),
+            Ok(Vec::new()),
+        );
+        assert!(home.apply_sections(failed, true));
+        assert_eq!(
+            home.root_recovery_issue,
+            Some(ProjectRecoveryIssue::MissingRoot)
+        );
+        assert_eq!(
+            home.root_recovery_feedback,
+            ProjectRootRecoveryFeedback::StillMissing
+        );
+        assert_eq!(
+            home.root_recovery_path.as_deref(),
+            Some(std::path::Path::new("/original/project"))
+        );
+
+        let mut unknown = home_outcome(
+            selection,
+            snapshot(project, hull_core::EventCursor::ZERO, Vec::new()),
+            Ok(Vec::new()),
+        );
+        let mut roster = project_roster(project, "Project", 0);
+        roster.project.root = Some(std::path::PathBuf::from("/original/project"));
+        unknown.roster = Ok(roster);
+        unknown.folder_health_confirmed = false;
+        assert!(home.apply_sections(unknown, true));
+        assert_eq!(
+            home.root_recovery_issue,
+            Some(ProjectRecoveryIssue::MissingRoot)
+        );
+
+        let mut confirmed = home_outcome(
+            selection,
+            snapshot(project, hull_core::EventCursor::ZERO, Vec::new()),
+            Ok(Vec::new()),
+        );
+        let mut roster = project_roster(project, "Project", 0);
+        roster.project.root = Some(std::path::PathBuf::from("/original/project"));
+        confirmed.roster = Ok(roster);
+        confirmed.folder_health_confirmed = true;
+        assert!(home.apply_sections(confirmed, true));
+        assert_eq!(home.root_recovery_issue, None);
+        assert_eq!(home.root_recovery_path, None);
+        assert_eq!(
+            home.root_recovery_feedback,
+            ProjectRootRecoveryFeedback::Idle
+        );
+    }
+
+    #[test]
+    fn confirmed_root_recovery_clears_issue_and_path() {
+        let project = ProjectId::new();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let mut home = ProjectHomeModel::new(selection, "Project");
+        home.root_recovery_issue = Some(ProjectRecoveryIssue::MissingRoot);
+        home.root_recovery_path = Some(std::path::PathBuf::from("/restored/project"));
+        home.root_recovery_feedback = ProjectRootRecoveryFeedback::Checking;
+
+        home.finish_root_recovery(ProjectRootRecoveryOutcome::Recovered);
+
+        assert_eq!(home.root_recovery_issue, None);
+        assert_eq!(home.root_recovery_path, None);
+        assert_eq!(
+            home.root_recovery_feedback,
+            ProjectRootRecoveryFeedback::Idle
+        );
+    }
+
+    #[test]
+    fn scheduler_pause_does_not_create_a_folder_health_warning() {
+        let project = ProjectId::new();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let mut home = ProjectHomeModel::new(selection, "Project");
+        let mut outcome = home_outcome(
+            selection,
+            snapshot(project, hull_core::EventCursor::ZERO, Vec::new()),
+            Ok(Vec::new()),
+        );
+        let mut roster = project_roster(project, "Project", 1);
+        roster.project.root = Some(std::path::PathBuf::from("/restored/project"));
+        outcome.roster = Ok(roster);
+        outcome.folder_health_confirmed = true;
+        outcome.recovery_issue = Some(ProjectRecoveryIssue::MissingRoot);
+
+        assert!(home.apply_sections(outcome, true));
+        assert_eq!(home.folder_issue, None);
+        assert_eq!(home.root_recovery_issue, None);
+        assert_eq!(home.recovery_issue, Some(ProjectRecoveryIssue::MissingRoot));
+    }
+
+    #[test]
+    fn healthy_reload_does_not_hide_notice_while_recovery_is_running() {
+        let project = ProjectId::new();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let mut home = ProjectHomeModel::new(selection, "Project");
+        home.root_recovery_issue = Some(ProjectRecoveryIssue::MissingRoot);
+        home.root_recovery_path = Some(std::path::PathBuf::from("/original/project"));
+        assert!(home.begin_root_recovery());
+
+        let mut outcome = home_outcome(
+            selection,
+            snapshot(project, hull_core::EventCursor::ZERO, Vec::new()),
+            Ok(Vec::new()),
+        );
+        let mut roster = project_roster(project, "Project", 1);
+        roster.project.root = Some(std::path::PathBuf::from("/original/project"));
+        outcome.roster = Ok(roster);
+        outcome.folder_health_confirmed = true;
+
+        assert!(home.apply_sections(outcome, true));
+        assert_eq!(
+            home.root_recovery_issue,
+            Some(ProjectRecoveryIssue::MissingRoot)
+        );
+        assert_eq!(
+            home.root_recovery_feedback,
+            ProjectRootRecoveryFeedback::Checking
+        );
+    }
+
+    #[test]
+    fn healthy_reload_does_not_hide_notice_when_context_recovery_failed() {
+        let project = ProjectId::new();
+        let selection = ProjectSelection::new(project, hull_core::CommandId::new());
+        let mut home = ProjectHomeModel::new(selection, "Project");
+        home.root_recovery_issue = Some(ProjectRecoveryIssue::MissingRoot);
+        home.root_recovery_path = Some(std::path::PathBuf::from("/original/project"));
+        home.root_recovery_feedback = ProjectRootRecoveryFeedback::CouldNotFinishRecovery;
+
+        let mut outcome = home_outcome(
+            selection,
+            snapshot(project, hull_core::EventCursor::ZERO, Vec::new()),
+            Ok(Vec::new()),
+        );
+        let mut roster = project_roster(project, "Project", 1);
+        roster.project.root = Some(std::path::PathBuf::from("/original/project"));
+        outcome.roster = Ok(roster);
+        outcome.folder_health_confirmed = true;
+
+        assert!(home.apply_sections(outcome, true));
+        assert_eq!(
+            home.root_recovery_issue,
+            Some(ProjectRecoveryIssue::MissingRoot)
+        );
+        assert_eq!(
+            home.root_recovery_feedback,
+            ProjectRootRecoveryFeedback::CouldNotFinishRecovery
+        );
     }
 
     #[test]
@@ -1533,6 +1749,9 @@ mod tests {
             todo_plans,
             recently_done: Err(ProjectLoadError::Busy),
             folder_issue: None,
+            folder_health_confirmed: false,
+            legacy_rootless_fallback_path: None,
+            legacy_rootless_fallback_verified: false,
             recovery_issue: None,
             observed_at: hull_core::Timestamp::now(),
         }

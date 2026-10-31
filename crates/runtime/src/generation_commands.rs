@@ -10,6 +10,70 @@ use hull_store::{
 };
 
 impl Runtime {
+    /// Continues a durably blocked run only through Store's atomic safety recheck. Exact command
+    /// replays are resolved from the stable caller payload before current recovery state is read.
+    ///
+    /// # Errors
+    /// Returns an error if the blocked run is not safely resumable, its persisted route or
+    /// transcript is unavailable, or Store rejects the admission.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn resume_blocked_run(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        run: RunId,
+        attempt: AttemptId,
+        messages: Vec<Message>,
+        max_output_tokens: Option<u32>,
+        effort: Option<ProviderEffort>,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        let payload_hash =
+            generation_payload::blocked_resume_payload_hash(&messages, max_output_tokens, effort)?;
+        let replay = self
+            .store_call(move |store| {
+                store.replay_blocked_generate(command_id, &payload_hash, run, attempt)
+            })
+            .await?;
+        if let Some(replay) = replay {
+            if replay.context.scope.project() != project {
+                return Err(StoreError::CommandPayloadConflict.into());
+            }
+            return Ok(replay.receipt);
+        }
+
+        let snapshot = self
+            .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
+            .await?;
+        let record = snapshot
+            .run
+            .as_ref()
+            .ok_or(RuntimeError::StartupReconciliationRequired)?;
+        if snapshot.requested_attempt.is_none()
+            && !matches!(record.state, RunState::Interrupted | RunState::Blocked)
+        {
+            return Err(RuntimeError::StartupReconciliationRequired);
+        }
+        let prior = snapshot
+            .requested_attempt
+            .as_ref()
+            .or(snapshot.latest_attempt.as_ref())
+            .ok_or(RuntimeError::StartupReconciliationRequired)?;
+        self.generate_safe_blocked_resume(
+            command_id,
+            run,
+            attempt,
+            record.context.task,
+            record.context.scope,
+            record.context.owner.seat,
+            RouteId::from(prior.route.route.as_str()),
+            prior.route.source_revision.clone(),
+            messages,
+            max_output_tokens,
+            effort,
+        )
+        .await
+    }
+
     /// Generates a fresh turn using the seat's saved route selection, applying any pending target
     /// atomically with Store admission. Exact command replay is resolved before route lookup.
     ///
@@ -63,7 +127,7 @@ impl Runtime {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub(super) async fn generate_or_retry_interrupted(
         &self,
         command_id: CommandId,
@@ -90,7 +154,49 @@ impl Runtime {
             .as_ref()
             .filter(|record| record.state == RunState::Interrupted);
         let attempt_already_exists = snapshot.requested_attempt.is_some();
-        if let Some(record) = interrupted.filter(|_| !attempt_already_exists) {
+        if attempt_already_exists {
+            return match self
+                .retry_interrupted(
+                    command_id,
+                    scope.project(),
+                    run,
+                    attempt,
+                    messages.clone(),
+                    max_output_tokens,
+                    effort,
+                )
+                .await
+            {
+                Err(RuntimeError::Store(StoreError::CommandPayloadConflict)) => {
+                    self.generate(
+                        command_id,
+                        run,
+                        attempt,
+                        task,
+                        scope,
+                        owner,
+                        route,
+                        route_source,
+                        messages,
+                        max_output_tokens,
+                        effort,
+                        false,
+                        None,
+                        None,
+                        None,
+                        tool_dispatch,
+                        None,
+                        None,
+                        None,
+                        false,
+                        None,
+                    )
+                    .await
+                }
+                result => result,
+            };
+        }
+        if let Some(record) = interrupted {
             if tool_dispatch == ToolDispatchMode::Disabled {
                 return Err(RuntimeError::StartupReconciliationRequired);
             }
@@ -232,6 +338,9 @@ impl Runtime {
         max_output_tokens: Option<u32>,
         effort: Option<ProviderEffort>,
     ) -> Result<CommitReceipt, RuntimeError> {
+        if self.blocked_run_resume_status(run).await?.is_some() {
+            return Err(RuntimeError::BlockedRunRequiresSafeResume);
+        }
         let snapshot = self
             .store_call(move |store| store.generation_retry_snapshot(project, run, attempt))
             .await?;
@@ -256,7 +365,7 @@ impl Runtime {
                     messages,
                     max_output_tokens,
                     effort,
-                    false,
+                    true,
                     None,
                     None,
                     None,
@@ -343,6 +452,7 @@ impl Runtime {
             effort,
             decision_retry: None,
             retry_interrupted,
+            safe_blocked_resume: false,
             route_plan,
             held_submission,
             wake_admission,
@@ -353,6 +463,56 @@ impl Runtime {
             route_registry,
             use_seat_model_selection,
             seat_model_admission,
+        }))
+        .await;
+        self.inner.shell_tasks.finish_run(run).await;
+        match result? {
+            GenerateOutcome::Submitted(receipt) => Ok(receipt),
+            GenerateOutcome::Held { .. } => Err(StoreError::InvalidTransition.into()),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn generate_safe_blocked_resume(
+        &self,
+        command_id: CommandId,
+        run: RunId,
+        attempt: AttemptId,
+        task: TaskId,
+        scope: Scope,
+        owner: SeatId,
+        route_id: RouteId,
+        route_source: SourceRevision,
+        messages: Vec<Message>,
+        max_output_tokens: Option<u32>,
+        effort: Option<ProviderEffort>,
+    ) -> Result<CommitReceipt, RuntimeError> {
+        let result = Box::pin(self.generate_inner(generation_payload::GenerateInnerInput {
+            command_id,
+            run,
+            attempt,
+            task,
+            scope,
+            owner,
+            route_id,
+            route_source,
+            messages,
+            portable_instruction_source: None,
+            max_output_tokens,
+            effort,
+            decision_retry: None,
+            retry_interrupted: true,
+            safe_blocked_resume: true,
+            route_plan: None,
+            held_submission: None,
+            wake_admission: None,
+            tool_dispatch: ToolDispatchMode::Enabled,
+            rewrite_pin: None,
+            seat_message: None,
+            operation: None,
+            route_registry: None,
+            use_seat_model_selection: false,
+            seat_model_admission: None,
         }))
         .await;
         self.inner.shell_tasks.finish_run(run).await;
@@ -384,6 +544,7 @@ impl Runtime {
             effort: None,
             decision_retry: None,
             retry_interrupted: false,
+            safe_blocked_resume: false,
             route_plan: None,
             held_submission: None,
             wake_admission: None,

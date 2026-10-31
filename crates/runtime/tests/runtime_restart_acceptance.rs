@@ -254,6 +254,39 @@ fn runtime_for_child(root: &Path, ids: &RestartIdentity, with_provider: bool) ->
     Runtime::new_with_tools(store, root.join("artifacts"), routes, providers, tools).unwrap()
 }
 
+async fn create_restart_work(runtime: &Runtime, ids: &RestartIdentity) {
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project: ids.project,
+            name: "F5b process restart acceptance".into(),
+            root: Some(std::env::temp_dir()),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project: ids.project,
+            seat: ids.owner,
+            name: "Worker".into(),
+            role: "worker".into(),
+        })
+        .await
+        .unwrap();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project: ids.project,
+            task: ids.task,
+            title: "settled effect before process kill".into(),
+            queue_item: QueueItemId::new(),
+            owner: ids.owner,
+        })
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn f5b_runtime_child_restart_entrypoint() {
     let Ok(mode) = env::var(CHILD_MODE) else {
@@ -266,26 +299,7 @@ async fn f5b_runtime_child_restart_entrypoint() {
 
     match mode.as_str() {
         "run-and-wait" => {
-            runtime
-                .submit(RuntimeCommand::CreateProject {
-                    command_id: CommandId::new(),
-                    project: ids.project,
-                    name: "F5b process restart acceptance".into(),
-                    root: Some(std::env::temp_dir()),
-                })
-                .await
-                .unwrap();
-            runtime
-                .submit(RuntimeCommand::CreateTask {
-                    command_id: CommandId::new(),
-                    project: ids.project,
-                    task: ids.task,
-                    title: "settled effect before process kill".into(),
-                    queue_item: QueueItemId::new(),
-                    owner: ids.owner,
-                })
-                .await
-                .unwrap();
+            create_restart_work(&runtime, &ids).await;
             let _generation = tokio::spawn({
                 let runtime = runtime.clone();
                 async move { runtime.submit(generate_command(&ids)).await }

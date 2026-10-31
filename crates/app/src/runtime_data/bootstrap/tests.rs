@@ -1052,6 +1052,62 @@ fn busy_read_keeps_the_original_selection_token() {
 }
 
 #[test]
+fn prompt_context_waits_for_temporary_read_capacity() {
+    let root = tempfile::tempdir().expect("isolated host directory");
+    let mut host = RuntimeHost::start_at(root.path().to_path_buf()).expect("runtime host starts");
+    let data = super::test_support::create_host_project(&host);
+    let seat = SeatId::new();
+
+    let pending_data = data.clone();
+    let test_data = data.clone();
+    let test_executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test executor starts");
+
+    test_executor.block_on(async move {
+        let guards: Vec<_> = (0..MAX_ACTIVE_READS)
+            .map(|_| match test_data.tracker.begin() {
+                ReadAdmission::Acquired(guard) => guard,
+                _ => panic!("read slot should be available"),
+            })
+            .collect();
+        test_data
+            .runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project: test_data.project(),
+                seat,
+                name: "Preview seat".into(),
+                role: "implementer".into(),
+            })
+            .await
+            .expect("preview seat is created");
+
+        let pending = tokio::spawn(async move { pending_data.load_prompt_context(seat).await });
+        tokio::task::yield_now().await;
+        assert!(
+            !pending.is_finished(),
+            "preview waits while read slots are full"
+        );
+        drop(guards);
+        let snapshot = tokio::time::timeout(Duration::from_secs(5), pending)
+            .await
+            .expect("preview resumes when a read slot opens")
+            .expect("preview task completes")
+            .expect("prompt context loads after capacity opens");
+        assert_ne!(
+            snapshot.layers,
+            [] as [hull_runtime::PromptContextLayer; 0],
+            "loaded prompt context includes at least one layer"
+        );
+    });
+
+    drop(data);
+    host.shutdown_and_join();
+}
+
+#[test]
 fn capacity_waiter_wakes_and_shutdown_closes_before_drain() {
     let tracker = Arc::new(ReadTracker::new());
     let mut guards: Vec<_> = (0..MAX_ACTIVE_READS)
