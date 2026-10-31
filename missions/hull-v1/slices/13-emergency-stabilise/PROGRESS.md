@@ -2,6 +2,10 @@
 
 Status: active. The five owner-priority items remain in progress until each has evidence in its PR. This slice is not accepted.
 
+## Lane 4: Backend size audit and trim
+
+- [x] Simplify the largest dedicated App Runtime-data adapter (`crates/app/src/runtime_data/bootstrap.rs`) by consolidating its four bounded read paths. Production code is 49 lines shorter. Busy/Closed admission, task/runtime errors, guard-through-join, and project-context readable fallback are unchanged. Strict App Clippy and 434 tests passed, 0 failed, 1 ignored; send and persistence code was not changed. This completes this adapter trim only, not the full Lane 4 audit.
+
 ## Lane 5: Footprint baseline
 
 - [x] Run the existing five-sample 1/5/20-seat matrix with raw observations. The 2026-10-31 run passed QA artifact and provenance review. Its active Runtime-facade path and idle production-CLI path are split, so it is scoped production-path evidence, not an accepted GOAL 13 baseline.

@@ -712,6 +712,26 @@ impl RuntimeHostData {
         .await
     }
 
+    async fn run_tracked_read<T, F>(&self, future: F) -> Result<T, ProjectLoadError>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, RuntimeError>> + Send + 'static,
+    {
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
+            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
+        };
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                future.await
+            })
+            .await
+            .map_err(map_join_error)?
+            .map_err(ProjectLoadError::from)
+    }
+
     async fn run_on_executor<T, F>(&self, future: F) -> Result<T, ProjectLoadError>
     where
         T: Send + 'static,
@@ -1049,27 +1069,12 @@ impl RuntimeProjectData {
     }
 
     pub async fn load_project(&self, selection: ProjectSelection) -> ProjectLoadOutcome {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => {
-                return ProjectLoadOutcome {
-                    selection,
-                    result: Err(ProjectLoadError::Busy),
-                };
-            }
-            ReadAdmission::Closed => {
-                return ProjectLoadOutcome {
-                    selection,
-                    result: Err(ProjectLoadError::ExecutorStopped),
-                };
-            }
-        };
         let base_runtime = self.runtime.clone();
         let contexts = self.project_contexts.clone();
         let project = selection.project();
-        let task = self.executor.spawn(async move {
-            let _guard = guard;
-            let runtime = match contexts.ensure(project).await {
+        let result = self
+            .run_tracked_read(async move {
+                let runtime = match contexts.ensure(project).await {
                 Ok(context) => {
                     if let Err(error) = context.runtime.ensure_default_project_lead(project).await {
                         tracing::warn!(%project, %error, "project lead is unavailable after opening project");
@@ -1080,15 +1085,12 @@ impl RuntimeProjectData {
                     tracing::warn!(%project, %error, "project agent context is unavailable; project remains readable but agent work is paused");
                     base_runtime
                 }
-            };
-            runtime
-                .seat_view_snapshot(project, PROJECT_SEAT_LIMIT)
-                .await
-        });
-        let result = task
-            .await
-            .map_err(map_join_error)
-            .and_then(|result| result.map_err(ProjectLoadError::from));
+                };
+                runtime
+                    .seat_view_snapshot(project, PROJECT_SEAT_LIMIT)
+                    .await
+            })
+            .await;
         ProjectLoadOutcome { selection, result }
     }
 }
@@ -1112,30 +1114,10 @@ impl RuntimeHostData {
         reason = "Consumed by the projects-first sidebar integration"
     )]
     pub async fn load_projects(&self, offset: usize, limit: usize) -> ProjectListLoadOutcome {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => {
-                return ProjectListLoadOutcome {
-                    offset,
-                    result: Err(ProjectLoadError::Busy),
-                };
-            }
-            ReadAdmission::Closed => {
-                return ProjectListLoadOutcome {
-                    offset,
-                    result: Err(ProjectLoadError::ExecutorStopped),
-                };
-            }
-        };
         let runtime = self.runtime.clone();
-        let task = self.executor.spawn(async move {
-            let _guard = guard;
-            runtime.list_projects(offset, limit).await
-        });
-        let result = task
-            .await
-            .map_err(map_join_error)
-            .and_then(|result| result.map_err(ProjectLoadError::from));
+        let result = self
+            .run_tracked_read(async move { runtime.list_projects(offset, limit).await })
+            .await;
         ProjectListLoadOutcome { offset, result }
     }
 
@@ -1144,30 +1126,10 @@ impl RuntimeHostData {
         offset: usize,
         limit: usize,
     ) -> ProjectListSnapshotLoadOutcome {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => {
-                return ProjectListSnapshotLoadOutcome {
-                    offset,
-                    result: Err(ProjectLoadError::Busy),
-                };
-            }
-            ReadAdmission::Closed => {
-                return ProjectListSnapshotLoadOutcome {
-                    offset,
-                    result: Err(ProjectLoadError::ExecutorStopped),
-                };
-            }
-        };
         let runtime = self.runtime.clone();
-        let task = self.executor.spawn(async move {
-            let _guard = guard;
-            runtime.project_list_snapshot(offset, limit).await
-        });
-        let result = task
-            .await
-            .map_err(map_join_error)
-            .and_then(|result| result.map_err(ProjectLoadError::from));
+        let result = self
+            .run_tracked_read(async move { runtime.project_list_snapshot(offset, limit).await })
+            .await;
         ProjectListSnapshotLoadOutcome { offset, result }
     }
 
@@ -1234,20 +1196,9 @@ impl RuntimeHostData {
     pub async fn provider_usage_snapshot(
         &self,
     ) -> Result<Vec<ProviderUsageSnapshot>, ProjectLoadError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
-        };
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime.provider_usage_snapshot()
-            })
+        self.run_tracked_read(async move { runtime.provider_usage_snapshot() })
             .await
-            .map_err(map_join_error)?
-            .map_err(ProjectLoadError::from)
     }
 
     #[allow(
