@@ -390,10 +390,7 @@ impl Runtime {
                 let registration =
                     ToolRegistration::mcp(project, session.clone(), revision.clone(), schema);
                 let name = registration.schema().name.clone();
-                let replaces_builtin_web_tool = matches!(name.as_str(), "web_search" | "web_fetch")
-                    && tools.get(&name).is_some_and(|existing| !existing.is_mcp());
-                if self.inner.tools.contains_key(&(None, name.clone()))
-                    || (tools.contains_key(&name) && !replaces_builtin_web_tool)
+                if self.inner.tools.contains_key(&(None, name.clone())) || tools.contains_key(&name)
                 {
                     let _ = session.close().await;
                     let _ = crate::close_mcp_sessions(&sessions).await;
