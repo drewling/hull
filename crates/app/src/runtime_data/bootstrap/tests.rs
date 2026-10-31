@@ -1077,11 +1077,16 @@ fn capacity_waiter_wakes_and_shutdown_closes_before_drain() {
         let guard = tracker
             .begin_cancellable_operation(cancellation.clone())
             .expect("host send is admitted before shutdown");
+        let second_cancellation = CancellationToken::new();
+        let second_guard = tracker
+            .begin_cancellable_operation(second_cancellation.clone())
+            .expect("second host send is admitted before shutdown");
         let closing_tracker = tracker.clone();
         let closer = tokio::spawn(async move { closing_tracker.close_and_drain().await });
         tokio::task::yield_now().await;
         assert!(matches!(tracker.begin(), ReadAdmission::Closed));
         assert!(cancellation.is_cancelled());
+        assert!(second_cancellation.is_cancelled());
         assert!(
             tracker
                 .begin_cancellable_operation(CancellationToken::new())
@@ -1089,13 +1094,15 @@ fn capacity_waiter_wakes_and_shutdown_closes_before_drain() {
         );
         assert!(!closer.is_finished());
         drop(guard);
+        drop(second_guard);
         drop(guards);
         closer.await.expect("shutdown drain completes");
         assert!(
             tracker
-                .cancellable
+                .reads
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .cancellable
                 .is_empty()
         );
     });
