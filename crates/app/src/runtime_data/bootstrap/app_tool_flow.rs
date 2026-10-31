@@ -83,22 +83,21 @@ impl Provider for AppToolFlowProvider {
                             }),
                         ),
                         ("project.read_file", json!({"path": "src/main.rs"})),
-                        (
-                            "web_search",
-                            json!({"query": "shared host test", "max_results": 1}),
-                        ),
                     ],
                 ),
                 1 => tool_events(
                     turn,
-                    vec![(
-                        "project.edit",
-                        json!({
-                            "path": "src/main.rs",
-                            "old_string": "BEFORE",
-                            "new_string": "AFTER"
-                        }),
-                    )],
+                    vec![
+                        (
+                            "project.edit",
+                            json!({
+                                "path": "src/main.rs",
+                                "old_string": "BEFORE",
+                                "new_string": "AFTER"
+                            }),
+                        ),
+                        ("web_search", json!({"query": "legacy call"})),
+                    ],
                 ),
                 2 => tool_events(
                     turn,
@@ -178,16 +177,14 @@ fn tool_events(
     clippy::too_many_lines,
     reason = "One acceptance scenario connects app dispatch, shared tool execution, transcript, and saved projection."
 )]
-async fn app_dispatched_seat_uses_shared_web_search_and_project_tools() {
+async fn app_dispatched_seat_uses_shared_project_tools() {
     let temp = tempfile::tempdir().unwrap();
     let project_root = temp.path().join("project");
     let data_dir = temp.path().join("data");
     fs::create_dir_all(project_root.join("src")).unwrap();
     fs::create_dir_all(&data_dir).unwrap();
+    fs::write(data_dir.join("web-search.json"), br#"{"providers":[]}"#).unwrap();
     fs::write(project_root.join("src/main.rs"), "fn main() { BEFORE }\n").unwrap();
-    // An empty host-owned provider list exercises dispatch without credentials or HTTP.
-    fs::write(data_dir.join("web-search.json"), r#"{"providers":[]}"#).unwrap();
-
     let project = ProjectId::new();
     let candidate_seat = SeatId::new();
     let route_id = RouteId::from("app-tool-flow-route");
@@ -311,12 +308,13 @@ async fn app_dispatched_seat_uses_shared_web_search_and_project_tools() {
     for required in [
         "todo",
         "project.read_file",
-        "web_search",
         "project.edit",
         "project.grep",
         "project.glob",
         "project.list_dir",
         "shell",
+        "web_search",
+        "web_fetch",
     ] {
         assert!(
             offered.iter().any(|name| name == required),
@@ -357,47 +355,34 @@ async fn app_dispatched_seat_uses_shared_web_search_and_project_tools() {
         .transcript_content_page(project, started.run, None, 50, 64 * 1024)
         .await
         .unwrap();
-    let web_search_call_id = transcript
+    let search_call_id = transcript
         .blocks
         .iter()
         .flat_map(|block| block.message.content())
         .find_map(|content| match content {
-            ContentBlock::ToolCall(call)
-                if call.name() == "web_search"
-                    && call.arguments()["query"] == "shared host test" =>
-            {
-                Some(call.id())
-            }
+            ContentBlock::ToolCall(call) if call.name() == "web_search" => Some(call.id()),
             _ => None,
         })
-        .expect("transcript contains the web_search invocation");
-    let web_search_result = transcript
+        .expect("web search call remains in the transcript");
+    let search_result = transcript
         .blocks
         .iter()
         .flat_map(|block| block.message.content())
         .find_map(|content| match content {
-            ContentBlock::ToolResult(result) if result.call_id() == web_search_call_id => {
-                Some(result)
-            }
+            ContentBlock::ToolResult(result) if result.call_id() == search_call_id => Some(result),
             _ => None,
         })
-        .expect("transcript persists a result for the web_search invocation");
-    let ToolOutcome::Success { content } = web_search_result.outcome() else {
-        panic!(
-            "unexpected web_search outcome: {:?}",
-            web_search_result.outcome()
-        );
-    };
-    let search_result = content
-        .iter()
-        .find_map(|block| match block {
-            ContentBlock::Text { text } => serde_json::from_str::<serde_json::Value>(text).ok(),
+        .expect("web search call gets a durable result");
+    let search_output = match search_result.outcome() {
+        ToolOutcome::Success { content } => content.iter().find_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
             _ => None,
-        })
-        .expect("web_search result contains structured JSON");
-    assert_eq!(search_result["query"], "shared host test");
-    assert_eq!(search_result["status"], "unavailable");
-
+        }),
+        _ => None,
+    }
+    .expect("empty provider configuration returns a structured search result");
+    let search_output: Value = serde_json::from_str(search_output).unwrap();
+    assert_eq!(search_output["status"], "unavailable");
     let transcript_dump = format!("{:?}", transcript.blocks);
     for expected in [
         "todo",

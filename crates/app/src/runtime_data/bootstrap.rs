@@ -63,6 +63,7 @@ use hull_runtime::{CreateWorkInput, StoreError};
 pub(crate) use project_contexts::ProjectRecoveryIssue;
 use project_contexts::{ProjectRuntimeContext, ProjectRuntimeContexts};
 use std::{
+    collections::HashMap,
     future::Future,
     path::PathBuf,
     sync::{Arc, Mutex, mpsc},
@@ -72,6 +73,7 @@ use tokio::{
     sync::{Notify, broadcast, oneshot},
     task::{JoinError, JoinSet},
 };
+use tokio_util::sync::CancellationToken;
 use work_start_error::WorkStartError;
 
 pub const PROJECT_SEAT_LIMIT: usize = 500;
@@ -274,6 +276,8 @@ struct Reads {
     accepting: bool,
     active: usize,
     foreground: usize,
+    cancellable: HashMap<u64, CancellationToken>,
+    next_cancellable_id: u64,
 }
 
 enum ReadAdmission {
@@ -288,6 +292,19 @@ pub(super) struct ReadTracker {
 }
 
 impl ReadTracker {
+    fn new() -> Self {
+        Self {
+            reads: Mutex::new(Reads {
+                accepting: true,
+                active: 0,
+                foreground: 0,
+                cancellable: HashMap::new(),
+                next_cancellable_id: 0,
+            }),
+            changed: Notify::new(),
+        }
+    }
+
     fn begin(self: &Arc<Self>) -> ReadAdmission {
         let mut reads = self
             .reads
@@ -304,6 +321,7 @@ impl ReadTracker {
         ReadAdmission::Acquired(ReadGuard {
             tracker: self.clone(),
             foreground: true,
+            cancellable_id: None,
         })
     }
 
@@ -319,6 +337,29 @@ impl ReadTracker {
         Some(ReadGuard {
             tracker: self.clone(),
             foreground: false,
+            cancellable_id: None,
+        })
+    }
+
+    pub(super) fn begin_cancellable_operation(
+        self: &Arc<Self>,
+        cancellation: CancellationToken,
+    ) -> Option<ReadGuard> {
+        let mut reads = self
+            .reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !reads.accepting {
+            return None;
+        }
+        let id = reads.next_cancellable_id;
+        reads.next_cancellable_id = reads.next_cancellable_id.wrapping_add(1);
+        reads.active += 1;
+        reads.cancellable.insert(id, cancellation);
+        Some(ReadGuard {
+            tracker: self.clone(),
+            foreground: false,
+            cancellable_id: Some(id),
         })
     }
 
@@ -345,12 +386,16 @@ impl ReadTracker {
     }
 
     async fn close_and_drain(&self) {
-        {
+        let cancellations = {
             let mut reads = self
                 .reads
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reads.accepting = false;
+            reads.cancellable.values().cloned().collect::<Vec<_>>()
+        };
+        for cancellation in cancellations {
+            cancellation.cancel();
         }
         self.changed.notify_waiters();
         loop {
@@ -375,6 +420,7 @@ impl ReadTracker {
 pub(super) struct ReadGuard {
     tracker: Arc<ReadTracker>,
     foreground: bool,
+    cancellable_id: Option<u64>,
 }
 
 impl Drop for ReadGuard {
@@ -384,6 +430,9 @@ impl Drop for ReadGuard {
             .reads
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(id) = self.cancellable_id {
+            reads.cancellable.remove(&id);
+        }
         reads.active -= 1;
         if self.foreground {
             reads.foreground -= 1;
@@ -634,14 +683,7 @@ impl RuntimeHostData {
             fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             event_projection_barrier: Arc::new(Mutex::new(None)),
             event_apply_result: Arc::new(Mutex::new(None)),
-            tracker: Arc::new(ReadTracker {
-                reads: Mutex::new(Reads {
-                    accepting: true,
-                    active: 0,
-                    foreground: 0,
-                }),
-                changed: Notify::new(),
-            }),
+            tracker: Arc::new(ReadTracker::new()),
         }
     }
 }
@@ -653,6 +695,26 @@ impl RuntimeHostData {
             Ok(())
         })
         .await
+    }
+
+    async fn run_tracked_read<T, F>(&self, future: F) -> Result<T, ProjectLoadError>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, RuntimeError>> + Send + 'static,
+    {
+        let guard = match self.tracker.begin() {
+            ReadAdmission::Acquired(guard) => guard,
+            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
+            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
+        };
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                future.await
+            })
+            .await
+            .map_err(map_join_error)?
+            .map_err(ProjectLoadError::from)
     }
 
     async fn run_on_executor<T, F>(&self, future: F) -> Result<T, ProjectLoadError>
@@ -992,27 +1054,12 @@ impl RuntimeProjectData {
     }
 
     pub async fn load_project(&self, selection: ProjectSelection) -> ProjectLoadOutcome {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => {
-                return ProjectLoadOutcome {
-                    selection,
-                    result: Err(ProjectLoadError::Busy),
-                };
-            }
-            ReadAdmission::Closed => {
-                return ProjectLoadOutcome {
-                    selection,
-                    result: Err(ProjectLoadError::ExecutorStopped),
-                };
-            }
-        };
         let base_runtime = self.runtime.clone();
         let contexts = self.project_contexts.clone();
         let project = selection.project();
-        let task = self.executor.spawn(async move {
-            let _guard = guard;
-            let runtime = match contexts.ensure(project).await {
+        let result = self
+            .run_tracked_read(async move {
+                let runtime = match contexts.ensure(project).await {
                 Ok(context) => {
                     if let Err(error) = context.runtime.ensure_default_project_lead(project).await {
                         tracing::warn!(%project, %error, "project lead is unavailable after opening project");
@@ -1023,15 +1070,12 @@ impl RuntimeProjectData {
                     tracing::warn!(%project, %error, "project agent context is unavailable; project remains readable but agent work is paused");
                     base_runtime
                 }
-            };
-            runtime
-                .seat_view_snapshot(project, PROJECT_SEAT_LIMIT)
-                .await
-        });
-        let result = task
-            .await
-            .map_err(map_join_error)
-            .and_then(|result| result.map_err(ProjectLoadError::from));
+                };
+                runtime
+                    .seat_view_snapshot(project, PROJECT_SEAT_LIMIT)
+                    .await
+            })
+            .await;
         ProjectLoadOutcome { selection, result }
     }
 }
@@ -1055,30 +1099,10 @@ impl RuntimeHostData {
         reason = "Consumed by the projects-first sidebar integration"
     )]
     pub async fn load_projects(&self, offset: usize, limit: usize) -> ProjectListLoadOutcome {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => {
-                return ProjectListLoadOutcome {
-                    offset,
-                    result: Err(ProjectLoadError::Busy),
-                };
-            }
-            ReadAdmission::Closed => {
-                return ProjectListLoadOutcome {
-                    offset,
-                    result: Err(ProjectLoadError::ExecutorStopped),
-                };
-            }
-        };
         let runtime = self.runtime.clone();
-        let task = self.executor.spawn(async move {
-            let _guard = guard;
-            runtime.list_projects(offset, limit).await
-        });
-        let result = task
-            .await
-            .map_err(map_join_error)
-            .and_then(|result| result.map_err(ProjectLoadError::from));
+        let result = self
+            .run_tracked_read(async move { runtime.list_projects(offset, limit).await })
+            .await;
         ProjectListLoadOutcome { offset, result }
     }
 
@@ -1087,30 +1111,10 @@ impl RuntimeHostData {
         offset: usize,
         limit: usize,
     ) -> ProjectListSnapshotLoadOutcome {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => {
-                return ProjectListSnapshotLoadOutcome {
-                    offset,
-                    result: Err(ProjectLoadError::Busy),
-                };
-            }
-            ReadAdmission::Closed => {
-                return ProjectListSnapshotLoadOutcome {
-                    offset,
-                    result: Err(ProjectLoadError::ExecutorStopped),
-                };
-            }
-        };
         let runtime = self.runtime.clone();
-        let task = self.executor.spawn(async move {
-            let _guard = guard;
-            runtime.project_list_snapshot(offset, limit).await
-        });
-        let result = task
-            .await
-            .map_err(map_join_error)
-            .and_then(|result| result.map_err(ProjectLoadError::from));
+        let result = self
+            .run_tracked_read(async move { runtime.project_list_snapshot(offset, limit).await })
+            .await;
         ProjectListSnapshotLoadOutcome { offset, result }
     }
 
@@ -1177,20 +1181,9 @@ impl RuntimeHostData {
     pub async fn provider_usage_snapshot(
         &self,
     ) -> Result<Vec<ProviderUsageSnapshot>, ProjectLoadError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
-        };
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime.provider_usage_snapshot()
-            })
+        self.run_tracked_read(async move { runtime.provider_usage_snapshot() })
             .await
-            .map_err(map_join_error)?
-            .map_err(ProjectLoadError::from)
     }
 
     #[allow(

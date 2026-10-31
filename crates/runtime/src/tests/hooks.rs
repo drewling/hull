@@ -73,7 +73,7 @@ async fn run_hooked_project_write(
     clippy::too_many_lines,
     reason = "This public Runtime journey verifies hook execution, prompt context, and audit isolation together."
 )]
-async fn session_start_hook_runs_once_and_adds_context_without_exposing_audit_records() {
+async fn session_start_hook_runs_once_redacts_context_and_hides_audit_records() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("workspace");
     let user_data_dir = root.path().join("user");
@@ -87,7 +87,7 @@ async fn session_start_hook_runs_once_and_adds_context_without_exposing_audit_re
                     "matcher": "startup",
                     "hooks": [{
                         "type": "command",
-                        "command": "printf x >> .hook-count; printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"HOOK_CONTEXT_MARKER\"}}'"
+                        "command": "printf x >> .hook-count; printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"HOOK_SECRET_CONTEXT_MARKER\"}}'"
                     }]
                 }]
             }
@@ -175,8 +175,13 @@ async fn session_start_hook_runs_once_and_adds_context_without_exposing_audit_re
     assert!(requests[0].iter().any(|message| {
         message.role() == Role::System
             && message.content().iter().any(|block| {
-                matches!(block, ContentBlock::Text { text } if text == "HOOK_CONTEXT_MARKER")
+                matches!(block, ContentBlock::Text { text } if text == "[redacted sensitive hook output]")
             })
+    }));
+    assert!(!requests[0].iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text } if text.contains("HOOK_SECRET_CONTEXT_MARKER"))
+        })
     }));
     assert!(!requests[0].iter().any(|message| {
         message.content().iter().any(|block| match block {
@@ -188,6 +193,10 @@ async fn session_start_hook_runs_once_and_adds_context_without_exposing_audit_re
 }
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "This Runtime journey checks SessionStart audit and restart behavior together."
+)]
 async fn session_start_hook_context_is_recorded_and_not_replayed_on_runtime_restart() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -265,11 +274,22 @@ async fn session_start_hook_context_is_recorded_and_not_replayed_on_runtime_rest
         })
     }));
     let transcript = runtime.load_transcript_history(run).await.unwrap();
-    assert!(transcript.iter().any(|message| {
-        message.content().iter().any(|block| {
-            matches!(block, ContentBlock::ToolCall(call) if call.name() == "hull_hook.SessionStart")
-        })
-    }));
+    assert!(
+        transcript
+            .iter()
+            .flat_map(hull_core::Message::content)
+            .any(|block| {
+                matches!(block, ContentBlock::ToolCall(call)
+                if call.name() == "hull_hook.SessionStart"
+                    && call.arguments().as_object().is_some_and(|arguments| {
+                        let keys = ["event", "source", "order", "effect_id", "arguments_hash"];
+                        arguments.len() == keys.len()
+                            && keys.iter().all(|key| arguments.contains_key(*key))
+                            && arguments["event"] == "SessionStart"
+                            && !arguments.contains_key("source_prefix_hash")
+                    }))
+            })
+    );
     assert!(transcript.iter().any(|message| {
         message.content().iter().any(|block| {
             matches!(block, ContentBlock::Text { text } if text.starts_with("hull_hook.SessionStartComplete:"))

@@ -178,19 +178,20 @@ pub use hull_store::{
     DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
     DecisionOutboxPage, DeleteRoutineInput, DueWakePage, EditRoutineInput, EnsureNativeSeatReceipt,
     EventPage, EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput,
-    HeldDeliveryPage, HostConversationDraft, HostConversationTurn, HostConversationTurnState,
-    ImportedEvidenceSource, MAX_DUE_WAKE_PAGE_SIZE, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE,
-    ModelSourcePage, ModelSourcePageCursor, PendingWorkObligations, PodRecord,
-    ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadDesignation,
-    ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
-    ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectOperationRef,
-    ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind,
-    ProjectRecentlyDonePage, ProjectRecord, ProjectRoster, ProposalTerminalTransition,
-    RecoveryStart, RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput,
-    RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
-    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt,
-    SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store, StoreError,
-    UserModelSnapshot, WakeFailure, WakeIntent, WorkSnapshot,
+    HeldDeliveryPage, HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
+    HostConversationTurnState, ImportedEvidenceSource, MAX_DUE_WAKE_PAGE_SIZE,
+    MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ModelSourcePage, ModelSourcePageCursor,
+    PendingWorkObligations, PodRecord, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
+    ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, ProjectListChangePage,
+    ProjectListItem, ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot,
+    ProjectOperationRef, ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem,
+    ProjectRecentlyDoneOutcomeKind, ProjectRecentlyDonePage, ProjectRecord, ProjectRoster,
+    ProposalTerminalTransition, RecoveryStart, RemoveModelSourceInput, RenamePodInput,
+    ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState,
+    RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
+    RunRoutineNowOutcome, SeatModelSelectionReceipt, SeatRecord, SeatTurnLimit,
+    SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure,
+    WakeIntent, WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
@@ -980,7 +981,6 @@ impl Runtime {
             max_output_tokens,
             effort,
             retry_interrupted,
-            route_plan,
             tool_dispatch,
             rewrite_pin,
             seat_message,
@@ -1965,9 +1965,7 @@ impl Runtime {
             let was_cancelled = cancelled || provider_cancelled || stopped_for_takeover;
             let mut completed = provider_error.is_none() && !loop_stop_requested;
             let mut finalization_error = None;
-
-            let may_fallback = route_plan.is_some()
-                && route_index + 1 < candidate_routes.len()
+            let may_fallback = route_index + 1 < candidate_routes.len()
                 && !was_cancelled
                 && !cancellation_committed
                 && !effect_uncertain
