@@ -93,6 +93,7 @@ async fn wait_for_preview_phase(phase: &str, wait: impl Future<Output = ()>) {
     }
 }
 
+// The GPUI test simulates Return as a newline; send_message trims it before dispatch.
 #[gpui::test]
 async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure(
     test_cx: &mut gpui::TestAppContext,
@@ -136,7 +137,10 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
     .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        assert_eq!(view.read(cx).editor.read(cx).value(), "Keep my unsent draft");
+        assert_eq!(
+            view.read(cx).editor.read(cx).value(),
+            "Keep my unsent draft"
+        );
         assert!(!view.read(cx).composer_sending);
         assert_truncated_preview(panel.read(cx), window);
     });
@@ -146,7 +150,6 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
         assert_eq!(panel.selected, Some(1));
         assert_eq!(panel.expanded, Some(1));
     });
-    // Invalid UTF-8 is a real source read failure, not an injected UI state.
     std::fs::write(&instructions, [0xff]).unwrap();
     window.update(|_, cx| panel.update(cx, ContextInspector::load));
     wait_for_preview_phase(
@@ -174,9 +177,11 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
     window.update(|window, cx| {
         assert!(!view.read(cx).context_open);
         assert!(view.read(cx).editor.focus_handle(cx).is_focused(window));
-        assert_eq!(view.read(cx).editor.read(cx).value(), "Keep my unsent draft");
+        assert_eq!(
+            view.read(cx).editor.read(cx).value(),
+            "Keep my unsent draft"
+        );
     });
-    // The local command must remain usable with no configured provider route.
     window.simulate_keystrokes("cmd-a backspace");
     for character in "/context".chars() {
         window.simulate_input(&character.to_string());
@@ -188,7 +193,6 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
     )
     .await;
     window.update(|_, cx| {
-        // GPUI simulates Return as a trailing newline; send_message trims it before dispatch.
         assert_eq!(view.read(cx).editor.read(cx).value(), "/context\n");
         assert!(!view.read(cx).composer_sending);
     });
