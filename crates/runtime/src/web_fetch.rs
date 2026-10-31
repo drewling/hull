@@ -18,6 +18,7 @@ mod target;
 use target::{TargetError, TargetScope};
 
 const MAX_URL_BYTES: usize = 4096;
+const MAX_DNS_ERROR_MESSAGE_BYTES: usize = 512;
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 80 * 1024;
 const MAX_HTML_NESTING_DEPTH: usize = 200;
@@ -81,7 +82,7 @@ impl AddressResolver for SystemResolver {
             lookup_host((host, port))
                 .await
                 .map(Iterator::collect::<Vec<_>>)
-                .map_err(|_| FetchFailure::resolve_failed())
+                .map_err(|_| FetchFailure::resolve_failed(url))
         })
     }
 }
@@ -531,7 +532,7 @@ async fn resolve_checked(
 ) -> Result<Vec<SocketAddr>, FetchFailure> {
     let addresses = resolver.resolve(url).await?;
     if addresses.is_empty() {
-        return Err(map_target_error(TargetError::EmptyResolution));
+        return Err(FetchFailure::resolve_failed(url));
     }
     Ok(addresses)
 }
@@ -597,6 +598,11 @@ fn truncate_utf8(value: &str, max_bytes: usize) -> (String, bool) {
         end -= 1;
     }
     (value[..end].to_owned(), true)
+}
+
+fn resolution_error_message(origin: &str) -> String {
+    let message = format!("The target address could not be resolved for {origin}.");
+    truncate_utf8(&message, MAX_DNS_ERROR_MESSAGE_BYTES).0
 }
 
 fn is_redirect(status: reqwest::StatusCode) -> bool {
@@ -671,10 +677,13 @@ impl FetchFailure {
             message: "The requested URL is invalid.".to_owned(),
         }
     }
-    fn resolve_failed() -> Self {
+    fn resolve_failed(url: &Url) -> Self {
+        // The origin is enough to identify a DNS target. Do not include the path,
+        // query, or fragment, which may carry user-supplied secrets.
+        let origin = url.origin().ascii_serialization();
         Self {
             code: "address_unavailable",
-            message: "The target address could not be resolved.".to_owned(),
+            message: resolution_error_message(&origin),
         }
     }
     fn request_failed() -> Self {
@@ -765,6 +774,18 @@ mod tests {
         urls: Mutex<Vec<String>>,
     }
 
+    struct FailingResolver;
+
+    impl AddressResolver for FailingResolver {
+        fn resolve<'a>(
+            &'a self,
+            url: &'a Url,
+        ) -> Pin<Box<dyn Future<Output = Result<Vec<SocketAddr>, FetchFailure>> + Send + 'a>>
+        {
+            Box::pin(async move { Err(FetchFailure::resolve_failed(url)) })
+        }
+    }
+
     impl AddressResolver for RecordingResolver {
         fn resolve<'a>(
             &'a self,
@@ -798,6 +819,39 @@ mod tests {
         assert_eq!(
             redact_url(&bare_secret),
             "https://example.test/page?REDACTED"
+        );
+    }
+
+    #[tokio::test]
+    async fn dns_resolution_errors_include_bounded_redacted_origin_context() {
+        let path = "private-path-segment".repeat(90);
+        let token = "secret-query-value".repeat(90);
+        let url = Url::parse(&format!("https://example.test/{path}?token={token}")).unwrap();
+        let cancellation = CancellationToken::new();
+
+        let resolver_error = super::fetch(&url, &FailingResolver, &cancellation)
+            .await
+            .unwrap_err();
+        let empty_result = RecordingResolver {
+            answers: vec![vec![]],
+            urls: Mutex::new(Vec::new()),
+        };
+        let empty_error = super::fetch(&url, &empty_result, &cancellation)
+            .await
+            .unwrap_err();
+
+        for error in [resolver_error, empty_error] {
+            assert_eq!(error.code, "address_unavailable");
+            assert!(error.message.contains("https://example.test"));
+            assert!(!error.message.contains(&path));
+            assert!(!error.message.contains(&token));
+            assert!(!error.message.contains("token"));
+            assert!(error.message.len() <= super::MAX_DNS_ERROR_MESSAGE_BYTES);
+        }
+        let oversized_origin = "a".repeat(super::MAX_DNS_ERROR_MESSAGE_BYTES * 2);
+        assert_eq!(
+            super::resolution_error_message(&oversized_origin).len(),
+            super::MAX_DNS_ERROR_MESSAGE_BYTES
         );
     }
 
