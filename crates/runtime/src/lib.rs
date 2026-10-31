@@ -24,7 +24,6 @@ mod hook_runtime;
 mod hooks;
 pub mod host_config;
 mod host_conversation;
-mod legacy_web_tools;
 pub mod lifecycle;
 mod loop_stop;
 mod loop_stop_retry;
@@ -87,6 +86,8 @@ mod user_model;
 #[cfg(target_os = "macos")]
 mod voice;
 pub mod voice_model_install;
+mod web_fetch;
+mod web_search;
 mod workflows;
 pub use auto_seat::eligible_seat_ids;
 pub use context_compaction::ContextCheckpointReference;
@@ -177,19 +178,20 @@ pub use hull_store::{
     DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
     DecisionOutboxPage, DeleteRoutineInput, DueWakePage, EditRoutineInput, EnsureNativeSeatReceipt,
     EventPage, EvidenceEpisodePage, EvidencePageCursor, HeldDeliveryCursor, HeldDeliveryInput,
-    HeldDeliveryPage, HostConversationDraft, HostConversationTurn, HostConversationTurnState,
-    ImportedEvidenceSource, MAX_DUE_WAKE_PAGE_SIZE, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE,
-    ModelSourcePage, ModelSourcePageCursor, PendingWorkObligations, PodRecord,
-    ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectLeadDesignation,
-    ProjectLeadProvision, ProjectLeadState, ProjectListChangePage, ProjectListItem,
-    ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot, ProjectOperationRef,
-    ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind,
-    ProjectRecentlyDonePage, ProjectRecord, ProjectRoster, ProposalTerminalTransition,
-    RecoveryStart, RemoveModelSourceInput, RenamePodInput, ReplaceSeatTodoPlanInput,
-    RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
-    RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome, SeatModelSelectionReceipt,
-    SeatRecord, SeatTurnLimit, SetRoutinePausedInput, SetSeatPodInput, Store, StoreError,
-    UserModelSnapshot, WakeFailure, WakeIntent, WorkSnapshot,
+    HeldDeliveryPage, HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
+    HostConversationTurnState, ImportedEvidenceSource, MAX_DUE_WAKE_PAGE_SIZE,
+    MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, ModelSourcePage, ModelSourcePageCursor,
+    PendingWorkObligations, PodRecord, ProjectActiveWorkCandidate, ProjectActiveWorkPage,
+    ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, ProjectListChangePage,
+    ProjectListItem, ProjectListPage, ProjectListSnapshot, ProjectMissionSnapshot,
+    ProjectOperationRef, ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem,
+    ProjectRecentlyDoneOutcomeKind, ProjectRecentlyDonePage, ProjectRecord, ProjectRoster,
+    ProposalTerminalTransition, RecoveryStart, RemoveModelSourceInput, RenamePodInput,
+    ReplaceSeatTodoPlanInput, RetireHeldDeliveryInput, RoutineLastRun, RoutineLastRunState,
+    RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
+    RunRoutineNowOutcome, SeatModelSelectionReceipt, SeatRecord, SeatTurnLimit,
+    SetRoutinePausedInput, SetSeatPodInput, Store, StoreError, UserModelSnapshot, WakeFailure,
+    WakeIntent, WorkSnapshot,
 };
 pub use lifecycle::{WakeBackoffPolicy, WakeRetryDecision, decide_wake_retry};
 pub use manual_compaction::CompactContextInput;
@@ -979,7 +981,6 @@ impl Runtime {
             max_output_tokens,
             effort,
             retry_interrupted,
-            route_plan,
             tool_dispatch,
             rewrite_pin,
             seat_message,
@@ -1092,13 +1093,6 @@ impl Runtime {
             }
         }
 
-        let unresolved_legacy_calls = if retry_interrupted {
-            legacy_web_tools::unresolved_calls(&transcript_history)
-        } else {
-            Vec::new()
-        };
-        let recovered_legacy_calls = !unresolved_legacy_calls.is_empty();
-
         // This guard belongs to the user message, not an individual provider route. Keep it
         // outside the candidate loop so route fallback cannot reset repeated-failure counts.
         let mut tool_failure_loop = tool_failure_loop::ToolFailureLoop::default();
@@ -1174,9 +1168,6 @@ impl Runtime {
             }
             tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
             let mut conversation = prompt_messages.clone();
-            if let Some(notice) = legacy_web_tools::uncertain_notice(&unresolved_legacy_calls) {
-                conversation.push(notice);
-            }
             conversation.extend(messages.iter().cloned());
             let hook_call_ids = hook_runtime::hook_audit_call_ids(&transcript_history);
             let projected_transcript =
@@ -1184,10 +1175,6 @@ impl Runtime {
                     .into_iter()
                     .filter(|message| !hook_runtime::is_hook_audit_message(message, &hook_call_ids))
                     .collect::<Vec<_>>();
-            let projected_transcript = legacy_web_tools::without_unresolved_calls(
-                &projected_transcript,
-                &unresolved_legacy_calls,
-            );
             conversation.extend(projected_transcript.iter().cloned());
             let mut transcript_sequence = prior_transcript_sequence;
             let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
@@ -1213,7 +1200,7 @@ impl Runtime {
             let mut context_window_retry_original = None;
             let mut retry_call_kind = None;
             let mut generation_activity_started = false;
-            let mut committed_turn = recovered_legacy_calls;
+            let mut committed_turn = false;
             let mut stop_continuation_used = false;
             let mut stopped_for_takeover = false;
             let mut todo_nudge_sent = false;
@@ -1978,9 +1965,7 @@ impl Runtime {
             let was_cancelled = cancelled || provider_cancelled || stopped_for_takeover;
             let mut completed = provider_error.is_none() && !loop_stop_requested;
             let mut finalization_error = None;
-
-            let may_fallback = route_plan.is_some()
-                && route_index + 1 < candidate_routes.len()
+            let may_fallback = route_index + 1 < candidate_routes.len()
                 && !was_cancelled
                 && !cancellation_committed
                 && !effect_uncertain

@@ -1,5 +1,5 @@
 use super::{
-    Arc, HostProviderRouteSettings, Mutex, Notify, PathBuf, ProjectId, ReadTracker, Reads, Runtime,
+    Arc, HostProviderRouteSettings, Mutex, PathBuf, ProjectId, ReadTracker, Runtime,
     RuntimeHostData, RuntimeProjectData, mpsc, oneshot, open_project_free_host_runtime,
 };
 use super::{ProjectRecoveryIssue, ProjectRuntimeContexts};
@@ -72,6 +72,7 @@ impl RuntimeHost {
         let host_root = root.clone();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (stop_tx, stop_rx) = oneshot::channel();
+        let (wake_stop_tx, wake_stop_rx) = oneshot::channel();
         let driver = thread::Builder::new()
             .name("hull-runtime".to_owned())
             .spawn(move || {
@@ -96,14 +97,7 @@ impl RuntimeHost {
                         return;
                     }
                 };
-                let tracker = Arc::new(ReadTracker {
-                    reads: Mutex::new(Reads {
-                        accepting: true,
-                        active: 0,
-                        foreground: 0,
-                    }),
-                    changed: Notify::new(),
-                });
+                let tracker = Arc::new(ReadTracker::new());
                 let wake_routes = route_settings.clone();
                 let project_contexts = Arc::new(ProjectRuntimeContexts::new(
                     root.clone(),
@@ -138,20 +132,19 @@ impl RuntimeHost {
                 let wake_consumer = tokio.spawn(super::wake_consumer::run(
                     project_contexts.clone(),
                     format!("hull-app-{}-{}", std::process::id(), Uuid::new_v4()),
-                    stop_rx,
+                    wake_stop_rx,
                 ));
                 if ready_tx.send(Ok((data, selected_project))).is_err() {
                     tokio.block_on(async {
+                        tracker.close_and_drain().await;
+                        let _ = wake_stop_tx.send(());
                         let _ = wake_consumer.await;
                         project_contexts.shutdown().await;
                     });
                     return;
                 }
                 tokio.block_on(async move {
-                    if let Err(error) = wake_consumer.await {
-                        tracing::error!(%error, "app wake consumer stopped unexpectedly");
-                    }
-                    tracker.close_and_drain().await;
+                    stop_host_and_drain(&tracker, stop_rx, wake_stop_tx, wake_consumer).await;
                     project_contexts.shutdown().await;
                 });
             })
@@ -194,6 +187,20 @@ impl RuntimeHost {
         if let Some(driver) = self.driver.take() {
             let _ = driver.join();
         }
+    }
+}
+
+pub(super) async fn stop_host_and_drain(
+    tracker: &ReadTracker,
+    stop: oneshot::Receiver<()>,
+    wake_stop: oneshot::Sender<()>,
+    wake_consumer: tokio::task::JoinHandle<()>,
+) {
+    let _ = stop.await;
+    tracker.close_and_drain().await;
+    let _ = wake_stop.send(());
+    if let Err(error) = wake_consumer.await {
+        tracing::error!(%error, "app wake consumer stopped unexpectedly");
     }
 }
 
