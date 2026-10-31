@@ -1,5 +1,8 @@
+use std::{future::Future, panic::AssertUnwindSafe};
+
 use super::*;
 use crate::seat_view::SeatView;
+use futures_util::FutureExt;
 use gpui::{Entity, Render};
 use hull_core::{CommandId, ProjectId, SeatId};
 use hull_runtime::{Runtime, RuntimeCommand, Store};
@@ -79,6 +82,17 @@ fn assert_truncated_preview(panel: &ContextInspector, window: &Window) {
     assert!(panel.focus.is_focused(window));
 }
 
+async fn wait_for_preview_phase(phase: &str, wait: impl Future<Output = ()>) {
+    if let Err(payload) = AssertUnwindSafe(wait).catch_unwind().await {
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap_or("non-string panic");
+        panic!("prompt preview wait failed during {phase}: {message}");
+    }
+}
+
 #[gpui::test]
 async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure(
     test_cx: &mut gpui::TestAppContext,
@@ -113,11 +127,13 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
             view.context_inspector.clone().unwrap()
         })
     });
-    window
-        .condition(&panel, |panel, _| {
+    wait_for_preview_phase(
+        "initial Ready snapshot",
+        window.condition(&panel, |panel, _| {
             matches!(panel.state, PreviewState::Ready(_))
-        })
-        .await;
+        }),
+    )
+    .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert_eq!(
@@ -136,11 +152,13 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
     // Invalid UTF-8 is a real source read failure, not an injected UI state.
     std::fs::write(&instructions, [0xff]).unwrap();
     window.update(|_, cx| panel.update(cx, ContextInspector::load));
-    window
-        .condition(&panel, |panel, _| {
+    wait_for_preview_phase(
+        "invalid-source failure",
+        window.condition(&panel, |panel, _| {
             matches!(panel.state, PreviewState::Failed(_))
-        })
-        .await;
+        }),
+    )
+    .await;
     window.update(|_, cx| {
         assert!(
             matches!(&panel.read(cx).state, PreviewState::Failed(reason) if !reason.is_empty())
@@ -148,11 +166,13 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
     });
     std::fs::write(&instructions, "Repaired instructions").unwrap();
     window.update(|_, cx| panel.update(cx, ContextInspector::load));
-    window
-        .condition(&panel, |panel, _| {
+    wait_for_preview_phase(
+        "repaired Ready snapshot",
+        window.condition(&panel, |panel, _| {
             matches!(panel.state, PreviewState::Ready(_))
-        })
-        .await;
+        }),
+    )
+    .await;
     window.simulate_keystrokes("escape");
     window.update(|window, cx| {
         assert!(!view.read(cx).context_open);
@@ -163,14 +183,16 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
         );
     });
     // The local command must remain usable with no configured provider route.
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.editor
-                .update(cx, |editor, cx| editor.set_value("/context", window, cx));
-            view.send_message(cx);
-        });
-    });
-    window.condition(&view, |view, _| view.context_open).await;
+    window.simulate_keystrokes("cmd-a backspace");
+    for character in "/context".chars() {
+        window.simulate_input(&character.to_string());
+    }
+    window.simulate_keystrokes("enter");
+    wait_for_preview_phase(
+        "typed /context opening the inspector",
+        window.condition(&view, |view, _| view.context_open),
+    )
+    .await;
     window.update(|_, cx| {
         assert_eq!(view.read(cx).editor.read(cx).value(), "/context");
         assert!(!view.read(cx).composer_sending);
