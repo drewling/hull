@@ -48,7 +48,7 @@ impl Runtime {
     pub(super) async fn run_pre_tool_use_hooks(
         &self,
         spec: PreToolUseSpec<'_>,
-    ) -> Result<Result<ToolCall, ToolOutcome>, RuntimeError> {
+    ) -> Result<Result<ToolCall, PreToolUseRejection>, RuntimeError> {
         let PreToolUseSpec {
             paths,
             context,
@@ -108,15 +108,21 @@ impl Runtime {
             match hooks::pre_tool_use_decision(&outcome) {
                 Ok(hooks::BeforeDispatchDecision::Continue { .. }) => {}
                 Ok(hooks::BeforeDispatchDecision::Veto { reason }) => {
-                    return Ok(Err(ToolOutcome::Denied {
-                        reason: hooks::redact_sensitive_text(&reason),
+                    return Ok(Err(PreToolUseRejection {
+                        no_dispatch_outcome: hull_core::ToolCallNoDispatchOutcome::Denied,
+                        outcome: ToolOutcome::Denied {
+                            reason: hooks::redact_sensitive_text(&reason),
+                        },
                     }));
                 }
                 Ok(hooks::BeforeDispatchDecision::Transform(input)) => {
                     if !tool_schema::tool_arguments_match(schema, &input) {
-                        return Ok(Err(ToolOutcome::Error {
-                            code: "invalid_hook_input".into(),
-                            message: "PreToolUse replacement input did not match the tool schema; tool was not dispatched".into(),
+                        return Ok(Err(PreToolUseRejection {
+                            no_dispatch_outcome: hull_core::ToolCallNoDispatchOutcome::Error,
+                            outcome: ToolOutcome::Error {
+                                code: "invalid_hook_input".into(),
+                                message: "PreToolUse replacement input did not match the tool schema; tool was not dispatched".into(),
+                            },
                         }));
                     }
                     let provider_call_id = call
@@ -128,11 +134,14 @@ impl Runtime {
                         .with_provider_call_id(provider_call_id);
                 }
                 Err(reason) => {
-                    return Ok(Err(ToolOutcome::Error {
-                        code: "hook_failed".into(),
-                        message: format!(
-                            "PreToolUse hook failed: {reason}; tool was not dispatched"
-                        ),
+                    return Ok(Err(PreToolUseRejection {
+                        no_dispatch_outcome: hull_core::ToolCallNoDispatchOutcome::Error,
+                        outcome: ToolOutcome::Error {
+                            code: "hook_failed".into(),
+                            message: format!(
+                                "PreToolUse hook failed: {reason}; tool was not dispatched"
+                            ),
+                        },
                     }));
                 }
             }
@@ -540,7 +549,7 @@ impl Runtime {
             Role::Tool,
             vec![ContentBlock::ToolResult(ToolResult::new(
                 invocation.call_id,
-                effect_id,
+                Some(effect_id),
                 outcome.clone(),
             ))],
         );
@@ -853,4 +862,9 @@ impl Runtime {
         .await?;
         Ok((transcript, sequence))
     }
+}
+
+pub(super) struct PreToolUseRejection {
+    pub(super) no_dispatch_outcome: hull_core::ToolCallNoDispatchOutcome,
+    pub(super) outcome: ToolOutcome,
 }
