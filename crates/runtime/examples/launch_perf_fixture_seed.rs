@@ -129,7 +129,7 @@ async fn seed(root: &Path) -> Result<String, Box<dyn Error>> {
     reopened.shutdown(ShutdownMode::Drain).await?;
 
     Ok(format!(
-        "seeded {} with 1 project ({PROJECT_NAME}) and 1 seat ({SEAT_NAME}); default Runtime launch selected project {project}; bounded roster page contains the seat",
+        "seeded {} with 1 project ({PROJECT_NAME}) and 1 seeded seat ({SEAT_NAME}). Default Runtime launch selected project {project}. Final roster verified: 2 seats, including the seeded seat and a distinct designated Lead.",
         root.display()
     ))
 }
