@@ -81,6 +81,9 @@ impl Runtime {
     /// Call after the send future completes and the post-Store-idle command lookup returns
     /// `None`. Store performs this insert-or-existing check atomically with normal admission.
     /// This method never dispatches a provider request or mutates the saved draft.
+    ///
+    /// # Errors
+    /// Returns an error if Runtime is shutting down or the Store transaction fails.
     pub async fn record_unadmitted_host_conversation_turn(
         &self,
         command_id: CommandId,
