@@ -93,6 +93,26 @@ async fn wait_for_preview_phase(phase: &str, wait: impl Future<Output = ()>) {
     }
 }
 
+async fn assert_typed_context_opens_read_only(
+    window: &mut gpui::VisualTestContext,
+    view: &Entity<SeatView>,
+) {
+    window.simulate_keystrokes("cmd-a backspace");
+    for character in "/context".chars() {
+        window.simulate_input(&character.to_string());
+    }
+    window.simulate_keystrokes("enter");
+    wait_for_preview_phase(
+        "typed /context opening the inspector",
+        window.condition(view, |view, _| view.context_open),
+    )
+    .await;
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).editor.read(cx).value(), "/context\n");
+        assert!(!view.read(cx).composer_sending);
+    });
+}
+
 // The GPUI test simulates Return as a newline; send_message trims it before dispatch.
 #[gpui::test]
 async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure(
@@ -182,20 +202,7 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
             "Keep my unsent draft"
         );
     });
-    window.simulate_keystrokes("cmd-a backspace");
-    for character in "/context".chars() {
-        window.simulate_input(&character.to_string());
-    }
-    window.simulate_keystrokes("enter");
-    wait_for_preview_phase(
-        "typed /context opening the inspector",
-        window.condition(&view, |view, _| view.context_open),
-    )
-    .await;
-    window.update(|_, cx| {
-        assert_eq!(view.read(cx).editor.read(cx).value(), "/context\n");
-        assert!(!view.read(cx).composer_sending);
-    });
+    assert_typed_context_opens_read_only(window, &view).await;
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
