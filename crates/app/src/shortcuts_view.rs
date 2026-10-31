@@ -157,16 +157,6 @@ impl ShortcutsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.keystroke.key.eq_ignore_ascii_case("tab") {
-            if event.keystroke.modifiers.shift {
-                window.focus_prev(cx);
-            } else {
-                window.focus_next(cx);
-            }
-            window.prevent_default();
-            cx.stop_propagation();
-            return;
-        }
         match self.edit.clone() {
             Some(ShortcutEdit::Recording(_)) => {
                 self.record_shortcut_key(event, cx);
@@ -208,6 +198,16 @@ impl ShortcutsView {
                 return;
             }
             None => {}
+        }
+        if event.keystroke.key.eq_ignore_ascii_case("tab") {
+            if event.keystroke.modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
         }
         self.navigate_shortcuts_key(event, window, cx);
     }
