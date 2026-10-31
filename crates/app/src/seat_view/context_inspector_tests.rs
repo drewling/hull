@@ -92,9 +92,14 @@ async fn wait_for_preview_phase(
         if window.update(|_, cx| predicate(panel.read(cx), cx)) {
             return;
         }
+        let current_state = window.update(|_, cx| match &panel.read(cx).state {
+            PreviewState::Loading => "Loading".to_owned(),
+            PreviewState::Ready(_) => "Ready".to_owned(),
+            PreviewState::Failed(error) => format!("Failed: {error}"),
+        });
         assert!(
             started.elapsed() < Duration::from_secs(10),
-            "timed out waiting for prompt preview phase: {phase}"
+            "timed out waiting for prompt preview phase: {phase}; current state: {current_state}"
         );
 
         let notification = panel.condition::<gpui::DismissEvent>(window, predicate);
