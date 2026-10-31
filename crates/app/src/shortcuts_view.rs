@@ -110,6 +110,11 @@ impl ShortcutsView {
         (self.swap_focus.clone(), self.cancel_focus.clone())
     }
 
+    #[cfg(test)]
+    pub(crate) fn chip_focus_handle(&self, id: ActionId) -> Option<FocusHandle> {
+        self.chip_focus.get(&id).cloned()
+    }
+
     pub(crate) fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window_focus_filter(&self.filter, window, cx);
     }
@@ -140,12 +145,28 @@ impl ShortcutsView {
         self.filter.read(cx).focus_handle(cx).is_focused(window)
     }
 
+    fn focused_chip(&self, window: &Window) -> Option<ActionId> {
+        self.chip_focus
+            .iter()
+            .find_map(|(id, focus)| focus.is_focused(window).then_some(*id))
+    }
+
     fn key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if event.keystroke.key.eq_ignore_ascii_case("tab") {
+            if event.keystroke.modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         match self.edit.clone() {
             Some(ShortcutEdit::Recording(_)) => {
                 self.record_shortcut_key(event, cx);
@@ -356,7 +377,10 @@ impl ShortcutsView {
             return;
         }
         if matches!(key.as_str(), "enter" | "space")
-            && let Some(id) = self.selected.or_else(|| visible.first().copied())
+            && let Some(id) = self
+                .focused_chip(window)
+                .or(self.selected)
+                .or_else(|| visible.first().copied())
         {
             self.start_recording(id, window, cx);
             window.prevent_default();
@@ -364,7 +388,7 @@ impl ShortcutsView {
             return;
         }
         if matches!(key.as_str(), "backspace" | "delete")
-            && let Some(id) = self.selected
+            && let Some(id) = self.focused_chip(window).or(self.selected)
         {
             self.clear_shortcut(id, cx);
             window.prevent_default();
