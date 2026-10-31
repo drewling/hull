@@ -51,7 +51,7 @@ impl RuntimeHost {
     }
 
     pub(super) fn start_at(root: PathBuf) -> Result<Self, String> {
-        Self::start_at_with_legacy_fallback(root, std::env::current_dir().ok())
+        Self::start_at_with_legacy_fallback(root, legacy_rootless_fallback_root())
     }
 
     fn start_at_with_legacy_fallback(
@@ -208,6 +208,16 @@ impl Drop for RuntimeHost {
     }
 }
 
+fn legacy_rootless_fallback_root() -> Option<PathBuf> {
+    #[cfg(feature = "offscreen-capture")]
+    if std::env::var_os("HULL_OFFSCREEN_SCENARIO").is_some()
+        && std::env::var("HULL_CAPTURE_NO_LEGACY_ROOTLESS_FALLBACK").as_deref() == Ok("1")
+    {
+        return None;
+    }
+    std::env::current_dir().ok()
+}
+
 fn initialize_runtime(
     tokio: &tokio::runtime::Runtime,
     root: &Path,
@@ -360,6 +370,9 @@ mod tests {
         let mut host =
             RuntimeHost::start_at_with_legacy_fallback(data_dir, Some(working_directory.clone()))
                 .expect("saved rootless project remains readable");
+        let verified_working_directory = working_directory
+            .canonicalize()
+            .expect("legacy fallback path canonicalizes");
         let selected = host
             .selected_project_data()
             .expect("saved project selection is restored");
@@ -368,14 +381,47 @@ mod tests {
                 .ensure_project_context()
                 .await
                 .expect("legacy working-directory fallback opens the project context");
-            let outcome = selected
-                .load_project_home(ProjectSelection::new(project, CommandId::new()))
-                .await;
+            let selection = ProjectSelection::new(project, CommandId::new());
+            let outcome = selected.load_project_home(selection).await;
             assert!(outcome.roster.is_ok());
             assert_eq!(outcome.recovery_issue, None);
+            assert_eq!(outcome.folder_issue, None);
+            assert!(outcome.legacy_rootless_fallback_verified);
+            assert_eq!(
+                outcome.legacy_rootless_fallback_path.as_deref(),
+                Some(verified_working_directory.as_path())
+            );
+
+            let mut home = crate::project_home::ProjectHomeModel::new(selection, "Legacy project");
+            assert!(home.apply_sections(outcome, false));
+            assert_eq!(home.root_recovery_issue, None);
+            assert_eq!(
+                home.legacy_rootless_fallback_path.as_deref(),
+                Some(verified_working_directory.as_path())
+            );
 
             let roster = selected.runtime.project_roster(project, 1).await.unwrap();
             assert_eq!(roster.project.root, None);
+
+            fs::remove_dir_all(&working_directory)
+                .expect("legacy fallback directory can be removed for the unavailable case");
+            let unavailable = selected.load_project_home(selection).await;
+            assert_eq!(
+                unavailable.folder_issue,
+                Some(ProjectRecoveryIssue::MissingRoot)
+            );
+            assert!(!unavailable.legacy_rootless_fallback_verified);
+            let fallback_path = unavailable
+                .legacy_rootless_fallback_path
+                .as_deref()
+                .expect("unavailable fallback path remains available for recovery");
+            assert_eq!(fallback_path, working_directory.as_path());
+            assert!(home.apply_sections(unavailable, false));
+            assert_eq!(home.legacy_rootless_fallback_path, None);
+            assert_eq!(
+                home.root_recovery_path.as_deref(),
+                Some(working_directory.as_path())
+            );
         });
         drop(selected);
         host.shutdown_and_join();

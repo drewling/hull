@@ -78,6 +78,7 @@ mod project_home_rendering;
 mod project_lead_recovery;
 mod project_list_events;
 mod project_recently_done_rendering;
+mod project_root_recovery;
 mod seat_control_feedback;
 mod sidebar_rendering;
 mod sidebar_rows;
@@ -184,6 +185,7 @@ pub struct AppShell {
     new_work_subscription: Option<Subscription>,
     new_work_notice: Option<String>,
     destination: AppDestination,
+    destination_generation: u64,
     window_title_is_settings: bool,
     snapshot: AppSnapshot,
     capture_mode: bool,
@@ -231,6 +233,7 @@ pub struct AppShell {
     project_load_task: Option<Task<()>>,
     project_home: Option<ProjectHomeModel>,
     project_home_task: Option<Task<()>>,
+    project_root_recovery_task: Option<Task<()>>,
     usable_shell_ready_signpost: launch_readiness::UsableShellReadySignpost,
     project_event_task: Option<Task<()>>,
     project_event_generation: u64,
@@ -243,6 +246,7 @@ pub struct AppShell {
     focus_handle: FocusHandle,
     window_handle: gpui::AnyWindowHandle,
     main_content_focus: FocusHandle,
+    project_home_title_focus: FocusHandle,
     overlay_focus_handle: FocusHandle,
     palette_return_focus: Option<FocusHandle>,
     new_work_return_focus: Option<WeakFocusHandle>,
@@ -339,6 +343,7 @@ impl AppShell {
         let focus_handle = cx.focus_handle();
         let window_handle = window.window_handle();
         let main_content_focus = cx.focus_handle();
+        let project_home_title_focus = cx.focus_handle().tab_stop(true);
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let palette = PaletteState::new(app_palette_results(
@@ -373,6 +378,7 @@ impl AppShell {
             new_work_subscription: None,
             new_work_notice: None,
             destination: initial_destination(&launch),
+            destination_generation: 0,
             window_title_is_settings: false,
             snapshot,
             capture_mode: launch.fixture.is_some(),
@@ -420,6 +426,7 @@ impl AppShell {
             project_load_task: None,
             project_home: None,
             project_home_task: None,
+            project_root_recovery_task: None,
             usable_shell_ready_signpost: launch_readiness::UsableShellReadySignpost::default(),
             project_event_task: None,
             project_event_generation: 0,
@@ -435,6 +442,7 @@ impl AppShell {
             focus_handle,
             window_handle,
             main_content_focus,
+            project_home_title_focus,
             overlay_focus_handle,
             palette_return_focus: None,
             new_work_return_focus: None,
