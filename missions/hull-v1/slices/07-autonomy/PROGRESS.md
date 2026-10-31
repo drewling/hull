@@ -17,6 +17,7 @@ The scoped real-model automatic-answer continuation proof passes using the signe
 - Real-model evidence (2026-10-25): the isolated Luna run in `~/.jcode/scratch/slice07-live/luna-away-proof.log` is the same automatic-answer continuation behavior covered by #548, not a new away-period acceptance. At the time of that run the CLI had no presence-set or briefing-read command, so no return-to-Present or return-briefing claim is made.
 - Runtime: configured MCP tools pass their server-declared schemas through without the host-tool schema subset gate. Runtime retains project and catalog checks and sends MCP arguments as objects to the configured server; host tools keep their existing schema validation.
 - Runtime: default seat instructions use the autonomy contract's soft guidance instead of the former consequence-based ask-first list. Only an exact, single-text-block builtin system message is treated as the old or current default; mixed system and user messages remain in new generation context. Transcript history remains unchanged. Shell, MCP, and project-root protections remain intact.
+- App shell keyboard follow-up (2026-10-31): mounted GPUI tests with a populated roster reproduced Enter on focused Away Retry and Load more falling through to seat navigation. The shell now leaves Away main-content Enter with the focused control, while sidebar roster Enter still opens the seat. These fixture tests do not close the Runtime-backed real-App acceptance gap.
 
 ## Acceptance gaps
 
