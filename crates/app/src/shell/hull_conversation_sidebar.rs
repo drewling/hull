@@ -76,6 +76,7 @@ pub(super) fn row(
         );
     }
     div()
+        .debug_selector(|| id.to_owned())
         .w_full()
         .flex()
         .flex_shrink_0()
