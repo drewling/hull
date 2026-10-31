@@ -414,11 +414,11 @@ mod fallback_shutdown_regression {
             })
         };
         tokio::select! {
-            _ = started.notified() => {}
+            () = started.notified() => {}
             result = &mut generation => {
                 panic!("generation ended before provider start: {result:?}");
             }
-            _ = tokio::time::sleep(std::time::Duration::from_secs(3)) => {
+            () = tokio::time::sleep(std::time::Duration::from_secs(3)) => {
                 generation.abort();
                 let result = generation.await;
                 panic!("provider did not start before timeout: {result:?}");
