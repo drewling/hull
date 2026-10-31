@@ -476,6 +476,23 @@ impl Runtime {
         sequence: &mut u64,
         cancellation: CancellationToken,
     ) -> Result<(Vec<Message>, ToolOutcome), RuntimeError> {
+        let (messages, outcome, ()) = self
+            .execute_hook_handler_with_output(spec, sequence, cancellation, |_| ())
+            .await?;
+        Ok((messages, outcome))
+    }
+
+    async fn execute_hook_handler_with_output<F, Output>(
+        &self,
+        spec: HookExecutionSpec<'_>,
+        sequence: &mut u64,
+        cancellation: CancellationToken,
+        before_redaction: F,
+    ) -> Result<(Vec<Message>, ToolOutcome, Output), RuntimeError>
+    where
+        F: FnOnce(&ToolOutcome) -> Output + Send,
+        Output: Send,
+    {
         let HookExecutionSpec {
             paths,
             handler,
@@ -504,6 +521,7 @@ impl Runtime {
             cancellation,
         )
         .await;
+        let parsed_output = before_redaction(&outcome);
         let outcome = hooks::redact_hook_outcome(outcome);
         tracing::info!(
             outcome = tool_outcome_class(&outcome),
@@ -537,7 +555,11 @@ impl Runtime {
             operation,
         )
         .await?;
-        Ok((vec![invocation.call_message, result], outcome))
+        Ok((
+            vec![invocation.call_message, result],
+            outcome,
+            parsed_output,
+        ))
     }
 
     fn prepare_hook_invocation(
@@ -571,15 +593,21 @@ impl Runtime {
         let call_id = ToolCallId::new();
         let effect_id = EffectId::new();
         let command_hash = ContentHash::sha256(handler.command.as_bytes());
+        let mut arguments = serde_json::json!({
+            "event": handler.event.as_str(), "source": handler.source.label(),
+            "order": handler.order, "effect_id": effect_id.to_string(),
+            "arguments_hash": command_hash.as_str(),
+        });
+        if handler.event != hooks::HookEvent::SessionStart {
+            arguments["source_prefix_hash"] = event_input
+                .get("source_prefix_hash")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+        }
         let call = ToolCall::new(
             call_id,
             format!("hull_hook.{}", handler.event.as_str()),
-            serde_json::json!({
-                "event": handler.event.as_str(), "source": handler.source.label(),
-                "order": handler.order, "effect_id": effect_id.to_string(),
-                "arguments_hash": command_hash.as_str(),
-                "source_prefix_hash": event_input.get("source_prefix_hash"),
-            }),
+            arguments,
         )
         .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
         let call_message = Message::new(
@@ -734,137 +762,29 @@ impl Runtime {
             .collect::<Vec<_>>();
         let handler_count = applicable.len();
         for handler in applicable {
-            let call_id = ToolCallId::new();
-            let effect_id = EffectId::new();
-            let command_hash = ContentHash::sha256(handler.command.as_bytes());
-            let input = serde_json::json!({
-                "session_id": context.run.to_string(),
-                "cwd": paths.project_root,
-                "hook_event_name": hooks::HookEvent::SessionStart.as_str(),
-                "source": handler.source.label(),
-                "order": handler.order,
-                "matcher": matcher,
-            });
-            let input_text =
-                serde_json::to_string(&input).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
-            let call = ToolCall::new(
-                call_id,
-                "hull_hook.SessionStart",
-                serde_json::json!({
-                    "event": "SessionStart",
-                    "source": handler.source.label(),
-                    "order": handler.order,
-                    "effect_id": effect_id.to_string(),
-                    "arguments_hash": command_hash.as_str(),
-                }),
-            )
-            .map_err(|_| RuntimeError::CommandPayloadEncoding)?;
-            let call_message = Message::new(
-                MessageId::new(),
-                Role::Assistant,
-                vec![ContentBlock::ToolCall(call.clone())],
-            );
-            sequence = sequence.saturating_add(1);
-            self.persist_transcript(
-                context.scope.project(),
-                context.run,
-                attempt,
-                sequence,
-                call_message.clone(),
-                context.owner,
-                operation.clone(),
-            )
-            .await?;
-            let arguments_hash = ContentHash::sha256(
-                &serde_json::to_vec(call.arguments())
-                    .map_err(|_| RuntimeError::CommandPayloadEncoding)?,
-            );
-            let run = context.run;
-            let fence = context.owner;
-            let tool_name = call.name().to_owned();
-            let operation_for_intent = operation.clone();
-            self.store_call(move |store| {
-                store.record_effect_intent(
-                    CommandId::new(),
-                    run,
-                    attempt,
-                    effect_id,
-                    call_id,
-                    &tool_name,
-                    arguments_hash,
-                    fence,
-                    &operation_for_intent,
+            let (messages, _, context_result) = self
+                .execute_hook_handler_with_output(
+                    HookExecutionSpec {
+                        paths: &paths,
+                        handler: &handler,
+                        context,
+                        attempt,
+                        event_input: serde_json::json!({ "matcher": matcher }),
+                        operation: operation.clone(),
+                    },
+                    &mut sequence,
+                    cancellation.clone(),
+                    |outcome| {
+                        hooks::session_start_context(outcome)
+                            .map(|context| context.map(|text| hooks::redact_sensitive_text(&text)))
+                    },
                 )
-            })
-            .await?;
-            let effect_for_dispatch = effect_id;
-            let operation_for_dispatch = operation.clone();
-            self.store_call(move |store| {
-                store.validate_owner(fence, Timestamp::from_utc(chrono::Utc::now()))?;
-                store.mark_effect_dispatched(
-                    CommandId::new(),
-                    effect_for_dispatch,
-                    fence,
-                    &operation_for_dispatch,
-                )
-            })
-            .await?;
-
-            let outcome = run_bounded_process(
-                ProcessRunConfig {
-                    project: context.scope.project(),
-                    root: paths.project_root.clone(),
-                    executable: PathBuf::from("/bin/sh"),
-                    fixed_args: vec!["-c".to_owned(), handler.command],
-                    stdin_data: Some(input_text),
-                    timeout: Some(handler.timeout),
-                    environment: project_shell_environment(std::env::vars_os()),
-                    max_input_bytes: 64 * 1024,
-                    max_output_bytes: 64 * 1024,
-                    capture_error_output: true,
-                },
-                context,
-                cancellation.clone(),
-            )
-            .await;
-            let (additional_context, output_diagnostic) =
-                match hooks::session_start_context(&outcome) {
-                    Ok(context) => (
-                        context.map(|text| hooks::redact_sensitive_text(&text)),
-                        None,
-                    ),
-                    Err(message) => (None, Some(message)),
-                };
-            let outcome = hooks::redact_hook_outcome(outcome);
-            let settled = outcome.clone();
-            self.store_call(move |store| {
-                store.settle_effect(CommandId::new(), effect_id, settled, fence)
-            })
-            .await
-            .map_err(|_| RuntimeError::EffectOutcomeUncertain)?;
-
-            let result_message = Message::new(
-                MessageId::new(),
-                Role::Tool,
-                vec![ContentBlock::ToolResult(ToolResult::new(
-                    call_id,
-                    effect_id,
-                    outcome.clone(),
-                ))],
-            );
-            sequence = sequence.saturating_add(1);
-            self.persist_transcript(
-                context.scope.project(),
-                context.run,
-                attempt,
-                sequence,
-                result_message.clone(),
-                context.owner,
-                operation.clone(),
-            )
-            .await?;
-            transcript.push(call_message);
-            transcript.push(result_message);
+                .await?;
+            transcript.extend(messages);
+            let (additional_context, output_diagnostic) = match context_result {
+                Ok(context) => (context, None),
+                Err(message) => (None, Some(message)),
+            };
 
             if let Some(message) = output_diagnostic {
                 let diagnostic = Message::new(
