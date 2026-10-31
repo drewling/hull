@@ -51,6 +51,8 @@ pub(crate) struct InboxState {
     pub filter: DecisionInboxFilter,
     pub rows: Vec<DecisionSnapshot>,
     pub selected: Option<DecisionId>,
+    direct_detail_id: Option<DecisionId>,
+    direct_detail: Option<DecisionSnapshot>,
     pub next: Option<DecisionInboxCursor>,
     pub status: InboxStatus,
     pub error: Option<String>,
@@ -81,6 +83,8 @@ impl Default for InboxState {
             filter: DecisionInboxFilter::WaitingOnYou,
             rows: vec![],
             selected: None,
+            direct_detail_id: None,
+            direct_detail: None,
             next: None,
             status: InboxStatus::Loading,
             error: None,
@@ -134,7 +138,9 @@ impl InboxState {
 
     fn select_internal(&mut self, selected: Option<DecisionId>, clear_confirmation: bool) -> bool {
         if self.answer_in_flight
-            || selected.is_some_and(|id| !self.rows.iter().any(|r| r.request.id == id))
+            || selected.is_some_and(|id| {
+                self.direct_detail_id != Some(id) && !self.rows.iter().any(|r| r.request.id == id)
+            })
         {
             return false;
         }
@@ -142,7 +148,18 @@ impl InboxState {
             self.answer_confirmation = None;
         }
         if self.selected == selected {
+            if selected.is_some_and(|id| {
+                self.direct_detail_id == Some(id)
+                    && self.rows.iter().any(|row| row.request.id == id)
+            }) {
+                self.direct_detail_id = None;
+                self.direct_detail = None;
+            }
             return true;
+        }
+        if selected != self.direct_detail_id {
+            self.direct_detail_id = None;
+            self.direct_detail = None;
         }
         self.preserve_selected_load = None;
         self.reconciling = None;
@@ -205,6 +222,7 @@ impl InboxState {
                     .rows
                     .iter()
                     .any(|r| Some(r.request.id) == self.selected)
+                    && !self.selected_is_direct_detail()
                 {
                     let visible = self.ordered_visible_ids();
                     let next = if visible.is_empty() {
@@ -234,9 +252,20 @@ impl InboxState {
         true
     }
     pub fn selected(&self) -> Option<&DecisionSnapshot> {
+        if let Some(snapshot) = self.direct_detail.as_ref()
+            && Some(snapshot.request.id) == self.selected
+        {
+            return Some(snapshot);
+        }
         self.rows
             .iter()
             .find(|r| Some(r.request.id) == self.selected)
+    }
+    pub fn direct_detail_id(&self) -> Option<DecisionId> {
+        self.direct_detail_id
+    }
+    fn selected_is_direct_detail(&self) -> bool {
+        self.selected.is_some() && self.direct_detail_id == self.selected
     }
     pub fn move_selection(&mut self, delta: isize) -> Option<DecisionId> {
         let visible = self.ordered_visible_ids();
@@ -357,6 +386,7 @@ impl InboxState {
             && !self
                 .selected
                 .is_some_and(|id| self.reconciliation_unknown.contains(&id))
+            && !self.selected_is_direct_detail()
             && self.filter == DecisionInboxFilter::WaitingOnYou
             && self.selected().is_some_and(|r| {
                 r.request.state == DecisionState::Open
@@ -366,6 +396,24 @@ impl InboxState {
                         .and_then(|n| r.request.route.get(n))
                         .is_some_and(|h| h.holder == Actor::User)
             })
+    }
+
+    pub fn begin_direct_detail(&mut self, decision: DecisionId) -> bool {
+        self.direct_detail_id = Some(decision);
+        self.direct_detail = None;
+        self.select_internal(Some(decision), true)
+    }
+
+    pub fn finish_direct_detail(
+        &mut self,
+        decision: DecisionId,
+        snapshot: Option<DecisionSnapshot>,
+    ) -> bool {
+        if self.selected != Some(decision) || self.direct_detail_id != Some(decision) {
+            return false;
+        }
+        self.direct_detail = snapshot.filter(|snapshot| snapshot.request.id == decision);
+        true
     }
 
     pub fn begin_reconciliation(&mut self, decision: DecisionId) -> Option<CommandId> {
@@ -403,7 +451,11 @@ impl InboxState {
         match result {
             Ok(Some(snapshot)) => {
                 self.reconciliation_unknown.remove(&decision);
-                if let Some(row) = self.rows.iter_mut().find(|row| row.request.id == decision) {
+                if self.direct_detail_id == Some(decision) {
+                    self.direct_detail = Some(snapshot);
+                } else if let Some(row) =
+                    self.rows.iter_mut().find(|row| row.request.id == decision)
+                {
                     *row = snapshot;
                 } else {
                     self.rows.push(snapshot);
@@ -647,6 +699,39 @@ pub(crate) mod tests {
             state.answer_status.as_deref(),
             Some("Answer recorded · not delivered yet")
         );
+    }
+
+    #[test]
+    fn direct_detail_stays_separate_from_inbox_rows_and_pagination() {
+        let (listed, _) = fixture();
+        let (direct, _) = fixture();
+        let listed_id = listed.request.id;
+        let direct_id = direct.request.id;
+        let direct_question = direct.request.question.clone();
+        let mut state = InboxState::default();
+        let load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        let mut loaded_page = page(vec![listed]);
+        loaded_page.next = Some(DecisionInboxCursor {
+            actor: Actor::User,
+            authorized_projects: Vec::new(),
+            filter: DecisionInboxFilter::WaitingOnYou,
+            high_water: EventCursor::new(7),
+            after: None,
+        });
+        state.finish_load(load, Ok(loaded_page), false);
+        let cursor = state.next.clone();
+
+        assert!(state.begin_direct_detail(direct_id));
+        assert!(state.finish_direct_detail(direct_id, Some(direct)));
+        assert_eq!(state.direct_detail_id(), Some(direct_id));
+        assert_eq!(state.selected().unwrap().request.question, direct_question);
+        assert_eq!(state.rows.len(), 1);
+        assert_eq!(state.next, cursor);
+
+        assert!(state.select(Some(listed_id)));
+        assert_eq!(state.direct_detail_id(), None);
+        assert_eq!(state.rows.len(), 1);
+        assert_eq!(state.next, cursor);
     }
 
     #[test]

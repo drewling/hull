@@ -35,6 +35,7 @@ pub(super) struct AwayUiState {
     page_loading: bool,
     briefing_error: Option<String>,
     open_after_return: bool,
+    return_snapshot: Option<(AwayIntervalId, EventCursor)>,
     return_destination: Option<AppDestination>,
     return_focus: Option<gpui::FocusHandle>,
     focus_done_pending: bool,
@@ -115,6 +116,7 @@ impl AwayUiState {
         self.page_loading = false;
         self.briefing_error = None;
         self.open_after_return = false;
+        self.return_snapshot = None;
         self.return_destination = None;
         self.return_focus = None;
         self.focus_done_pending = briefing_open;
@@ -164,6 +166,7 @@ impl AwayUiState {
 
     fn clear_return_intent(&mut self) {
         self.open_after_return = false;
+        self.return_snapshot = None;
     }
 
     fn prepare_navigation_change(&mut self, from: AppDestination, to: AppDestination) {
@@ -192,10 +195,26 @@ impl AwayUiState {
         requested_mode: PresenceMode,
         succeeded: bool,
         request_navigation_generation: u64,
+        return_snapshot: Option<(AwayIntervalId, EventCursor)>,
     ) {
         self.open_after_return = requested_mode == PresenceMode::Present
             && succeeded
+            && return_snapshot.is_some()
             && self.navigation_generation == request_navigation_generation;
+        self.return_snapshot = if self.open_after_return {
+            return_snapshot
+        } else {
+            None
+        };
+    }
+
+    fn matches_return_snapshot(&self, interval: &AwayInterval) -> bool {
+        self.return_snapshot.is_none_or(|(id, cursor)| {
+            interval.id == id
+                && interval
+                    .ended
+                    .is_some_and(|ended| ended.end_cursor == cursor)
+        })
     }
 
     fn finish_return_briefing_load(
@@ -464,6 +483,11 @@ impl AppShell {
         let weak = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
             let result = data.set_away_presence(input).await;
+            let return_snapshot = result.as_ref().ok().and_then(|receipt| {
+                interval
+                    .zip(receipt.last_cursor)
+                    .filter(|_| requested_mode == PresenceMode::Present)
+            });
             let succeeded = result.is_ok();
             let _ = weak.update(cx, |shell, cx| {
                 if shell.away.host_generation != host_generation || !data.is_accepting_reads() {
@@ -476,9 +500,12 @@ impl AppShell {
                             .to_owned(),
                     );
                 }
-                shell
-                    .away
-                    .record_presence_change(requested_mode, succeeded, navigation_generation);
+                shell.away.record_presence_change(
+                    requested_mode,
+                    succeeded,
+                    navigation_generation,
+                    return_snapshot,
+                );
                 shell.away.presence_work = PresenceWorkState::LoadingPolicy;
                 shell.fetch_away_policy(data.clone(), true, cx);
                 cx.notify();
@@ -560,6 +587,9 @@ impl AppShell {
                 shell.away.returned_interval = ReturnedIntervalState::Checked;
                 match result {
                     Ok(Some(interval)) => {
+                        if !shell.away.matches_return_snapshot(&interval) {
+                            shell.away.clear_return_intent();
+                        }
                         shell.away.interval = Some(interval.clone());
                         shell.load_away_briefing(data.clone(), interval.id, None, false, cx);
                     }
@@ -568,7 +598,7 @@ impl AppShell {
                         shell.away.context = None;
                         shell.away.items.clear();
                         shell.away.next = None;
-                        shell.away.open_after_return = false;
+                        shell.away.clear_return_intent();
                     }
                     Err(_error) => {
                         shell.away.interval = None;
@@ -1080,14 +1110,16 @@ fn briefing_item(
         );
     if let Some(decision) = item.decision {
         let weak = shell.clone();
+        let project = item.project;
+        let cursor = item.cursor.get();
         heading = heading.child(
-            Button::new(format!("away-open-decision-{}", item.cursor.get()))
+            Button::new(format!("away-open-decision-{cursor}"))
                 .label("Open decision")
                 .small()
                 .ghost()
                 .on_click(move |_, window, cx| {
                     let _ = weak.update(cx, |shell, cx| {
-                        shell.open_inbox_decision(decision, window, cx);
+                        shell.open_inbox_decision(project, decision, window, cx);
                     });
                 }),
         );
@@ -1102,6 +1134,9 @@ fn briefing_item(
         .border_color(theme.border)
         .py(px(spacing::MD))
         .child(heading)
+        .when(item.summary.is_some() || item.detail.is_some(), |row| {
+            row.child(briefing_facts(item, theme))
+        })
         .child(
             div()
                 .min_w_0()
@@ -1120,4 +1155,59 @@ fn briefing_item(
                     )
                 }),
         )
+}
+
+fn briefing_facts(item: &BriefingItem, theme: &Theme) -> impl IntoElement {
+    let mut facts = div().w_full().flex().flex_col().gap(px(spacing::XXXS));
+    if let Some(summary) = &item.summary {
+        facts = facts.child(
+            div()
+                .w_full()
+                .min_w_0()
+                .text_size(px(BODY_SIZE))
+                .child(summary.clone()),
+        );
+    }
+    if let Some(detail) = &item.detail {
+        facts = facts.child(
+            div()
+                .w_full()
+                .min_w_0()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(detail.clone()),
+        );
+    }
+    facts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn return_intent_matches_only_the_exact_returned_interval_and_cursor() {
+        let id = AwayIntervalId::new();
+        let other_id = AwayIntervalId::new();
+        let cursor = EventCursor::new(42);
+        let state = AwayUiState {
+            return_snapshot: Some((id, cursor)),
+            ..AwayUiState::default()
+        };
+        let interval = |id, end_cursor| AwayInterval {
+            id,
+            policy_revision: hull_core::AwayPolicyRevision::FIRST,
+            started_at: hull_core::Timestamp::now(),
+            start_cursor: EventCursor::new(20),
+            ended: Some(hull_core::AwayIntervalEnd {
+                returned_at: hull_core::Timestamp::now(),
+                end_cursor,
+                policy_revision: hull_core::AwayPolicyRevision::FIRST,
+            }),
+        };
+
+        assert!(state.matches_return_snapshot(&interval(id, cursor)));
+        assert!(!state.matches_return_snapshot(&interval(other_id, cursor)));
+        assert!(!state.matches_return_snapshot(&interval(id, EventCursor::new(43))));
+    }
 }

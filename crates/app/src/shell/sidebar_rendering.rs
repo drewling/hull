@@ -509,6 +509,7 @@ fn needs_you_sidebar_section(
             section = section.child(sidebar_tree_group_heading("Needs you", exact_count, theme));
             for (index, row) in visible_rows.iter().take(5).enumerate() {
                 let decision = row.decision.request.id;
+                let project = row.decision.request.scope.project();
                 let title = row.decision.request.question.clone();
                 let age = crate::format::relative_age_since(row.decision.request.created_at);
                 let weak = shell.clone();
@@ -548,7 +549,7 @@ fn needs_you_sidebar_section(
                         )
                         .on_click(move |_, window, cx| {
                             let _ = weak.update(cx, |shell, cx| {
-                                shell.open_inbox_decision(decision, window, cx);
+                                shell.open_inbox_decision(project, decision, window, cx);
                             });
                         }),
                 );

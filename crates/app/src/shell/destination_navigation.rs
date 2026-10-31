@@ -215,7 +215,7 @@ impl AppShell {
             ));
             self.inbox = Some(inbox);
             if let (Some(inbox), Some(decision)) = (&self.inbox, self.capture_decision.take()) {
-                inbox.update(cx, |inbox, cx| inbox.open_decision(decision, cx));
+                inbox.update(cx, |inbox, cx| inbox.open_decision(None, decision, cx));
             }
             self.refresh_inbox_count(cx);
         }
@@ -232,6 +232,7 @@ impl AppShell {
 
     pub(super) fn open_inbox_decision(
         &mut self,
+        project: hull_core::ProjectId,
         id: hull_core::DecisionId,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -239,7 +240,7 @@ impl AppShell {
         self.enter_inbox(window, cx);
         if let Some(inbox) = &self.inbox {
             inbox.update(cx, |inbox, cx| {
-                inbox.open_decision(id, cx);
+                inbox.open_decision(Some(project), id, cx);
                 inbox.focus(window, cx);
             });
         }

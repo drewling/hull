@@ -127,6 +127,8 @@ fn capture_item(index: usize, project: ProjectId) -> BriefingItem {
         decision: (index == 3).then(hull_core::DecisionId::new),
         run: (index <= 1).then(hull_core::RunId::new),
         evidence,
+        summary: None,
+        detail: None,
     }
 }
 
