@@ -241,7 +241,7 @@ impl Provider for LegacyRetryCompactionProvider {
                             .iter()
                             .map(|part| match part {
                                 ContentBlock::Text { text } => text.chars().count(),
-                                ContentBlock::Image { .. } => 32,
+                                _ => 32,
                             })
                             .sum(),
                         _ => 32,
@@ -355,7 +355,7 @@ impl Provider for CountingCompactionProvider {
                             .iter()
                             .map(|part| match part {
                                 ContentBlock::Text { text } => text.chars().count(),
-                                ContentBlock::Image { .. } => 32,
+                                _ => 32,
                             })
                             .sum(),
                         _ => 32,
