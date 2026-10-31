@@ -933,6 +933,9 @@ impl DecisionsView {
         decision: DecisionId,
         cx: &mut Context<Self>,
     ) {
+        if !self.state.begin_direct_detail_refresh(decision) {
+            return;
+        }
         self.direct_decision_request_id = self.direct_decision_request_id.wrapping_add(1);
         let request_id = self.direct_decision_request_id;
         self.direct_decision_target = Some((project, decision));
