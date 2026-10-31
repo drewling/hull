@@ -507,7 +507,7 @@ async fn validate_replayed_terminal_state(
         Some(RunState::Cancelled) => Err(RuntimeError::Provider(
             hull_providers::ProviderError::Cancelled,
         )),
-        Some(RunState::Interrupted | RunState::Uncertain) => {
+        Some(RunState::Interrupted | RunState::Blocked | RunState::Uncertain) => {
             Err(RuntimeError::PreviousRunUncertain)
         }
         Some(RunState::Running | RunState::Completed) | None => Ok(()),
