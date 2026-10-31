@@ -1782,7 +1782,7 @@ mod tests {
                 window.simulate_input("same message");
             }
 
-            window.update(|window, cx| {
+            window.update(|_, cx| {
                 let entity = host.read(cx).view.clone();
                 if retype_after_terminal {
                     let window_handle = entity.read(cx).window_handle;
@@ -1797,7 +1797,7 @@ mod tests {
                                 let key = character.to_string();
                                 window.dispatch_keystroke(
                                     gpui::Keystroke {
-                                        modifiers: Default::default(),
+                                        modifiers: Modifiers::default(),
                                         key: key.clone(),
                                         key_char: Some(key),
                                     },
