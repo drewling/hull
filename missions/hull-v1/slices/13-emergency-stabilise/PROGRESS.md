@@ -2,6 +2,11 @@
 
 Status: active. The five owner-priority items remain in progress until each has evidence in its PR. This slice is not accepted.
 
+## Lane 4: Backend size audit and trim (provider adapter contribution)
+
+- [x] Consolidated the identical OpenAI and Anthropic wire tool-name encoding, collision check, and tool-outcome text conversion in the shared adapter module. This supports GOAL item 3, broad model-provider support, by keeping tool-call semantics consistent across providers. It prevents adapter drift that could alias wire names or lose error, denial, unknown, or cancellation details. Request-send ordering, provider call/result correlation, persistence, and file mutation behavior are unchanged. Removed 93 duplicated implementation lines and replaced them with 50 shared production lines, saving 43 production lines. Added one regression test for success, error, denied, unknown, and cancelled results. This is a scoped provider contribution, not completion of the wider Runtime/Store audit.
+- [x] Ran `cargo fmt --all`, strict Clippy for `hull-providers`, and all-target provider tests. All 152 tests passed.
+
 ## Lane 5: Footprint baseline
 
 - [x] Run the existing five-sample 1/5/20-seat matrix with raw observations. The 2026-10-31 run passed QA artifact and provenance review. Its active Runtime-facade path and idle production-CLI path are split, so it is scoped production-path evidence, not an accepted GOAL 13 baseline.
