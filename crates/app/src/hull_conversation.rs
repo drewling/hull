@@ -647,7 +647,12 @@ impl HullConversationView {
                     entity.update(cx, |view, _| view.composer_edit_generation == edit_generation);
                 if generation_matches {
                     editor.update(cx, |editor, editor_cx| {
-                        if editor.value().as_str() == submitted_draft {
+                        let marked_text = gpui::EntityInputHandler::marked_text_range(
+                            editor,
+                            window,
+                            editor_cx,
+                        );
+                        if marked_text.is_none() && editor.value().as_str() == submitted_draft {
                             editor.set_value(String::new(), window, editor_cx);
                         }
                     });
@@ -1740,109 +1745,193 @@ mod tests {
     }
 
     #[gpui::test]
-    fn same_text_retype_survives_completion_clear_before_or_during_defer(
-        test_cx: &mut gpui::TestAppContext,
-    ) {
+    fn same_text_retype_before_completion_survives_draft_clear(test_cx: &mut gpui::TestAppContext) {
         test_cx.update(gpui_kit::init);
         let (_root, _executor, controller) = test_controller();
+        let command = CommandId::new();
+        let (host, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| HullConversationView::new(controller.clone(), window, cx));
+            ConversationHost { view }
+        });
 
-        for retype_after_terminal in [false, true] {
-            let command = CommandId::new();
-            let (host, window) = test_cx.add_window_view(|window, cx| {
-                let view = cx.new(|cx| HullConversationView::new(controller.clone(), window, cx));
-                ConversationHost { view }
+        window.update(|window, cx| {
+            let entity = host.read(cx).view.clone();
+            entity.update(cx, |view, cx| {
+                view.history_load = HistoryLoad::Ready;
+                view.streaming_command = Some(command);
+                view.stream_generation = 1;
+                view.sending = true;
+                view.submitted_draft = Some("same message".to_owned());
+                view.editor.update(cx, |editor, cx| {
+                    editor.set_value("same message", window, cx);
+                });
+                view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
+                view.focus_composer(window, cx);
+                view.turns.push(HostConversationTurn {
+                    command_id: command,
+                    user_text: "same message".to_owned(),
+                    assistant_text: None,
+                    state: HostConversationTurnState::Pending,
+                    failure: None,
+                });
+                view.list.splice(0..0, 1);
             });
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.simulate_keystrokes("cmd-a backspace");
+        window.simulate_input("same message");
+        let edit_generation = window.update(|window, cx| {
+            let view = host.read(cx).view.read(cx);
+            assert!(view.editor.read(cx).focus_handle(cx).is_focused(window));
+            assert_eq!(view.editor.read(cx).value().as_str(), "same message");
+            let submitted_generation = view
+                .submitted_draft_edit_generation
+                .expect("submitted draft should have an edit generation");
+            assert!(view.composer_edit_generation > submitted_generation);
+            view.composer_edit_generation
+        });
 
-            window.update(|window, cx| {
-                let entity = host.read(cx).view.clone();
-                entity.update(cx, |view, cx| {
-                    view.history_load = HistoryLoad::Ready;
-                    view.streaming_command = Some(command);
-                    view.stream_generation = 1;
-                    view.sending = true;
-                    view.submitted_draft = Some("same message".to_owned());
-                    view.editor.update(cx, |editor, cx| {
-                        editor.set_value("same message", window, cx);
-                    });
-                    view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
-                    view.focus_composer(window, cx);
-                    view.turns.push(HostConversationTurn {
+        window.update(|_, cx| {
+            let entity = host.read(cx).view.clone();
+            entity.update(cx, |view, cx| {
+                let disposition = view.apply_stream_event(
+                    command,
+                    1,
+                    HostConversationStreamEvent {
                         command_id: command,
-                        user_text: "same message".to_owned(),
-                        assistant_text: None,
-                        state: HostConversationTurnState::Pending,
-                        failure: None,
-                    });
-                    view.list.splice(0..0, 1);
-                });
+                        sequence: 1,
+                        update: hull_runtime::HostConversationStreamUpdate::TurnSettled(
+                            HostConversationTurn {
+                                command_id: command,
+                                user_text: "same message".to_owned(),
+                                assistant_text: Some("completed reply".to_owned()),
+                                state: HostConversationTurnState::Completed,
+                                failure: None,
+                            },
+                        ),
+                    },
+                    cx,
+                );
+                assert!(matches!(disposition, StreamDisposition::Settled));
             });
+        });
+        window.run_until_parked();
 
-            if !retype_after_terminal {
-                window.simulate_keystrokes("cmd-a backspace");
-                window.simulate_input("same message");
-            }
+        let final_state = window.update(|_, cx| {
+            let view = host.read(cx).view.read(cx);
+            (
+                view.editor.read(cx).value().to_string(),
+                view.composer_edit_generation,
+                view.completion_effects_for,
+            )
+        });
+        assert_eq!(final_state.0, "same message");
+        assert_eq!(final_state.1, edit_generation);
+        assert_eq!(final_state.2, Some(command));
+    }
 
-            window.update(|_, cx| {
-                let entity = host.read(cx).view.clone();
-                if retype_after_terminal {
-                    let window_handle = entity.read(cx).window_handle;
-                    cx.defer(move |cx| {
-                        let _ = window_handle.update(cx, |_, window, cx| {
-                            for keystroke in ["cmd-a", "backspace"] {
-                                let keystroke = gpui::Keystroke::parse(keystroke)
-                                    .expect("test keystroke should parse");
-                                window.dispatch_keystroke(keystroke, cx);
-                            }
-                            for character in "same message".chars() {
-                                let key = character.to_string();
-                                window.dispatch_keystroke(
-                                    gpui::Keystroke {
-                                        modifiers: gpui::Modifiers::default(),
-                                        key: key.clone(),
-                                        key_char: Some(key),
-                                    },
-                                    cx,
-                                );
-                            }
-                        });
-                    });
-                }
-                entity.update(cx, |view, cx| {
-                    let disposition = view.apply_stream_event(
-                        command,
-                        1,
-                        HostConversationStreamEvent {
-                            command_id: command,
-                            sequence: 1,
-                            update: hull_runtime::HostConversationStreamUpdate::TurnSettled(
-                                HostConversationTurn {
-                                    command_id: command,
-                                    user_text: "same message".to_owned(),
-                                    assistant_text: Some("completed reply".to_owned()),
-                                    state: HostConversationTurnState::Completed,
-                                    failure: None,
-                                },
-                            ),
-                        },
-                        cx,
-                    );
-                    assert!(matches!(disposition, StreamDisposition::Settled));
+    #[gpui::test]
+    fn same_text_ime_preedit_survives_completion_draft_clear(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, controller) = test_controller();
+        let command = CommandId::new();
+        let (host, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
+            ConversationHost { view }
+        });
+
+        window.update(|window, cx| {
+            let entity = host.read(cx).view.clone();
+            entity.update(cx, |view, cx| {
+                view.history_load = HistoryLoad::Ready;
+                view.streaming_command = Some(command);
+                view.stream_generation = 1;
+                view.sending = true;
+                view.submitted_draft = Some("same message".to_owned());
+                view.editor.update(cx, |editor, cx| {
+                    editor.set_value("same message", window, cx);
                 });
+                view.submitted_draft_edit_generation = Some(view.composer_edit_generation);
+                view.focus_composer(window, cx);
+                view.turns.push(HostConversationTurn {
+                    command_id: command,
+                    user_text: "same message".to_owned(),
+                    assistant_text: None,
+                    state: HostConversationTurnState::Pending,
+                    failure: None,
+                });
+                view.list.splice(0..0, 1);
             });
-            window.run_until_parked();
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
 
-            let final_state = window.update(|_, cx| {
-                let view = host.read(cx).view.read(cx);
+        let (preedit_value, preedit_range, edit_generation) = window.update(|window, cx| {
+            let view = host.read(cx).view.read(cx);
+            let edit_generation = view.composer_edit_generation;
+            let editor = view.editor.clone();
+            let (value, marked_range) = editor.update(cx, |editor, cx| {
+                gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                    editor,
+                    Some(0..12),
+                    "same message",
+                    Some(12..12),
+                    window,
+                    cx,
+                );
                 (
-                    view.editor.read(cx).value().to_string(),
-                    view.composer_edit_generation,
-                    view.completion_effects_for,
+                    editor.value().to_string(),
+                    gpui::EntityInputHandler::marked_text_range(editor, window, cx),
                 )
             });
-            assert_eq!(final_state.0, "same message");
-            assert!(final_state.1 > 0);
-            assert_eq!(final_state.2, Some(command));
-        }
+            (value, marked_range, edit_generation)
+        });
+        assert_eq!(preedit_value, "same message");
+        assert_eq!(preedit_range, Some(0..12));
+        assert_eq!(edit_generation, 0);
+
+        window.update(|_, cx| {
+            let entity = host.read(cx).view.clone();
+            entity.update(cx, |view, cx| {
+                let disposition = view.apply_stream_event(
+                    command,
+                    1,
+                    HostConversationStreamEvent {
+                        command_id: command,
+                        sequence: 1,
+                        update: hull_runtime::HostConversationStreamUpdate::TurnSettled(
+                            HostConversationTurn {
+                                command_id: command,
+                                user_text: "same message".to_owned(),
+                                assistant_text: Some("completed reply".to_owned()),
+                                state: HostConversationTurnState::Completed,
+                                failure: None,
+                            },
+                        ),
+                    },
+                    cx,
+                );
+                assert!(matches!(disposition, StreamDisposition::Settled));
+            });
+        });
+        window.run_until_parked();
+
+        let final_state = window.update(|window, cx| {
+            let view = host.read(cx).view.read(cx);
+            let edit_generation = view.composer_edit_generation;
+            let completion_effects_for = view.completion_effects_for;
+            let editor = view.editor.clone();
+            let (value, marked_range) = editor.update(cx, |editor, cx| {
+                (
+                    editor.value().to_string(),
+                    gpui::EntityInputHandler::marked_text_range(editor, window, cx),
+                )
+            });
+            (value, marked_range, edit_generation, completion_effects_for)
+        });
+        assert_eq!(final_state.0, "same message");
+        assert_eq!(final_state.1, Some(0..12));
+        assert_eq!(final_state.2, edit_generation);
+        assert_eq!(final_state.3, Some(command));
     }
 
     #[gpui::test]
