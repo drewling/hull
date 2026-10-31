@@ -42,3 +42,4 @@ Next action: land #96, integrate into #93, then F6. Estimate to close: about 3 t
 
 - 2026-10-21: foundation crates and runtime facade merged, proof pending. See [slice 03 report](../../../../docs/reports/slice-03.md) and [acceptance](../../../../docs/qa/foundation-acceptance.md).
 - No end-to-end restart proof, footprint numbers or live-provider proof exists yet.
+- 2026-10-31: post-acceptance Runtime hardening adds DNS failure context capped at 512 bytes and limited to the URL origin, omitting path, query and fragment. Offline resolver-error and empty-answer coverage passed with `scripts/cargo-gate cargo test -p hull-runtime dns_resolution_errors_include_bounded_redacted_origin_context -- --nocapture`.
