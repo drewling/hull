@@ -11,6 +11,17 @@ pub(crate) enum VoiceTaskError {
 }
 
 impl RuntimeProjectData {
+    pub(crate) async fn voice_model_assets_present(&self) -> Result<bool, VoiceTaskError> {
+        let runtime = self.runtime.clone();
+        self.run_voice_on_executor(Box::pin(async move {
+            runtime
+                .voice_model_assets_present()
+                .await
+                .map_err(VoiceTaskError::Operation)
+        }))
+        .await
+    }
+
     pub(crate) async fn begin_voice_capture(
         &self,
         target: VoiceTarget,
