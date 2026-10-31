@@ -1,6 +1,9 @@
-//! Shared HTTP and SSE mechanics for the `OpenAI` and Anthropic wire adapters.
+//! Shared HTTP, SSE, and tool-call mechanics for the `OpenAI` and Anthropic wire adapters.
 
-use std::{collections::VecDeque, time::SystemTime};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    time::SystemTime,
+};
 
 use futures_util::{
     StreamExt,
@@ -12,6 +15,7 @@ use reqwest::{RequestBuilder, Response, StatusCode};
 use tokio_util::sync::CancellationToken;
 
 use crate::{ProviderError, SseDecoder};
+use hull_core::{ContentBlock, ToolOutcome, ToolSchema};
 
 #[cfg(test)]
 tokio::task_local! {
@@ -19,6 +23,55 @@ tokio::task_local! {
 }
 
 const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
+
+pub(super) fn wire_tool_name(name: &str) -> String {
+    if !name.starts_with("hull_")
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        return name.to_owned();
+    }
+    let mut encoded = String::with_capacity(5 + name.len() * 2);
+    encoded.push_str("hull_");
+    for byte in name.bytes() {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    encoded
+}
+
+pub(super) fn wire_tool_names(
+    tools: &[ToolSchema],
+) -> Result<BTreeMap<String, String>, ProviderError> {
+    let mut names = BTreeMap::new();
+    for tool in tools {
+        if names
+            .insert(wire_tool_name(&tool.name), tool.name.clone())
+            .is_some()
+        {
+            return Err(ProviderError::InvalidRequest);
+        }
+    }
+    Ok(names)
+}
+
+pub(super) fn tool_result_text(outcome: &ToolOutcome) -> String {
+    match outcome {
+        ToolOutcome::Success { content } => content
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        ToolOutcome::Error { message, .. } => message.clone(),
+        ToolOutcome::Denied { reason } | ToolOutcome::Unknown { reason } => reason.clone(),
+        ToolOutcome::Cancelled => "Tool call cancelled".to_owned(),
+    }
+}
 
 /// Sends a provider request while making cancellation interrupt connection setup and response wait.
 pub(crate) async fn send_cancellable(
@@ -208,7 +261,48 @@ impl SseResponseStream {
 mod tests {
     use std::error::Error as _;
 
-    use super::map_transport_error;
+    use super::{map_transport_error, tool_result_text};
+    use hull_core::{ContentBlock, ToolOutcome};
+
+    #[test]
+    fn tool_result_text_preserves_success_and_failure_details() {
+        assert_eq!(
+            tool_result_text(&ToolOutcome::Success {
+                content: vec![
+                    ContentBlock::Text {
+                        text: "first".to_owned(),
+                    },
+                    ContentBlock::Text {
+                        text: "second".to_owned(),
+                    },
+                ],
+            }),
+            "first\nsecond"
+        );
+        assert_eq!(
+            tool_result_text(&ToolOutcome::Error {
+                code: "failed".to_owned(),
+                message: "request failed".to_owned(),
+            }),
+            "request failed"
+        );
+        assert_eq!(
+            tool_result_text(&ToolOutcome::Denied {
+                reason: "permission denied".to_owned(),
+            }),
+            "permission denied"
+        );
+        assert_eq!(
+            tool_result_text(&ToolOutcome::Unknown {
+                reason: "result unavailable".to_owned(),
+            }),
+            "result unavailable"
+        );
+        assert_eq!(
+            tool_result_text(&ToolOutcome::Cancelled),
+            "Tool call cancelled"
+        );
+    }
 
     #[test]
     fn transport_classification_keeps_a_redacted_reqwest_source() {
