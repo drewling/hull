@@ -1,7 +1,6 @@
 use super::{
-    Arc, CommandId, HostProviderRouteSettings, Mutex, Notify, PathBuf, ProjectId, ReadTracker,
-    Reads, Runtime, RuntimeCommand, RuntimeError, RuntimeProjectData, StoreError, mpsc, oneshot,
-    open_host_runtime,
+    Arc, HostProviderRouteSettings, Mutex, Notify, PathBuf, ProjectId, ReadTracker, Reads, Runtime,
+    RuntimeHostData, RuntimeProjectData, mpsc, oneshot, open_project_free_host_runtime,
 };
 use super::{ProjectRecoveryIssue, ProjectRuntimeContexts};
 use std::{
@@ -13,10 +12,17 @@ use std::{
 use uuid::Uuid;
 
 pub struct RuntimeHost {
-    data: RuntimeProjectData,
+    data: RuntimeHostData,
+    selected_project: Option<(ProjectId, String)>,
     root: PathBuf,
     stop: Option<oneshot::Sender<()>>,
     driver: Option<thread::JoinHandle<()>>,
+}
+
+struct InitializedRuntime {
+    runtime: Runtime,
+    route_settings: HostProviderRouteSettings,
+    selected_project: Option<(ProjectId, String)>,
 }
 
 static SHARED_RUNTIME_HOST: OnceLock<Mutex<Weak<RuntimeHost>>> = OnceLock::new();
@@ -59,14 +65,17 @@ impl RuntimeHost {
                     let _ = ready_tx.send(Err("Runtime executor could not start".to_owned()));
                     return;
                 };
-                let (runtime, route_settings, project, project_name) =
-                    match initialize_runtime(&tokio, &root) {
-                        Ok(initialized) => initialized,
-                        Err(error) => {
-                            let _ = ready_tx.send(Err(error));
-                            return;
-                        }
-                    };
+                let InitializedRuntime {
+                    runtime,
+                    route_settings,
+                    selected_project,
+                } = match initialize_runtime(&tokio, &root) {
+                    Ok(initialized) => initialized,
+                    Err(error) => {
+                        let _ = ready_tx.send(Err(error));
+                        return;
+                    }
+                };
                 let tracker = Arc::new(ReadTracker {
                     reads: Mutex::new(Reads {
                         accepting: true,
@@ -78,24 +87,17 @@ impl RuntimeHost {
                 let wake_routes = route_settings.clone();
                 let project_contexts = Arc::new(ProjectRuntimeContexts::new(
                     root.clone(),
-                    project,
+                    None,
                     runtime.clone(),
                     wake_routes,
                 ));
-                tokio.block_on(async {
-                    if let Err(error) = runtime.reconcile_startup(project, 10_000).await {
-                        project_contexts
-                            .record_reconciliation(
-                                project,
-                                Some(ProjectRecoveryIssue::StartupRecoveryPaused),
-                            )
-                            .await;
-                        tracing::warn!(%project, %error, "startup recovery is paused; project remains readable");
-                    } else if let Err(error) = runtime.ensure_default_project_lead(project).await {
-                        tracing::warn!(%project, %error, "lead team management is unavailable; ordinary project work remains available");
-                    }
-                });
-                let data = RuntimeProjectData {
+                recover_selected_project(
+                    &tokio,
+                    &runtime,
+                    &project_contexts,
+                    selected_project.as_ref(),
+                );
+                let data = RuntimeHostData {
                     runtime: runtime.clone(),
                     project_contexts: project_contexts.clone(),
                     executor: tokio.handle().clone(),
@@ -111,15 +113,13 @@ impl RuntimeHost {
                     #[cfg(test)]
                     event_apply_result: Arc::new(Mutex::new(None)),
                     route_settings,
-                    project,
-                    project_name,
                 };
                 let wake_consumer = tokio.spawn(super::wake_consumer::run(
                     project_contexts.clone(),
                     format!("hull-app-{}-{}", std::process::id(), Uuid::new_v4()),
                     stop_rx,
                 ));
-                if ready_tx.send(Ok(data)).is_err() {
+                if ready_tx.send(Ok((data, selected_project))).is_err() {
                     tokio.block_on(async {
                         let _ = wake_consumer.await;
                         project_contexts.shutdown().await;
@@ -135,25 +135,33 @@ impl RuntimeHost {
                 });
             })
             .map_err(|_| "Runtime driver thread could not start".to_owned())?;
-        let data = ready_rx
+        let (data, selected_project) = ready_rx
             .recv()
             .map_err(|_| "Runtime driver stopped during startup".to_owned())??;
         Ok(Self {
             data,
+            selected_project,
             root: host_root,
             stop: Some(stop_tx),
             driver: Some(driver),
         })
     }
 
-    pub fn data(&self) -> RuntimeProjectData {
+    pub fn data(&self) -> RuntimeHostData {
         self.data.clone()
     }
 
+    pub fn selected_project_data(&self) -> Option<RuntimeProjectData> {
+        self.selected_project
+            .as_ref()
+            .map(|(project, name)| self.data.for_project(*project, name.clone()))
+    }
+
     pub(crate) fn hull_conversation_controller(&self) -> super::super::HullConversationController {
-        super::super::HullConversationController::new(
+        super::super::HullConversationController::from_host(
             self.data.runtime.clone(),
             self.data.executor.clone(),
+            self.data.tracker.clone(),
         )
     }
 
@@ -186,13 +194,10 @@ impl Drop for RuntimeHost {
 fn initialize_runtime(
     tokio: &tokio::runtime::Runtime,
     root: &Path,
-) -> Result<(Runtime, HostProviderRouteSettings, ProjectId, String), String> {
+) -> Result<InitializedRuntime, String> {
     fs::create_dir_all(root).map_err(|_| "App data directory is unavailable".to_owned())?;
-    let project = load_or_create_project_id(root)?;
-    let project_root =
-        std::env::current_dir().map_err(|_| "Project directory is unavailable".to_owned())?;
     let opened = tokio
-        .block_on(open_host_runtime(root, project, &project_root))
+        .block_on(open_project_free_host_runtime(root))
         .map_err(|error| {
             match error {
                 hull_runtime::OpenHostRuntimeError::Store(_) => "Hull database could not be opened",
@@ -214,35 +219,42 @@ fn initialize_runtime(
         })?;
     let runtime = opened.runtime;
     let route_settings = opened.route_settings;
-    let project_name = tokio
-        .block_on(async {
-            match runtime.project_roster(project, 1).await {
-                Ok(roster) => Ok(roster.project.name),
-                Err(RuntimeError::Store(StoreError::ProjectNotFound)) => {
-                    let name = root
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .filter(|name| !name.trim().is_empty())
-                        .unwrap_or("Hull")
-                        .to_owned();
-                    runtime
-                        .submit(RuntimeCommand::CreateProject {
-                            command_id: CommandId::new(),
-                            project,
-                            name: name.clone(),
-                            root: None,
-                        })
-                        .await
-                        .map(|_| name)
-                }
-                Err(error) => Err(error),
-            }
-        })
-        .map_err(|_| "Hull workspace could not be loaded".to_owned())?;
+    let selected_project = load_saved_project_id(root).and_then(|project| {
+        tokio
+            .block_on(runtime.project_roster(project, 1))
+            .ok()
+            .map(|roster| (project, roster.project.name))
+    });
     tokio
         .block_on(async { runtime.start_routine_scheduler() })
         .map_err(|_| "Hull routine scheduler could not start".to_owned())?;
-    Ok((runtime, route_settings, project, project_name))
+    Ok(InitializedRuntime {
+        runtime,
+        route_settings,
+        selected_project,
+    })
+}
+
+fn recover_selected_project(
+    tokio: &tokio::runtime::Runtime,
+    runtime: &Runtime,
+    project_contexts: &ProjectRuntimeContexts,
+    selected_project: Option<&(ProjectId, String)>,
+) {
+    let Some((project, _)) = selected_project else {
+        return;
+    };
+    let project = *project;
+    tokio.block_on(async {
+        if let Err(error) = runtime.reconcile_startup(project, 10_000).await {
+            project_contexts
+                .record_reconciliation(project, Some(ProjectRecoveryIssue::StartupRecoveryPaused))
+                .await;
+            tracing::warn!(%project, %error, "startup recovery is paused; project remains readable");
+        } else if let Err(error) = runtime.ensure_default_project_lead(project).await {
+            tracing::warn!(%project, %error, "lead team management is unavailable; ordinary project work remains available");
+        }
+    });
 }
 
 fn app_data_dir() -> Result<PathBuf, String> {
@@ -263,18 +275,23 @@ fn app_data_dir() -> Result<PathBuf, String> {
     }
 }
 
-fn load_or_create_project_id(root: &Path) -> Result<ProjectId, String> {
+fn load_saved_project_id(root: &Path) -> Option<ProjectId> {
     let path = root.join("project-id");
-    match fs::read_to_string(&path) {
-        Ok(value) => Uuid::parse_str(value.trim())
-            .map(ProjectId::from_uuid)
-            .map_err(|_| "Saved workspace identity is invalid".to_owned()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let project = ProjectId::new();
-            fs::write(path, project.as_uuid().to_string())
-                .map_err(|_| "Workspace identity could not be saved".to_owned())?;
-            Ok(project)
+    match fs::read_to_string(path) {
+        Ok(value) => {
+            if let Ok(id) = Uuid::parse_str(value.trim()) {
+                Some(ProjectId::from_uuid(id))
+            } else {
+                tracing::warn!(
+                    "saved project selection is invalid; opening host without a project"
+                );
+                None
+            }
         }
-        Err(_) => Err("Saved workspace identity could not be read".to_owned()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => {
+            tracing::warn!("saved project selection is unreadable; opening host without a project");
+            None
+        }
     }
 }
