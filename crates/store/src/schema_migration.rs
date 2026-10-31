@@ -608,5 +608,41 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         )?;
         transaction.commit()?;
     }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 42 {
+        // The current base is v42; per-source learning cursors become v43 on this branch.
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        transaction.execute_batch(
+            "CREATE TABLE user_behavior_cursors(
+                 project_id TEXT NOT NULL REFERENCES projects(id),
+                 model_id TEXT NOT NULL,
+                 source_id TEXT NOT NULL,
+                 checkpoint_cursor INTEGER NOT NULL CHECK(checkpoint_cursor>=0),
+                 enable_cursor INTEGER NOT NULL CHECK(enable_cursor>=0),
+                 checkpoint_revision INTEGER NOT NULL CHECK(checkpoint_revision>=0),
+                 control_revision INTEGER NOT NULL CHECK(control_revision>0),
+                 PRIMARY KEY(project_id,model_id,source_id),
+                 FOREIGN KEY(model_id,source_id)
+                     REFERENCES user_model_sources(model_id,source_id),
+                 CHECK(checkpoint_cursor>=enable_cursor)
+             );
+             INSERT INTO user_behavior_cursors(
+                 project_id,model_id,source_id,checkpoint_cursor,enable_cursor,
+                 checkpoint_revision,control_revision
+             )
+             SELECT aggregate.project_id,source.model_id,source.source_id,
+                    COALESCE((SELECT MAX(event.cursor) FROM events event
+                               WHERE event.project_id=aggregate.project_id),0),
+                    COALESCE((SELECT MAX(event.cursor) FROM events event
+                               WHERE event.project_id=aggregate.project_id),0),
+                    0,1
+               FROM user_model_sources source
+               JOIN user_model_aggregates aggregate ON aggregate.model_id=source.model_id
+              WHERE aggregate.project_id IS NOT NULL
+                AND json_extract(source.source_json,'$.status')='Active';
+             PRAGMA user_version=43;",
+        )?;
+        transaction.commit()?;
+    }
     Ok(())
 }

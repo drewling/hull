@@ -14,7 +14,7 @@ The model helps propose and make ordinary decisions. Its measured quality and un
 - Store owns episodes, complete model replacements, proposal history, source removal, command receipts and event cursors. Provider calls do not run inside transactions.
 - Runtime owns ingestion, bounded model jobs, request assembly, configured provider dispatch, usage accounting and restart-safe cleanup through the existing harness. Ordinary in-project data use does not require a separate disclosure/consent prompt.
 - App reads and mutates through Runtime. It shows the model, sources, corrections, uncertainty and automatic-answer history. Import selection and preview are useful user controls, not a per-tool permission matrix.
-- QA's existing evaluation measures real answer quality. Synthetic fixtures prove mechanics, not that Hull understands this owner. No new tests or gates are introduced here.
+- QA's existing evaluation measures real answer quality. Synthetic fixtures prove mechanics, not that Hull understands this owner. This contract does not create a separate quality-acceptance gate.
 
 ## Data and consistency
 
@@ -22,7 +22,21 @@ Use the existing typed IDs and project scope. Sources retain identity, content v
 
 Keep record versions and compare-and-swap for complete replacement, source removal and concurrent updates. These prevent lost updates or resurrected deleted content, not approval checks for every action. Receipt replay returns the original committed outcome; changed input under the same command ID conflicts. Replaying a receipt never dispatches a second model job or continuation.
 
-A complete replacement and its active pointer, evidence coverage, event and receipt commit together. Failed replacement leaves the previous valid model intact. Removing a source immediately excludes its derived content and schedules restart-safe cleanup without deleting the original external file. Stop learning and stop using remain model-content preferences, not additional autonomy switches. If the model is disabled or unavailable, ordinary project work remains available without it.
+A complete replacement and its active pointer, evidence coverage, event and receipt commit together. Failed replacement leaves the previous valid model intact. Current Store source removal immediately excludes derived content, marks the source Removed, and purges its episodes and dependent retained revisions in the same transaction; it does not delete the original external file. See the journal-cursor section for the related cursor deletion and the retention-contract deviation. Stop learning and stop using remain model-content preferences, not additional autonomy switches. If the model is disabled or unavailable, ordinary project work remains available without it.
+
+### Journal-backed manual-answer learning
+
+This section carries the reviewed Slice 06 cursor contract from `c646adea`, reconciled with the current implementation below.
+
+Slice 06 stores one `user_behavior_cursors` row per `(project_id, model_id, source_id)`. `checkpoint_cursor` and `enable_cursor` are exclusive project-journal boundaries. The row's `checkpoint_revision` fences competing page advances; `control_revision` is the concrete eligibility fence read by the worker and compared by the checkpoint CAS. Consumers resume from `max(checkpoint_cursor, enable_cursor)`. Project event cursors are globally monotonic, so a project-filtered `MAX(events.cursor)` is an exclusive boundary for that project's later events, but an unscoped maximum is not.
+
+The schema upgrade initializes both cursors for each existing active project source at that project's committed event head. It does not change learning controls or create evidence. This is the no-backfill boundary: answers committed before migration are not learned. New source registration is a separate Store transaction that records the project head and creates the source and cursor before the answer to be learned is appended. A late registration starts at the then-current head and does not backfill an already committed answer. Registration failure must not undo or block the user's answer; that answer is not learned, and a later answer may retry registration.
+
+All `RuntimeCommand::AnswerDecision` submissions now pass through one Runtime orchestration path. For an eligible user-authored manual text choice, it attempts registration before submitting the answer, then drains one bounded journal page after commit. Preparation or drain failure is best effort and does not block the answer. The typed Runtime API reports whether learning was disabled, drained, unavailable, or not applicable; App shows an unavailable notice and CLI includes the status. Receipt replay reuses the same registration boundary and evidence identity, so it does not duplicate evidence.
+
+Source removal is a soft status change, not a row deletion. The Store explicitly deletes the cursor in the same transaction as that status change, so foreign-key cascade is not relied on. Re-registration of a removed identity creates a fresh cursor at the current head; receipt replay does not reset an active cursor. Forgetting also purges source episodes and dependent retained model revisions in that transaction. This is existing privacy behavior and remains unchanged; the cursor work does not retain forgotten evidence.
+
+The reviewed contract also describes a source learn-permission transition from false to true advancing the enable boundary. This implementation has no Store command for mutating permissions on an active source; registration requires the existing active source to match, and reactivation uses a fresh cursor. The active-source permission transition remains unsupported and is deferred; do not claim it is implemented.
 
 Proposals retain request identity, answer value, model reference, concise basis, evidence links and actual run/attempt provenance. Do not display a model self-rating as calibrated confidence. A removed source cannot be presented as current evidence. Ordinary answers do not require policy/evaluation permission pins or repeated revision checks as an autonomy gate. Keep request consistency so an already resolved question cannot receive a second initial answer.
 
