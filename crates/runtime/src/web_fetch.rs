@@ -827,6 +827,10 @@ mod tests {
                 "\u{feff}\n<?xml version=\"1.0\"?>\n<!dOcTyPe\thtml><html><body>xml prelude body</body></html>",
                 "xml prelude body",
             ),
+            (
+                "<!doctype\nhtml><html><body>newline separator body</body></html>",
+                "newline separator body",
+            ),
             ("<html><body>ordinary body</body></html>", "ordinary body"),
         ];
         for (document, expected) in documents {
