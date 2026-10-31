@@ -156,12 +156,13 @@ async fn tool_schema_min_length_is_enforced_before_effect_intent() {
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
+    let attempt = AttemptId::new();
     create_project_and_task(&runtime, project, seat, task).await;
     let result = runtime
         .submit(generate_command(
             CommandId::new(),
             run,
-            AttemptId::new(),
+            attempt,
             task,
             Scope::new(project, None, None).unwrap(),
             seat,
@@ -181,6 +182,16 @@ async fn tool_schema_min_length_is_enforced_before_effect_intent() {
     assert!(!events.iter().any(|envelope| matches!(
         envelope.event,
         hull_core::DomainEvent::EffectIntent { run: event_run, .. } if event_run == run
+    )));
+    assert!(events.iter().any(|envelope| matches!(
+        envelope.event,
+        hull_core::DomainEvent::ToolCallNotDispatched {
+            run: event_run,
+            attempt: event_attempt,
+            category: hull_core::ToolActivityCategory::Other,
+            outcome: hull_core::ToolActivityOutcome::Error,
+            ..
+        } if event_run == run && event_attempt == attempt
     )));
 }
 
