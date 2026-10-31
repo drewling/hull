@@ -3604,6 +3604,7 @@ dependencies = [
  "bzip2 0.6.1",
  "chrono",
  "futures-util",
+ "getrandom 0.4.3",
  "globset",
  "grep-regex",
  "grep-searcher",

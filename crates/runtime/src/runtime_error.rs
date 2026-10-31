@@ -71,6 +71,8 @@ pub enum RuntimeError {
     InvalidToolRegistration,
     #[error("MCP server registration or discovery failed")]
     McpSetup,
+    #[error("MCP session counts are unavailable")]
+    McpSessionCountsUnavailable,
     #[error("provider usage snapshot is unavailable")]
     ProviderUsageUnavailable,
     #[error("MCP session shutdown failed")]
