@@ -77,13 +77,10 @@ pub(crate) fn uncertain_notice(calls: &[ToolCall]) -> Option<Message> {
     if calls.is_empty() {
         return None;
     }
-    let names = calls
-        .iter()
-        .map(ToolCall::name)
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>()
-        .join(", ");
+    let mut names = calls.iter().map(ToolCall::name).collect::<Vec<_>>();
+    names.sort_unstable();
+    names.dedup();
+    let names = names.join(", ");
     Some(Message::new(
         MessageId::new(),
         Role::System,
@@ -162,5 +159,27 @@ mod tests {
         assert!(text.contains("outcome may be unknown"));
         assert!(text.contains("omitted from replay"));
         assert!(!text.contains("https://example.test/"));
+    }
+
+    #[test]
+    fn uncertain_notice_sorts_unique_tool_names() {
+        let web_search = ToolCall::new(
+            hull_core::ToolCallId::new(),
+            "web_search",
+            serde_json::json!({"query": "search"}),
+        )
+        .unwrap();
+        let web_fetch = ToolCall::new(
+            hull_core::ToolCallId::new(),
+            "web_fetch",
+            serde_json::json!({"url": "https://example.test/"}),
+        )
+        .unwrap();
+
+        let notice = uncertain_notice(&[web_search.clone(), web_fetch, web_search]).unwrap();
+        let [ContentBlock::Text { text }] = notice.content() else {
+            panic!("compatibility notice must be plain system context");
+        };
+        assert!(text.starts_with("An earlier web_fetch, web_search call was interrupted."));
     }
 }
