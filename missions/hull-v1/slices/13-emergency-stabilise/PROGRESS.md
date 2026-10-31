@@ -4,6 +4,7 @@ Status: active. The five owner-priority items remain in progress until each has 
 
 ## Lane 4: Backend size audit and trim
 
+- [x] Simplify the largest dedicated App Runtime-data adapter (`crates/app/src/runtime_data/bootstrap.rs`) by consolidating its four bounded read paths. Production code is 49 lines shorter. Busy/Closed admission, Runtime/task error mapping, guard-through-join, and project-context readable fallback are unchanged. Strict App Clippy passed. One exact-head full-suite run timed out in a test unchanged by this PR; the cause is unknown. A full exact-head rerun passed 434 tests, 0 failed, 1 ignored. Send and persistence code was not changed. This completes this adapter trim only, not the full Lane 4 audit.
 - [x] Simplify MCP transport initialization for GOAL's "Latest MCP support" requirement. Sharing setup prevents stdio and Streamable HTTP lifecycle, cancellation, and negotiated-version handling from drifting. This PR removes 21 net lines and preserves transport-specific options.
 - [x] Trimmed duplicated capture-supervisor completion state in `crates/voice/src/capture.rs`: removed the `Arc<AtomicBool>` and `SetAtomicOnDrop`, deriving completion from the owned `JoinHandle`. Net source reduction: 10 lines. Stream ownership, cancellation admission, bounded ring, duration bounds, errors, and all existing capture regression tests remain. This is one voice-module trim, not completion of the broader audit.
 - [ ] Complete the wider backend audit. For each module, name the GOAL requirement and failure it serves, then report safe removals per PR.
