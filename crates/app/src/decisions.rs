@@ -252,6 +252,12 @@ impl InboxState {
         true
     }
     pub fn selected(&self) -> Option<&DecisionSnapshot> {
+        if self.selected_is_direct_detail() {
+            return self
+                .direct_detail
+                .as_ref()
+                .filter(|snapshot| Some(snapshot.request.id) == self.selected);
+        }
         if let Some(snapshot) = self.direct_detail.as_ref()
             && Some(snapshot.request.id) == self.selected
         {
@@ -413,6 +419,14 @@ impl InboxState {
             return false;
         }
         self.direct_detail = snapshot.filter(|snapshot| snapshot.request.id == decision);
+        true
+    }
+
+    pub fn begin_direct_detail_refresh(&mut self, decision: DecisionId) -> bool {
+        if self.selected != Some(decision) || self.direct_detail_id != Some(decision) {
+            return false;
+        }
+        self.direct_detail = None;
         true
     }
 
@@ -732,6 +746,40 @@ pub(crate) mod tests {
         assert_eq!(state.direct_detail_id(), None);
         assert_eq!(state.rows.len(), 1);
         assert_eq!(state.next, cursor);
+    }
+
+    #[test]
+    fn inbox_reload_cannot_reactivate_stale_direct_detail_after_answer() {
+        let (snapshot, input) = fixture();
+        let decision = snapshot.request.id;
+        let mut state = InboxState::default();
+        let initial_load = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        assert!(state.finish_load(initial_load, Ok(page(vec![])), false));
+        assert!(state.begin_direct_detail(decision));
+        assert!(state.finish_direct_detail(decision, Some(snapshot.clone())));
+        assert!(state.can_answer());
+
+        assert!(state.begin_answer(input.clone()));
+        assert!(state.finish_answer(input.answer.command, Ok(())));
+        assert!(state.pending_answer.is_none());
+
+        // Hold the direct-detail refresh while the concurrent Inbox refresh completes first.
+        assert!(state.begin_direct_detail_refresh(decision));
+        let inbox_refresh = state.begin_load(DecisionInboxFilter::WaitingOnYou);
+        assert!(state.finish_load(inbox_refresh, Ok(page(vec![snapshot.clone()])), false,));
+        assert_eq!(state.status, InboxStatus::Ready);
+        assert!(state.selected().is_none());
+        assert!(!state.can_answer());
+        assert!(!state.begin_answer(input));
+
+        let mut answered = snapshot;
+        answered.request.state = DecisionState::Answered;
+        assert!(state.finish_direct_detail(decision, Some(answered)));
+        assert_eq!(
+            state.selected().map(|detail| detail.request.state),
+            Some(DecisionState::Answered)
+        );
+        assert!(!state.can_answer());
     }
 
     #[test]
