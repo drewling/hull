@@ -87,6 +87,8 @@ mod user_model;
 #[cfg(target_os = "macos")]
 mod voice;
 pub mod voice_model_install;
+mod web_fetch;
+mod web_search;
 mod workflows;
 pub use auto_seat::eligible_seat_ids;
 pub use context_compaction::ContextCheckpointReference;

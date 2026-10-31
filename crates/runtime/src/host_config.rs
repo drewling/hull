@@ -390,8 +390,10 @@ impl Runtime {
                 let registration =
                     ToolRegistration::mcp(project, session.clone(), revision.clone(), schema);
                 let name = registration.schema().name.clone();
+                let replaces_builtin_web_tool = matches!(name.as_str(), "web_search" | "web_fetch")
+                    && tools.get(&name).is_some_and(|existing| !existing.is_mcp());
                 if self.inner.tools.contains_key(&(None, name.clone()))
-                    || tools.insert(name, registration).is_some()
+                    || (tools.contains_key(&name) && !replaces_builtin_web_tool)
                 {
                     let _ = session.close().await;
                     let _ = crate::close_mcp_sessions(&sessions).await;
@@ -399,6 +401,7 @@ impl Runtime {
                         RuntimeError::InvalidToolRegistration,
                     ));
                 }
+                tools.insert(name, registration);
             }
             sessions.push(session);
         }
@@ -414,11 +417,12 @@ impl Runtime {
 pub fn host_tool_registrations(
     project: ProjectId,
     project_root: &Path,
-    _data_dir: &Path,
+    data_dir: &Path,
 ) -> Vec<ToolRegistration> {
     host_tool_registrations_with_user_root(
         project,
         project_root,
+        data_dir,
         std::env::var_os("HOME").map(PathBuf::from),
     )
 }
@@ -426,12 +430,14 @@ pub fn host_tool_registrations(
 fn host_tool_registrations_with_user_root(
     project: ProjectId,
     project_root: &Path,
+    data_dir: &Path,
     user_root: Option<PathBuf>,
 ) -> Vec<ToolRegistration> {
     let mut tools = vec![
         ToolRegistration::project_shell(),
         ToolRegistration::project_file_read(project, project_root),
         ToolRegistration::project_file_write(project, project_root),
+        crate::web_search::registration(data_dir),
         ToolRegistration::project_edit(project, project_root),
         ToolRegistration::project_grep(project, project_root),
         ToolRegistration::project_glob(project, project_root),
@@ -443,6 +449,7 @@ fn host_tool_registrations_with_user_root(
         project_root,
         user_root,
     ));
+    tools.push(crate::web_fetch::registration());
     tools.push(ToolRegistration::project_create_pod(project));
     tools.push(ToolRegistration::project_rename_pod(project));
     tools.push(ToolRegistration::project_set_seat_pod(project));
@@ -1261,17 +1268,14 @@ mod tests {
         assert_eq!(tools[0].schema().name, "shell");
         assert_eq!(tools[1].schema().name, "project.read_file");
         assert_eq!(tools[2].schema().name, "project.write_file");
-        assert_eq!(tools[3].schema().name, "project.edit");
-        assert_eq!(tools[4].schema().name, "project.grep");
-        assert_eq!(tools[5].schema().name, "project.glob");
-        assert_eq!(tools[6].schema().name, "project.list_dir");
-        assert_eq!(tools[7].schema().name, "project.apply_patch");
-        assert_eq!(tools[8].schema().name, "skill");
-        assert!(
-            tools
-                .iter()
-                .all(|tool| { !matches!(tool.schema().name.as_str(), "web_search" | "web_fetch") })
-        );
+        assert_eq!(tools[3].schema().name, "web_search");
+        assert_eq!(tools[4].schema().name, "project.edit");
+        assert_eq!(tools[5].schema().name, "project.grep");
+        assert_eq!(tools[6].schema().name, "project.glob");
+        assert_eq!(tools[7].schema().name, "project.list_dir");
+        assert_eq!(tools[8].schema().name, "project.apply_patch");
+        assert_eq!(tools[9].schema().name, "skill");
+        assert!(tools.iter().any(|tool| tool.schema().name == "web_fetch"));
         assert!(
             tools
                 .iter()
@@ -1292,8 +1296,12 @@ mod tests {
     #[test]
     fn host_runtime_registers_skill_tool_without_a_user_home() {
         let directory = tempfile::tempdir().unwrap();
-        let tools =
-            super::host_tool_registrations_with_user_root(ProjectId::new(), directory.path(), None);
+        let tools = super::host_tool_registrations_with_user_root(
+            ProjectId::new(),
+            directory.path(),
+            directory.path(),
+            None,
+        );
 
         assert!(tools.iter().any(|tool| tool.schema().name == "skill"));
     }
