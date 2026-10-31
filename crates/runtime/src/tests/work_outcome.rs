@@ -3,11 +3,37 @@ use super::*;
 struct LandingRequestProbe {
     inner: ConfigurableToolProvider,
     landing_tools_empty: Arc<AtomicBool>,
+    propose_tool_on_landing: bool,
+    count_calls: Arc<AtomicUsize>,
+    force_landing_compaction: bool,
 }
 
 impl Provider for LandingRequestProbe {
     fn capabilities(&self, route: &Route) -> CapabilityAvailability {
         self.inner.capabilities(route)
+    }
+
+    fn count_input_tokens(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<u32, ProviderError>> {
+        let count_calls = self.count_calls.clone();
+        let force_landing_compaction = self.force_landing_compaction
+            && request.messages().iter().any(|message| {
+                message
+                    .content()
+                    .iter()
+                    .any(|block| matches!(block, ContentBlock::ToolResult(_)))
+            });
+        Box::pin(async move {
+            count_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(if force_landing_compaction {
+                u32::MAX
+            } else {
+                0
+            })
+        })
     }
 
     fn stream(
@@ -18,8 +44,75 @@ impl Provider for LandingRequestProbe {
         if self.inner.calls.load(Ordering::SeqCst) > 0 {
             self.landing_tools_empty
                 .store(request.tools().is_empty(), Ordering::SeqCst);
+            if self.propose_tool_on_landing {
+                let calls = self.inner.calls.clone();
+                return Box::pin(async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    let provider_call_id = ProviderCallId::new("landing-proposal").unwrap();
+                    let name = "project.complete_work".to_owned();
+                    let arguments = serde_json::json!({"result": "must not run", "evidence": []});
+                    let fragment = serde_json::to_string(&arguments).unwrap();
+                    Ok(Box::pin(stream::iter(vec![
+                        Ok(ProviderEvent::ToolCallStarted {
+                            index: 0,
+                            provider_call_id: provider_call_id.clone(),
+                            name: name.clone(),
+                        }),
+                        Ok(ProviderEvent::ToolCallArgumentsDelta { index: 0, fragment }),
+                        Ok(ProviderEvent::ToolCallComplete {
+                            index: 0,
+                            provider_call_id,
+                            name,
+                            arguments,
+                        }),
+                        Ok(ProviderEvent::Completed),
+                    ])) as ProviderStream)
+                });
+            }
         }
         self.inner.stream(request, cancellation)
+    }
+}
+
+async fn assert_landing_wrote_final_turn(runtime: &Runtime, project: ProjectId, run: RunId) {
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().any(|message| {
+        message.role() == Role::Assistant
+            && message
+                .content()
+                .iter()
+                .any(|block| matches!(block, ContentBlock::Text { text } if text == "done"))
+    }));
+    assert_eq!(
+        runtime
+            .run_record(project, run)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        RunState::Completed
+    );
+}
+
+fn landing_request_probe(
+    calls: Arc<AtomicUsize>,
+    saw_tool_result: Arc<AtomicBool>,
+    arguments: serde_json::Value,
+    landing_tools_empty: Arc<AtomicBool>,
+    count_calls: Arc<AtomicUsize>,
+    force_landing_compaction: bool,
+) -> LandingRequestProbe {
+    LandingRequestProbe {
+        inner: ConfigurableToolProvider {
+            calls,
+            saw_tool_result,
+            fragment: serde_json::to_string(&arguments).unwrap(),
+            arguments,
+        },
+        landing_tools_empty,
+        propose_tool_on_landing: false,
+        count_calls,
+        force_landing_compaction,
     }
 }
 
@@ -33,18 +126,18 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
     let saw_result = Arc::new(AtomicBool::new(false));
     let calls = Arc::new(AtomicUsize::new(0));
     let landing_tools_empty = Arc::new(AtomicBool::new(false));
+    let count_calls = Arc::new(AtomicUsize::new(0));
     let arguments = serde_json::json!({"result": "Recorded explicit completion", "evidence": []});
     let runtime = test_runtime_with_tools(
         root.path(),
-        Arc::new(LandingRequestProbe {
-            inner: ConfigurableToolProvider {
-                calls: calls.clone(),
-                saw_tool_result: saw_result.clone(),
-                fragment: serde_json::to_string(&arguments).unwrap(),
-                arguments,
-            },
-            landing_tools_empty: landing_tools_empty.clone(),
-        }),
+        Arc::new(landing_request_probe(
+            calls.clone(),
+            saw_result.clone(),
+            arguments,
+            landing_tools_empty.clone(),
+            count_calls.clone(),
+            true,
+        )),
         vec![ToolRegistration::project_complete_work(project)],
     );
     runtime
@@ -103,23 +196,8 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
     assert!(saw_result.load(Ordering::SeqCst));
     assert!(landing_tools_empty.load(Ordering::SeqCst));
     assert_eq!(calls.load(Ordering::SeqCst), 2);
-    let transcript = runtime.load_transcript_history(run).await.unwrap();
-    assert!(transcript.iter().any(|message| {
-        message.role() == Role::Assistant
-            && message
-                .content()
-                .iter()
-                .any(|block| matches!(block, ContentBlock::Text { text } if text == "done"))
-    }));
-    assert_eq!(
-        runtime
-            .run_record(project, run)
-            .await
-            .unwrap()
-            .unwrap()
-            .state,
-        RunState::Completed
-    );
+    assert_eq!(count_calls.load(Ordering::SeqCst), 1);
+    assert_landing_wrote_final_turn(&runtime, project, run).await;
     runtime
         .submit(generate_command(
             generation_command_id,
