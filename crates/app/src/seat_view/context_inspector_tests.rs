@@ -1,8 +1,7 @@
-use std::{future::Future, panic::AssertUnwindSafe};
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::seat_view::SeatView;
-use futures_util::FutureExt;
 use gpui::{Entity, Render};
 use hull_core::{CommandId, ProjectId, SeatId};
 use hull_runtime::{Runtime, RuntimeCommand, Store};
@@ -82,14 +81,25 @@ fn assert_truncated_preview(panel: &ContextInspector, window: &Window) {
     assert!(panel.focus.is_focused(window));
 }
 
-async fn wait_for_preview_phase(phase: &str, wait: impl Future<Output = ()>) {
-    if let Err(payload) = AssertUnwindSafe(wait).catch_unwind().await {
-        let message = payload
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| payload.downcast_ref::<&str>().copied())
-            .unwrap_or("non-string panic");
-        panic!("prompt preview wait failed during {phase}: {message}");
+async fn wait_for_preview_phase(
+    phase: &str,
+    window: &mut gpui::VisualTestContext,
+    panel: &Entity<ContextInspector>,
+    predicate: impl Fn(&ContextInspector, &gpui::App) -> bool + Copy,
+) {
+    let started = Instant::now();
+    loop {
+        if window.update(|_, cx| predicate(panel.read(cx), cx)) {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "timed out waiting for prompt preview phase: {phase}"
+        );
+
+        let notification = panel.condition::<gpui::DismissEvent>(window, predicate);
+        let poll = window.executor().timer(Duration::from_millis(50));
+        let _ = futures_util::future::select(Box::pin(notification), Box::pin(poll)).await;
     }
 }
 
@@ -145,12 +155,9 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
             view.context_inspector.clone().unwrap()
         })
     });
-    wait_for_preview_phase(
-        "initial Ready snapshot",
-        panel.condition::<gpui::DismissEvent>(window, |panel, _| {
-            matches!(&panel.state, PreviewState::Ready(_))
-        }),
-    )
+    wait_for_preview_phase("initial Ready snapshot", window, &panel, |panel, _| {
+        matches!(&panel.state, PreviewState::Ready(_))
+    })
     .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -169,12 +176,9 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
     });
     std::fs::write(&instructions, [0xff]).unwrap();
     window.update(|_, cx| panel.update(cx, ContextInspector::load));
-    wait_for_preview_phase(
-        "invalid-source failure",
-        panel.condition::<gpui::DismissEvent>(window, |panel, _| {
-            matches!(&panel.state, PreviewState::Failed(_))
-        }),
-    )
+    wait_for_preview_phase("invalid-source failure", window, &panel, |panel, _| {
+        matches!(&panel.state, PreviewState::Failed(_))
+    })
     .await;
     window.update(|_, cx| {
         assert!(
@@ -183,12 +187,9 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
     });
     std::fs::write(&instructions, "Repaired instructions").unwrap();
     window.update(|_, cx| panel.update(cx, ContextInspector::load));
-    wait_for_preview_phase(
-        "repaired Ready snapshot",
-        panel.condition::<gpui::DismissEvent>(window, |panel, _| {
-            matches!(&panel.state, PreviewState::Ready(_))
-        }),
-    )
+    wait_for_preview_phase("repaired Ready snapshot", window, &panel, |panel, _| {
+        matches!(&panel.state, PreviewState::Ready(_))
+    })
     .await;
     window.simulate_keystrokes("escape");
     window.update(|window, cx| {
