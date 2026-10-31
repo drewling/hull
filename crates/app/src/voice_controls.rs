@@ -24,7 +24,9 @@ use crate::{
 mod fixture;
 #[cfg(test)]
 pub(crate) use fixture::run_keyboard_fixture_child;
-pub(crate) use fixture::{capture_fixture_active, capture_fixture_busy, capture_fixture_state};
+pub(crate) use fixture::{
+    capture_fixture_active, capture_fixture_busy, capture_fixture_state, simulated_marker,
+};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum DictateKeyPhase {
@@ -313,6 +315,19 @@ fn status_element(status: String, theme: &Theme, id_prefix: &str, announce: bool
     }
 }
 
+pub(crate) fn status_line(
+    status: String,
+    theme: &Theme,
+    id_prefix: &str,
+    announce: bool,
+) -> AnyElement {
+    div()
+        .w_full()
+        .min_w_0()
+        .child(status_element(status, theme, id_prefix, announce))
+        .into_any_element()
+}
+
 fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
     let handler = props.handlers.discard.clone();
     if handler.is_none() && !props.simulated_preview {
@@ -398,7 +413,7 @@ fn render_voice_controls_inner(props: &VoiceControlProps<'_>) -> Option<AnyEleme
             props.state != VoiceControlState::Recording,
         ));
     }
-    if props.simulated_preview {
+    if props.simulated_preview && !capture_fixture_active() {
         children.push(fixture::simulated_marker(props.theme, props.id_prefix));
     }
     let controls = div()
