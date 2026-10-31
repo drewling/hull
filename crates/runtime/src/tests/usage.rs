@@ -104,6 +104,8 @@ async fn oauth_usage_snapshot_never_reads_credentials_and_updates_observed_heade
             None,
             CancellationToken::new(),
             true,
+            crate::blocked_run_continuity::ProviderDispatchContext::TestBypass,
+            false,
         )
         .await;
     assert!(result.is_ok(), "provider turn should complete");

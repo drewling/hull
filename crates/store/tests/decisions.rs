@@ -458,7 +458,10 @@ fn schema_thirteen_migrates_event_rows_and_sequence_into_nullable_scope_schema()
         let connection = rusqlite::Connection::open(&path).unwrap();
         connection
             .execute_batch(
-                "DROP INDEX decision_snapshots_by_project_cursor;
+                "DROP TRIGGER IF EXISTS blocked_run_resumes_reject_generic_attempts;
+                 DROP TABLE IF EXISTS blocked_run_resumes;
+                 ALTER TABLE attempts DROP COLUMN provider_dispatch_certainty;
+                 DROP INDEX decision_snapshots_by_project_cursor;
                  DROP INDEX decision_snapshots_by_inbox;
                  DROP INDEX events_by_project_cursor;
                  DROP TABLE seat_turn_limits;
@@ -471,6 +474,7 @@ fn schema_thirteen_migrates_event_rows_and_sequence_into_nullable_scope_schema()
                  DROP TABLE decision_snapshots;
                  DROP TABLE user_model_revisions;
                  DROP TABLE user_model_episodes;
+                 DROP TABLE user_behavior_cursors;
                  DROP TABLE user_model_sources;
                  DROP TABLE user_model_aggregates;
                  DROP TABLE context_compaction_checkpoints;
