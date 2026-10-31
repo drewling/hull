@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -309,6 +310,43 @@ class CargoGateTests(unittest.TestCase):
                 output.read_text(encoding="utf-8").splitlines(),
                 ["--config", str(config), "clippy", "-p", "hull-store"],
             )
+
+    def test_timing_markers_are_opt_in_and_do_not_change_exec(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fake_cargo = root / "cargo"
+            output = root / "cargo-output.txt"
+            (root / "target" / "debug" / "deps").mkdir(parents=True)
+            fake_cargo.write_text(
+                "#!/bin/sh\n"
+                'printf "cargo ran\\n" > "$HULL_GATE_TEST_OUTPUT"\n',
+                encoding="utf-8",
+            )
+            fake_cargo.chmod(0o755)
+
+            default = run_fake_cargo(fake_cargo, output, root)
+            self.assertEqual(default.returncode, 0, default.stderr)
+            self.assertEqual(default.stderr, "")
+            self.assertEqual(output.read_text(encoding="utf-8"), "cargo ran\n")
+
+            timed = run_fake_cargo(
+                fake_cargo,
+                output,
+                root,
+                {"HULL_CARGO_GATE_TIMINGS": "1"},
+            )
+
+            self.assertEqual(timed.returncode, 0, timed.stderr)
+            self.assertEqual(output.read_text(encoding="utf-8"), "cargo ran\n")
+            markers = re.findall(
+                r"cargo-gate: timing stage=(\w+) elapsed_seconds=(\d+\.\d{6})",
+                timed.stderr,
+            )
+            self.assertEqual(
+                [stage for stage, _ in markers],
+                ["lock_wait", "prune_preflight"],
+            )
+            self.assertTrue(all(float(seconds) >= 0 for _, seconds in markers))
 
 
 if __name__ == "__main__":
