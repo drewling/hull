@@ -26,7 +26,7 @@ use gpui_component::{
 use hull_core::CommandId;
 use hull_runtime::{
     HostConversationStreamEvent, HostConversationSubmission, HostConversationTurn,
-    HostConversationTurnState,
+    HostConversationTurnRecovery, HostConversationTurnState,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -45,7 +45,8 @@ const MIN_COMPOSER_LINES: usize = 3;
 const MAX_COMPOSER_LINES: usize = 10;
 const DRAFT_SAVE_WARNING: &str =
     "Hull could not save this draft. Keep a copy before closing the app.";
-const UNADMITTED_SEND_NOTICE: &str = "This message was not sent. It remains in your draft.";
+const UNADMITTED_SEND_NOTICE: &str =
+    "This message was not sent. Its text is saved in the conversation.";
 const CHANGED_DRAFT_NOTICE: &str =
     "The original message remains above. Your current draft was kept.";
 const UNADMITTED_TURN_FAILURE: &str = "This message was not sent.";
@@ -484,7 +485,6 @@ impl HullConversationView {
         command: CommandId,
         generation: u64,
         action: HistoryAction,
-        absence_is_authoritative: bool,
         cx: &mut Context<Self>,
     ) -> ReconcileResult {
         match action {
@@ -498,6 +498,11 @@ impl HullConversationView {
             }
             HistoryAction::Replace(turn) => {
                 if self.streaming_command == Some(command) && self.stream_generation == generation {
+                    if turn.state == HostConversationTurnState::Completed {
+                        if let Some(submitted_draft) = self.submitted_draft.clone() {
+                            self.clear_submitted_draft(&submitted_draft, cx);
+                        }
+                    }
                     self.accept_settled_turn(command, turn);
                     cx.notify();
                 }
@@ -505,10 +510,6 @@ impl HullConversationView {
             }
             HistoryAction::Missing => {
                 if self.streaming_command != Some(command) || self.stream_generation != generation {
-                    return ReconcileResult::Settled;
-                }
-                if self.recover_unadmitted_send(command, generation, absence_is_authoritative, cx) {
-                    cx.notify();
                     return ReconcileResult::Settled;
                 }
                 self.stream_unavailable.insert(command);
@@ -527,77 +528,69 @@ impl HullConversationView {
         }
     }
 
-    fn recover_unadmitted_send(
-        &mut self,
-        command: CommandId,
-        generation: u64,
-        absence_is_authoritative: bool,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    fn unadmitted_recovery_text(&self, command: CommandId, generation: u64) -> Option<String> {
         if self.streaming_command != Some(command)
             || self.stream_generation != generation
             || self.send_completed_for != Some(command)
-            || !absence_is_authoritative
             || !self.local_errors.contains(&command)
             || self.partial_text.contains_key(&command)
             || !self.streaming_text.is_empty()
         {
-            return false;
+            return None;
         }
 
-        let Some(submitted_draft) = self.submitted_draft.clone() else {
-            return false;
+        self.submitted_draft.clone()
+    }
+
+    fn apply_unadmitted_recovery(
+        &mut self,
+        command: CommandId,
+        generation: u64,
+        outcome: HostConversationTurnRecovery,
+        submitted_draft: &str,
+        cx: &mut Context<Self>,
+    ) -> ReconcileResult {
+        let Some(expected_text) = self.unadmitted_recovery_text(command, generation) else {
+            return ReconcileResult::Settled;
         };
-        let draft_unchanged = self.editor.read(cx).value().as_str() == submitted_draft;
-        let turn_index = self
-            .turns
-            .iter()
-            .position(|turn| turn.command_id == command);
-
-        if draft_unchanged {
-            if let Some(index) = turn_index {
-                if self.turns[index].state != HostConversationTurnState::Pending {
-                    return false;
-                }
-                self.turns.remove(index);
-                self.list.splice(index..index + 1, 0);
-            }
-            self.submission_notice = Some(UNADMITTED_SEND_NOTICE.to_owned());
-        } else {
-            let mut turn = if let Some(index) = turn_index {
-                if self.turns[index].state != HostConversationTurnState::Pending {
-                    return false;
-                }
-                self.turns[index].clone()
-            } else {
-                HostConversationTurn {
-                    command_id: command,
-                    user_text: submitted_draft.trim().to_owned(),
-                    assistant_text: None,
-                    state: HostConversationTurnState::Pending,
-                    failure: None,
-                }
-            };
-            turn.state = HostConversationTurnState::Failed;
-            turn.failure = Some(UNADMITTED_TURN_FAILURE.to_owned());
-            self.replace_turn(turn);
-            self.submission_notice = Some(CHANGED_DRAFT_NOTICE.to_owned());
+        if expected_text != submitted_draft {
+            return self.apply_history_action(
+                command,
+                generation,
+                HistoryAction::ShowUnavailable,
+                cx,
+            );
         }
 
-        self.streaming_command = None;
-        self.stream_generation = self.stream_generation.wrapping_add(1);
-        self.stream_sequence = 0;
-        self.streaming_text.clear();
-        self.stream_reconciling.remove(&command);
-        self.stream_unavailable.remove(&command);
-        self.local_errors.remove(&command);
-        self.partial_text.remove(&command);
-        self.submitted_draft = None;
-        self.send_completed_for = None;
-        self.cancellation = None;
-        self.stop_requested_for = None;
-        self.sending = false;
-        true
+        match outcome {
+            HostConversationTurnRecovery::InsertedFailed(turn) => {
+                if turn.command_id != command
+                    || turn.state != HostConversationTurnState::Failed
+                    || turn.failure.as_deref() != Some(UNADMITTED_TURN_FAILURE)
+                {
+                    return self.apply_history_action(
+                        command,
+                        generation,
+                        HistoryAction::ShowUnavailable,
+                        cx,
+                    );
+                }
+                let draft_unchanged = self.editor.read(cx).value().as_str() == submitted_draft;
+                self.submission_notice = Some(
+                    if draft_unchanged {
+                        self.clear_submitted_draft(submitted_draft, cx);
+                        UNADMITTED_SEND_NOTICE
+                    } else {
+                        CHANGED_DRAFT_NOTICE
+                    }
+                    .to_owned(),
+                );
+                self.apply_history_action(command, generation, HistoryAction::Replace(turn), cx)
+            }
+            HostConversationTurnRecovery::Existing(turn) => {
+                self.apply_history_action(command, generation, reduce_history(Ok(Some(turn))), cx)
+            }
+        }
     }
 
     fn clear_submitted_draft(&self, submitted_draft: &str, cx: &mut Context<Self>) {
@@ -1028,15 +1021,64 @@ async fn reconcile_stream(
         return ReconcileResult::Pending;
     }
 
-    let history = match controller.load_turn_after_store_idle(command).await {
-        Ok(turn) => Ok(turn),
-        Err(_) => Err(()),
-    };
-    let action = reduce_history(history);
-    view.update(cx, |view, cx| {
-        view.apply_history_action(command, generation, action, true, cx)
-    })
-    .unwrap_or(ReconcileResult::Unavailable)
+    match controller.load_turn_after_store_idle(command).await {
+        Ok(Some(turn)) => view
+            .update(cx, |view, cx| {
+                view.apply_history_action(command, generation, reduce_history(Ok(Some(turn))), cx)
+            })
+            .unwrap_or(ReconcileResult::Unavailable),
+        Ok(None) => {
+            let submitted_draft = view
+                .update(cx, |view, _| {
+                    view.unadmitted_recovery_text(command, generation)
+                })
+                .ok()
+                .flatten();
+            let Some(submitted_draft) = submitted_draft else {
+                return view
+                    .update(cx, |view, cx| {
+                        view.apply_history_action(command, generation, HistoryAction::Missing, cx)
+                    })
+                    .unwrap_or(ReconcileResult::Unavailable);
+            };
+
+            match controller
+                .record_unadmitted_host_conversation_turn(
+                    command,
+                    submitted_draft.clone(),
+                    UNADMITTED_TURN_FAILURE.to_owned(),
+                )
+                .await
+            {
+                Ok(outcome) => view
+                    .update(cx, |view, cx| {
+                        view.apply_unadmitted_recovery(
+                            command,
+                            generation,
+                            outcome,
+                            &submitted_draft,
+                            cx,
+                        )
+                    })
+                    .unwrap_or(ReconcileResult::Unavailable),
+                Err(_) => view
+                    .update(cx, |view, cx| {
+                        view.apply_history_action(
+                            command,
+                            generation,
+                            HistoryAction::ShowUnavailable,
+                            cx,
+                        )
+                    })
+                    .unwrap_or(ReconcileResult::Unavailable),
+            }
+        }
+        Err(_) => view
+            .update(cx, |view, cx| {
+                view.apply_history_action(command, generation, HistoryAction::ShowUnavailable, cx)
+            })
+            .unwrap_or(ReconcileResult::Unavailable),
+    }
 }
 
 fn render_turn(
@@ -1420,7 +1462,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn missing_send_row_unlocks_only_after_history_recovers_and_preserves_draft(
+    fn missing_send_row_does_not_unlock_without_durable_recovery(
         test_cx: &mut gpui::TestAppContext,
     ) {
         test_cx.update(gpui_kit::init);
@@ -1460,30 +1502,20 @@ mod tests {
                 );
 
                 assert!(matches!(
-                    view.apply_history_action(command, 1, reduce_history(Err(())), false, cx),
+                    view.apply_history_action(command, 1, reduce_history(Err(())), cx),
                     ReconcileResult::Unavailable
                 ));
                 assert_eq!(view.streaming_command, Some(command));
                 assert_eq!(view.turns.len(), 1);
 
                 assert!(matches!(
-                    view.apply_history_action(command, 1, reduce_history(Ok(None)), false, cx),
+                    view.apply_history_action(command, 1, reduce_history(Ok(None)), cx),
                     ReconcileResult::Unavailable
                 ));
                 assert_eq!(view.streaming_command, Some(command));
                 assert_eq!(view.turns.len(), 1);
-
-                assert!(matches!(
-                    view.apply_history_action(command, 1, reduce_history(Ok(None)), true, cx),
-                    ReconcileResult::Settled
-                ));
-                assert_eq!(view.streaming_command, None);
-                assert!(view.turns.is_empty());
                 assert_eq!(view.editor.read(cx).value().as_str(), "original draft");
-                assert_eq!(
-                    view.submission_notice.as_deref(),
-                    Some(UNADMITTED_SEND_NOTICE)
-                );
+                assert_eq!(view.submission_notice, None);
             });
         });
     }
@@ -1531,8 +1563,21 @@ mod tests {
                         cx,
                     );
 
+                    let recovered_turn = HostConversationTurn {
+                        command_id: command,
+                        user_text: "original message".to_owned(),
+                        assistant_text: None,
+                        state: HostConversationTurnState::Failed,
+                        failure: Some(UNADMITTED_TURN_FAILURE.to_owned()),
+                    };
                     assert!(matches!(
-                        view.apply_history_action(command, 1, reduce_history(Ok(None)), true, cx,),
+                        view.apply_unadmitted_recovery(
+                            command,
+                            1,
+                            HostConversationTurnRecovery::InsertedFailed(recovered_turn),
+                            "original message",
+                            cx,
+                        ),
                         ReconcileResult::Settled
                     ));
                     assert_eq!(view.streaming_command, None);
@@ -1551,5 +1596,143 @@ mod tests {
                 });
             });
         }
+    }
+
+    #[gpui::test]
+    fn durable_unadmitted_turn_clears_only_the_matching_draft(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, controller) = test_controller();
+        let command = CommandId::new();
+        let (host, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
+            ConversationHost { view }
+        });
+
+        window.update(|window, cx| {
+            let entity = host.read(cx).view.clone();
+            entity.update(cx, |view, cx| {
+                view.history_load = HistoryLoad::Ready;
+                view.streaming_command = Some(command);
+                view.stream_generation = 1;
+                view.sending = true;
+                view.submitted_draft = Some("original message".to_owned());
+                view.stream_reconciling.insert(command);
+                view.editor.update(cx, |editor, cx| {
+                    editor.set_value("original message", window, cx);
+                });
+                view.turns.push(HostConversationTurn {
+                    command_id: command,
+                    user_text: "original message".to_owned(),
+                    assistant_text: None,
+                    state: HostConversationTurnState::Pending,
+                    failure: None,
+                });
+                view.list.splice(0..0, 1);
+                view.apply_submission(
+                    Err(hull_runtime::RuntimeError::StoreWorkerFailed),
+                    command,
+                    1,
+                    "original message",
+                    cx,
+                );
+
+                assert!(matches!(
+                    view.apply_unadmitted_recovery(
+                        command,
+                        1,
+                        HostConversationTurnRecovery::InsertedFailed(HostConversationTurn {
+                            command_id: command,
+                            user_text: "original message".to_owned(),
+                            assistant_text: None,
+                            state: HostConversationTurnState::Failed,
+                            failure: Some(UNADMITTED_TURN_FAILURE.to_owned()),
+                        }),
+                        "original message",
+                        cx,
+                    ),
+                    ReconcileResult::Settled
+                ));
+            });
+        });
+        window.run_until_parked();
+
+        let recovered = window.update(|_, cx| {
+            let view = host.read(cx).view.read(cx);
+            (
+                view.editor.read(cx).value().to_string(),
+                view.submission_notice.clone(),
+                view.turns[0].state,
+            )
+        });
+        assert_eq!(
+            recovered,
+            (
+                String::new(),
+                Some(UNADMITTED_SEND_NOTICE.to_owned()),
+                HostConversationTurnState::Failed,
+            )
+        );
+    }
+
+    #[gpui::test]
+    fn raced_pending_turn_is_not_reported_as_unsent(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(gpui_kit::init);
+        let (_root, _executor, controller) = test_controller();
+        let command = CommandId::new();
+        let (host, window) = test_cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| HullConversationView::new(controller, window, cx));
+            ConversationHost { view }
+        });
+
+        window.update(|window, cx| {
+            let entity = host.read(cx).view.clone();
+            entity.update(cx, |view, cx| {
+                view.history_load = HistoryLoad::Ready;
+                view.streaming_command = Some(command);
+                view.stream_generation = 1;
+                view.sending = true;
+                view.submitted_draft = Some("original message".to_owned());
+                view.stream_reconciling.insert(command);
+                view.editor.update(cx, |editor, cx| {
+                    editor.set_value("original message", window, cx);
+                });
+                view.turns.push(HostConversationTurn {
+                    command_id: command,
+                    user_text: "original message".to_owned(),
+                    assistant_text: None,
+                    state: HostConversationTurnState::Pending,
+                    failure: None,
+                });
+                view.list.splice(0..0, 1);
+                view.apply_submission(
+                    Err(hull_runtime::RuntimeError::StoreWorkerFailed),
+                    command,
+                    1,
+                    "original message",
+                    cx,
+                );
+
+                assert!(matches!(
+                    view.apply_unadmitted_recovery(
+                        command,
+                        1,
+                        HostConversationTurnRecovery::Existing(HostConversationTurn {
+                            command_id: command,
+                            user_text: "original message".to_owned(),
+                            assistant_text: None,
+                            state: HostConversationTurnState::Pending,
+                            failure: None,
+                        }),
+                        "original message",
+                        cx,
+                    ),
+                    ReconcileResult::Pending
+                ));
+                assert_eq!(view.streaming_command, Some(command));
+                assert_eq!(view.turns[0].state, HostConversationTurnState::Pending);
+                assert_eq!(view.submission_notice, None);
+                assert_eq!(view.editor.read(cx).value().as_str(), "original message");
+            });
+        });
     }
 }
