@@ -20,6 +20,7 @@ mod control;
 mod delivery;
 mod queries;
 mod run_queries;
+mod start;
 
 const MAX_SEAT_VIEW_LIMIT: usize = 500;
 const MAX_HELD_DELIVERY_PAGE_LIMIT: usize = 100;
@@ -204,78 +205,6 @@ pub struct HeldDeliveryPage {
     pub cursor: EventCursor,
     pub records: Vec<HeldDeliveryRecord>,
     pub next_cursor: Option<HeldDeliveryCursor>,
-}
-
-impl Store {
-    /// Reuses an eligible project seat or creates a native assistant when the complete roster is
-    /// empty or every seat is known to be running. The request command ID is the idempotency key.
-    /// The selected seat is stored in the existing receipt JSON payload and returned on replay.
-    ///
-    /// # Errors
-    /// Returns an error for an unavailable or changed roster, an ineligible explicit seat, a
-    /// blocked project policy, a conflicting command receipt, or persistence failure.
-    pub fn ensure_native_seat_for_start(
-        &self,
-        input: EnsureNativeSeatInput,
-    ) -> Result<EnsureNativeSeatReceipt, StoreError> {
-        let hash = payload_hash(
-            "ensure_native_seat_for_start",
-            &(input.project, input.candidate, input.explicitly_selected),
-        )?;
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(receipt) =
-                replay_receipt::<StoredNativeSeatReceipt>(&transaction, input.command_id, &hash)?
-            {
-                return Ok(EnsureNativeSeatReceipt {
-                    command_id: receipt.command_id,
-                    seat: receipt.seat,
-                    created: receipt.created,
-                });
-            }
-            ensure_project_active(&transaction, input.project)?;
-
-            let snapshot = seat_view_snapshot_in_transaction(
-                &transaction,
-                input.project,
-                MAX_SEAT_VIEW_LIMIT,
-            )?;
-            if snapshot.cursor != input.expected_cursor {
-                return Err(StoreError::RevisionConflict);
-            }
-            let selected = select_seat_for_start(&snapshot, input.explicitly_selected)?;
-            let (seat, created, cursor) = if let Some(seat) = selected {
-                (seat, false, None)
-            } else {
-                if !can_provision_native_seat(&transaction, &snapshot)? {
-                    return Err(StoreError::LifecycleBlocked);
-                }
-                create_native_assistant(
-                    &transaction,
-                    input.project,
-                    input.candidate,
-                    input.command_id,
-                )?
-            };
-            let stored = StoredNativeSeatReceipt {
-                command_id: input.command_id,
-                first_cursor: cursor,
-                last_cursor: cursor,
-                task: None,
-                queue_item: None,
-                seat,
-                created,
-            };
-            save_receipt(&transaction, &hash, &stored)?;
-            transaction.commit()?;
-            Ok(EnsureNativeSeatReceipt {
-                command_id: input.command_id,
-                seat,
-                created,
-            })
-        })
-    }
 }
 
 pub(super) fn validate_project_seat(
@@ -746,96 +675,6 @@ fn seat_view_snapshot_in_transaction(
         availability: ViewAvailability::Available(()),
         seats,
     })
-}
-
-fn select_seat_for_start(
-    snapshot: &SeatViewSnapshot,
-    explicitly_selected: Option<SeatId>,
-) -> Result<Option<SeatId>, StoreError> {
-    if let Some(seat_id) = explicitly_selected {
-        return snapshot
-            .seats
-            .iter()
-            .find(|seat| seat.seat == seat_id && seat_is_start_eligible(seat))
-            .map(|seat| Some(seat.seat))
-            .ok_or(StoreError::LifecycleBlocked);
-    }
-    if let Some(seat) = snapshot
-        .seats
-        .iter()
-        .filter(|seat| seat_is_start_eligible(seat))
-        .min_by_key(|seat| {
-            let lifecycle_rank = match seat.lifecycle {
-                ViewAvailability::Available(
-                    hull_core::SeatLifecycleState::Awake
-                    | hull_core::SeatLifecycleState::IdlePending,
-                ) => 0,
-                ViewAvailability::Available(hull_core::SeatLifecycleState::Dormant) => 1,
-                ViewAvailability::Unknown => 2,
-                ViewAvailability::Unavailable | ViewAvailability::Unsupported => 3,
-            };
-            (lifecycle_rank, seat.seat)
-        })
-    {
-        return Ok(Some(seat.seat));
-    }
-    Ok(None)
-}
-
-fn seat_is_start_eligible(seat: &SeatView) -> bool {
-    seat.attention == SeatAttention::None
-        && matches!(seat.current_run, ViewAvailability::Available(None))
-        && matches!(
-            seat.delivery.desired_policy,
-            ViewAvailability::Available(DeliveryPolicy::Automatic)
-        )
-        && matches!(
-            seat.lifecycle,
-            ViewAvailability::Available(
-                hull_core::SeatLifecycleState::Awake
-                    | hull_core::SeatLifecycleState::IdlePending
-                    | hull_core::SeatLifecycleState::Dormant
-            ) | ViewAvailability::Unknown
-        )
-}
-
-fn can_provision_native_seat(
-    transaction: &Transaction<'_>,
-    snapshot: &SeatViewSnapshot,
-) -> Result<bool, StoreError> {
-    if snapshot.seats.is_empty() {
-        return Ok(!project_has_active_human_control(
-            transaction,
-            snapshot.project,
-        )?);
-    }
-    let all_known_busy = snapshot.seats.iter().all(|seat| {
-        seat.attention == SeatAttention::None
-            && matches!(seat.current_run, ViewAvailability::Available(Some(_)))
-            && matches!(
-                seat.delivery.desired_policy,
-                ViewAvailability::Available(DeliveryPolicy::Automatic)
-            )
-            && matches!(
-                seat.lifecycle,
-                ViewAvailability::Available(_) | ViewAvailability::Unknown
-            )
-    });
-    Ok(all_known_busy && !project_has_active_human_control(transaction, snapshot.project)?)
-}
-
-fn project_has_active_human_control(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-) -> Result<bool, StoreError> {
-    let now = timestamp_text(Timestamp::now());
-    transaction
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM human_control_leases WHERE project_id=?1 AND expires_at>?2)",
-            params![project.to_string(), now],
-            |row| row.get(0),
-        )
-        .map_err(StoreError::from)
 }
 
 pub(super) fn ensure_project_active(
