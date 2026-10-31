@@ -432,7 +432,10 @@ mod tests {
         let selection = ProjectSelection::new(data.project(), CommandId::new());
         let entry = block_on_without_tokio(data.load_project(selection));
         assert_eq!(entry.selection, selection);
-        assert!(entry.result.is_ok(), "project entry succeeds before Home loads");
+        assert!(
+            entry.result.is_ok(),
+            "project entry succeeds before Home loads"
+        );
         let outcome = block_on_without_tokio(data.load_project_home(selection));
         assert_eq!(outcome.selection, selection);
         let roster = outcome.roster.expect("project metadata loads");
