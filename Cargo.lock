@@ -3659,6 +3659,8 @@ dependencies = [
  "cpal",
  "hull-core",
  "ringbuf",
+ "serde_json",
+ "sha2 0.11.1",
  "sherpa-onnx",
  "sherpa-onnx-sys",
  "thiserror 2.0.21",

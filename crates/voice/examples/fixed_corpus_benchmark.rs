@@ -1,8 +1,10 @@
 use std::{
     env,
     error::Error,
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
+    process::Command,
     time::{Duration, Instant},
 };
 
@@ -10,7 +12,7 @@ use hull_core::{
     AudioDisclosure, PcmChunk, PcmFormat, Transcriber, TranscriptionRequest, VoiceCancellation,
     VoiceLimits, VoiceSessionId,
 };
-use hull_voice::{ParakeetModelFiles, ParakeetTranscriber};
+use hull_voice::{ParakeetModelFiles, ParakeetTranscriber, benchmark};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -19,6 +21,7 @@ const CHUNK_SAMPLES: usize = 1_600;
 const MAX_AUDIO_SECONDS: u64 = 30;
 const MAX_CHUNK_SECONDS: u64 = 2;
 const MAX_TRANSCRIPT_BYTES: u64 = 64 * 1024;
+const SHERPA_ONNX_VERSION: &str = "2.0.0";
 
 #[derive(Debug)]
 struct Clip {
@@ -56,7 +59,25 @@ async fn main() -> Result<(), Box<dyn Error>> {
 }
 
 async fn run_benchmark(options: &Options) -> Result<Value, Box<dyn Error>> {
-    let clips = read_manifest(&options.manifest, &options.audio_dir)?;
+    let clips = benchmark::read_manifest(&options.manifest)?
+        .into_iter()
+        .map(|row| {
+            let wav_path = options.audio_dir.join(format!("{}.wav", row.id));
+            Clip {
+                id: row.id,
+                speaker_id: row.speaker_id,
+                reference: row.reference,
+                pcm_sha256: row.pcm_sha256,
+                wav_path,
+            }
+        })
+        .collect::<Vec<_>>();
+    let provenance = json!({
+        "git_revision": git_revision()?,
+        "manifest_sha256": sha256_file(&options.manifest)?,
+        "model_files_sha256": model_file_hashes(&options.model_dir)?,
+        "sherpa_onnx_version": SHERPA_ONNX_VERSION,
+    });
     let model_files = ParakeetModelFiles::new(
         options.model_dir.join("encoder.int8.onnx"),
         options.model_dir.join("decoder.int8.onnx"),
@@ -70,7 +91,7 @@ async fn run_benchmark(options: &Options) -> Result<Value, Box<dyn Error>> {
     let warmup_samples = load_clip(&clips[0])?;
     let _warmup_result = transcribe(&transcriber, warmup_samples).await?;
     let results = transcribe_corpus(&transcriber, clips).await?;
-    Ok(report_json(options, model_load_ms, &results))
+    report_json(options, model_load_ms, &results, &provenance)
 }
 
 async fn transcribe_corpus(
@@ -87,27 +108,35 @@ async fn transcribe_corpus(
             )
             .into());
         }
-        let (hypothesis, latency_ms) = transcribe(&transcriber, samples).await?;
+        let (hypothesis, latency_ms) = transcribe(transcriber, samples).await?;
         let raw_reference = raw_words(&clip.reference);
         let raw_hypothesis = raw_words(&hypothesis);
-        let normalized_reference = normalized_words(&clip.reference);
-        let normalized_hypothesis = normalized_words(&hypothesis);
+        let normalized_reference = benchmark::normalized_words(&clip.reference);
+        let normalized_hypothesis = benchmark::normalized_words(&hypothesis);
         results.push(ResultRow {
             id: clip.id,
             speaker_id: clip.speaker_id,
             reference: clip.reference,
             hypothesis,
             latency_ms,
-            raw_edits: edit_distance(&raw_reference, &raw_hypothesis),
+            raw_edits: benchmark::edit_distance(&raw_reference, &raw_hypothesis),
             raw_reference_words: raw_reference.len(),
-            normalized_edits: edit_distance(&normalized_reference, &normalized_hypothesis),
+            normalized_edits: benchmark::edit_distance(
+                &normalized_reference,
+                &normalized_hypothesis,
+            ),
             normalized_reference_words: normalized_reference.len(),
         });
     }
     Ok(results)
 }
 
-fn report_json(options: &Options, model_load_ms: f64, results: &[ResultRow]) -> Value {
+fn report_json(
+    options: &Options,
+    model_load_ms: f64,
+    results: &[ResultRow],
+    provenance: &Value,
+) -> Result<Value, Box<dyn Error>> {
     let latencies = results.iter().map(|row| row.latency_ms).collect::<Vec<_>>();
     let raw_edits = results.iter().map(|row| row.raw_edits).sum::<usize>();
     let raw_reference_words = results
@@ -122,12 +151,18 @@ fn report_json(options: &Options, model_load_ms: f64, results: &[ResultRow]) -> 
         .iter()
         .map(|row| row.normalized_reference_words)
         .sum::<usize>();
-    let p50 = nearest_rank_percentile(&latencies, 0.50);
-    let p95 = nearest_rank_percentile(&latencies, 0.95);
-    let normalized_wer = rate_percent(normalized_edits, normalized_reference_words);
-    let raw_wer = rate_percent(raw_edits, raw_reference_words);
-    json!({
+    let p50 = benchmark::nearest_rank_percentile(&latencies, 50, 100)
+        .ok_or_else(|| invalid_input("could not calculate p50 latency"))?;
+    let p95 = benchmark::nearest_rank_percentile(&latencies, 95, 100)
+        .ok_or_else(|| invalid_input("could not calculate p95 latency"))?;
+    let normalized_wer = benchmark::rate_percent(normalized_edits, normalized_reference_words)
+        .ok_or_else(|| invalid_input("normalized WER counts are too large"))?;
+    let raw_wer = benchmark::rate_percent(raw_edits, raw_reference_words)
+        .ok_or_else(|| invalid_input("raw WER counts are too large"))?;
+    let provisional_targets_met = p50 <= 1000.0 && p95 <= 2000.0;
+    Ok(json!({
         "schema_version": 1,
+        "provenance": provenance,
         "dataset": {
             "name": "LibriSpeech test-clean",
             "metadata_source": "openslr/librispeech_asr",
@@ -146,24 +181,27 @@ fn report_json(options: &Options, model_load_ms: f64, results: &[ResultRow]) -> 
                 "percentile_method": "nearest rank",
                 "p50_ms": p50,
                 "p95_ms": p95,
-                "targets_ms": {"p50": 1000, "p95": 2000},
-                "meets_targets": p50 <= 1000.0 && p95 <= 2000.0,
+                "latency_sample_count": results.len(),
+                "runs_per_clip": 1,
+                "percentile_note": "p95 uses one measured run for each of the 100 clips; the separate warm-up run is excluded",
+                "provisional_targets_ms": {"p50": 1000, "p95": 2000},
+                "provisional_targets_met": provisional_targets_met,
             },
             "endpoint": "final input PCM frame; VAD endpoint not used",
         },
         "wer": {
             "raw": {"edit_count": raw_edits, "reference_word_count": raw_reference_words, "percent": raw_wer},
             "normalized": {
-                "normalization": "lowercase; retain alphanumeric characters and whitespace token boundaries; strip punctuation",
+                "normalization": "lowercase; remove ASCII and curly apostrophes without adding boundaries; other punctuation and whitespace delimit words",
                 "edit_count": normalized_edits,
                 "reference_word_count": normalized_reference_words,
                 "percent": normalized_wer,
-                "target_percent": 10.0,
-                "meets_target": normalized_wer <= 10.0,
+                "provisional_target_percent": 10.0,
+                "provisional_target_met": normalized_wer <= 10.0,
             },
         },
         "utterances": results.iter().map(result_json).collect::<Vec<_>>(),
-    })
+    }))
 }
 
 struct Options {
@@ -195,11 +233,11 @@ impl Options {
                 "--output" => output = Some(PathBuf::from(value)),
                 "--threads" => threads = value.parse()?,
                 "--hardware-label" => hardware_label = Some(value),
-                _ => return Err(invalid_input(format!("unknown option {flag}"))),
+                _ => return Err(invalid_input(format!("unknown option {flag}")).into()),
             }
         }
         if threads <= 0 {
-            return Err(invalid_input("--threads must be positive"));
+            return Err(invalid_input("--threads must be positive").into());
         }
         Ok(Self {
             manifest: manifest.ok_or_else(|| invalid_input("--manifest is required"))?,
@@ -215,40 +253,6 @@ impl Options {
 
 fn invalid_input(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
-}
-
-fn read_manifest(path: &Path, audio_dir: &Path) -> Result<Vec<Clip>, Box<dyn Error>> {
-    let contents = fs::read_to_string(path)?;
-    let mut lines = contents.lines();
-    if lines.next() != Some("id\tspeaker_id\treference\tpcm_sha256") {
-        return Err(invalid_input("manifest header is invalid").into());
-    }
-    let mut clips = Vec::new();
-    for (line_index, line) in lines.enumerate() {
-        let fields = line.split('\t').collect::<Vec<_>>();
-        if fields.len() != 4 {
-            return Err(invalid_input(format!(
-                "manifest row {} must have four fields",
-                line_index + 2
-            ))
-            .into());
-        }
-        clips.push(Clip {
-            id: fields[0].to_owned(),
-            speaker_id: fields[1].parse()?,
-            reference: fields[2].to_owned(),
-            pcm_sha256: fields[3].to_owned(),
-            wav_path: audio_dir.join(format!("{}.wav", fields[0])),
-        });
-    }
-    if clips.len() != 100 {
-        return Err(invalid_input(format!(
-            "expected 100 manifest clips, found {}",
-            clips.len()
-        ))
-        .into());
-    }
-    Ok(clips)
 }
 
 fn load_clip(clip: &Clip) -> Result<Vec<i16>, Box<dyn Error>> {
@@ -335,10 +339,12 @@ fn read_wav_pcm(path: &Path) -> Result<(Vec<i16>, String), Box<dyn Error>> {
         return Err(invalid_input("WAV data must contain complete non-empty samples").into());
     }
     let samples = data
-        .chunks_exact(2)
-        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| i16::from_le_bytes(*pair))
         .collect();
-    let digest = format!("{:x}", Sha256::digest(data));
+    let digest = hex_encode(&Sha256::digest(data));
     Ok((samples, digest))
 }
 
@@ -346,55 +352,63 @@ fn raw_words(text: &str) -> Vec<String> {
     text.split_whitespace().map(str::to_owned).collect()
 }
 
-fn normalized_words(text: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut current = String::new();
-    for character in text.chars().flat_map(char::to_lowercase) {
-        if character.is_alphanumeric() {
-            current.push(character);
-        } else if !current.is_empty() {
-            words.push(std::mem::take(&mut current));
-        }
-    }
-    if !current.is_empty() {
-        words.push(current);
-    }
-    words
-}
-
-fn edit_distance(reference: &[String], hypothesis: &[String]) -> usize {
-    let mut previous = (0..=hypothesis.len()).collect::<Vec<_>>();
-    for (row, reference_word) in reference.iter().enumerate() {
-        let mut current = Vec::with_capacity(hypothesis.len() + 1);
-        current.push(row + 1);
-        for (column, hypothesis_word) in hypothesis.iter().enumerate() {
-            let substitution = previous[column] + usize::from(reference_word != hypothesis_word);
-            let deletion = previous[column + 1] + 1;
-            let insertion = current[column] + 1;
-            current.push(substitution.min(deletion).min(insertion));
-        }
-        previous = current;
-    }
-    previous[hypothesis.len()]
-}
-
-fn nearest_rank_percentile(values: &[f64], percentile: f64) -> f64 {
-    let mut sorted = values.to_vec();
-    sorted.sort_by(f64::total_cmp);
-    let rank = (percentile * sorted.len() as f64).ceil() as usize;
-    sorted[rank.saturating_sub(1).min(sorted.len() - 1)]
-}
-
-fn rate_percent(edits: usize, reference_words: usize) -> f64 {
-    if reference_words == 0 {
-        0.0
-    } else {
-        edits as f64 * 100.0 / reference_words as f64
-    }
-}
-
 fn elapsed_ms(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1000.0
+}
+
+fn sha256_file(path: &Path) -> io::Result<String> {
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0_u8; 64 * 1024].into_boxed_slice();
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Ok(hex_encode(&hasher.finalize()))
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        encoded.push(char::from(HEX[usize::from(*byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(*byte & 0x0f)]));
+    }
+    encoded
+}
+
+fn model_file_hashes(model_dir: &Path) -> Result<Value, Box<dyn Error>> {
+    let mut hashes = serde_json::Map::new();
+    for name in [
+        "encoder.int8.onnx",
+        "decoder.int8.onnx",
+        "joiner.int8.onnx",
+        "tokens.txt",
+    ] {
+        hashes.insert(
+            name.to_owned(),
+            Value::String(sha256_file(&model_dir.join(name))?),
+        );
+    }
+    Ok(Value::Object(hashes))
+}
+
+fn git_revision() -> Result<String, Box<dyn Error>> {
+    let output = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()?;
+    if !output.status.success() {
+        return Err(invalid_input("could not determine the source git revision").into());
+    }
+    let revision = String::from_utf8(output.stdout)?.trim().to_owned();
+    if revision.is_empty() {
+        return Err(invalid_input("source git revision is empty").into());
+    }
+    Ok(revision)
 }
 
 fn result_json(row: &ResultRow) -> Value {
@@ -409,31 +423,4 @@ fn result_json(row: &ResultRow) -> Value {
         "normalized_word_edits": row.normalized_edits,
         "normalized_reference_words": row.normalized_reference_words,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{edit_distance, nearest_rank_percentile, normalized_words};
-
-    #[test]
-    fn normalized_wer_strips_punctuation_without_merging_words() {
-        assert_eq!(
-            normalized_words("Hello, WORLD! don't stop."),
-            ["hello", "world", "don", "t", "stop"].map(str::to_owned)
-        );
-    }
-
-    #[test]
-    fn edit_distance_counts_insertions_deletions_and_substitutions() {
-        let reference = ["one", "two", "three"].map(str::to_owned);
-        let hypothesis = ["one", "new", "three", "four"].map(str::to_owned);
-        assert_eq!(edit_distance(&reference, &hypothesis), 2);
-    }
-
-    #[test]
-    fn nearest_rank_percentile_selects_the_ceil_rank() {
-        let values = (1..=100).map(f64::from).collect::<Vec<_>>();
-        assert_eq!(nearest_rank_percentile(&values, 0.50), 50.0);
-        assert_eq!(nearest_rank_percentile(&values, 0.95), 95.0);
-    }
 }

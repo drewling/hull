@@ -22,7 +22,7 @@ This validates the checked-in manifest and reports the pinned dataset revision, 
 python3 scripts/voice-benchmark.py prepare --output-dir "$HOME/voice-benchmark/audio"
 ```
 
-Preparation fetches pinned metadata, verifies each ID, speaker and reference, downloads only those 100 FLAC clips, converts them with `ffmpeg` to 16 kHz mono signed PCM16 WAV, and verifies each PCM hash. This does not fetch a recognition model.
+Preparation fetches pinned metadata, verifies each ID, speaker and reference, downloads only those 100 FLAC clips, converts them with `ffmpeg` to 16 kHz mono signed PCM16 WAV, and verifies each PCM hash. Requests use a 30-second timeout, HTTPS only, an exact Hugging Face host allowlist for every redirect, and a 32 MiB per-clip download limit. This does not fetch a recognition model.
 
 ## Run against an installed local model
 
@@ -38,6 +38,8 @@ scripts/cargo-gate cargo run --release -p hull-voice --example fixed_corpus_benc
   --output "$HOME/voice-benchmark/result.json"
 ```
 
-The runner verifies every PCM hash again. It reports cold recognizer load separately, warms the recognizer once, then runs all 100 clips. Warm final-text latency starts when the final 100 ms PCM chunk is submitted and ends when the final transcript returns. It includes the offline decode/finalization step but excludes capture, VAD endpointing, and insertion into an app draft. VAD is not used. Latency percentiles use nearest rank. JSON includes per-clip hypotheses, raw and normalized pooled WER counts/rates, p50/p95 latency, hardware label, and whether the provisional targets were met.
+The runner verifies every PCM hash again. It reports cold recognizer load separately, warms the recognizer once, then measures each of the 100 clips exactly once. Warm final-text latency starts when the final 100 ms PCM chunk is submitted and ends when the final transcript returns. It includes the offline decode/finalization step but excludes capture, VAD endpointing, and insertion into an app draft. VAD is not used. Latency percentiles use nearest rank over those 100 per-clip samples; the separate warm-up is excluded. JSON includes per-clip hypotheses, raw and normalized pooled WER counts/rates, p50/p95 latency, hardware label, and a `provisional_targets_met` latency result.
 
-The proposed targets are warm final-text p50 <= 1.0 s, p95 <= 2.0 s, and normalized pooled WER <= 10%. They are measurement targets, not previously established product guarantees. Do not report them as results until the model run is completed on named hardware.
+Normalized WER lowercases text, removes ASCII and curly apostrophes without splitting the word (`don't` becomes `dont`), and treats other punctuation and whitespace as word boundaries. Raw WER is reported separately without that normalization.
+
+The JSON records the source Git revision, SHA-256 of the exact manifest file, SHA-256 of each required model file, and the pinned `sherpa-onnx` version. The TSV pins the selected utterances and decoded PCM, not performance thresholds. The proposed targets are warm final-text p50 <= 1.0 s, p95 <= 2.0 s, and normalized pooled WER <= 10%. They are provisional measurement targets, not established product guarantees. Do not report a target result until the model run is completed on named hardware.
