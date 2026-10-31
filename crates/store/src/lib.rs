@@ -24,6 +24,7 @@ use std::time::Duration;
 use thiserror::Error;
 
 mod away;
+mod completed_outcome_landing;
 mod blocked_run;
 mod briefing;
 mod context_compaction;
@@ -88,6 +89,9 @@ pub use context_compaction::{
     AdmitContextCheckpointInput, ContextCheckpointAdmission, ContextCheckpointDivider,
     ContextCheckpointDividerKind, ContextCheckpointInvalidationReceipt, ContextTranscriptSnapshot,
     InvalidateContextCheckpointInput,
+};
+pub use completed_outcome_landing::{
+    CompletedOutcomeLandingAdmission, CompletedOutcomeLandingInput,
 };
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
