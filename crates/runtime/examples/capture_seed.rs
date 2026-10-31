@@ -9,6 +9,8 @@
 mod loop_stop_retry;
 #[path = "capture_seed/recently_done.rs"]
 mod recently_done;
+#[path = "capture_seed/root_preflight.rs"]
+mod root_preflight;
 
 use futures_util::stream;
 use hull_core::{
@@ -211,8 +213,8 @@ fn main() -> ExitCode {
         print_usage();
         return ExitCode::from(2);
     };
-    if fs::read_dir(&root).is_ok_and(|mut entries| entries.next().is_some()) {
-        eprintln!("capture_seed: {} is not empty", root.display());
+    if let Err(error) = root_preflight::validate(&root, fixture == CaptureFixture::LoopStopRetry) {
+        eprintln!("{error}");
         return ExitCode::from(2);
     }
     let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
@@ -300,7 +302,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture|--resolve-block-fixture|--sidebar-fixture|--revoked-lead-fixture|--recently-done-fixture|--portable-project-fixture|--loop-stop-retry-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture|--resolve-block-fixture|--sidebar-fixture|--revoked-lead-fixture|--recently-done-fixture|--portable-project-fixture|--loop-stop-retry-fixture] <empty-scratch-dir>\n  --loop-stop-retry-fixture requires a path that does not already exist"
     );
 }
 
