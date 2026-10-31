@@ -2,6 +2,10 @@
 
 Status: active. The five owner-priority items remain in progress until each has evidence in its PR. This slice is not accepted.
 
+## Lane 4: Backend size audit and trim
+
+- [x] Trimmed duplicated capture-supervisor completion state in `crates/voice/src/capture.rs`: removed the `Arc<AtomicBool>` and `SetAtomicOnDrop`, deriving completion from the owned `JoinHandle`. Net source reduction: 10 lines. Stream ownership, cancellation admission, bounded ring, duration bounds, errors, and all existing capture regression tests remain. This is one voice-module trim, not completion of the broader audit.
+
 ## Lane 5: Footprint baseline
 
 - [x] Run the existing five-sample 1/5/20-seat matrix with raw observations. The 2026-10-31 run passed QA artifact and provenance review. Its active Runtime-facade path and idle production-CLI path are split, so it is scoped production-path evidence, not an accepted GOAL 13 baseline.

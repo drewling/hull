@@ -114,7 +114,6 @@ pub struct CaptureSession {
     stop_requested: Arc<AtomicBool>,
     limit_reached: Arc<AtomicBool>,
     failed: Arc<AtomicBool>,
-    supervisor_finished: Arc<AtomicBool>,
     supervisor: Option<JoinHandle<Result<(), CaptureError>>>,
     sample_rate_hz: u32,
     max_duration: Duration,
@@ -230,13 +229,10 @@ impl CaptureSession {
         let worker_stop = Arc::clone(&stop_requested);
         let worker_limit = Arc::clone(&limit_reached);
         let worker_failed = Arc::clone(&failed);
-        let supervisor_finished = Arc::new(AtomicBool::new(false));
-        let worker_finished = Arc::clone(&supervisor_finished);
         let (ready_sender, ready_receiver) = sync_channel(0);
         let supervisor = thread::Builder::new()
             .name("hull-microphone-capture".to_owned())
             .spawn(move || {
-                let _finished = SetAtomicOnDrop(worker_finished);
                 let start_result = admission().and_then(|()| stream.start());
                 if ready_sender.send(start_result).is_err() {
                     drop(stream);
@@ -263,7 +259,6 @@ impl CaptureSession {
                 stop_requested,
                 limit_reached,
                 failed,
-                supervisor_finished,
                 supervisor: Some(supervisor),
                 sample_rate_hz,
                 max_duration,
@@ -285,7 +280,10 @@ impl CaptureSession {
         !self.stop_requested.load(Ordering::Acquire)
             && !self.limit_reached.load(Ordering::Acquire)
             && !self.failed.load(Ordering::Acquire)
-            && !self.supervisor_finished.load(Ordering::Acquire)
+            && self
+                .supervisor
+                .as_ref()
+                .is_some_and(|supervisor| !supervisor.is_finished())
     }
 
     /// Stops capture, drains the bounded in-memory buffer, and resamples it to 16 kHz mono.
@@ -344,14 +342,6 @@ impl Drop for CaptureSession {
 trait CaptureStreamControl: Send + 'static {
     fn start(&self) -> Result<(), CaptureError>;
     fn pause(&self) -> Result<(), CaptureError>;
-}
-
-struct SetAtomicOnDrop(Arc<AtomicBool>);
-
-impl Drop for SetAtomicOnDrop {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
-    }
 }
 
 impl CaptureStreamControl for cpal::Stream {
