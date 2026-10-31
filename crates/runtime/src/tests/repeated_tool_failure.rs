@@ -210,7 +210,7 @@ async fn repeated_failures_warn_then_block_only_the_same_call_for_the_user_messa
             run: event_run,
             attempt: event_attempt,
             call: event_call,
-            outcome: hull_core::ToolActivityOutcome::NotDispatched,
+            outcome: hull_core::ToolCallNoDispatchOutcome::NotDispatched,
             ..
         } if event_run == run && event_attempt == attempt && event_call == loop_call_id
     )));

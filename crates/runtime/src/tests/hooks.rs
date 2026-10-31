@@ -477,7 +477,7 @@ async fn pre_tool_use_rejects_invalid_transforms_and_returns_veto_as_tool_error(
         event.event,
         hull_core::DomainEvent::ToolCallNotDispatched {
             call,
-            outcome: hull_core::ToolActivityOutcome::Denied,
+            outcome: hull_core::ToolCallNoDispatchOutcome::Denied,
             ..
         } if call == denied_call
     )));
