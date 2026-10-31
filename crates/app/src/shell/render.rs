@@ -487,6 +487,7 @@ impl AppShell {
             theme,
             &cx.entity().downgrade(),
             &self.main_content_focus,
+            &self.project_home_title_focus,
             window,
             cx,
         )

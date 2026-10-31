@@ -8,6 +8,7 @@ pub(super) fn project_home_view(
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     main_content_focus: &gpui::FocusHandle,
+    project_home_title_focus: &gpui::FocusHandle,
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> gpui::AnyElement {
@@ -30,6 +31,7 @@ pub(super) fn project_home_view(
             theme,
             shell,
             new_work_shortcut,
+            project_home_title_focus,
         ));
     if let Some(model) = model {
         content = content.child(project_home_sections(
@@ -180,14 +182,16 @@ fn project_home_metadata(model: Option<&ProjectHomeModel>, theme: &Theme) -> imp
                                 Tooltip::new(tooltip_path.clone()).build(window, cx)
                             })
                             .child(Icon::new(IconName::Folder).size(px(ICON_SIZE)))
-                            .child(folder_name),
+                            .child(
+                                div()
+                                    .text_color(if model.root_recovery_issue.is_some() {
+                                        theme.status_waiting
+                                    } else {
+                                        theme.text_muted
+                                    })
+                                    .child(folder_name),
+                            ),
                     );
-                    if let Some(label) = model.folder_issue.and_then(
-                        crate::shell::runtime_data::ProjectRecoveryIssue::observed_folder_label,
-                    ) {
-                        metadata =
-                            metadata.child(div().text_color(theme.status_waiting).child(label));
-                    }
                 }
                 None => metadata = metadata.child("Folder not set"),
             },
@@ -241,8 +245,12 @@ fn project_home_header(
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     new_work_shortcut: Option<String>,
+    project_home_title_focus: &gpui::FocusHandle,
 ) -> impl IntoElement {
     let metadata = project_home_metadata(model, theme);
+    let root_recovery = model.and_then(|model| {
+        super::project_root_recovery::project_root_recovery_notice(model, theme, shell)
+    });
     let weak = shell.clone();
     div()
         .flex()
@@ -257,8 +265,12 @@ fn project_home_header(
                 .gap(px(spacing::MD))
                 .child(
                     div()
+                        .id("project-home-title")
                         .min_w_0()
                         .truncate()
+                        .track_focus(project_home_title_focus)
+                        .tab_stop(true)
+                        .focusable()
                         .text_size(px(PAGE_TITLE_SIZE))
                         .line_height(px(PAGE_TITLE_LINE))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -306,6 +318,7 @@ fn project_home_header(
                 ),
         )
         .child(metadata)
+        .when_some(root_recovery, gpui::ParentElement::child)
 }
 
 fn home_seat_status(seat: &crate::project_home::ProjectHomeSeat) -> AppSeatStatus {

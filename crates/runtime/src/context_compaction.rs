@@ -881,6 +881,7 @@ impl Runtime {
             effort,
             what_to_keep,
             cancellation,
+            dispatch_context,
         } = request;
         let request_messages = build_summary_request(&older, what_to_keep.as_deref())
             .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
@@ -924,6 +925,8 @@ impl Runtime {
                 Some(summary_output_limit),
                 effort,
                 cancellation,
+                false,
+                dispatch_context,
                 false,
             )
             .await;
@@ -1261,6 +1264,7 @@ pub(super) struct SummaryRequest {
     pub effort: Option<ProviderEffort>,
     pub what_to_keep: Option<String>,
     pub cancellation: CancellationToken,
+    pub dispatch_context: crate::blocked_run_continuity::ProviderDispatchContext,
 }
 
 pub(super) struct SaveSummaryCandidateRequest<'a> {

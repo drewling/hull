@@ -9,8 +9,10 @@ use hull_core::{
     SourceRevision, TaskId, Timestamp, ToolCallId,
 };
 use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, CreateWorkInput,
-    ProjectOperationPermit, RecoveryStart, Store, StoreError,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, BlockInterruptedRunInput,
+    BlockedRunResumeEligibility, BlockedRunResumeUnavailableReason, CreateDecisionInput,
+    CreateWorkInput, GeneratePayloadHashV1, ProjectOperationPermit, RecoveryStart,
+    ResumeBlockedGenerateInput, Store, StoreError,
 };
 use tempfile::TempDir;
 
@@ -103,6 +105,37 @@ fn start_run(
     OwnerFence,
     ProjectOperationPermit,
 ) {
+    start_run_with_certainty(store, project, owner, false)
+}
+
+fn start_tracked_run(
+    store: &Store,
+    project: ProjectId,
+    owner: SeatId,
+) -> (
+    TaskId,
+    QueueItemId,
+    RunId,
+    AttemptId,
+    OwnerFence,
+    ProjectOperationPermit,
+) {
+    start_run_with_certainty(store, project, owner, true)
+}
+
+fn start_run_with_certainty(
+    store: &Store,
+    project: ProjectId,
+    owner: SeatId,
+    dispatch_tracked: bool,
+) -> (
+    TaskId,
+    QueueItemId,
+    RunId,
+    AttemptId,
+    OwnerFence,
+    ProjectOperationPermit,
+) {
     create_seat(store, project, owner);
     let (task, source_item) = create_work(store, project, owner);
     let fence = acquire_fence(store, project, owner);
@@ -126,22 +159,36 @@ fn start_run(
         )
         .unwrap();
     let attempt = AttemptId::new();
-    store
-        .start_attempt(
-            CommandId::new(),
-            run,
-            attempt,
-            AttemptRouteSnapshot {
-                provider: "test-provider".to_owned(),
-                route: "local-store-test".to_owned(),
-                model: "no-provider-called".to_owned(),
-                source_revision: source,
-                credential_ref: None,
-            },
-            fence,
-            &operation.as_ref(),
-        )
-        .unwrap();
+    let route = AttemptRouteSnapshot {
+        provider: "test-provider".to_owned(),
+        route: "local-store-test".to_owned(),
+        model: "no-provider-called".to_owned(),
+        source_revision: source,
+        credential_ref: None,
+    };
+    if dispatch_tracked {
+        store
+            .start_attempt_with_dispatch_tracking(
+                CommandId::new(),
+                run,
+                attempt,
+                route,
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+    } else {
+        store
+            .start_attempt(
+                CommandId::new(),
+                run,
+                attempt,
+                route,
+                fence,
+                &operation.as_ref(),
+            )
+            .unwrap();
+    }
     (task, source_item, run, attempt, fence, operation)
 }
 
@@ -843,6 +890,267 @@ fn public_store_presence_is_replay_safe_revisioned_and_durable() {
     assert_eq!(saved.ended.unwrap().end_cursor, end_cursor);
     assert_eq!(reopened.set_presence(start).unwrap(), started);
     assert_eq!(reopened.set_presence(close).unwrap(), returned);
+}
+
+fn interrupt_briefing_run(
+    store: &Store,
+    run: RunId,
+    attempt: AttemptId,
+    fence: OwnerFence,
+    operation: &ProjectOperationPermit,
+) {
+    let operation = operation.as_ref();
+    store
+        .transition_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            AttemptState::Interrupted,
+            fence,
+            &operation,
+        )
+        .unwrap();
+    store
+        .transition_run(
+            CommandId::new(),
+            run,
+            RunState::Interrupted,
+            fence,
+            &operation,
+        )
+        .unwrap();
+}
+
+fn block_safe_briefing_run(
+    store: &Store,
+    run: RunId,
+    attempt: AttemptId,
+    fence: OwnerFence,
+    operation: &ProjectOperationPermit,
+) {
+    let operation = operation.as_ref();
+    let (records, snapshot) = store.context_transcripts_with_snapshot(run).unwrap();
+    store
+        .block_interrupted_run(
+            &BlockInterruptedRunInput {
+                command_id: CommandId::new(),
+                run,
+                attempt,
+                fence,
+                transcript_records: records.clone(),
+                transcript_snapshot: snapshot.clone(),
+            },
+            &operation,
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .blocked_run_resume_status(run)
+            .unwrap()
+            .unwrap()
+            .eligibility,
+        BlockedRunResumeEligibility::Safe
+    );
+    store
+        .admit_blocked_generate(
+            &ResumeBlockedGenerateInput {
+                command_id: CommandId::new(),
+                external_payload_hash: GeneratePayloadHashV1(ContentHash::sha256(
+                    b"safe briefing continuation",
+                )),
+                run,
+                attempt: AttemptId::new(),
+                route: route_snapshot(),
+                fence,
+                transcript_records: records,
+                transcript_snapshot: snapshot,
+            },
+            &operation,
+        )
+        .unwrap();
+    assert!(store.blocked_run_resume_status(run).unwrap().is_none());
+}
+
+fn prepare_uncertain_briefing_retry(
+    store: &Store,
+    run: RunId,
+    attempt: AttemptId,
+    fence: OwnerFence,
+    operation: &ProjectOperationPermit,
+) -> AttemptId {
+    interrupt_briefing_run(store, run, attempt, fence, operation);
+    let operation = operation.as_ref();
+    let retry_attempt = AttemptId::new();
+    let payload = GeneratePayloadHashV1(ContentHash::sha256(b"tracked retry payload"));
+    store
+        .admit_interrupted_generate_with_dispatch_tracking(
+            CommandId::new(),
+            &payload,
+            run,
+            retry_attempt,
+            &route_snapshot(),
+            fence,
+            &operation,
+        )
+        .unwrap();
+    store
+        .mark_provider_dispatch_possible(CommandId::new(), run, retry_attempt, fence, &operation)
+        .unwrap();
+    retry_attempt
+}
+
+fn block_uncertain_briefing_run(
+    store: &Store,
+    run: RunId,
+    attempt: AttemptId,
+    fence: OwnerFence,
+    operation: &ProjectOperationPermit,
+) {
+    let operation = operation.as_ref();
+    let (records, snapshot) = store.context_transcripts_with_snapshot(run).unwrap();
+    store
+        .block_interrupted_run(
+            &BlockInterruptedRunInput {
+                command_id: CommandId::new(),
+                run,
+                attempt,
+                fence,
+                transcript_records: records.clone(),
+                transcript_snapshot: snapshot.clone(),
+            },
+            &operation,
+        )
+        .unwrap();
+    let eligibility = store
+        .blocked_run_resume_status(run)
+        .unwrap()
+        .unwrap()
+        .eligibility;
+    assert!(matches!(
+        eligibility,
+        BlockedRunResumeEligibility::Unavailable { ref reasons }
+            if reasons.contains(&BlockedRunResumeUnavailableReason::ProviderMayHaveDispatched)
+    ));
+    assert!(matches!(
+        store.admit_blocked_generate(
+            &ResumeBlockedGenerateInput {
+                command_id: CommandId::new(),
+                external_payload_hash: GeneratePayloadHashV1(ContentHash::sha256(
+                    b"unsafe briefing continuation",
+                )),
+                run,
+                attempt: AttemptId::new(),
+                route: route_snapshot(),
+                fence,
+                transcript_records: records,
+                transcript_snapshot: snapshot,
+            },
+            &operation,
+        ),
+        Err(StoreError::InvalidTransition)
+    ));
+}
+
+fn assert_briefing_history_pages(
+    store: &Store,
+    project: ProjectId,
+    interval: AwayIntervalId,
+    expected: &[(BriefingKind, RunId)],
+) {
+    let mut cursor = None;
+    for (index, (kind, run)) in expected.iter().enumerate() {
+        let page = store
+            .briefing_page(BriefingPageInput {
+                interval,
+                actor: Actor::User,
+                authorized_projects: vec![project],
+                cursor,
+                limit: 1,
+            })
+            .unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(&page.items[0].kind, kind);
+        assert_eq!(page.items[0].run.as_ref(), Some(run));
+
+        cursor = page.next;
+        if index + 1 < expected.len() {
+            assert!(cursor.is_some());
+        } else {
+            assert!(cursor.is_none());
+        }
+    }
+}
+
+#[test]
+fn public_store_briefing_pages_blocked_history_and_legacy_interruption_conservatively() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("blocked-briefing.sqlite3")).unwrap();
+    let project = create_project(&store, "Blocked briefing history");
+
+    let safe_owner = SeatId::new();
+    let (_, _, safe_run, safe_attempt, safe_fence, safe_operation) =
+        start_tracked_run(&store, project, safe_owner);
+    let unsafe_owner = SeatId::new();
+    let (_, _, unsafe_run, unsafe_attempt, unsafe_fence, unsafe_operation) =
+        start_run(&store, project, unsafe_owner);
+    let legacy_owner = SeatId::new();
+    let (_, _, legacy_run, legacy_attempt, legacy_fence, legacy_operation) =
+        start_run(&store, project, legacy_owner);
+
+    let interval = AwayIntervalId::new();
+    store
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: AwayPolicyRevision::FIRST,
+            mode: PresenceMode::Away,
+            interval: Some(interval),
+        })
+        .unwrap();
+
+    block_safe_briefing_run(&store, safe_run, safe_attempt, safe_fence, &safe_operation);
+
+    let tracked_retry_attempt = prepare_uncertain_briefing_retry(
+        &store,
+        unsafe_run,
+        unsafe_attempt,
+        unsafe_fence,
+        &unsafe_operation,
+    );
+    block_uncertain_briefing_run(
+        &store,
+        unsafe_run,
+        tracked_retry_attempt,
+        unsafe_fence,
+        &unsafe_operation,
+    );
+
+    interrupt_briefing_run(
+        &store,
+        legacy_run,
+        legacy_attempt,
+        legacy_fence,
+        &legacy_operation,
+    );
+
+    assert!(
+        store
+            .blocked_run_resume_status(legacy_run)
+            .unwrap()
+            .is_none()
+    );
+
+    assert_briefing_history_pages(
+        &store,
+        project,
+        interval,
+        &[
+            (BriefingKind::Blocked, safe_run),
+            (BriefingKind::Uncertain, unsafe_run),
+            (BriefingKind::Blocked, unsafe_run),
+            (BriefingKind::Uncertain, legacy_run),
+        ],
+    );
 }
 
 #[test]

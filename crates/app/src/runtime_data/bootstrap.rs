@@ -62,7 +62,7 @@ use hull_runtime::{
     open_project_free_host_runtime,
 };
 use hull_runtime::{CreateWorkInput, StoreError};
-pub(crate) use project_contexts::ProjectRecoveryIssue;
+pub(crate) use project_contexts::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
 use project_contexts::{ProjectRuntimeContext, ProjectRuntimeContexts};
 use std::{
     collections::HashMap,
@@ -453,6 +453,9 @@ impl Drop for ReadGuard {
 #[cfg(test)]
 type EventProjectionBarrier = Arc<Mutex<Option<(mpsc::Sender<()>, Arc<Notify>)>>>;
 
+#[cfg(test)]
+type RootRecoveryTestGate = Arc<Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>>;
+
 #[derive(Clone)]
 pub struct RuntimeHostData {
     runtime: Runtime,
@@ -478,6 +481,8 @@ pub struct RuntimeProjectData {
     host: RuntimeHostData,
     project: ProjectId,
     project_name: String,
+    #[cfg(test)]
+    root_recovery_test_gate: RootRecoveryTestGate,
 }
 
 impl std::ops::Deref for RuntimeProjectData {
@@ -526,7 +531,46 @@ impl RuntimeProjectData {
             ),
             project,
             project_name: project_name.into(),
+            root_recovery_test_gate: Arc::new(Mutex::new(None)),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test_with_data_dir(
+        runtime: Runtime,
+        executor: Handle,
+        project: ProjectId,
+        project_name: impl Into<String>,
+        data_dir: PathBuf,
+    ) -> Self {
+        let route_settings = HostProviderRouteSettings::default();
+        let mut host =
+            RuntimeHostData::for_test(runtime.clone(), executor, project, route_settings.clone());
+        host.project_contexts = Arc::new(ProjectRuntimeContexts::new(
+            data_dir,
+            Some(project),
+            None,
+            runtime,
+            route_settings,
+        ));
+        Self {
+            host,
+            project,
+            project_name: project_name.into(),
+            root_recovery_test_gate: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_root_recovery_for_test(
+        &self,
+        started: oneshot::Sender<()>,
+        release: oneshot::Receiver<()>,
+    ) {
+        *self
+            .root_recovery_test_gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((started, release));
     }
 
     pub fn project(&self) -> ProjectId {
@@ -1100,6 +1144,8 @@ impl RuntimeHostData {
             host: self.clone(),
             project,
             project_name: project_name.into(),
+            #[cfg(test)]
+            root_recovery_test_gate: Arc::new(Mutex::new(None)),
         }
     }
 

@@ -178,10 +178,16 @@ impl BriefingProjection {
             }
             DomainEvent::RunTransitioned {
                 run,
-                state: state @ (RunState::Failed | RunState::Uncertain | RunState::Interrupted),
+                state:
+                    state @ (RunState::Failed
+                    | RunState::Blocked
+                    | RunState::Uncertain
+                    | RunState::Interrupted),
             } => {
                 let kind = if *state == RunState::Failed {
                     BriefingKind::Failure
+                } else if *state == RunState::Blocked {
+                    BriefingKind::Blocked
                 } else {
                     BriefingKind::Uncertain
                 };

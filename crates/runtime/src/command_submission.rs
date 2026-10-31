@@ -1,11 +1,239 @@
 use super::{
-    Actor, ArtifactRef, CommandId, CommandReceipt, CommitReceipt, CreatePodInput, OwnerFence,
-    ProjectId, RenamePodInput, RunId, Runtime, RuntimeCommand, RuntimeError, SetSeatPodInput,
-    StoreError, TaskId, workflows,
+    Actor, AnswerDecisionInput, AnswerDecisionSubmission, ArtifactRef, CommandId, CommandReceipt,
+    CommitReceipt, CreatePodInput, ManualAnswerLearningStatus, ModelScope, OwnerFence, ProjectId,
+    RenamePodInput, RunId, Runtime, RuntimeCommand, RuntimeError, SetSeatPodInput, StoreError,
+    TaskId, workflows,
 };
+use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue};
 use std::{fs, path::PathBuf};
 
+const MANUAL_ANSWER_LEARNING_PAGE_SIZE: usize = 100;
+const MANUAL_ANSWER_LEARNING_PAGE_BUDGET: usize = 2;
+const MANUAL_ANSWER_LEARNING_CONFLICT_BUDGET: usize = 3;
+
 impl Runtime {
+    /// Commits a decision answer and performs best-effort learning from its durable journal.
+    ///
+    /// Eligible manual text answers register their journal source before the answer command, then
+    /// drain bounded journal pages after commit until caught up. Learning failures never prevent
+    /// the answer from being submitted and are reported in the returned status.
+    ///
+    /// # Errors
+    /// Returns the authoritative answer error, or a Runtime error when the operation cannot start.
+    pub async fn answer_decision_with_learning(
+        &self,
+        input: AnswerDecisionInput,
+    ) -> Result<AnswerDecisionSubmission, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let result = self.submit_answer_decision_inner(input).await;
+        if result.is_ok() {
+            self.inner.routine_scheduler_changed.notify_one();
+        }
+        result
+    }
+
+    pub(super) async fn submit_answer_decision_inner(
+        &self,
+        input: AnswerDecisionInput,
+    ) -> Result<AnswerDecisionSubmission, RuntimeError> {
+        let eligible = input.answer.actor == Actor::User
+            && input.answer.origin == AnswerOrigin::Manual
+            && matches!(
+                &input.answer.payload,
+                DecisionResponsePayload::Choose {
+                    value: DecisionValue::Text(_)
+                }
+            );
+        let decision = input.answer.decision;
+        let answer_command = input.answer.command;
+        let mut learning = if eligible {
+            ManualAnswerLearningStatus::Unavailable
+        } else {
+            ManualAnswerLearningStatus::NotApplicable
+        };
+        let registration = if eligible {
+            if let Ok(project) = self
+                .store_call(move |store| store.decision_project_for_answer(decision))
+                .await
+            {
+                match self
+                    .prepare_manual_answer_learning(project, answer_command)
+                    .await
+                {
+                    Ok(Some(registration)) => Some(registration),
+                    Ok(None) => {
+                        learning = ManualAnswerLearningStatus::Disabled;
+                        None
+                    }
+                    Err(_) => {
+                        tracing::warn!(
+                            stage = "pre_answer_registration",
+                            "manual-answer learning unavailable"
+                        );
+                        None
+                    }
+                }
+            } else {
+                tracing::warn!(
+                    stage = "pre_answer_project_lookup",
+                    "manual-answer learning unavailable"
+                );
+                None
+            }
+        } else {
+            None
+        };
+
+        let receipt = self
+            .store_call(move |store| store.answer_decision(input))
+            .await?;
+        if let Some(registration) = registration {
+            let target = receipt.last_cursor;
+            if let Some(target) = target
+                && self
+                    .drain_manual_answer_learning(
+                        registration,
+                        target,
+                        MANUAL_ANSWER_LEARNING_PAGE_BUDGET,
+                    )
+                    .await
+                    .unwrap_or(false)
+            {
+                learning = ManualAnswerLearningStatus::Drained;
+            } else {
+                learning = ManualAnswerLearningStatus::Unavailable;
+                tracing::warn!(
+                    stage = "post_answer_drain",
+                    "manual-answer learning unavailable"
+                );
+            }
+        }
+        Ok(AnswerDecisionSubmission { receipt, learning })
+    }
+
+    pub(crate) async fn resume_manual_answer_learning(
+        &self,
+        project: ProjectId,
+        through: hull_core::EventCursor,
+        page_budget: usize,
+    ) -> Result<Option<bool>, RuntimeError> {
+        if self
+            .inner
+            .shutting_down
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(RuntimeError::ShuttingDown);
+        }
+        let scope = ModelScope::Project(project);
+        let model = super::user_model::default_user_model_id(&scope);
+        let snapshot = match self.user_model_snapshot(model, scope.clone()).await {
+            Ok(snapshot) if snapshot.controls.learn_enabled() => snapshot,
+            Ok(_) | Err(RuntimeError::Store(hull_store::StoreError::UserModelNotFound)) => {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let source = super::user_model::manual_answer_source(project)?;
+        let cursor = match self.user_behavior_cursor(project, model, source.id()).await {
+            Ok(cursor) => cursor,
+            Err(RuntimeError::Store(
+                hull_store::StoreError::UserBehaviorCursorMissing
+                | hull_store::StoreError::ControlBlocked,
+            )) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if cursor.checkpoint_cursor < cursor.enable_cursor {
+            return Ok(None);
+        }
+        if cursor.checkpoint_cursor >= through {
+            return Ok(Some(true));
+        }
+        let registration = super::ManualAnswerLearningRegistration {
+            model,
+            scope,
+            source,
+            expected_state: snapshot.state_revision,
+        };
+        self.drain_manual_answer_learning(registration, through, page_budget)
+            .await
+            .map(Some)
+    }
+
+    async fn drain_manual_answer_learning(
+        &self,
+        registration: super::ManualAnswerLearningRegistration,
+        through: hull_core::EventCursor,
+        page_budget: usize,
+    ) -> Result<bool, RuntimeError> {
+        let super::ManualAnswerLearningRegistration {
+            model,
+            scope,
+            source,
+            mut expected_state,
+        } = registration;
+        let ModelScope::Project(project) = scope else {
+            return Err(RuntimeError::InvalidUserModelInput);
+        };
+        let mut pages = 0;
+        let mut conflicts = 0;
+        loop {
+            if self
+                .inner
+                .shutting_down
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                return Err(RuntimeError::ShuttingDown);
+            }
+            let cursor = self
+                .user_behavior_cursor(project, model, source.id())
+                .await?;
+            if cursor.checkpoint_cursor >= through {
+                return Ok(true);
+            }
+            if pages >= page_budget || conflicts >= MANUAL_ANSWER_LEARNING_CONFLICT_BUDGET {
+                return Ok(false);
+            }
+            let progress = match self
+                .ingest_user_behavior_from_cursor_through(
+                    CommandId::new(),
+                    model,
+                    ModelScope::Project(project),
+                    source.clone(),
+                    expected_state,
+                    MANUAL_ANSWER_LEARNING_PAGE_SIZE,
+                    Some(through),
+                )
+                .await
+            {
+                Ok(progress) => {
+                    pages += 1;
+                    progress
+                }
+                Err(error) if error.is_revision_conflict() => {
+                    conflicts += 1;
+                    let cursor = self
+                        .user_behavior_cursor(project, model, source.id())
+                        .await?;
+                    if cursor.checkpoint_cursor >= through {
+                        return Ok(true);
+                    }
+                    expected_state = self
+                        .user_model_snapshot(model, ModelScope::Project(project))
+                        .await?
+                        .state_revision;
+                    tokio::task::yield_now().await;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            expected_state = progress.state_revision;
+            if progress.next_cursor >= through {
+                return Ok(true);
+            }
+            tokio::task::yield_now().await;
+        }
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "This exhaustively routes direct Store commands; task-input validation is delegated below."
@@ -119,10 +347,6 @@ impl Runtime {
             }
             RuntimeCommand::AdvanceDecisionRoute(input) => {
                 self.store_call(move |store| store.advance_decision_route(input))
-                    .await
-            }
-            RuntimeCommand::AnswerDecision(input) => {
-                self.store_call(move |store| store.answer_decision(input))
                     .await
             }
             RuntimeCommand::CancelDecision(input) => {
