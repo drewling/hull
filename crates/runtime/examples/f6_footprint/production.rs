@@ -19,7 +19,6 @@ use std::{
 use tokio::sync::watch;
 
 const READINESS_TIMEOUT: Duration = Duration::from_secs(90);
-const SQLITE_OPEN_RETRY_LIMIT: usize = 20;
 
 pub(super) async fn measure_active_cell(
     seat_count: usize,
@@ -425,28 +424,13 @@ async fn wait_for_cli_dormancy(
     project: ProjectId,
     seats: &[SeatId],
 ) -> Result<LifecycleEvidence, Box<dyn Error>> {
-    let mut consecutive_sqlite_open_failures = 0;
     let result: Result<LifecycleEvidence, Box<dyn Error>> =
         tokio::time::timeout(READINESS_TIMEOUT, async {
             loop {
                 if let Some(status) = child.try_wait()? {
                     return Err(format!("Hull CLI exited before idle readiness: {status}").into());
                 }
-                let evidence = match read_lifecycle_evidence(data_dir, project, seats) {
-                    Ok(evidence) => {
-                        consecutive_sqlite_open_failures = 0;
-                        evidence
-                    }
-                    Err(error) if error.to_string().contains("unable to open database file") => {
-                        consecutive_sqlite_open_failures += 1;
-                        if consecutive_sqlite_open_failures >= SQLITE_OPEN_RETRY_LIMIT {
-                            return Err(error);
-                        }
-                        tokio::time::sleep(Duration::from_millis(250)).await;
-                        continue;
-                    }
-                    Err(error) => return Err(error),
-                };
+                let evidence = read_lifecycle_evidence(data_dir, project, seats)?;
                 if evidence.dormant_seats == seats.len() && evidence.released_owners == seats.len()
                 {
                     return Ok(evidence);
