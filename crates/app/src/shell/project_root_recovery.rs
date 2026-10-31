@@ -1,5 +1,6 @@
 use super::*;
 use crate::project_home::ProjectRootRecoveryFeedback;
+use std::path::Path;
 
 pub(super) fn project_home_recovery_focus_context_matches(
     shell: &AppShell,
@@ -248,7 +249,7 @@ fn project_root_missing_path_notice(theme: &Theme) -> AnyElement {
                         .id("project-root-missing-path-heading")
                         .text_size(px(BODY_SIZE))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.status_waiting)
+                        .text_color(theme.text)
                         .child("Project folder not saved"),
                 )
                 .child(
@@ -256,7 +257,7 @@ fn project_root_missing_path_notice(theme: &Theme) -> AnyElement {
                         .id("project-root-missing-path-helper")
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
-                        .child("Project files and seat tools are unavailable. Hull cannot attach a folder to this existing project."),
+                        .child(project_root_missing_path_helper()),
                 ),
         )
         .into_any_element()
@@ -284,8 +285,12 @@ fn project_root_recovery_result(feedback: ProjectRootRecoveryFeedback) -> Option
         ProjectRootRecoveryFeedback::Idle | ProjectRootRecoveryFeedback::Checking => None,
         ProjectRootRecoveryFeedback::StillMissing => Some("Still not found."),
         ProjectRootRecoveryFeedback::StillUnavailable => Some("Still unavailable."),
-        ProjectRootRecoveryFeedback::CouldNotCheck => Some("Could not check the folder."),
-        ProjectRootRecoveryFeedback::CouldNotFinishRecovery => Some("Could not finish recovery."),
+        ProjectRootRecoveryFeedback::CouldNotCheck => {
+            Some("Could not check the folder. Try again.")
+        }
+        ProjectRootRecoveryFeedback::CouldNotFinishRecovery => {
+            Some("Could not finish recovery. Try again.")
+        }
     }
 }
 
@@ -297,6 +302,8 @@ fn project_root_recovery_details(
     theme: &Theme,
 ) -> AnyElement {
     div()
+        .id("project-root-recovery-details")
+        .role(gpui::Role::Status)
         .flex_1()
         .min_w_0()
         .flex()
@@ -306,7 +313,7 @@ fn project_root_recovery_details(
             div()
                 .text_size(px(BODY_SIZE))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.status_waiting)
+                .text_color(theme.text)
                 .child(heading),
         )
         .child(
@@ -317,7 +324,7 @@ fn project_root_recovery_details(
                 .font_family("monospace")
                 .truncate()
                 .text_color(theme.text_muted)
-                .child(path.clone())
+                .child(project_root_folder_name(&path))
                 .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx)),
         )
         .child(
@@ -330,7 +337,6 @@ fn project_root_recovery_details(
             this.child(
                 div()
                     .id("project-root-recovery-result")
-                    .role(gpui::Role::Status)
                     .text_size(px(META_SIZE))
                     .text_color(theme.status_error)
                     .child(result),
@@ -347,7 +353,7 @@ fn project_root_recovery_retry_button(
         .debug_selector(|| "retry-project-root-recovery".to_owned())
         .label(if checking { "Checking…" } else { "Try again" })
         .small()
-        .ghost()
+        .secondary()
         .tab_stop(true)
         .loading(checking)
         .on_click({
@@ -362,4 +368,52 @@ fn project_root_recovery_retry_button(
             }
         })
         .into_any_element()
+}
+
+fn project_root_missing_path_helper() -> &'static str {
+    "Project files and seat tools are unavailable. Hull can’t add a folder to this project. To continue from a different folder, choose + New project in the sidebar. You can still review saved project details here."
+}
+
+fn project_root_folder_name(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| path.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recovery_path_keeps_the_project_folder_name_visible() {
+        let path = format!("/{}{}", "parent/".repeat(16), "recognizable-project");
+
+        assert!(path.len() >= 120);
+        assert_eq!(project_root_folder_name(&path), "recognizable-project");
+    }
+
+    #[test]
+    fn rootless_project_notice_offers_a_separate_project_route() {
+        let copy = project_root_missing_path_helper();
+
+        assert!(copy.contains("seat tools are unavailable"));
+        assert!(copy.contains("can’t add a folder to this project"));
+        assert!(copy.contains("different folder"));
+        assert!(copy.contains("+ New project"));
+        assert!(copy.contains("review saved project details"));
+    }
+
+    #[test]
+    fn recovery_failures_name_the_retry_action() {
+        assert_eq!(
+            project_root_recovery_result(ProjectRootRecoveryFeedback::CouldNotCheck),
+            Some("Could not check the folder. Try again.")
+        );
+        assert_eq!(
+            project_root_recovery_result(ProjectRootRecoveryFeedback::CouldNotFinishRecovery),
+            Some("Could not finish recovery. Try again.")
+        );
+    }
 }
