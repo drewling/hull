@@ -191,6 +191,13 @@ async fn repeated_failures_warn_then_block_only_the_same_call_for_the_user_messa
             )
         })
     }));
+    assert!(messages[6].iter().any(|message| {
+        message.content().iter().any(|block| matches!(
+            block,
+            ContentBlock::ToolResult(result)
+                if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "temporarily_unavailable")
+        ))
+    }));
     drop(messages);
     let events = runtime
         .events_after(project, EventCursor::ZERO)
@@ -212,13 +219,6 @@ async fn repeated_failures_warn_then_block_only_the_same_call_for_the_user_messa
         hull_core::DomainEvent::EffectIntent { call: event_call, .. }
             if event_call == loop_call_id
     )));
-    assert!(messages[6].iter().any(|message| {
-        message.content().iter().any(|block| matches!(
-            block,
-            ContentBlock::ToolResult(result)
-                if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "temporarily_unavailable")
-        ))
-    }));
 }
 
 #[tokio::test]
