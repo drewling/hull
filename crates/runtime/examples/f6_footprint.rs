@@ -4,6 +4,8 @@
 //! Acceptance mode splits active Runtime-facade scaling from the production CLI idle lifecycle.
 //! It does not measure the desktop UI or launcher and never calls an external provider.
 
+#[path = "f6_footprint/mcp_cycle.rs"]
+mod mcp_cycle;
 #[path = "f6_footprint/production.rs"]
 mod production;
 
@@ -187,7 +189,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     if args.iter().any(|arg| arg == "--mcp-cycle") {
-        run_mcp_cycle().await?;
+        mcp_cycle::run().await?;
         return Ok(());
     }
     if args.iter().any(|arg| arg == "--production-probe") {
@@ -559,90 +561,6 @@ async fn measure_preliminary_cell(
     })
 }
 
-async fn run_mcp_cycle() -> Result<(), Box<dyn Error>> {
-    const MCP_ROUTE: &str = "f6-mcp-fixture-route";
-    let root = temporary_root(20, "mcp-cycle", 1)?;
-    let project_a = ProjectId::new();
-    let project_b = ProjectId::new();
-    let project_root_a = root.join("project-a");
-    let project_root_b = root.join("project-b");
-    fs::create_dir_all(&project_root_a)?;
-    fs::create_dir_all(&project_root_b)?;
-
-    let call_log_a = root.join("mcp-a-calls.jsonl");
-    let call_log_b = root.join("mcp-b-calls.jsonl");
-    let start_marker_a = root.join("mcp-a-started");
-    let start_marker_b = root.join("mcp-b-started");
-    let exit_marker_a = root.join("mcp-a-exited");
-    let exit_marker_b = root.join("mcp-b-exited");
-    let registrations = vec![
-        stdio_registration(
-            project_a,
-            &project_root_a,
-            &call_log_a,
-            &start_marker_a,
-            &exit_marker_a,
-            "project-a",
-        )?,
-        stdio_registration(
-            project_b,
-            &project_root_b,
-            &call_log_b,
-            &start_marker_b,
-            &exit_marker_b,
-            "project-b",
-        )?,
-    ];
-    let route_id = RouteId::from(MCP_ROUTE);
-    let (held, _) = watch::channel(false);
-    let provider_gate = Arc::new(McpProviderGate {
-        active: AtomicUsize::new(0),
-        held,
-    });
-    let runtime = make_mcp_runtime(
-        &root,
-        route_id.clone(),
-        provider_gate.clone(),
-        registrations,
-    )
-    .await?;
-
-    create_fixture_project(&runtime, project_a, &project_root_a).await?;
-    create_fixture_project(&runtime, project_b, &project_root_b).await?;
-    run_project_a_cycle(
-        runtime.clone(),
-        project_a,
-        route_id.clone(),
-        provider_gate,
-        call_log_a.clone(),
-        start_marker_a.clone(),
-    )
-    .await?;
-
-    run_project_b_isolation(
-        &runtime,
-        project_b,
-        route_id,
-        &call_log_a,
-        &call_log_b,
-        &start_marker_a,
-        &start_marker_b,
-    )
-    .await?;
-
-    runtime.shutdown(ShutdownMode::Drain).await?;
-    drop(runtime);
-    wait_for_marker(&exit_marker_a).await?;
-    wait_for_marker(&exit_marker_b).await?;
-    println!(
-        "mcp_shutdown,project_a_exited={},project_b_exited={}",
-        exit_marker_a.exists(),
-        exit_marker_b.exists(),
-    );
-    fs::remove_dir_all(root)?;
-    Ok(())
-}
-
 async fn make_mcp_runtime(
     root: &Path,
     route_id: RouteId,
@@ -680,103 +598,6 @@ async fn make_mcp_runtime(
         registrations,
     )
     .await?)
-}
-
-async fn run_project_b_isolation(
-    runtime: &Runtime,
-    project: ProjectId,
-    route: RouteId,
-    call_log_a: &Path,
-    call_log_b: &Path,
-    start_marker_a: &Path,
-    start_marker_b: &Path,
-) -> Result<(), Box<dyn Error>> {
-    run_fixture_mcp_work(runtime.clone(), project, SeatId::new(), route).await?;
-    if call_log_lines(call_log_a) != 22 || call_log_lines(call_log_b) != 1 {
-        return Err("project-scoped MCP calls were not isolated".into());
-    }
-    verify_mcp_stage(call_log_b, start_marker_b, 1)?;
-    println!(
-        "mcp_isolation,project_a_calls={},project_b_calls={},project_a_server_starts={},project_b_server_starts={}",
-        call_log_lines(call_log_a),
-        call_log_lines(call_log_b),
-        marker_lines(start_marker_a),
-        marker_lines(start_marker_b),
-    );
-    Ok(())
-}
-
-async fn run_project_a_cycle(
-    runtime: Runtime,
-    project: ProjectId,
-    route: RouteId,
-    provider_gate: Arc<McpProviderGate>,
-    call_log: PathBuf,
-    start_marker: PathBuf,
-) -> Result<(), Box<dyn Error>> {
-    provider_gate.set_held(true);
-    let first_work = run_fixture_mcp_work(runtime.clone(), project, SeatId::new(), route.clone());
-    tokio::pin!(first_work);
-    tokio::select! {
-        result = &mut first_work => {
-            result?;
-            return Err("single MCP work item finished before the held-response barrier".into());
-        }
-        result = wait_for_active_provider_responses(&provider_gate, 1) => result?,
-    }
-    print_mcp_stage(
-        "grow-1",
-        &provider_gate,
-        &process_tree_usage(std::process::id())?,
-    );
-    provider_gate.set_held(false);
-    first_work.await?;
-
-    let seats: Vec<_> = (0..20).map(|_| SeatId::new()).collect();
-    provider_gate.set_held(true);
-    let growth = seats
-        .iter()
-        .copied()
-        .map(|seat| run_fixture_mcp_work(runtime.clone(), project, seat, route.clone()));
-    let growth = futures_util::future::join_all(growth);
-    tokio::pin!(growth);
-    tokio::select! {
-        results = &mut growth => {
-            for result in results { result?; }
-            return Err("20-work-item MCP stage finished before the held-response barrier".into());
-        }
-        result = wait_for_active_provider_responses(&provider_gate, 20) => result?,
-    }
-    print_mcp_stage(
-        "grow-20",
-        &provider_gate,
-        &process_tree_usage(std::process::id())?,
-    );
-    provider_gate.set_held(false);
-    for result in growth.await {
-        result?;
-    }
-    verify_mcp_stage(&call_log, &start_marker, 21)?;
-
-    let shrink_work = run_fixture_mcp_work(runtime, project, seats[0], route);
-    provider_gate.set_held(true);
-    tokio::pin!(shrink_work);
-    tokio::select! {
-        result = &mut shrink_work => {
-            result?;
-            return Err("shrink MCP work item finished before the held-response barrier".into());
-        }
-        result = wait_for_active_provider_responses(&provider_gate, 1) => result?,
-    }
-    print_mcp_stage(
-        "shrink-1",
-        &provider_gate,
-        &process_tree_usage(std::process::id())?,
-    );
-    provider_gate.set_held(false);
-    shrink_work.await?;
-    verify_mcp_stage(&call_log, &start_marker, 22)?;
-    Ok(())
 }
 
 fn stdio_registration(
