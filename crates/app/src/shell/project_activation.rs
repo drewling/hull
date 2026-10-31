@@ -11,9 +11,6 @@ impl AppShell {
             .runtime_data
             .as_ref()
             .is_some_and(|data| data.project() == project);
-        if same_project && self.destination == AppDestination::ProjectHome {
-            return;
-        }
         if !same_project {
             let Some(data) = self.host_runtime_data() else {
                 return;

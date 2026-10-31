@@ -106,6 +106,40 @@ fn explicit_entry_ignores_stale_failure_and_keeps_failed_projects_readable(
         !shell.load_in_flight && shell.project_home_task.is_none()
     });
     window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            let home = shell.project_home.as_ref().unwrap();
+            assert_eq!(home.project, broken);
+            assert_eq!(
+                home.recovery_issue,
+                Some(crate::shell::runtime_data::ProjectRecoveryIssue::MissingRoot)
+            );
+            assert!(matches!(
+                home.metadata,
+                crate::project_home::ProjectHomeSection::Ready(_)
+            ));
+            assert!(
+                shell.snapshot.seats.is_empty(),
+                "failed activation cannot provision a lead"
+            );
+
+            let failed_selection = home.selection;
+            shell.switch_project(broken, "Rootless".into(), cx);
+            assert_ne!(
+                shell.project_home.as_ref().unwrap().selection,
+                failed_selection,
+                "reselecting the failed project schedules a fresh home read"
+            );
+            assert!(
+                shell.load_in_flight || shell.load_pending,
+                "reselecting the failed project retries activation and recovery"
+            );
+        });
+    });
+    pump_host_until(&executor, window, &harness, |shell| {
+        !shell.load_in_flight && !shell.load_pending && shell.project_home_task.is_none()
+    });
+    window.update(|_, cx| {
         let shell = harness.read(cx).shell.read(cx);
         let home = shell.project_home.as_ref().unwrap();
         assert_eq!(home.project, broken);
@@ -117,10 +151,7 @@ fn explicit_entry_ignores_stale_failure_and_keeps_failed_projects_readable(
             home.metadata,
             crate::project_home::ProjectHomeSection::Ready(_)
         ));
-        assert!(
-            shell.snapshot.seats.is_empty(),
-            "failed activation cannot provision a lead"
-        );
+        assert!(shell.snapshot.seats.is_empty());
     });
 }
 
