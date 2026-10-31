@@ -57,3 +57,5 @@ In progress, following V2 slice 02. Build seams checked against main `9e0fcd93` 
 ## Acceptance gaps
 
 All SPEC proof boxes remain unchecked. This is build guidance, not a shipped adapter catalog or a successful network/model run. Search/fetch, optional extraction and any advertised native integration need real evidence. No provider subscription or paid plan is authorized by this specification.
+
+- **Observed follow-up (2026-10-31):** `follow_redirects_with_sender` propagates initial and redirected-hop `resolve_checked(...).await?` errors, while `FetchFailure::resolve_failed()` returns only a generic `address_unavailable` message. It omits redacted original and current/followed destination context required by SPEC line 32. `TargetError::MixedAddresses` is separate: its `redirect_stopped` result explicitly names the mixed public/local set and is not a demonstrated bypass. **Next:** core-impl-2 owns a focused follow-up to attach bounded, redacted URL/hop context to DNS-resolution failures, with deterministic coverage, while preserving target classification, pinning and scope checks. Keep it separate from the doctype repair.

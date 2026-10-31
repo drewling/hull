@@ -823,6 +823,10 @@ mod tests {
                 "<!-- leading comment --><!doctype html><html><body>comment body</body></html>",
                 "comment body",
             ),
+            (
+                "\u{feff}\n<?xml version=\"1.0\"?>\n<!dOcTyPe\thtml><html><body>xml prelude body</body></html>",
+                "xml prelude body",
+            ),
             ("<html><body>ordinary body</body></html>", "ordinary body"),
         ];
         for (document, expected) in documents {
@@ -837,6 +841,10 @@ mod tests {
         let mut body = "<html><body><!doctype html></body></html>".to_owned();
         normalize_html_doctype(&mut body);
         assert_eq!(body, "<html><body><!doctype html></body></html>");
+
+        let mut near_miss = "<!doctypex html>".to_owned();
+        normalize_html_doctype(&mut near_miss);
+        assert_eq!(near_miss, "<!doctypex html>");
     }
 
     #[test]
