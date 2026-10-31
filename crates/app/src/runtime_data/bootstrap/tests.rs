@@ -1,7 +1,7 @@
 use self::fixtures::ComposerStartFixture;
 use super::{
     MAX_ACTIVE_READS, ProjectListLoadOutcome, ProjectLoadError, ProjectLoadOutcome,
-    ProjectSelection, ProjectSelectionEpoch, ReadAdmission, ReadTracker, Reads, RuntimeHost,
+    ProjectSelection, ProjectSelectionEpoch, ReadAdmission, ReadTracker, RuntimeHost,
     routine_target_guidance,
 };
 use hull_core::{
@@ -20,6 +20,7 @@ use std::{
     thread,
     time::Duration,
 };
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 #[path = "fixtures.rs"]
@@ -979,14 +980,7 @@ fn broken_project_mcp_leaves_host_chat_available() {
 
 #[test]
 fn shared_read_admission_is_bounded_under_concurrent_callers() {
-    let tracker = Arc::new(ReadTracker {
-        reads: std::sync::Mutex::new(Reads {
-            accepting: true,
-            active: 0,
-            foreground: 0,
-        }),
-        changed: tokio::sync::Notify::new(),
-    });
+    let tracker = Arc::new(ReadTracker::new());
     let guards = Arc::new(std::sync::Mutex::new(Vec::new()));
     let ready = Arc::new(std::sync::Barrier::new(16));
     let mut threads = Vec::new();
@@ -1059,14 +1053,7 @@ fn busy_read_keeps_the_original_selection_token() {
 
 #[test]
 fn capacity_waiter_wakes_and_shutdown_closes_before_drain() {
-    let tracker = Arc::new(ReadTracker {
-        reads: std::sync::Mutex::new(Reads {
-            accepting: true,
-            active: 0,
-            foreground: 0,
-        }),
-        changed: tokio::sync::Notify::new(),
-    });
+    let tracker = Arc::new(ReadTracker::new());
     let mut guards: Vec<_> = (0..MAX_ACTIVE_READS)
         .map(|_| match tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
@@ -1086,17 +1073,111 @@ fn capacity_waiter_wakes_and_shutdown_closes_before_drain() {
         drop(guards.pop());
         assert!(waiter.await.expect("capacity waiter completes"));
 
-        let ReadAdmission::Acquired(guard) = tracker.begin() else {
-            panic!("read slot should be available after release");
-        };
+        let cancellation = CancellationToken::new();
+        let guard = tracker
+            .begin_cancellable_operation(cancellation.clone())
+            .expect("host send is admitted before shutdown");
+        let second_cancellation = CancellationToken::new();
+        let second_guard = tracker
+            .begin_cancellable_operation(second_cancellation.clone())
+            .expect("second host send is admitted before shutdown");
         let closing_tracker = tracker.clone();
         let closer = tokio::spawn(async move { closing_tracker.close_and_drain().await });
         tokio::task::yield_now().await;
         assert!(matches!(tracker.begin(), ReadAdmission::Closed));
+        assert!(cancellation.is_cancelled());
+        assert!(second_cancellation.is_cancelled());
+        assert!(
+            tracker
+                .begin_cancellable_operation(CancellationToken::new())
+                .is_none()
+        );
         assert!(!closer.is_finished());
         drop(guard);
+        drop(second_guard);
         drop(guards);
         closer.await.expect("shutdown drain completes");
+        assert!(
+            tracker
+                .reads
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .cancellable
+                .is_empty()
+        );
+    });
+}
+
+#[test]
+fn host_admission_stays_open_until_stop_then_drains_before_wake_join() {
+    let tracker = Arc::new(ReadTracker::new());
+    let admission = tracker
+        .begin_operation()
+        .expect("host accepts operations after startup");
+    drop(admission);
+    let cancellation = CancellationToken::new();
+    let guard = tracker
+        .begin_cancellable_operation(cancellation.clone())
+        .expect("host accepts a send before shutdown");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test executor starts");
+
+    runtime.block_on(async {
+        let (stop, stop_rx) = tokio::sync::oneshot::channel();
+        let (wake_stop, wake_stop_rx) = tokio::sync::oneshot::channel();
+        let (wake_started, wake_started_rx) = tokio::sync::oneshot::channel();
+        let (wake_release, wake_release_rx) = tokio::sync::oneshot::channel();
+        let wake_consumer = tokio::spawn(async move {
+            let _ = wake_started.send(());
+            let _ = wake_stop_rx.await;
+            let _ = wake_release_rx.await;
+        });
+        wake_started_rx
+            .await
+            .expect("wake consumer starts after host startup");
+
+        let closing_tracker = tracker.clone();
+        let closer = tokio::spawn(async move {
+            super::runtime_host::stop_host_and_drain(
+                &closing_tracker,
+                stop_rx,
+                wake_stop,
+                wake_consumer,
+            )
+            .await;
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !cancellation.is_cancelled(),
+            "startup must not close the tracker or cancel active sends"
+        );
+        assert!(
+            tracker.begin_operation().is_some(),
+            "host remains available before stop"
+        );
+        stop.send(()).expect("host shutdown is requested");
+        tokio::time::timeout(Duration::from_secs(1), cancellation.cancelled())
+            .await
+            .expect("host shutdown cancels active sends after stop");
+        drop(guard);
+        assert!(
+            tracker.begin_operation().is_none(),
+            "host rejects new operations after shutdown starts"
+        );
+        tokio::task::yield_now().await;
+        assert!(
+            !closer.is_finished(),
+            "shutdown drains sends before waiting for the wake consumer"
+        );
+
+        wake_release
+            .send(())
+            .expect("wake consumer is released by the test");
+        closer
+            .await
+            .expect("host shutdown completes after consumer exits");
     });
 }
 

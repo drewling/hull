@@ -46,11 +46,21 @@ pub(super) async fn briefing(
     cursor: Option<&str>,
 ) -> Result<Value, CliError> {
     let policy = runtime.away_policy().await?;
-    let interval = policy.active_interval.ok_or_else(|| {
-        CliError(
-            "briefing requires an active Away interval; run `hull presence set away` first".into(),
-        )
-    })?;
+    let interval = match policy.mode {
+        PresenceMode::Away => policy.active_interval.ok_or_else(|| {
+            CliError(
+                "briefing requires an active Away interval; run `hull presence set away` first"
+                    .into(),
+            )
+        })?,
+        PresenceMode::Present => runtime
+            .latest_returned_away_interval()
+            .await?
+            .map(|interval| interval.id)
+            .ok_or_else(|| {
+                CliError("No completed Away interval is available for a briefing yet.".into())
+            })?,
+    };
     let context = DecisionReadContext::for_local_user(vec![project])?;
     let page = runtime
         .briefing_page(

@@ -390,8 +390,7 @@ impl Runtime {
                 let registration =
                     ToolRegistration::mcp(project, session.clone(), revision.clone(), schema);
                 let name = registration.schema().name.clone();
-                if self.inner.tools.contains_key(&(None, name.clone()))
-                    || tools.insert(name, registration).is_some()
+                if self.inner.tools.contains_key(&(None, name.clone())) || tools.contains_key(&name)
                 {
                     let _ = session.close().await;
                     let _ = crate::close_mcp_sessions(&sessions).await;
@@ -399,6 +398,7 @@ impl Runtime {
                         RuntimeError::InvalidToolRegistration,
                     ));
                 }
+                tools.insert(name, registration);
             }
             sessions.push(session);
         }
@@ -408,7 +408,8 @@ impl Runtime {
 
 /// Builds the host-authorized tool set shared by app and CLI Runtime instances.
 ///
-/// Project tools are bound to the supplied project root and data directory.
+/// Project tools are bound to the supplied project root. `data_dir` remains in the signature for
+/// host API compatibility.
 #[must_use]
 pub fn host_tool_registrations(
     project: ProjectId,
@@ -1271,6 +1272,7 @@ mod tests {
         assert_eq!(tools[7].schema().name, "project.list_dir");
         assert_eq!(tools[8].schema().name, "project.apply_patch");
         assert_eq!(tools[9].schema().name, "skill");
+        assert!(tools.iter().any(|tool| tool.schema().name == "web_fetch"));
         assert!(
             tools
                 .iter()

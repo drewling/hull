@@ -2,7 +2,7 @@ use super::*;
 use futures_util::stream;
 use hull_core::{
     AttemptRouteSnapshot, ContentBlock, Message, Role, RunContext, Timestamp, TodoItem, TodoItemId,
-    TodoStatus, TokenUsage,
+    TodoStatus, TokenUsage, ToolCall,
 };
 use hull_providers::{ProviderError, ProviderFuture, ProviderRequest, ProviderStream};
 use std::{

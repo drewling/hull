@@ -112,17 +112,16 @@ fn list_dir_sync_with_cursor(
     let (canonical_root, base) = resolve_base(root, selected).map_err(|()| ListDirError::Failed)?;
     let scope = selected.unwrap_or(".");
     let root_identity = root_identity(&canonical_root);
-    let after = parse_cursor(cursor, &root_identity, scope, depth)?;
     let walk_cursor = parse_walk_cursor(cursor, &root_identity, scope, depth)?;
     let start_walk_after = walk_cursor.as_ref().map(|state| state.walk_after.clone());
     let replay_batch = walk_cursor.as_ref().is_some_and(|state| state.replay);
-    let mut shown = walk_cursor
+    let shown = walk_cursor
         .as_ref()
         .map_or_else(Vec::new, |state| state.shown.clone());
-    let mut seen_directories = walk_cursor
+    let seen_directories = walk_cursor
         .as_ref()
         .map_or_else(Vec::new, |state| state.seen_directories.clone());
-    let mut seen_collapsed = walk_cursor
+    let seen_collapsed = walk_cursor
         .as_ref()
         .map_or_else(Vec::new, |state| state.seen_collapsed.clone());
     let batch = scan_directory_batch(
@@ -142,32 +141,8 @@ fn list_dir_sync_with_cursor(
             || entry.collapsed && seen_collapsed.contains(&entry.path)
             || replay_batch && shown.contains(&entry.path))
     });
-    let start = match after.as_deref() {
-        Some(after) => entries
-            .iter()
-            .position(|entry| entry.path == after)
-            .map(|index| index + 1)
-            .ok_or(ListDirError::StaleCursor)?,
-        None => 0,
-    };
-    // A legacy v1 cursor records display progress but has no replay state. Seed
-    // that progress before emitting a v2 cursor, otherwise replaying a partially
-    // displayed scan window can show rows from before the v1 cursor again.
-    if walk_cursor.is_none() && after.is_some() {
-        for entry in &entries[..start] {
-            if !shown.contains(&entry.path) {
-                shown.push(entry.path.clone());
-            }
-            if entry.directory && !entry.collapsed && !seen_directories.contains(&entry.path) {
-                seen_directories.push(entry.path.clone());
-            }
-            if entry.collapsed && !seen_collapsed.contains(&entry.path) {
-                seen_collapsed.push(entry.path.clone());
-            }
-        }
-    }
-    let end = start.saturating_add(limit).min(entries.len());
-    let page = &entries[start..end];
+    let end = limit.min(entries.len());
+    let page = &entries[..end];
     let mut lines: Vec<_> = page.iter().map(|entry| entry.line.clone()).collect();
     let truncated = entries.len().saturating_sub(end);
     let heading = scope;
@@ -197,11 +172,7 @@ fn list_dir_sync_with_cursor(
         ));
     }
     Ok(if lines.is_empty() {
-        if start > 0 {
-            format!("{heading}/ (end of listing)")
-        } else {
-            format!("{heading}/ (empty)")
-        }
+        format!("{heading}/ (empty)")
     } else {
         format!("{heading}/\n{}", lines.join("\n"))
     })
@@ -419,7 +390,7 @@ fn parse_walk_cursor(
         return Ok(None);
     };
     if cursor.get("version").and_then(serde_json::Value::as_u64) != Some(2) {
-        return Ok(None);
+        return Err(ListDirError::StaleCursor);
     }
     let cursor_root = cursor.get("root").and_then(serde_json::Value::as_str);
     let cursor_scope = cursor.get("scope").and_then(serde_json::Value::as_str);
@@ -556,37 +527,6 @@ fn path_is_at_or_below(path: &str, directory: &str) -> bool {
             .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
-fn parse_cursor(
-    cursor: Option<&serde_json::Value>,
-    root_identity: &str,
-    scope: &str,
-    depth: usize,
-) -> Result<Option<String>, ListDirError> {
-    let Some(cursor) = cursor else {
-        return Ok(None);
-    };
-    if cursor.get("version").and_then(serde_json::Value::as_u64) == Some(2) {
-        // Version 2 is a walk-position cursor, parsed by parse_walk_cursor.
-        return Ok(None);
-    }
-    let version = cursor.get("version").and_then(serde_json::Value::as_u64);
-    let cursor_root = cursor.get("root").and_then(serde_json::Value::as_str);
-    let cursor_scope = cursor.get("scope").and_then(serde_json::Value::as_str);
-    let cursor_depth = cursor.get("depth").and_then(serde_json::Value::as_u64);
-    let after = cursor.get("after").and_then(serde_json::Value::as_str);
-    if version != Some(1)
-        || cursor_root != Some(root_identity)
-        || cursor_scope != Some(scope)
-        || cursor_depth != u64::try_from(depth).ok()
-        || after.is_none_or(str::is_empty)
-    {
-        return Err(ListDirError::StaleCursor);
-    }
-    let after = after.ok_or(ListDirError::StaleCursor)?;
-    ProjectRelativePath::new(after.to_owned()).map_err(|_| ListDirError::StaleCursor)?;
-    Ok(Some(after.to_owned()))
-}
-
 fn root_identity(root: &Path) -> String {
     let digest = Sha256::digest(root.as_os_str().as_encoded_bytes());
     let mut identity = String::with_capacity(digest.len() * 2);
@@ -636,6 +576,41 @@ fn bounded_limit(value: Option<&serde_json::Value>, default: usize, maximum: usi
 mod tests {
     use super::list_dir_sync;
     use std::fs;
+
+    #[tokio::test]
+    async fn legacy_cursor_returns_actionable_restart_error() {
+        use hull_core::{
+            Generation, OwnerFence, ProjectId, RunContext, RunId, Scope, SeatId, TaskId, ToolCall,
+            ToolCallId, ToolOutcome,
+        };
+        use tokio_util::sync::CancellationToken;
+
+        let temp = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let context = RunContext::new(
+            RunId::new(),
+            TaskId::new(),
+            Scope::new(project, None, None).unwrap(),
+            OwnerFence::new(SeatId::new(), Generation::FIRST),
+            vec![],
+        );
+        let call = ToolCall::new(
+            ToolCallId::new(),
+            "project.list_dir",
+            serde_json::json!({"cursor": {"version": 1, "after": "src"}}),
+        )
+        .unwrap();
+        let outcome = super::list_dir(
+            project,
+            temp.path().into(),
+            &context,
+            &call,
+            CancellationToken::new(),
+        )
+        .await;
+        assert!(matches!(outcome, ToolOutcome::Error { code, message }
+            if code == "list_dir_cursor_stale" && message.contains("restart without a cursor")));
+    }
 
     fn collect_pages(
         root: &std::path::Path,
@@ -881,7 +856,7 @@ mod tests {
     }
 
     #[test]
-    fn directory_listing_upgrades_legacy_cursor_without_repeating_prior_entries() {
+    fn directory_listing_rejects_obsolete_cursor() {
         let temp = tempfile::tempdir().unwrap();
         for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
             fs::write(temp.path().join(name), "x").unwrap();
@@ -894,28 +869,10 @@ mod tests {
             "after": "a.txt",
         });
 
-        let mut seen = Vec::new();
-        let mut cursor = Some(legacy_cursor);
-        for _ in 0..8 {
-            let page =
-                super::list_dir_sync_with_cursor(temp.path(), None, 2, 1, 3, cursor.as_ref())
-                    .unwrap();
-            for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
-                if page.lines().any(|line| line.trim() == name) {
-                    seen.push(name);
-                }
-            }
-            cursor = page
-                .lines()
-                .find_map(|line| line.strip_prefix("[Continue listing with cursor: "))
-                .and_then(|line| line.strip_suffix(']'))
-                .and_then(|text| serde_json::from_str(text).ok());
-            if cursor.is_none() {
-                break;
-            }
-        }
-
-        assert_eq!(seen, ["b.txt", "c.txt", "d.txt"]);
+        assert!(matches!(
+            super::list_dir_sync_with_cursor(temp.path(), None, 2, 1, 3, Some(&legacy_cursor)),
+            Err(super::ListDirError::StaleCursor)
+        ));
     }
 
     #[test]
@@ -1050,13 +1007,14 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         fs::write(temp.path().join("a.txt"), "a").unwrap();
         fs::write(temp.path().join("b.txt"), "b").unwrap();
-        let cursor = serde_json::json!({
-            "version": 1,
-            "root": super::root_identity(&temp.path().canonicalize().unwrap()),
-            "scope": ".",
-            "depth": 2,
-            "after": "a.txt",
-        });
+        let first_page =
+            super::list_dir_sync_with_cursor(temp.path(), None, 2, 1, 20_000, None).unwrap();
+        let cursor = first_page
+            .lines()
+            .find_map(|line| line.strip_prefix("[Continue listing with cursor: "))
+            .and_then(|line| line.strip_suffix(']'))
+            .and_then(|cursor| serde_json::from_str(cursor).ok())
+            .expect("first page includes a parseable continuation cursor");
 
         assert!(
             super::list_dir_sync_with_cursor(temp.path(), None, 2, 1, 20_000, Some(&cursor),)
