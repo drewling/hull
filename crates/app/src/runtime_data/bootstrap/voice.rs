@@ -16,7 +16,6 @@ impl RuntimeProjectData {
         self.run_voice_on_executor(Box::pin(async move {
             runtime
                 .voice_model_assets_present()
-                .await
                 .map_err(VoiceTaskError::Operation)
         }))
         .await
