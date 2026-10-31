@@ -126,88 +126,22 @@ pub(super) fn project_root_recovery_notice(
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
 ) -> Option<AnyElement> {
-    if model.root_recovery_issue.is_none() {
-        let path = model
-            .legacy_rootless_fallback_path
-            .as_deref()?
-            .display()
-            .to_string();
-        return Some(
-            div()
-                .id("legacy-rootless-project-notice")
-                .role(gpui::Role::Status)
-                .w_full()
-                .flex()
-                .items_start()
-                .gap(px(spacing::SM))
-                .child(
-                    Icon::new(IconName::TriangleAlert)
-                        .size(px(ICON_SIZE))
-                        .text_color(theme.status_waiting),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(spacing::XXS))
-                        .child(
-                            div()
-                                .text_size(px(BODY_SIZE))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.status_waiting)
-                                .child("Legacy project folder"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text_muted)
-                                .child("Hull is using this project’s original startup folder because no folder is saved:"),
-                        )
-                        .child(
-                            div()
-                                .id("legacy-rootless-project-path")
-                                .min_w_0()
-                                .text_size(px(META_SIZE))
-                                .font_family("monospace")
-                                .truncate()
-                                .text_color(theme.text_muted)
-                                .child(path.clone())
-                                .tooltip(move |window, cx| {
-                                    Tooltip::new(path.clone()).build(window, cx)
-                                }),
-                        ),
-                )
-                .into_any_element(),
-        );
+    match model.root_recovery_issue {
+        Some(issue) => project_root_recovery_issue_notice(model, issue, theme, shell),
+        None => legacy_rootless_project_notice(model, theme),
     }
+}
 
-    let issue = model.root_recovery_issue?;
-    let path = model.root_recovery_path.as_deref()?.display().to_string();
-    let checking = model.root_recovery_feedback == ProjectRootRecoveryFeedback::Checking;
-    let (heading, helper) = match issue {
-        runtime_data::ProjectRecoveryIssue::MissingRoot => (
-            "Project folder not found",
-            "Put the folder back at this path, then try again.",
-        ),
-        runtime_data::ProjectRecoveryIssue::RootUnavailable => (
-            "Project folder unavailable",
-            "Make sure the folder is accessible, then try again.",
-        ),
-        runtime_data::ProjectRecoveryIssue::ContextUnavailable
-        | runtime_data::ProjectRecoveryIssue::StartupRecoveryPaused => return None,
-    };
-    let result = match model.root_recovery_feedback {
-        ProjectRootRecoveryFeedback::Idle | ProjectRootRecoveryFeedback::Checking => None,
-        ProjectRootRecoveryFeedback::StillMissing => Some("Still not found."),
-        ProjectRootRecoveryFeedback::StillUnavailable => Some("Still unavailable."),
-        ProjectRootRecoveryFeedback::CouldNotCheck => Some("Could not check the folder."),
-        ProjectRootRecoveryFeedback::CouldNotFinishRecovery => Some("Could not finish recovery."),
-    };
+fn legacy_rootless_project_notice(model: &ProjectHomeModel, theme: &Theme) -> Option<AnyElement> {
+    let path = model
+        .legacy_rootless_fallback_path
+        .as_deref()?
+        .display()
+        .to_string();
     Some(
         div()
-            .id("project-root-recovery-notice")
+            .id("legacy-rootless-project-notice")
+            .role(gpui::Role::Status)
             .w_full()
             .flex()
             .items_start()
@@ -229,58 +163,158 @@ pub(super) fn project_root_recovery_notice(
                             .text_size(px(BODY_SIZE))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.status_waiting)
-                            .child(heading),
+                            .child("Legacy project folder"),
                     )
                     .child(
                         div()
-                            .id("project-root-recovery-path")
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("Hull is using this project’s original startup folder because no folder is saved:"),
+                    )
+                    .child(
+                        div()
+                            .id("legacy-rootless-project-path")
                             .min_w_0()
                             .text_size(px(META_SIZE))
                             .font_family("monospace")
                             .truncate()
                             .text_color(theme.text_muted)
                             .child(path.clone())
-                            .tooltip(move |window, cx| {
-                                Tooltip::new(path.clone()).build(window, cx)
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child(helper),
-                    )
-                    .when_some(result, |this, result| {
-                        this.child(
-                            div()
-                                .id("project-root-recovery-result")
-                                .role(gpui::Role::Status)
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.status_error)
-                                .child(result),
-                        )
-                    }),
-            )
-            .child(
-                Button::new("retry-project-root-recovery")
-                    .debug_selector(|| "retry-project-root-recovery".to_owned())
-                    .label(if checking { "Checking…" } else { "Try again" })
-                    .small()
-                    .ghost()
-                    .tab_stop(true)
-                    .loading(checking)
-                    .on_click({
-                        let weak = shell.clone();
-                        move |_, window, cx| {
-                            let Some(retry_focus) = window.focused(cx) else {
-                                return;
-                            };
-                            let _ = weak.update(cx, |shell, cx| {
-                                shell.retry_project_root_recovery(retry_focus, cx);
-                            });
-                        }
-                    }),
+                            .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx)),
+                    ),
             )
             .into_any_element(),
     )
+}
+
+fn project_root_recovery_issue_notice(
+    model: &ProjectHomeModel,
+    issue: runtime_data::ProjectRecoveryIssue,
+    theme: &Theme,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> Option<AnyElement> {
+    let path = model.root_recovery_path.as_deref()?.display().to_string();
+    let checking = model.root_recovery_feedback == ProjectRootRecoveryFeedback::Checking;
+    let (heading, helper) = project_root_recovery_copy(issue)?;
+    let result = project_root_recovery_result(model.root_recovery_feedback);
+    Some(
+        div()
+            .id("project-root-recovery-notice")
+            .w_full()
+            .flex()
+            .items_start()
+            .gap(px(spacing::SM))
+            .child(
+                Icon::new(IconName::TriangleAlert)
+                    .size(px(ICON_SIZE))
+                    .text_color(theme.status_waiting),
+            )
+            .child(project_root_recovery_details(
+                heading, helper, path, result, theme,
+            ))
+            .child(project_root_recovery_retry_button(checking, shell))
+            .into_any_element(),
+    )
+}
+
+fn project_root_recovery_copy(
+    issue: runtime_data::ProjectRecoveryIssue,
+) -> Option<(&'static str, &'static str)> {
+    match issue {
+        runtime_data::ProjectRecoveryIssue::MissingRoot => Some((
+            "Project folder not found",
+            "Put the folder back at this path, then try again.",
+        )),
+        runtime_data::ProjectRecoveryIssue::RootUnavailable => Some((
+            "Project folder unavailable",
+            "Make sure the folder is accessible, then try again.",
+        )),
+        runtime_data::ProjectRecoveryIssue::ContextUnavailable
+        | runtime_data::ProjectRecoveryIssue::StartupRecoveryPaused => None,
+    }
+}
+
+fn project_root_recovery_result(feedback: ProjectRootRecoveryFeedback) -> Option<&'static str> {
+    match feedback {
+        ProjectRootRecoveryFeedback::Idle | ProjectRootRecoveryFeedback::Checking => None,
+        ProjectRootRecoveryFeedback::StillMissing => Some("Still not found."),
+        ProjectRootRecoveryFeedback::StillUnavailable => Some("Still unavailable."),
+        ProjectRootRecoveryFeedback::CouldNotCheck => Some("Could not check the folder."),
+        ProjectRootRecoveryFeedback::CouldNotFinishRecovery => Some("Could not finish recovery."),
+    }
+}
+
+fn project_root_recovery_details(
+    heading: &'static str,
+    helper: &'static str,
+    path: String,
+    result: Option<&'static str>,
+    theme: &Theme,
+) -> AnyElement {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XXS))
+        .child(
+            div()
+                .text_size(px(BODY_SIZE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.status_waiting)
+                .child(heading),
+        )
+        .child(
+            div()
+                .id("project-root-recovery-path")
+                .min_w_0()
+                .text_size(px(META_SIZE))
+                .font_family("monospace")
+                .truncate()
+                .text_color(theme.text_muted)
+                .child(path.clone())
+                .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx)),
+        )
+        .child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(helper),
+        )
+        .when_some(result, |this, result| {
+            this.child(
+                div()
+                    .id("project-root-recovery-result")
+                    .role(gpui::Role::Status)
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.status_error)
+                    .child(result),
+            )
+        })
+        .into_any_element()
+}
+
+fn project_root_recovery_retry_button(
+    checking: bool,
+    shell: &gpui::WeakEntity<AppShell>,
+) -> AnyElement {
+    Button::new("retry-project-root-recovery")
+        .debug_selector(|| "retry-project-root-recovery".to_owned())
+        .label(if checking { "Checking…" } else { "Try again" })
+        .small()
+        .ghost()
+        .tab_stop(true)
+        .loading(checking)
+        .on_click({
+            let weak = shell.clone();
+            move |_, window, cx| {
+                let Some(retry_focus) = window.focused(cx) else {
+                    return;
+                };
+                let _ = weak.update(cx, |shell, cx| {
+                    shell.retry_project_root_recovery(retry_focus, cx);
+                });
+            }
+        })
+        .into_any_element()
 }
