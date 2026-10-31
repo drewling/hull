@@ -42,6 +42,9 @@ mkdir -p "$run_dir"
     printf 'rustc=%s\ncargo=%s\nbuild_profile=debug\n' "$(rustc --version)" "$(cargo --version)"
     printf 'mcp=controlled local stdio fixture; no paid or remote provider\n'
     printf 'host_path=active Runtime facade; idle production hull CLI\n'
+    printf 'sqlite_lifecycle_reader=normal WAL-aware sqlite3 open; PRAGMA query_only=ON; fixed SELECT statements only\n'
+    printf 'sqlite_scope=isolated disposable fixture databases only; no user database is queried\n'
+    printf 'sqlite_sidecar_effects=query_only is not OS read-only and may create/recover/checkpoint/clean WAL/SHM sidecars\n'
     printf 'limitations=split paths; no desktop UI or launcher; per-key MCP session counts unavailable\n'
     printf 'build_command=./scripts/cargo-gate cargo build --locked -p hull-runtime --bin hull --example f6_footprint\n'
     printf 'matrix_command=./scripts/cargo-gate cargo run --locked -p hull-runtime --example f6_footprint -- --measure --samples %s --hull-bin %s --idle-after-seconds %s\n' "$samples" "$hull_bin" "$idle_after_seconds"
