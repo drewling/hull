@@ -1,5 +1,6 @@
 use std::{
     ops::Range,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -7,7 +8,52 @@ use gpui::{AppContext, Context, Window};
 use hull_core::{VoiceCancellation, VoiceSessionId, VoiceTarget, VoiceUpdate};
 
 use super::NewWorkComposer;
-use crate::{composer_pill::VoiceControlState, shell::runtime_data::bootstrap::VoiceTaskError};
+use crate::{shell::runtime_data::bootstrap::VoiceTaskError, voice_controls::VoiceControlState};
+
+pub(super) fn hold_press_handler(
+    cx: &mut Context<NewWorkComposer>,
+) -> crate::composer_pill::Listener {
+    Rc::new(cx.listener(|this, _, _, cx| {
+        if cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .is_none_or(|preferences| preferences.hold_to_talk)
+            && this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Idle
+        {
+            this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Pending;
+            this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
+            let generation = this.dictate_key_generation;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending
+                        && this.dictate_key_generation == generation
+                    {
+                        this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Holding;
+                        this.begin_voice_capture(cx);
+                    }
+                });
+            })
+            .detach();
+        }
+    }))
+}
+
+pub(super) fn hold_release_handler(
+    cx: &mut Context<NewWorkComposer>,
+) -> crate::composer_pill::Listener {
+    Rc::new(cx.listener(|this, _, _, cx| {
+        if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Pending {
+            this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
+            this.dictate_key_generation = this.dictate_key_generation.wrapping_add(1);
+        }
+        if this.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Holding {
+            this.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
+            this.toggle_voice_capture(cx);
+        }
+    }))
+}
 
 const MAX_RECORDING: Duration = Duration::from_secs(30);
 const MONITOR_INTERVAL: Duration = Duration::from_millis(250);
@@ -51,20 +97,26 @@ impl NewWorkComposer {
             ),
             VoiceState::CancellingStart => (
                 VoiceControlState::Cancelling,
-                Some(
-                    "Canceling voice startup. The microphone may briefly activate while startup stops; any captured audio will be discarded.".to_owned(),
-                ),
+                Some(crate::voice_controls::VOICE_CANCELING_STATUS.to_owned()),
             ),
             VoiceState::Recording { started, .. } => {
                 let seconds = started.elapsed().as_secs().min(MAX_RECORDING.as_secs());
-                (
-                    VoiceControlState::Recording,
-                    Some(format!("Recording · {seconds:02}s")),
-                )
+                let status =
+                    if self.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Holding {
+                        let remaining = MAX_RECORDING.as_secs().saturating_sub(seconds);
+                        if remaining <= 5 {
+                            format!("Listening. {remaining}s left")
+                        } else {
+                            "Listening. Release to insert.".to_owned()
+                        }
+                    } else {
+                        "Listening. Click to stop.".to_owned()
+                    };
+                (VoiceControlState::Recording, Some(status))
             }
             VoiceState::Transcribing { .. } => (
                 VoiceControlState::Transcribing,
-                Some("Transcribing locally…".to_owned()),
+                Some("Transcribing…".to_owned()),
             ),
             VoiceState::Draft => (
                 if self.voice_draft_edited {
@@ -86,6 +138,7 @@ impl NewWorkComposer {
         if !matches!(self.voice_state, VoiceState::Idle | VoiceState::Failed) {
             return;
         }
+        self.status.routine_notice = None;
         let Some(project) = self.status.selected_project else {
             self.status.error = Some("Choose a project before recording.".to_owned());
             self.voice_state = VoiceState::Failed;
@@ -216,6 +269,9 @@ impl NewWorkComposer {
                             _ => return false,
                         };
                         if started.elapsed() >= MAX_RECORDING {
+                            this.status.routine_notice = Some(
+                                "Stopped at 30 seconds. Dictate again to continue.".to_owned(),
+                            );
                             this.stop_voice_capture(app);
                             return false;
                         }
@@ -235,6 +291,7 @@ impl NewWorkComposer {
         let VoiceState::Recording { session, .. } = self.voice_state else {
             return;
         };
+        self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
         self.voice_state = VoiceState::Transcribing { session };
         let data = self.data.clone();
         let window = self.window_handle;
@@ -447,7 +504,7 @@ fn voice_draft_restore_text(
 fn voice_error_message(error: &VoiceTaskError) -> String {
     match error {
         VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelMissing) => {
-            "The local voice model is not installed. Install it before recording.".to_owned()
+            crate::voice_controls::MODEL_MISSING_MESSAGE.to_owned()
         }
         VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelUnavailable) => {
             "The local voice model is unavailable. Check the installation and try again.".to_owned()
