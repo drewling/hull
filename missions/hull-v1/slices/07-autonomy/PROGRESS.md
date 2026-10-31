@@ -20,7 +20,7 @@ The scoped real-model automatic-answer continuation proof passes using the signe
 
 ## Acceptance gaps
 
-- Proof ownership check (2026-10-30): core-qa owns the recorded end-to-end Away proof and main-lead closes the slice. Store and Runtime own durable tool activity; core-app-split and UI1 own the briefing integration, and core-impl owns the CLI path. Tool activity contract `e42e8325` remains branch-only and is not proof of a complete transcript or briefing.
+- Proof ownership check (2026-10-31): core-qa owns the recorded real-App Away journey after its current Slice 13 footprint work, and main-lead closes the slice. Store and Runtime own durable tool activity; core-app-split and UI1 own briefing integration, and core-impl owns the CLI latest-returned-interval path. Pickup after current priority work must be confirmed; the real-App journey depends on the integrated activity and briefing paths. Tool activity contract `e42e8325` remains branch-only and is not proof of a complete transcript or briefing.
 
 - The broader one-switch contract is not demonstrated end to end: configured MCP schema pass-through has local protocol-fixture coverage, but ordinary shell/MCP/project work without approval prompts, transcript completeness and the return briefing still need acceptance evidence.
 - The App displays the Runtime's redacted live tool-activity indicator, but a complete durable tool-call and result record and running-app acceptance remain open. The snapshot reports an authorized dispatch boundary and does not prove remote server execution.

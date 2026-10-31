@@ -50,7 +50,7 @@ Seat-view item 1 merged in PR #599 on 2026-10-26. The single chat surface remove
 ## Acceptance gaps
 
 - **Release interaction and visual review:** current-head composer takeover/handback, overflow menu, onboarding evidence and designer reference review remain open. UI1 owns sidebar behavior and its current code carrier. Core-qa is on Slice 13 footprint work; main-lead must assign the future proof run. Historical captures below do not close these paths.
-- **Launch budget:** the existing performance carrier is assigned to core-app-split, but pickup is unconfirmed. Displayed-frame correlation and the under-500ms median remain unproven; main-lead resolves custody.
+- **Launch budget:** core-app-split confirmed custody of the existing performance carrier, blocked on launch/display correlation. The semantic signpost is not presentation evidence; correlate the actual displayed usable frame and measure the under-500ms median before acceptance.
 - **Slice close:** main-lead owns independent review, CI and acceptance after the remaining proof is available.
 
 - [x] A selected seat shows its latest completed run transcript when no run is active. Implemented with a Runtime-backed latest-run lookup and transcript fallback in the seat view; final app tests are part of this PR's validation.
