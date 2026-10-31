@@ -44,7 +44,10 @@ use hull_core::{
     Timestamp, UserModelProposal, UserModelProposalId, WakeId,
 };
 use hull_runtime::TransitionDecisionProposalInput;
-use hull_runtime::{AnswerDecisionInput, DecisionInboxFilter, ProposalTerminalTransition};
+use hull_runtime::{
+    AnswerDecisionInput, DecisionInboxFilter, ManualAnswerLearningStatus,
+    ProposalTerminalTransition,
+};
 
 use crate::{
     decisions::{InboxState, InboxStatus},
@@ -1104,10 +1107,17 @@ impl DecisionsView {
             let result = data.answer_decision(input).await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(_) => {
+                    Ok(submission) => {
                         this.state.finish_answer(command, Ok(()));
-                        this.notices
-                            .confirm_action("Answer recorded", Instant::now());
+                        let confirmation = match submission.learning {
+                            ManualAnswerLearningStatus::Unavailable => {
+                                "Answer recorded; learning could not be updated."
+                            }
+                            ManualAnswerLearningStatus::NotApplicable
+                            | ManualAnswerLearningStatus::Disabled
+                            | ManualAnswerLearningStatus::Drained => "Answer recorded",
+                        };
+                        this.notices.confirm_action(confirmation, Instant::now());
                         cx.emit(InboxCountInvalidated {
                             snoozed_decisions: this.state.snoozed.clone(),
                         });

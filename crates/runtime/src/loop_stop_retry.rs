@@ -59,7 +59,11 @@ impl Runtime {
         let replay_pin = request.pin.clone();
         if let Some(replay) = self
             .store_call(move |store| {
-                store.replay_generate_for_decision(command, &hash, &replay_pin)
+                store.replay_generate_for_decision_with_dispatch_tracking(
+                    command,
+                    &hash,
+                    &replay_pin,
+                )
             })
             .await?
         {
@@ -113,6 +117,7 @@ impl Runtime {
             max_output_tokens: request.max_output_tokens,
             effort: request.effort,
             retry_interrupted: true,
+            safe_blocked_resume: false,
             decision_retry: Some(request.pin),
             route_plan: None,
             held_submission: None,
