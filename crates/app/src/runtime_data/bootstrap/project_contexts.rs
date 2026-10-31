@@ -43,9 +43,7 @@ impl ProjectRecoveryIssue {
             Self::RootUnavailable => {
                 "The original project folder is unavailable. Restore it to resume work."
             }
-            Self::ContextUnavailable => {
-                "Project recovery is paused while Hull retries opening this project."
-            }
+            Self::ContextUnavailable => "The project runtime context is unavailable.",
             Self::StartupRecoveryPaused => {
                 "Project recovery is paused while Hull retries startup recovery."
             }
@@ -528,6 +526,14 @@ mod tests {
     use super::*;
     use hull_core::CommandId;
     use hull_runtime::{RuntimeCommand, Store};
+
+    #[test]
+    fn context_unavailable_message_does_not_claim_automatic_retry() {
+        assert_eq!(
+            ProjectRecoveryIssue::ContextUnavailable.safe_message(),
+            "The project runtime context is unavailable."
+        );
+    }
 
     #[test]
     fn missing_root_wake_status_does_not_claim_hull_retries_opening() {
