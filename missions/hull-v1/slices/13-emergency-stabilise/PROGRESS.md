@@ -4,7 +4,7 @@ Status: active. The five owner-priority items remain in progress until each has 
 
 ## Lane 4: Backend size audit and trim
 
-- [x] Simplify the largest dedicated App Runtime-data adapter (`crates/app/src/runtime_data/bootstrap.rs`) by consolidating its four bounded read paths. Production code is 49 lines shorter. Busy/Closed admission, task/runtime errors, guard-through-join, and project-context readable fallback are unchanged. Strict App Clippy and 434 tests passed, 0 failed, 1 ignored; send and persistence code was not changed. This completes this adapter trim only, not the full Lane 4 audit.
+- [x] Simplify the largest dedicated App Runtime-data adapter (`crates/app/src/runtime_data/bootstrap.rs`) by consolidating its four bounded read paths. Production code is 49 lines shorter. Busy/Closed admission, guard-through-join, and the project-context readable fallback are preserved. There is no intended change to successful-read or pooling behavior; initialization failure diagnostics and cancellation mapping do change in the shared path. Strict App Clippy and 434 tests passed, 0 failed, 1 ignored; send and persistence code was not changed. This completes this adapter trim only, not the full Lane 4 audit.
 
 ## Lane 5: Footprint baseline
 
