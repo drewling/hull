@@ -1,7 +1,7 @@
 use super::wake_consumer::runtime_diagnostics::{Severity, report_runtime_error};
 use super::{
     Arc, HostProviderRouteSettings, Mutex, Notify, PathBuf, ProjectId, ReadTracker, Reads, Runtime,
-    RuntimeHostData, RuntimeProjectData, mpsc, oneshot,
+    RuntimeHostData, RuntimeProjectData, mpsc, oneshot, open_project_free_host_runtime,
 };
 use super::{ProjectRecoveryIssue, ProjectRuntimeContexts};
 use std::{
@@ -18,6 +18,13 @@ pub struct RuntimeHost {
     root: PathBuf,
     stop: Option<oneshot::Sender<()>>,
     driver: Option<thread::JoinHandle<()>>,
+}
+
+struct InitializedRuntime {
+    runtime: Runtime,
+    route_settings: HostProviderRouteSettings,
+    selected_project: Option<(ProjectId, String)>,
+    legacy_rootless_project: Option<(ProjectId, PathBuf)>,
 }
 
 static SHARED_RUNTIME_HOST: OnceLock<Mutex<Weak<RuntimeHost>>> = OnceLock::new();
@@ -45,6 +52,13 @@ impl RuntimeHost {
     }
 
     pub(super) fn start_at(root: PathBuf) -> Result<Self, String> {
+        Self::start_at_with_legacy_fallback(root, std::env::current_dir().ok())
+    }
+
+    fn start_at_with_legacy_fallback(
+        root: PathBuf,
+        legacy_fallback_root: Option<PathBuf>,
+    ) -> Result<Self, String> {
         let host_root = root.clone();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (stop_tx, stop_rx) = oneshot::channel();
@@ -60,14 +74,18 @@ impl RuntimeHost {
                     let _ = ready_tx.send(Err("Runtime executor could not start".to_owned()));
                     return;
                 };
-                let (runtime, route_settings, selected_project) =
-                    match initialize_runtime(&tokio, &root) {
-                        Ok(initialized) => initialized,
-                        Err(error) => {
-                            let _ = ready_tx.send(Err(error));
-                            return;
-                        }
-                    };
+                let InitializedRuntime {
+                    runtime,
+                    route_settings,
+                    selected_project,
+                    legacy_rootless_project,
+                } = match initialize_runtime(&tokio, &root, legacy_fallback_root.as_deref()) {
+                    Ok(initialized) => initialized,
+                    Err(error) => {
+                        let _ = ready_tx.send(Err(error));
+                        return;
+                    }
+                };
                 let tracker = Arc::new(ReadTracker {
                     reads: Mutex::new(Reads {
                         accepting: true,
@@ -80,16 +98,16 @@ impl RuntimeHost {
                 let project_contexts = Arc::new(ProjectRuntimeContexts::new(
                     root.clone(),
                     None,
+                    legacy_rootless_project,
                     runtime.clone(),
                     wake_routes,
                 ));
-                if let Some((project, _)) = selected_project.as_ref() {
-                    tokio.block_on(reconcile_selected_project(
-                        &runtime,
-                        &project_contexts,
-                        *project,
-                    ));
-                }
+                recover_selected_project(
+                    &tokio,
+                    &runtime,
+                    &project_contexts,
+                    selected_project.as_ref(),
+                );
                 let data = RuntimeHostData {
                     runtime: runtime.clone(),
                     project_contexts: project_contexts.clone(),
@@ -184,47 +202,14 @@ impl Drop for RuntimeHost {
     }
 }
 
-type InitializedRuntime = (
-    Runtime,
-    HostProviderRouteSettings,
-    Option<(ProjectId, String)>,
-);
-
-pub(super) async fn reconcile_selected_project(
-    runtime: &Runtime,
-    contexts: &ProjectRuntimeContexts,
-    project: ProjectId,
-) {
-    if let Err(error) = runtime.reconcile_startup(project, 10_000).await {
-        contexts
-            .record_reconciliation(project, Some(ProjectRecoveryIssue::StartupRecoveryPaused))
-            .await;
-        report_runtime_error(
-            Severity::Warning,
-            Some(project),
-            "startup_reconciliation",
-            &error,
-        );
-    } else {
-        contexts.record_reconciliation(project, None).await;
-        if let Err(error) = runtime.ensure_default_project_lead(project).await {
-            report_runtime_error(
-                Severity::Warning,
-                Some(project),
-                "startup_default_lead",
-                &error,
-            );
-        }
-    }
-}
-
 fn initialize_runtime(
     tokio: &tokio::runtime::Runtime,
     root: &Path,
+    legacy_fallback_root: Option<&Path>,
 ) -> Result<InitializedRuntime, String> {
     fs::create_dir_all(root).map_err(|_| "App data directory is unavailable".to_owned())?;
     let opened = tokio
-        .block_on(hull_runtime::open_project_free_host_runtime(root))
+        .block_on(open_project_free_host_runtime(root))
         .map_err(|error| {
             match error {
                 hull_runtime::OpenHostRuntimeError::Store(_) => "Hull database could not be opened",
@@ -250,9 +235,16 @@ fn initialize_runtime(
     // selection must not prevent access to the host conversation or provider settings.
     let saved_project = load_saved_project_id(root);
     let saved_selection_present = saved_project.is_some();
+    let mut legacy_rootless_project = None;
     let selected_project = saved_project.and_then(|project| {
         match tokio.block_on(runtime.project_roster(project, 1)) {
-            Ok(roster) => Some((project, roster.project.name)),
+            Ok(roster) => {
+                if roster.project.root.is_none() {
+                    legacy_rootless_project =
+                        legacy_fallback_root.map(|fallback| (project, fallback.to_path_buf()));
+                }
+                Some((project, roster.project.name))
+            }
             Err(hull_runtime::RuntimeError::Store(hull_runtime::StoreError::ProjectNotFound)) => {
                 None
             }
@@ -281,7 +273,55 @@ fn initialize_runtime(
     tokio
         .block_on(async { runtime.start_routine_scheduler() })
         .map_err(|_| "Hull routine scheduler could not start".to_owned())?;
-    Ok((runtime, route_settings, selected_project))
+    Ok(InitializedRuntime {
+        runtime,
+        route_settings,
+        selected_project,
+        legacy_rootless_project,
+    })
+}
+
+fn recover_selected_project(
+    tokio: &tokio::runtime::Runtime,
+    runtime: &Runtime,
+    project_contexts: &ProjectRuntimeContexts,
+    selected_project: Option<&(ProjectId, String)>,
+) {
+    let Some((project, _)) = selected_project else {
+        return;
+    };
+    let project = *project;
+    tokio.block_on(reconcile_selected_project(runtime, project_contexts, project));
+}
+
+pub(super) async fn reconcile_selected_project(
+    runtime: &Runtime,
+    project_contexts: &ProjectRuntimeContexts,
+    project: ProjectId,
+) {
+    if let Err(error) = runtime.reconcile_startup(project, 10_000).await {
+        project_contexts
+            .record_reconciliation(project, Some(ProjectRecoveryIssue::StartupRecoveryPaused))
+            .await;
+        tracing::warn!(%project, %error, "startup recovery is paused; project remains readable");
+        report_runtime_error(
+            Severity::Warning,
+            Some(project),
+            "startup_reconciliation",
+            &error,
+        );
+        return;
+    }
+    project_contexts.record_reconciliation(project, None).await;
+    if let Err(error) = runtime.ensure_default_project_lead(project).await {
+        tracing::warn!(%project, %error, "lead team management is unavailable; ordinary project work remains available");
+        report_runtime_error(
+            Severity::Warning,
+            Some(project),
+            "startup_default_lead",
+            &error,
+        );
+    }
 }
 
 fn app_data_dir() -> Result<PathBuf, String> {
@@ -338,5 +378,65 @@ mod test_support {
             host.data.executor = executor;
             Ok(Arc::new(host))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{CommandId, ProjectSelection};
+    use super::*;
+    use hull_runtime::{RuntimeCommand, ShutdownMode};
+
+    #[test]
+    fn saved_rootless_project_uses_working_directory_without_rewriting_store() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        let working_directory = temp.path().join("working-directory");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&working_directory).unwrap();
+        let project = ProjectId::new();
+        let setup_runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let opened = setup_runtime
+            .block_on(open_project_free_host_runtime(&data_dir))
+            .unwrap();
+        setup_runtime
+            .block_on(opened.runtime.submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Legacy project".to_owned(),
+                root: None,
+            }))
+            .unwrap();
+        setup_runtime
+            .block_on(opened.runtime.shutdown(ShutdownMode::Drain))
+            .unwrap();
+        drop(opened);
+        fs::write(data_dir.join("project-id"), project.to_string()).unwrap();
+
+        let mut host =
+            RuntimeHost::start_at_with_legacy_fallback(data_dir, Some(working_directory.clone()))
+                .expect("saved rootless project remains readable");
+        let selected = host
+            .selected_project_data()
+            .expect("saved project selection is restored");
+        setup_runtime.block_on(async {
+            selected
+                .ensure_project_context()
+                .await
+                .expect("legacy working-directory fallback opens the project context");
+            let outcome = selected
+                .load_project_home(ProjectSelection::new(project, CommandId::new()))
+                .await;
+            assert!(outcome.roster.is_ok());
+            assert_eq!(outcome.recovery_issue, None);
+
+            let roster = selected.runtime.project_roster(project, 1).await.unwrap();
+            assert_eq!(roster.project.root, None);
+        });
+        drop(selected);
+        host.shutdown_and_join();
     }
 }

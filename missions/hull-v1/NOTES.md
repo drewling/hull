@@ -7,7 +7,7 @@ Reset 2026-10-23 21:23Z: every order, PR, branch, queue item, deadline or plan i
 - Slices 01 to 03 are done. Work runs in numeric order: 04, 05, 06, 07, 08, 09 (headless CLI), 10 (seat harness tools), 11 (UI polish pass), 12 (harness completeness). If a step is blocked, take the next independent step instead of waiting. The remaining acceptance and documentation queue is in [PROGRESS.md](PROGRESS.md#after-slice-11).
 - Tayo judges only the running app, at the Zed and Zeron bar.
 - Decisions made for Tayo are in `DECISIONS.md`.
-- Brand mark: the Hull icon is in `assets/icon/` (`Hull.icon`, `icon.svg`, same file as `Hull-Icon/Assets/icon.svg`). The app UI has no H mark today, only the About screen shows a small raster. Tayo wants the H in the UI: render `icon.svg` directly (vector, sharp at any size, theme-tinted for light and dark) as the brand mark at the top of the sidebar, then in empty states, the splash and the sign-in callback page (slice 09 item 8). Add it in the PR that next touches the sidebar (ui-impl), small and in Zed/Zeron taste, not a separate task. Do not recolor or redraw it, and show a screenshot in the PR.
+- Brand mark: the Hull icon is in `assets/icon/` (`Hull.icon`, `icon.svg`, same file as `Hull-Icon/Assets/icon.svg`). The sidebar already renders the H mark from `icon.svg`. Remaining placements are empty states, the splash and the sign-in callback page (slice 09 item 8). Add those in the PR that next touches those surfaces (ui-impl), small and in Zed/Zeron taste, not as a separate task. Keep it sharp at any size and theme-tinted for light and dark. Do not recolor or redraw it, and show a screenshot in the PR.
 
 ## Open nits
 
@@ -42,7 +42,6 @@ Parked review and design follow-ups. One line each: item, PR it came from, owner
 - Finish remaining raw Routines sizes, including editor widths; the page-frame 64/24/32 token fixes are already closed by #623. #596, ui-impl, UI.
 - Resume catalog integration after the quality pass: uncapped Anthropic still defaults to 4096; document unknown-model fallback/logging, OpenAI no-cap coverage and the separately authorized Haiku proof. #597, core-qa, not UI.
 - Remove duplicate first-load transcript messages: Loading transcript plus Loading transcript entries (comment 6409682153). #599, ui-impl, UI.
-- Closed by #657: the malformed-keymap state shows one Open keymap file action, in the error banner (offscreen before/after capture in #657). #621, design-designer, UI.
 - Visually verify routine-editor and delete-dialog token changes; #622 checked them by diff only because its capture click did not open the editor. #622, design-designer, UI.
 - Adopt shared list rows/stepping/age formatting in What Hull has learned where still hand-rolled. #635, ui-impl, UI.
 - Replace remaining hand-rolled shell focus-cycle/seat-index clamps with the scoped shared navigation helpers. #635, ui-impl-2, UI.

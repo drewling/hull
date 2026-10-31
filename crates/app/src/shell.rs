@@ -258,6 +258,7 @@ pub struct AppShell {
     project_event_progress: project_events::ProjectEventProgress,
     capacity_wait_task: Option<Task<()>>,
     _appearance_subscription: Subscription,
+    _activation_subscription: Subscription,
     _contrast_task: Task<()>,
     ui: ShellUiState,
     focus_handle: FocusHandle,
@@ -344,6 +345,29 @@ impl AppShell {
             .unwrap_or_else(|| AppSnapshot::loading("Hull".to_owned()));
         let appearance_subscription =
             cx.observe_window_appearance(window, |_this, _window, cx| cx.notify());
+        let activation_subscription = cx.observe_window_activation(window, |shell, window, cx| {
+            if window.is_window_active() {
+                return;
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(composer) = shell.new_work.as_ref() {
+                composer.update(cx, |composer, cx| {
+                    composer.release_hold_to_talk(cx);
+                });
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(seat_view) = shell.seat_view.as_ref() {
+                seat_view.update(cx, |seat_view, cx| {
+                    seat_view.release_hold_to_talk(cx);
+                });
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(inbox) = shell.inbox.as_ref() {
+                inbox.update(cx, |inbox, cx| {
+                    inbox.release_hold_to_talk(cx);
+                });
+            }
+        });
         let increase_contrast = fixture_increase_contrast(system_increase_contrast_enabled());
         let contrast_task = watch_contrast_preference(cx);
         let focus_handle = cx.focus_handle();
@@ -438,6 +462,7 @@ impl AppShell {
             project_event_progress: project_events::ProjectEventProgress::default(),
             capacity_wait_task: None,
             _appearance_subscription: appearance_subscription,
+            _activation_subscription: activation_subscription,
             _contrast_task: contrast_task,
             ui: ShellUiState {
                 increase_contrast,
@@ -512,7 +537,7 @@ impl AppShell {
                         }
                         shell.initialize_away(cx);
                         shell.request_project_list(cx);
-                        shell.request_project_home_load(cx);
+                        shell.request_project_entry_load(cx);
                         shell.request_provider_usage_snapshot(cx);
                     } else {
                         tracing::warn!("runtime host bootstrap could not attach to the shell");
@@ -731,6 +756,32 @@ impl AppShell {
         let prefix = characters.iter().take(16).collect::<String>();
         let suffix = characters.iter().rev().take(16).rev().collect::<String>();
         format!("{prefix}…{suffix}")
+    }
+
+    fn switch_project(&mut self, project: ProjectId, name: String, cx: &mut Context<Self>) {
+        if self
+            .runtime_data
+            .as_ref()
+            .is_some_and(|data| data.project() == project)
+        {
+            self.set_destination(AppDestination::ProjectHome, cx);
+            self.selected_index = None;
+            self.started_seat_to_select = None;
+            self.seat_view_target = None;
+            self.request_project_entry_load(cx);
+            cx.notify();
+            return;
+        }
+        if let Some(data) = self.host_runtime_data() {
+            self.reset_project_event_consumer();
+            self.runtime_data = Some(data.for_project(project, name));
+            self.set_destination(AppDestination::ProjectHome, cx);
+            self.selected_index = None;
+            self.started_seat_to_select = None;
+            self.seat_view_target = None;
+            self.request_project_entry_load(cx);
+            cx.notify();
+        }
     }
 
     pub(super) fn open_project_scope(&mut self, scope: hull_core::Scope, cx: &mut Context<Self>) {
@@ -1229,7 +1280,7 @@ impl AppShell {
                             host.data()
                                 .for_project(project, started.project_name.clone()),
                         );
-                        shell.request_project_home_load(cx);
+                        shell.request_project_entry_load(cx);
                     }
                 }
                 shell.set_destination(AppDestination::Seats, cx);
@@ -1265,7 +1316,7 @@ impl AppShell {
                     if let Some(host) = shell.runtime_host.as_ref() {
                         shell.runtime_data =
                             Some(host.data().for_project(queued.project, queued.project_name));
-                        shell.request_project_home_load(cx);
+                        shell.request_project_entry_load(cx);
                     }
                 }
                 shell.set_destination(AppDestination::Seats, cx);

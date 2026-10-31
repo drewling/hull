@@ -24,6 +24,7 @@ mod hook_runtime;
 mod hooks;
 pub mod host_config;
 mod host_conversation;
+mod legacy_web_tools;
 pub mod lifecycle;
 mod loop_stop;
 mod loop_stop_retry;
@@ -86,8 +87,6 @@ mod user_model;
 #[cfg(target_os = "macos")]
 mod voice;
 pub mod voice_model_install;
-mod web_fetch;
-mod web_search;
 mod workflows;
 pub use auto_seat::eligible_seat_ids;
 pub use context_compaction::ContextCheckpointReference;
@@ -152,7 +151,10 @@ pub use terminal::{
     StartTerminalInput, StopTerminalInput, TerminalCursor, TerminalInputOutcome,
     TerminalOutputChunk, TerminalOutputPage, TerminalSessionInfo, TerminalSize,
 };
-pub use tool_activity::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription};
+pub use tool_activity::{
+    ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription, ToolCallActivityEvent,
+    ToolCallActivityOutcome, ToolCallActivityStage,
+};
 pub use user_model::{
     BehaviorIngestionProgress, BehaviorPair, ConversationMessage, GenerateDecisionProposalInput,
     ImportAdoptionSelection, ImportCandidate, ImportCandidateState, ImportParseError,
@@ -1090,6 +1092,13 @@ impl Runtime {
             }
         }
 
+        let unresolved_legacy_calls = if retry_interrupted {
+            legacy_web_tools::unresolved_calls(&transcript_history)
+        } else {
+            Vec::new()
+        };
+        let recovered_legacy_calls = !unresolved_legacy_calls.is_empty();
+
         // This guard belongs to the user message, not an individual provider route. Keep it
         // outside the candidate loop so route fallback cannot reset repeated-failure counts.
         let mut tool_failure_loop = tool_failure_loop::ToolFailureLoop::default();
@@ -1165,6 +1174,9 @@ impl Runtime {
             }
             tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
             let mut conversation = prompt_messages.clone();
+            if let Some(notice) = legacy_web_tools::uncertain_notice(&unresolved_legacy_calls) {
+                conversation.push(notice);
+            }
             conversation.extend(messages.iter().cloned());
             let hook_call_ids = hook_runtime::hook_audit_call_ids(&transcript_history);
             let projected_transcript =
@@ -1172,6 +1184,10 @@ impl Runtime {
                     .into_iter()
                     .filter(|message| !hook_runtime::is_hook_audit_message(message, &hook_call_ids))
                     .collect::<Vec<_>>();
+            let projected_transcript = legacy_web_tools::without_unresolved_calls(
+                &projected_transcript,
+                &unresolved_legacy_calls,
+            );
             conversation.extend(projected_transcript.iter().cloned());
             let mut transcript_sequence = prior_transcript_sequence;
             let mut compaction_hooks = hook_runtime::AutomaticCompactionHooks::default();
@@ -1197,7 +1213,7 @@ impl Runtime {
             let mut context_window_retry_original = None;
             let mut retry_call_kind = None;
             let mut generation_activity_started = false;
-            let mut committed_turn = false;
+            let mut committed_turn = recovered_legacy_calls;
             let mut stop_continuation_used = false;
             let mut stopped_for_takeover = false;
             let mut todo_nudge_sent = false;
@@ -1767,6 +1783,15 @@ impl Runtime {
                         operation_ref.clone(),
                     )
                     .await?;
+                    for call in &turn.tool_calls {
+                        self.inner.tool_activity.publish_call_event(
+                            run,
+                            attempt,
+                            call.id(),
+                            None,
+                            ToolCallActivityStage::Proposed,
+                        );
+                    }
                     committed_turn = true;
                     compaction_history.push(assistant_message.clone());
                     conversation.push(assistant_message);
@@ -1821,6 +1846,11 @@ impl Runtime {
                             {
                                 Ok(result) => result,
                                 Err(error) => {
+                                    self.inner.tool_activity.publish_reconcile_required(
+                                        run,
+                                        attempt,
+                                        call.id(),
+                                    );
                                     provider_error = Some(error);
                                     break;
                                 }
@@ -1837,16 +1867,40 @@ impl Runtime {
                             vec![ContentBlock::ToolResult(tool_result)],
                         );
                         transcript_sequence = transcript_sequence.saturating_add(1);
-                        self.persist_transcript(
-                            project,
-                            run,
-                            attempt,
-                            transcript_sequence,
-                            result_message.clone(),
-                            lease.fence,
-                            operation_ref.clone(),
-                        )
-                        .await?;
+                        if let Err(error) = self
+                            .persist_transcript(
+                                project,
+                                run,
+                                attempt,
+                                transcript_sequence,
+                                result_message.clone(),
+                                lease.fence,
+                                operation_ref.clone(),
+                            )
+                            .await
+                        {
+                            self.inner.tool_activity.publish_reconcile_required(
+                                run,
+                                attempt,
+                                call.id(),
+                            );
+                            return Err(error);
+                        }
+                        let result = result_message.content().iter().find_map(|block| match block {
+                            ContentBlock::ToolResult(result) => Some(result),
+                            _ => None,
+                        });
+                        if let Some(result) = result {
+                            self.inner.tool_activity.publish_call_event(
+                                run,
+                                attempt,
+                                result.call_id(),
+                                Some(result.effect_id()),
+                                ToolCallActivityStage::Settled(tool_call_activity_outcome(
+                                    result.outcome(),
+                                )),
+                            );
+                        }
                         committed_turn = true;
                         compaction_history.push(result_message.clone());
                         conversation.push(result_message);
@@ -2500,6 +2554,16 @@ const fn tool_outcome_class(outcome: &ToolOutcome) -> &'static str {
         ToolOutcome::Denied { .. } => "denied",
         ToolOutcome::Unknown { .. } => "unknown",
         ToolOutcome::Cancelled => "cancelled",
+    }
+}
+
+const fn tool_call_activity_outcome(outcome: &ToolOutcome) -> ToolCallActivityOutcome {
+    match outcome {
+        ToolOutcome::Success { .. } => ToolCallActivityOutcome::Success,
+        ToolOutcome::Error { .. } => ToolCallActivityOutcome::Error,
+        ToolOutcome::Denied { .. } => ToolCallActivityOutcome::Denied,
+        ToolOutcome::Unknown { .. } => ToolCallActivityOutcome::Unknown,
+        ToolOutcome::Cancelled => ToolCallActivityOutcome::Cancelled,
     }
 }
 

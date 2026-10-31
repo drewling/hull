@@ -337,7 +337,7 @@ impl Provider for ConfiguredMcpProvider {
                     Ok(ProviderEvent::ToolCallStarted {
                         index: 0,
                         provider_call_id: provider_call_id.clone(),
-                        name: "echo".into(),
+                        name: "web_search".into(),
                     }),
                     Ok(ProviderEvent::ToolCallArgumentsDelta {
                         index: 0,
@@ -346,7 +346,7 @@ impl Provider for ConfiguredMcpProvider {
                     Ok(ProviderEvent::ToolCallComplete {
                         index: 0,
                         provider_call_id,
-                        name: "echo".into(),
+                        name: "web_search".into(),
                         arguments,
                     }),
                     Ok(ProviderEvent::Completed),
@@ -422,7 +422,8 @@ fn write_project_mcp_config(project_root: &Path, call_log: &Path, exit_marker: &
                 "args": [project_mcp_fixture_path(), "stdio"],
                 "env": {
                     "MCP_CALL_LOG": call_log,
-                    "MCP_EXIT_MARKER": exit_marker
+                    "MCP_EXIT_MARKER": exit_marker,
+                    "MCP_TOOL_NAME": "web_search"
                 }
             }
         }
@@ -450,13 +451,14 @@ fn assert_shared_tools_and_mcp_result(
         "project.list_dir",
         "project.apply_patch",
         "todo",
-        "echo",
+        "web_search",
     ] {
         assert!(
             offered_tools.iter().any(|name| name == required),
             "missing {required}"
         );
     }
+    assert!(!offered_tools.iter().any(|name| name == "web_fetch"));
     assert!(
         *observed_success.lock().unwrap(),
         "provider must receive the MCP tool result"
@@ -469,7 +471,7 @@ fn assert_shared_tools_and_mcp_result(
 }
 
 #[tokio::test]
-async fn configured_project_mcp_runs_through_shared_host_tool_registry() {
+async fn configured_project_mcp_can_use_retired_builtin_name() {
     let temp = tempfile::tempdir().unwrap();
     let project_root = temp.path().join("project");
     let data_dir = temp.path().join("data");

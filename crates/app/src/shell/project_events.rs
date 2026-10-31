@@ -112,14 +112,23 @@ fn home_projection_covers_page(
 
 impl AppShell {
     pub(super) fn request_project_home_load(&mut self, cx: &mut Context<Self>) {
-        self.load_project_home(false, cx);
+        self.load_project_home(false, false, cx);
     }
 
     pub(super) fn retry_sidebar_seats(&mut self, cx: &mut Context<Self>) {
-        self.load_project_home(true, cx);
+        self.load_project_home(true, false, cx);
     }
 
-    fn load_project_home(&mut self, preserve_sections: bool, cx: &mut Context<Self>) {
+    pub(super) fn request_project_entry_load(&mut self, cx: &mut Context<Self>) {
+        self.load_project_home(false, true, cx);
+    }
+
+    fn load_project_home(
+        &mut self,
+        preserve_sections: bool,
+        ensure_project_context: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(data) = self.runtime_data.clone() else {
             tracing::debug!("project home load skipped without selected project data");
             return;
@@ -146,6 +155,9 @@ impl AppShell {
         tracing::debug!(preserve_sections, "project home load scheduled");
         let task = cx.spawn(async move |this, cx| {
             tracing::debug!("project home load task started");
+            if ensure_project_context {
+                let _ = data.ensure_project_context().await;
+            }
             let outcome = data.load_project_home(selection).await;
             let roster_loaded = outcome.roster.is_ok();
             let seat_view_loaded = outcome.seat_view.is_ok();

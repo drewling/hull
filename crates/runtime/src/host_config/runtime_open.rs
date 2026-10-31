@@ -12,7 +12,7 @@ use std::{fs, path::Path};
 /// Opens the host Store and configured provider routes without selecting a project.
 ///
 /// No project identity, tools, MCP servers, or project hooks are installed. The caller must create
-/// the data directory first. Explicit project entry uses `Runtime::register_host_project_context`.
+/// the data directory first. Explicit project entry uses [`Runtime::register_host_project_context`].
 ///
 /// # Errors
 /// Returns an error if the Store or host provider configuration cannot be opened, or Runtime
@@ -22,8 +22,8 @@ pub async fn open_project_free_host_runtime(
 ) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
     let store_path = data_dir.join("hull.sqlite");
     let config_data_dir = data_dir.to_path_buf();
-    // Started blocking work cannot be aborted. Preserve the existing Store coordinator lifecycle:
-    // cancellation can leave startup finishing in the background until the blocking task returns.
+    // Started blocking work cannot be aborted. Cancellation can leave startup finishing in the
+    // background until the blocking task returns, under the Store's existing coordinator lock.
     let (store, host_routes) = tokio::task::spawn_blocking(move || {
         let store = Store::open(store_path).map_err(OpenHostRuntimeError::Store)?;
         let routes = load_host_provider_routes(&config_data_dir)
@@ -70,7 +70,9 @@ pub async fn open_host_runtime(
     let store_path = data_dir.join("hull.sqlite");
     let fallback_project_root = fallback_project_root.to_path_buf();
     // A started blocking task cannot be aborted when this future is dropped. Since Runtime has
-    // not been constructed yet, there is no Runtime worker drain tracking this Store open.
+    // not been constructed yet, there is no Runtime worker drain tracking this Store open. A
+    // cancelled startup may therefore finish opening/querying in the background. A retry may wait
+    // on the Store's exclusive coordinator lock and, if opening has progressed far enough, SQLite.
     let (store, project_root) = tokio::task::spawn_blocking(move || {
         let store = Store::open(store_path).map_err(OpenHostRuntimeError::Store)?;
         let project_root = match store.project_roster(project, 1) {
@@ -87,6 +89,8 @@ pub async fn open_host_runtime(
     .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
     let runtime_data_dir = data_dir.to_path_buf();
     let config_data_dir = runtime_data_dir.clone();
+    // This startup read is not cancellable once the blocking task starts. It has no side effects,
+    // and the Store coordinator lock remains governed by the existing Store::open lifecycle.
     let (project_root, host_routes) = tokio::task::spawn_blocking(move || {
         let project_root =
             fs::canonicalize(project_root).map_err(OpenHostRuntimeError::ProjectRoot)?;
@@ -157,8 +161,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            opened.runtime.list_projects(0, 10).await.unwrap().projects,
-            [] as [crate::ProjectListItem; 0]
+            opened
+                .runtime
+                .list_projects(0, 10)
+                .await
+                .unwrap()
+                .projects
+                .len(),
+            0
         );
         assert!(!directory.path().join("project-id").exists());
         assert!(opened.runtime.inner.hook_config_paths.is_none());
@@ -188,8 +198,9 @@ mod tests {
                 .list_projects(0, 10)
                 .await
                 .unwrap()
-                .projects,
-            [] as [crate::ProjectListItem; 0]
+                .projects
+                .len(),
+            0
         );
         reopened
             .runtime

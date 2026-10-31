@@ -297,12 +297,51 @@ impl AppShell {
         true
     }
 
-    pub(super) fn handle_key_up(&mut self, event: &gpui::KeyUpEvent, window: &mut Window) {
+    pub(super) fn handle_key_up(
+        &mut self,
+        event: &gpui::KeyUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if consume_palette_enter_key_up(
             event.keystroke.key.eq_ignore_ascii_case("enter"),
             &mut self.ui.palette_enter_latched,
         ) {
             window.prevent_default();
+        }
+        if matches!(
+            event.keystroke.key.to_ascii_lowercase().as_str(),
+            "d" | "shift" | "cmd" | "meta" | "super"
+        ) && self.destination == AppDestination::Seats
+            && let Some(seat_view) = self.seat_view.as_ref()
+            && seat_view.update(cx, |seat_view, cx| {
+                seat_view.handle_voice_key_up(&event.keystroke.key, cx)
+            })
+        {
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+        if matches!(
+            event.keystroke.key.to_ascii_lowercase().as_str(),
+            "d" | "shift" | "cmd" | "meta" | "super"
+        ) && self.destination == AppDestination::Inbox
+            && let Some(inbox) = self.inbox.as_ref()
+            && inbox.update(cx, |inbox, cx| {
+                inbox.handle_dictate_key_up(&event.keystroke.key, cx)
+            })
+        {
+            window.prevent_default();
+            cx.stop_propagation();
+        }
+        if matches!(
+            event.keystroke.key.to_ascii_lowercase().as_str(),
+            "d" | "shift" | "cmd" | "meta" | "super"
+        ) && let Some(composer) = self.new_work.as_ref()
+            && composer.read(cx).is_open()
+            && composer.update(cx, super::NewWorkComposer::handle_dictate_key_up)
+        {
+            window.prevent_default();
+            cx.stop_propagation();
         }
     }
 

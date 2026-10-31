@@ -1,6 +1,8 @@
 //! Host-owned provider route configuration loaded from the private Runtime data directory.
 
 mod missing_oauth_profile;
+mod runtime_open;
+pub use runtime_open::{open_host_runtime, open_project_free_host_runtime};
 
 use hull_core::{ContentHash, ProjectId, ProjectRelativePath, SourceRevision};
 use hull_providers::{
@@ -128,9 +130,6 @@ pub enum OpenHostRuntimeError {
     Runtime(#[source] RuntimeError),
 }
 
-mod runtime_open;
-pub use runtime_open::{open_host_runtime, open_project_free_host_runtime};
-
 impl Runtime {
     fn set_host_project(&self, project: ProjectId) -> Result<(), RuntimeError> {
         let mut host_project = self
@@ -153,10 +152,38 @@ impl Runtime {
         data_dir: &Path,
         project: ProjectId,
     ) -> Result<(), OpenHostRuntimeError> {
+        self.register_host_project_context_inner(data_dir, project, None)
+            .await
+    }
+
+    /// Installs project-bound tools using `fallback_project_root` only when Store has no root.
+    /// The fallback is not persisted, matching the legacy host opener's rootless-project behavior.
+    ///
+    /// # Errors
+    /// Returns an error when neither Store nor the fallback provides a usable root, configuration
+    /// is invalid, or the context cannot be installed without colliding with another registration.
+    pub async fn register_host_project_context_with_fallback(
+        &self,
+        data_dir: &Path,
+        project: ProjectId,
+        fallback_project_root: &Path,
+    ) -> Result<(), OpenHostRuntimeError> {
+        self.register_host_project_context_inner(data_dir, project, Some(fallback_project_root))
+            .await
+    }
+
+    async fn register_host_project_context_inner(
+        &self,
+        data_dir: &Path,
+        project: ProjectId,
+        fallback_project_root: Option<&Path>,
+    ) -> Result<(), OpenHostRuntimeError> {
         let _operation = self
             .begin_public_operation()
             .map_err(OpenHostRuntimeError::Runtime)?;
-        let root = self.canonical_project_root(project).await?;
+        let root = self
+            .canonical_project_root(project, fallback_project_root)
+            .await?;
         let existing_root = self
             .inner
             .project_host_contexts
@@ -195,6 +222,7 @@ impl Runtime {
     async fn canonical_project_root(
         &self,
         project: ProjectId,
+        fallback_project_root: Option<&Path>,
     ) -> Result<PathBuf, OpenHostRuntimeError> {
         let roster = self
             .project_roster(project, 1)
@@ -203,9 +231,15 @@ impl Runtime {
                 RuntimeError::Store(error) => OpenHostRuntimeError::Store(error),
                 error => OpenHostRuntimeError::Runtime(error),
             })?;
-        let stored_root = roster.project.root.ok_or_else(|| {
-            OpenHostRuntimeError::ProjectRoot(std::io::Error::other("project has no trusted root"))
-        })?;
+        let stored_root = roster
+            .project
+            .root
+            .or_else(|| fallback_project_root.map(Path::to_path_buf))
+            .ok_or_else(|| {
+                OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
+                    "project has no trusted root",
+                ))
+            })?;
         self.blocking_call(move || {
             let root = fs::canonicalize(stored_root).and_then(|root| {
                 if root.is_dir() {
@@ -374,17 +408,17 @@ impl Runtime {
 
 /// Builds the host-authorized tool set shared by app and CLI Runtime instances.
 ///
-/// Project tools are bound to the supplied project root and data directory.
+/// Project tools are bound to the supplied project root. `data_dir` remains in the signature for
+/// host API compatibility.
 #[must_use]
 pub fn host_tool_registrations(
     project: ProjectId,
     project_root: &Path,
-    data_dir: &Path,
+    _data_dir: &Path,
 ) -> Vec<ToolRegistration> {
     host_tool_registrations_with_user_root(
         project,
         project_root,
-        data_dir,
         std::env::var_os("HOME").map(PathBuf::from),
     )
 }
@@ -392,14 +426,12 @@ pub fn host_tool_registrations(
 fn host_tool_registrations_with_user_root(
     project: ProjectId,
     project_root: &Path,
-    data_dir: &Path,
     user_root: Option<PathBuf>,
 ) -> Vec<ToolRegistration> {
     let mut tools = vec![
         ToolRegistration::project_shell(),
         ToolRegistration::project_file_read(project, project_root),
         ToolRegistration::project_file_write(project, project_root),
-        crate::web_search::registration(data_dir),
         ToolRegistration::project_edit(project, project_root),
         ToolRegistration::project_grep(project, project_root),
         ToolRegistration::project_glob(project, project_root),
@@ -411,7 +443,6 @@ fn host_tool_registrations_with_user_root(
         project_root,
         user_root,
     ));
-    tools.push(crate::web_fetch::registration());
     tools.push(ToolRegistration::project_create_pod(project));
     tools.push(ToolRegistration::project_rename_pod(project));
     tools.push(ToolRegistration::project_set_seat_pod(project));
@@ -1230,13 +1261,17 @@ mod tests {
         assert_eq!(tools[0].schema().name, "shell");
         assert_eq!(tools[1].schema().name, "project.read_file");
         assert_eq!(tools[2].schema().name, "project.write_file");
-        assert_eq!(tools[3].schema().name, "web_search");
-        assert_eq!(tools[4].schema().name, "project.edit");
-        assert_eq!(tools[5].schema().name, "project.grep");
-        assert_eq!(tools[6].schema().name, "project.glob");
-        assert_eq!(tools[7].schema().name, "project.list_dir");
-        assert_eq!(tools[8].schema().name, "project.apply_patch");
-        assert_eq!(tools[9].schema().name, "skill");
+        assert_eq!(tools[3].schema().name, "project.edit");
+        assert_eq!(tools[4].schema().name, "project.grep");
+        assert_eq!(tools[5].schema().name, "project.glob");
+        assert_eq!(tools[6].schema().name, "project.list_dir");
+        assert_eq!(tools[7].schema().name, "project.apply_patch");
+        assert_eq!(tools[8].schema().name, "skill");
+        assert!(
+            tools
+                .iter()
+                .all(|tool| { !matches!(tool.schema().name.as_str(), "web_search" | "web_fetch") })
+        );
         assert!(
             tools
                 .iter()
@@ -1257,12 +1292,8 @@ mod tests {
     #[test]
     fn host_runtime_registers_skill_tool_without_a_user_home() {
         let directory = tempfile::tempdir().unwrap();
-        let tools = super::host_tool_registrations_with_user_root(
-            ProjectId::new(),
-            directory.path(),
-            directory.path(),
-            None,
-        );
+        let tools =
+            super::host_tool_registrations_with_user_root(ProjectId::new(), directory.path(), None);
 
         assert!(tools.iter().any(|tool| tool.schema().name == "skill"));
     }

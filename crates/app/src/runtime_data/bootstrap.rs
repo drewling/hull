@@ -60,6 +60,7 @@ use hull_runtime::{
     CommandReceipt, ConfiguredRouteSummary, HostProviderRouteSettings, ProjectEventSubscription,
     ProjectListChangePage, ProjectListEventSubscription, ProjectListPage, ProjectListSnapshot,
     ProviderUsageSnapshot, ProvisionalOutput, Runtime, RuntimeCommand, RuntimeError,
+    open_project_free_host_runtime,
 };
 use hull_runtime::{CreateWorkInput, StoreError};
 pub(crate) use project_contexts::ProjectRecoveryIssue;
@@ -462,34 +463,12 @@ impl RuntimeProjectData {
         project_name: impl Into<String>,
     ) -> Self {
         Self {
-            host: RuntimeHostData {
-                project_contexts: Arc::new(ProjectRuntimeContexts::for_test(
-                    project,
-                    runtime.clone(),
-                    HostProviderRouteSettings::default(),
-                )),
+            host: RuntimeHostData::for_test(
                 runtime,
                 executor,
-                route_settings: HostProviderRouteSettings::default(),
-                #[cfg(test)]
-                event_page_wait_started: Arc::new(Mutex::new(None)),
-                #[cfg(test)]
-                event_subscribed_cursor: Arc::new(Mutex::new(None)),
-                #[cfg(test)]
-                fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                #[cfg(test)]
-                event_projection_barrier: Arc::new(Mutex::new(None)),
-                #[cfg(test)]
-                event_apply_result: Arc::new(Mutex::new(None)),
-                tracker: Arc::new(ReadTracker {
-                    reads: Mutex::new(Reads {
-                        accepting: true,
-                        active: 0,
-                        foreground: 0,
-                    }),
-                    changed: Notify::new(),
-                }),
-            },
+                project,
+                HostProviderRouteSettings::default(),
+            ),
             project,
             project_name: project_name.into(),
         }
@@ -632,6 +611,40 @@ impl RuntimeProjectData {
             Ok((subscription, page))
         })
         .await
+    }
+}
+
+impl RuntimeHostData {
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        runtime: Runtime,
+        executor: Handle,
+        project: ProjectId,
+        route_settings: HostProviderRouteSettings,
+    ) -> Self {
+        Self {
+            project_contexts: Arc::new(ProjectRuntimeContexts::for_test(
+                project,
+                runtime.clone(),
+                route_settings.clone(),
+            )),
+            runtime,
+            executor,
+            route_settings,
+            event_page_wait_started: Arc::new(Mutex::new(None)),
+            event_subscribed_cursor: Arc::new(Mutex::new(None)),
+            fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            event_projection_barrier: Arc::new(Mutex::new(None)),
+            event_apply_result: Arc::new(Mutex::new(None)),
+            tracker: Arc::new(ReadTracker {
+                reads: Mutex::new(Reads {
+                    accepting: true,
+                    active: 0,
+                    foreground: 0,
+                }),
+                changed: Notify::new(),
+            }),
+        }
     }
 }
 
@@ -915,6 +928,22 @@ impl RuntimeProjectData {
             .map_err(|_| "The Runtime stopped before opening the project context.".to_owned())?
     }
 
+    pub(crate) async fn ensure_project_context(&self) -> Result<(), String> {
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or_else(|| "The Runtime stopped before opening the project context.".to_owned())?;
+        let contexts = self.project_contexts.clone();
+        let project = self.project;
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                contexts.ensure(project).await.map(|_| ())
+            })
+            .await
+            .map_err(|_| "The Runtime stopped before opening the project context.".to_owned())?
+    }
+
     pub(crate) async fn latest_project_undo_file_count(
         &self,
         seat: SeatId,
@@ -1015,6 +1044,7 @@ impl RuntimeProjectData {
 }
 
 impl RuntimeHostData {
+    #[must_use]
     pub fn for_project(
         &self,
         project: ProjectId,

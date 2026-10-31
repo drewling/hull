@@ -855,7 +855,7 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     let listed = block_on_without_tokio(data.load_projects(0, 10));
     assert_eq!(listed.offset, 0);
     let initial = listed.result.unwrap().projects;
-    assert_eq!(initial, [] as [hull_runtime::ProjectListItem; 0]);
+    assert_eq!(initial.len(), 0);
     assert!(host.selected_project_data().is_none());
     assert!(!root.join("project-id").exists());
 
@@ -936,10 +936,7 @@ fn empty_host_preserves_chat_draft_without_creating_a_project() {
     assert!(host.selected_project_data().is_none());
     assert!(!root.path().join("project-id").exists());
     let projects = block_on_without_tokio(host.data().load_projects(0, 10));
-    assert_eq!(
-        projects.result.unwrap().projects,
-        [] as [hull_runtime::ProjectListItem; 0]
-    );
+    assert_eq!(projects.result.unwrap().projects.len(), 0);
     let chat = host.hull_conversation_controller();
     assert_eq!(
         block_on_without_tokio(chat.load()).unwrap(),
@@ -960,10 +957,7 @@ fn empty_host_preserves_chat_draft_without_creating_a_project() {
         "Independent host draft"
     );
     let projects = block_on_without_tokio(reopened.data().load_projects(0, 10));
-    assert_eq!(
-        projects.result.unwrap().projects,
-        [] as [hull_runtime::ProjectListItem; 0]
-    );
+    assert_eq!(projects.result.unwrap().projects.len(), 0);
     assert!(!root.path().join("project-id").exists());
     drop(chat);
     reopened.shutdown_and_join();
@@ -993,6 +987,14 @@ fn broken_selected_project_mcp_leaves_host_chat_available() {
     assert!(
         result.unwrap().is_err(),
         "explicit project context fails closed"
+    );
+    let outcome = block_on_without_tokio(
+        selected.load_project_home(ProjectSelection::new(project, CommandId::new())),
+    );
+    assert!(outcome.roster.is_ok(), "Project Home remains readable");
+    assert_eq!(
+        outcome.recovery_issue,
+        Some(super::ProjectRecoveryIssue::ContextUnavailable)
     );
     let chat = host.hull_conversation_controller();
     block_on_without_tokio(chat.save_draft(1, "Host still available".into())).unwrap();

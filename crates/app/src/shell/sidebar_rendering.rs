@@ -784,11 +784,15 @@ fn needs_you_sidebar_section(
         }
         ProjectHomeSection::Ready(needs_you) if needs_you.rows.is_empty() => {}
         ProjectHomeSection::Ready(needs_you) => {
-            let exact_count = needs_you.next.is_none().then_some(needs_you.rows.len());
+            let visible_rows = home.visible_needs_you_rows().unwrap_or_default();
+            if visible_rows.is_empty() && needs_you.next.is_none() {
+                return rows;
+            }
+            let exact_count = needs_you.next.is_none().then_some(visible_rows.len());
             rows.push(
                 sidebar_tree_group_heading("Needs you", exact_count, theme).into_any_element(),
             );
-            for (index, row) in needs_you.rows.iter().take(5).enumerate() {
+            for (index, row) in visible_rows.iter().take(5).enumerate() {
                 let row_scroll_index = scroll_index + rows.len();
                 let focus = window
                     .use_keyed_state(
@@ -812,7 +816,7 @@ fn needs_you_sidebar_section(
                     (parent_focus, parent_scroll_index),
                 ));
             }
-            if needs_you.rows.len() > 5 || needs_you.next.is_some() {
+            if visible_rows.len() > 5 || needs_you.next.is_some() {
                 let show_all_index = scroll_index + rows.len();
                 let show_all_focus = window
                     .use_keyed_state("sidebar-needs-you-show-all-focus", cx, |_, cx| {
@@ -833,7 +837,7 @@ fn needs_you_sidebar_section(
                         .focusable()
                         .keyboard_focused(show_all_focus.is_focused(window))
                         .child(needs_you_show_all_button(
-                            needs_you.rows.len(),
+                            visible_rows.len(),
                             needs_you.next.is_some(),
                             theme,
                             shell,
@@ -858,6 +862,7 @@ fn needs_you_sidebar_row(
 ) -> impl IntoElement {
     let decision = row.decision.request.id;
     let title = row.decision.request.question.clone();
+    let age = crate::format::relative_age_since(row.decision.request.created_at);
     let weak = shell.clone();
     let weak_keyboard = shell.clone();
     let keyboard_focus = focus.clone();
@@ -893,19 +898,34 @@ fn needs_you_sidebar_row(
                         .tab_stop(false)
                         .w_full()
                         .min_w_0()
-                        .px(px(36.))
+                        .pl(px(spacing::XL + spacing::XS / 2.))
+                        .pr(px(spacing::XL + spacing::XS / 2.))
                         .justify_start()
                         .text_size(px(META_SIZE))
-                        .accessibility_label(title.clone())
+                        .accessibility_label(format!("{title}, waiting {age}"))
                         .tooltip(title.clone())
                         .child(
                             div()
-                                .flex_1()
+                                .w_full()
                                 .min_w_0()
-                                .overflow_hidden()
-                                .truncate()
-                                .text_left()
-                                .child(title),
+                                .flex()
+                                .items_center()
+                                .gap(px(spacing::SM))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_left()
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_size(px(META_SIZE))
+                                        .text_color(theme.text_faint)
+                                        .child(age),
+                                ),
                         )
                         .on_click(move |_, window, cx| {
                             let _ = weak.update(cx, |shell, cx| {

@@ -139,13 +139,7 @@ impl ComposerStartFixture {
                 root: Some(root.clone()),
             }))
             .unwrap();
-        let mut data = RuntimeProjectData::for_test(
-            runtime.clone(),
-            executor.handle().clone(),
-            project,
-            "Start proof",
-        );
-        data.route_settings = HostProviderRouteSettings {
+        let route_settings = HostProviderRouteSettings {
             default_route: Some(route_id.clone()),
             route_source: Some(source),
             request_defaults: Vec::new(),
@@ -159,6 +153,13 @@ impl ComposerStartFixture {
                 has_credential_metadata: true,
             }],
         };
+        let mut data = RuntimeProjectData::for_test(
+            runtime.clone(),
+            executor.handle().clone(),
+            project,
+            "Start proof",
+        );
+        data.route_settings = route_settings;
         Self {
             root,
             executor,
