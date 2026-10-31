@@ -360,7 +360,7 @@ impl Provider for CountingCompactionProvider {
                             .sum(),
                         _ => 32,
                     },
-                    ContentBlock::Image { .. } => 32,
+                    _ => 32,
                 })
                 .sum::<usize>();
             Ok(u32::try_from(characters / 4).unwrap_or(u32::MAX))
