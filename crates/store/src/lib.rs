@@ -25,6 +25,7 @@ use thiserror::Error;
 
 mod away;
 mod briefing;
+mod completed_outcome_landing;
 mod blocked_run;
 mod context_compaction;
 mod decision;
@@ -87,6 +88,9 @@ pub use context_compaction::{
 pub use blocked_run::{
     BlockInterruptedRunInput, BlockedRunResumeEligibility, BlockedRunResumeStatus,
     BlockedRunResumeUnavailableReason, ProviderDispatchCertainty, ResumeBlockedGenerateInput,
+};
+pub use completed_outcome_landing::{
+    CompletedOutcomeLandingAdmission, CompletedOutcomeLandingInput,
 };
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
