@@ -51,7 +51,7 @@ impl RuntimeHost {
     }
 
     pub(super) fn start_at(root: PathBuf) -> Result<Self, String> {
-        Self::start_at_with_legacy_fallback(root, std::env::current_dir().ok())
+        Self::start_at_with_legacy_fallback(root, legacy_rootless_fallback_root())
     }
 
     fn start_at_with_legacy_fallback(
@@ -206,6 +206,16 @@ impl Drop for RuntimeHost {
                 });
         }
     }
+}
+
+fn legacy_rootless_fallback_root() -> Option<PathBuf> {
+    #[cfg(feature = "offscreen-capture")]
+    if std::env::var_os("HULL_OFFSCREEN_SCENARIO").is_some()
+        && std::env::var("HULL_CAPTURE_NO_LEGACY_ROOTLESS_FALLBACK").as_deref() == Ok("1")
+    {
+        return None;
+    }
+    std::env::current_dir().ok()
 }
 
 fn initialize_runtime(
