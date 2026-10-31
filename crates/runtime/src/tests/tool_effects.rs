@@ -121,6 +121,10 @@ async fn malformed_tool_argument_fragments_never_create_an_effect() {
         envelope.event,
         hull_core::DomainEvent::EffectIntent { run: event_run, .. } if event_run == run
     )));
+    assert!(!events.iter().any(|envelope| matches!(
+        envelope.event,
+        hull_core::DomainEvent::ToolCallNotDispatched { run: event_run, .. } if event_run == run
+    )));
 }
 
 #[tokio::test]
