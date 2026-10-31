@@ -658,10 +658,11 @@ async fn validate_replayed_terminal_state(
         Some(RunState::Cancelled) => Err(RuntimeError::Provider(
             hull_providers::ProviderError::Cancelled,
         )),
-        Some(RunState::Interrupted | RunState::Blocked | RunState::Uncertain) => {
+        Some(RunState::Blocked) => Err(RuntimeError::BlockedRunRequiresSafeResume),
+        Some(RunState::Interrupted | RunState::Uncertain) => {
             Err(RuntimeError::PreviousRunUncertain)
         }
-        Some(RunState::Running | RunState::Blocked | RunState::Completed) | None => Ok(()),
+        Some(RunState::Running | RunState::Completed) | None => Ok(()),
     }
 }
 
