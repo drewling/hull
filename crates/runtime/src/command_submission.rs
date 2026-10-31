@@ -1,18 +1,20 @@
 use super::{
     Actor, AnswerDecisionInput, AnswerDecisionSubmission, ArtifactRef, CommandId, CommandReceipt,
-    CommitReceipt, CreatePodInput, ManualAnswerLearningStatus, OwnerFence, ProjectId,
+    CommitReceipt, CreatePodInput, ManualAnswerLearningStatus, ModelScope, OwnerFence, ProjectId,
     RenamePodInput, RunId, Runtime, RuntimeCommand, RuntimeError, SetSeatPodInput, StoreError,
     TaskId, workflows,
 };
 use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue};
 use std::{fs, path::PathBuf};
 
+const MANUAL_ANSWER_LEARNING_PAGE_SIZE: usize = 100;
+
 impl Runtime {
-    /// Commits a decision answer and performs bounded, best-effort learning around it.
+    /// Commits a decision answer and performs best-effort learning from its durable journal.
     ///
     /// Eligible manual text answers register their journal source before the answer command, then
-    /// drain one bounded page after commit. Learning failures never prevent the answer from being
-    /// submitted and are reported in the returned status.
+    /// drain bounded journal pages after commit until caught up. Learning failures never prevent
+    /// the answer from being submitted and are reported in the returned status.
     ///
     /// # Errors
     /// Returns the authoritative answer error, or a Runtime error when the operation cannot start.
@@ -85,14 +87,7 @@ impl Runtime {
             .await?;
         if let Some(registration) = registration {
             if self
-                .ingest_user_behavior_from_cursor(
-                    CommandId::new(),
-                    registration.model,
-                    registration.scope,
-                    registration.source,
-                    registration.expected_state,
-                    100,
-                )
+                .drain_manual_answer_learning(registration)
                 .await
                 .is_ok()
             {
@@ -106,6 +101,56 @@ impl Runtime {
             }
         }
         Ok(AnswerDecisionSubmission { receipt, learning })
+    }
+
+    async fn drain_manual_answer_learning(
+        &self,
+        registration: super::ManualAnswerLearningRegistration,
+    ) -> Result<(), RuntimeError> {
+        let super::ManualAnswerLearningRegistration {
+            model,
+            scope,
+            source,
+            mut expected_state,
+        } = registration;
+        let ModelScope::Project(project) = scope else {
+            return Err(RuntimeError::InvalidUserModelInput);
+        };
+        loop {
+            let progress = match self
+                .ingest_user_behavior_from_cursor(
+                    CommandId::new(),
+                    model,
+                    ModelScope::Project(project),
+                    source.clone(),
+                    expected_state,
+                    MANUAL_ANSWER_LEARNING_PAGE_SIZE,
+                )
+                .await
+            {
+                Ok(progress) => progress,
+                Err(error) if error.is_revision_conflict() => {
+                    let cursor = self
+                        .user_behavior_cursor(project, model, source.id())
+                        .await?;
+                    if cursor.checkpoint_cursor < cursor.enable_cursor {
+                        return Err(error);
+                    }
+                    expected_state = self
+                        .user_model_snapshot(model, ModelScope::Project(project))
+                        .await?
+                        .state_revision;
+                    tokio::task::yield_now().await;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            expected_state = progress.state_revision;
+            if progress.recorded == 0 && progress.examined < MANUAL_ANSWER_LEARNING_PAGE_SIZE {
+                return Ok(());
+            }
+            tokio::task::yield_now().await;
+        }
     }
 
     #[allow(

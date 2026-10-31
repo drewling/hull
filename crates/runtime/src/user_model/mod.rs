@@ -453,9 +453,9 @@ pub enum ManualAnswerLearningStatus {
     NotApplicable,
     /// Learning is disabled for the project's default model.
     Disabled,
-    /// Registration and the bounded post-answer drain completed.
+    /// Registration and the bounded-page post-answer catch-up completed.
     Drained,
-    /// Learning preparation or the bounded drain failed, but the answer was still committed.
+    /// Learning preparation or the bounded-page catch-up failed, but the answer was still committed.
     Unavailable,
 }
 

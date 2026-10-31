@@ -860,6 +860,74 @@ async fn direct_runtime_answer_registers_before_commit_and_replay_does_not_dupli
 }
 
 #[tokio::test]
+async fn answer_learning_catches_up_across_multiple_journal_pages() {
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = Box::pin(ingestion_fixture(&directory)).await;
+    let default_model = fixture
+        .runtime
+        .get_or_create_default_user_model(fixture.scope.clone())
+        .await
+        .unwrap();
+    fixture
+        .runtime
+        .set_user_model_controls(
+            CommandId::new(),
+            default_model.model,
+            default_model.scope.clone(),
+            default_model.state_revision,
+            LearningControls::new(true, false),
+        )
+        .await
+        .unwrap();
+
+    let first_answer = answer_payload(
+        &fixture.manual,
+        Actor::User,
+        hull_core::AnswerOrigin::Manual,
+    );
+    let first = fixture
+        .runtime
+        .answer_decision_with_learning(first_answer)
+        .await
+        .unwrap();
+    assert_eq!(first.learning, ManualAnswerLearningStatus::Drained);
+
+    let project = fixture.manual.scope.project();
+    for _ in 0..101 {
+        fixture
+            .runtime
+            .submit(RuntimeCommand::CreateSeat {
+                command_id: CommandId::new(),
+                project,
+                seat: SeatId::new(),
+                name: "Unrelated event".into(),
+                role: "worker".into(),
+            })
+            .await
+            .unwrap();
+    }
+
+    let second_answer = answer_payload(
+        &fixture.automatic,
+        Actor::User,
+        hull_core::AnswerOrigin::Manual,
+    );
+    let second = fixture
+        .runtime
+        .answer_decision_with_learning(second_answer)
+        .await
+        .unwrap();
+    assert_eq!(second.learning, ManualAnswerLearningStatus::Drained);
+
+    let evidence = fixture
+        .runtime
+        .user_model_evidence_page(default_model.model, fixture.scope, None, 10, 16 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(evidence.episodes.len(), 2);
+}
+
+#[tokio::test]
 async fn failed_learning_registration_is_reported_without_blocking_manual_answer() {
     let directory = tempfile::tempdir().unwrap();
     let fixture = Box::pin(ingestion_fixture(&directory)).await;
