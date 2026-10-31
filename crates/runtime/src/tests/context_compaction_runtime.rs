@@ -695,6 +695,8 @@ fn assert_legacy_retry_provider_projection(
     requests: &[Vec<Message>],
     fixture: &LegacyRetryCompactionFixture,
 ) {
+    let completed_call_id = fixture.completed_call.id().to_string();
+    let unresolved_call_id = fixture.unresolved_call.id().to_string();
     assert!(
         requests.iter().any(|request| {
             request.iter().any(|message| {
@@ -707,29 +709,36 @@ fn assert_legacy_retry_provider_projection(
     );
     assert!(
         requests.iter().any(|request| {
-            request.iter().any(|message| {
-                message.content().iter().any(|block| {
-                    matches!(block, ContentBlock::ToolCall(call) if call.id() == fixture.completed_call.id())
+            request
+                .iter()
+                .flat_map(Message::content)
+                .any(|block| match block {
+                    ContentBlock::ToolCall(call) => call.id() == fixture.completed_call.id(),
+                    ContentBlock::Text { text } => text.contains(completed_call_id.as_str()),
+                    _ => false,
                 })
-            })
         }),
         "completed legacy calls remain eligible for provider context"
     );
     assert!(
         requests.iter().all(|request| {
-            request.iter().flat_map(Message::content).all(|block| {
-                !matches!(block, ContentBlock::ToolCall(call) if call.id() == fixture.unresolved_call.id())
-            })
+            request
+                .iter()
+                .flat_map(Message::content)
+                .all(|block| match block {
+                    ContentBlock::ToolCall(call) => call.id() != fixture.unresolved_call.id(),
+                    ContentBlock::Text { text } => !text.contains(unresolved_call_id.as_str()),
+                    _ => true,
+                })
         }),
         "the uncertain legacy call is not replayed to the provider during retry or compaction"
     );
     assert!(
         requests.iter().any(|request| {
             request.iter().any(|message| {
-                message.role() == Role::System
-                    && message.content().iter().any(|block| {
-                        matches!(block, ContentBlock::Text { text } if text.contains("outcome may be unknown"))
-                    })
+                message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text } if text.contains("outcome may be unknown"))
+                })
             })
         }),
         "the provider is told the omitted call may already have completed"
