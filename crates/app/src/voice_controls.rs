@@ -22,6 +22,8 @@ use crate::{
 };
 
 mod fixture;
+#[cfg(test)]
+pub(crate) use fixture::run_keyboard_fixture_child;
 pub(crate) use fixture::{capture_fixture_active, capture_fixture_busy, capture_fixture_state};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
