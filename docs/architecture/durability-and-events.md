@@ -23,17 +23,20 @@ Compaction remains file-first and does not claim an atomic transaction across fi
 
 ### Migration coordination
 
-Snapshot 2026-10-30, main `5c2e10ce`. Reservations are hints for coordination, not proof a migration has shipped. The PR that lands claims its actual number; if two PRs use the same number, the later merge forward-merges and renumbers. Optional migrations can be skipped and numbering stays contiguous in landing order, not reservation order. Before registering any migration, check current main and all in-flight migrations; update this table as work lands.
+Snapshot 2026-10-31, main `94424b14` (`CURRENT_SCHEMA_VERSION = 42`). Candidate numbers are provisional, not reservations. The first reviewed migration PR to land claims the next version or versions; later migration branches forward-merge current main and renumber before exact-head checks. Before registering a migration, check current main and all in-flight candidates, then update this table as work lands.
 
 | Version | Change | Owner | PR / status |
 |---|---|---|---|
-| 40 | Current Store schema | Store | On main (`CURRENT_SCHEMA_VERSION = 40`) |
-| 41 | Durable work outcomes | core-store-split | #884 draft head `4f61ddb5`: `CURRENT_SCHEMA_VERSION = 41` in `crates/store/src/lib.rs`; `schema_migration.rs` runs `work_outcome::migrate_schema` from v40 to v41. Cache-token changes add no migration. |
-| 42 | Learning enable cursor and revision | core-lint-and-panics | Candidate in `feat/slice06-learning-cursor-20261030`; migration code runs only from schema v41 to v42. Current main remains v40, so this change must land with or after #884 v41. Recheck all in-flight migrations and renumber if landing order changes. No validation or acceptance claim. |
-| 43 | Routine catch-up continuation, if migration needed | core-runtime-split | Planned; PR not yet identified |
-| 44 | Durable tool activity, if migration needed | core-store-split | Planned after #884; PR not yet identified |
+| 40 | Store schema before durable work outcomes | Store | Historical; no longer current |
+| 41 | Durable work outcomes | core-store-split | #884 merged 2026-10-30; migration runs from v40 to v41 |
+| 42 | Routine send operations and admission receipts | core-store-split | #930 merged 2026-10-30; migration runs from v41 to v42; current on main |
+| Candidate next versions | Dispatch certainty (proposed v43) and blocked-run marker/trigger (proposed v44) | core-store-split | Active uncommitted candidate; numbers change if another reviewed migration lands first. No final allocation. |
+| Candidate next version | Learning enable cursor and revision | core-lint-and-panics | `feat/slice06-learning-cursor-20261030` still claims v42 from v41 and is stale against current main; no version reserved. Renumber according to landing order. |
+| None | Saved-plan Runtime continuity | core-runtime-split | Runtime confirms it adds no Store migration and consumes the Store admission/replay API. |
+| TBD | Routine catch-up continuation, if migration needed | core-runtime-split | Planned; migration necessity and version not confirmed |
+| TBD | Durable tool activity, if migration needed | core-store-split | Planned; migration necessity and version not confirmed |
 
-Cache-token work currently changes persisted JSON, not the schema version. Reservations do not authorize skipping a version or assuming a planned migration is needed.
+Cache-token changes currently affect persisted JSON, not the schema version. Do not treat candidate numbers as final or assume a planned migration is needed.
 
 ## Transaction contract
 
