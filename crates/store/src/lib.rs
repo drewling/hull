@@ -25,6 +25,7 @@ use thiserror::Error;
 
 mod away;
 mod briefing;
+mod blocked_run;
 mod context_compaction;
 mod decision;
 mod effect_outbox;
@@ -83,6 +84,10 @@ pub use context_compaction::{
     AdmitContextCheckpointInput, ContextCheckpointAdmission, ContextCheckpointDivider,
     ContextCheckpointDividerKind, ContextCheckpointInvalidationReceipt, ContextTranscriptSnapshot,
     InvalidateContextCheckpointInput,
+};
+pub use blocked_run::{
+    BlockInterruptedRunInput, BlockedRunResumeEligibility, BlockedRunResumeStatus,
+    BlockedRunResumeUnavailableReason, ProviderDispatchCertainty, ResumeBlockedGenerateInput,
 };
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
@@ -209,7 +214,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 42;
+pub const CURRENT_SCHEMA_VERSION: i64 = 43;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -727,6 +732,14 @@ fn start_attempt_in_transaction(
     fence: OwnerFence,
     receipt_hash: &ContentHash,
 ) -> Result<(CommitReceipt, RunContext), StoreError> {
+    let is_blocked_resume: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM blocked_run_resumes WHERE run_id=?1)",
+        [run.to_string()],
+        |row| row.get(0),
+    )?;
+    if is_blocked_resume {
+        return Err(StoreError::InvalidTransition);
+    }
     let (project, retrying_interrupted_run) =
         validate_run_owner_fence_for_attempt_start(transaction, run, fence)?;
     seat_view::ensure_automatic_admission(transaction, project, fence.seat, Timestamp::now())?;
@@ -788,7 +801,7 @@ fn start_attempt_in_transaction(
         )?);
     }
     transaction.execute(
-        "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation) VALUES(?1,?2,'running',?3,?4,?5)",
+        "INSERT INTO attempts(run_id,attempt_id,state,route_json,owner_seat,owner_generation,provider_dispatch_certainty) VALUES(?1,?2,'running',?3,?4,?5,'not_dispatched')",
         params![
             run.to_string(),
             attempt.to_string(),

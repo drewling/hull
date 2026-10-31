@@ -34,5 +34,9 @@ path = "tests/project_active_work.rs"
 name = "project_mutation"
 path = "tests/project_mutation.rs"
 
+[[test]]
+name = "seat_start"
+path = "tests/seat_start.rs"
+
 [lints]
 workspace = true
