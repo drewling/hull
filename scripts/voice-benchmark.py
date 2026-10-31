@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -23,7 +24,67 @@ DEFAULT_MANIFEST = ROOT / "crates/voice/benchmark/librispeech-test-clean-100.tsv
 DATASET = "openslr/librispeech_asr"
 REVISION = "71cacbfb7e2354c4226d01e70d77d5fca3d04ba1"
 SAMPLE_RATE = 16000
-TARGETS = {"warm_final_text_p50_ms": 1000, "warm_final_text_p95_ms": 2000, "normalized_wer_percent": 10.0}
+PROVISIONAL_TARGETS = {
+    "warm_final_text_p50_ms": 1000,
+    "warm_final_text_p95_ms": 2000,
+    "normalized_wer_percent": 10.0,
+}
+REQUEST_TIMEOUT_SECONDS = 30
+MAX_AUDIO_DOWNLOAD_BYTES = 32 * 1024 * 1024
+TRUSTED_HOSTS = {
+    "datasets-server.huggingface.co",
+    "huggingface.co",
+    "cas-server.xethub.hf.co",
+    "cas-server.xethub-eu.hf.co",
+    "transfer.xethub.hf.co",
+    "transfer.xethub-eu.hf.co",
+    "us.aws.cdn.hf.co",
+    "us.gcp.cdn.hf.co",
+    "cdn-lfs-us-1.hf.co",
+    "cdn-lfs-eu-1.hf.co",
+}
+
+
+def validate_huggingface_url(url: str) -> None:
+    parsed = urllib.parse.urlsplit(url)
+    try:
+        port = parsed.port
+    except ValueError as error:
+        raise ValueError("Hugging Face URL has an invalid port") from error
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname not in TRUSTED_HOSTS
+        or parsed.username is not None
+        or parsed.password is not None
+        or port not in (None, 443)
+    ):
+        raise ValueError("refusing URL outside the HTTPS Hugging Face host allowlist")
+
+
+class TrustedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        validate_huggingface_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def open_huggingface_url(url: str, *, timeout: int = REQUEST_TIMEOUT_SECONDS):
+    validate_huggingface_url(url)
+    request = urllib.request.Request(url, headers={"User-Agent": "Hull-voice-benchmark/1.0"})
+    opener = urllib.request.build_opener(TrustedRedirectHandler())
+    return opener.open(request, timeout=timeout)
+
+
+def download_audio(url: str, target: pathlib.Path) -> None:
+    with open_huggingface_url(url) as response, target.open("wb") as output:
+        total = 0
+        while True:
+            chunk = response.read(64 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_AUDIO_DOWNLOAD_BYTES:
+                raise ValueError("audio download exceeds the 32 MiB per-clip limit")
+            output.write(chunk)
 
 
 def read_manifest(path: pathlib.Path) -> list[dict[str, object]]:
@@ -37,7 +98,14 @@ def read_manifest(path: pathlib.Path) -> list[dict[str, object]]:
             if len(fields) != 4:
                 raise ValueError(f"manifest line {number} must have four tab-separated fields")
             utterance_id, speaker, reference, digest = fields
-            if not utterance_id or not reference or not speaker.isdecimal():
+            if (
+                not utterance_id
+                or re.fullmatch(r"[0-9]+-[0-9]+-[0-9]+", utterance_id) is None
+                or not reference
+                or not speaker
+                or not speaker.isascii()
+                or not speaker.isdecimal()
+            ):
                 raise ValueError(f"manifest line {number} has an empty or invalid field")
             if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
                 raise ValueError(f"manifest line {number} has an invalid lowercase SHA-256")
@@ -66,7 +134,7 @@ def dry_run(manifest: pathlib.Path) -> None:
         "utterance_count": len(rows),
         "speaker_count": len(speakers),
         "max_reference_words": max_words,
-        "targets": TARGETS,
+        "provisional_targets": PROVISIONAL_TARGETS,
         "model_loaded": False,
         "audio_downloaded": False,
     }, indent=2, sort_keys=True))
@@ -84,20 +152,17 @@ def get_row_metadata(wanted: dict[str, dict[str, object]]) -> dict[str, dict[str
             "length": 100,
             "revision": REVISION,
         })
-        request = urllib.request.Request(
-            f"https://datasets-server.huggingface.co/rows?{query}",
-            headers={"User-Agent": "Hull-voice-benchmark/1.0"},
-        )
+        url = f"https://datasets-server.huggingface.co/rows?{query}"
         for attempt in range(4):
             try:
-                with urllib.request.urlopen(request, timeout=30) as response:
+                with open_huggingface_url(url) as response:
                     payload = json.load(response)
                 break
             except urllib.error.HTTPError as error:
                 if error.code < 500 or attempt == 3:
                     raise
                 time.sleep(2**attempt)
-            except urllib.error.URLError:
+            except (urllib.error.URLError, TimeoutError):
                 if attempt == 3:
                     raise
                 time.sleep(2**attempt)
@@ -147,13 +212,14 @@ def prepare(manifest: pathlib.Path, output_dir: pathlib.Path) -> None:
             pcm_path = temporary_path / "audio.pcm"
             for attempt in range(4):
                 try:
-                    urllib.request.urlretrieve(url, flac_path)
+                    flac_path.unlink(missing_ok=True)
+                    download_audio(url, flac_path)
                     break
                 except urllib.error.HTTPError as error:
                     if error.code < 500 or attempt == 3:
                         raise
                     time.sleep(2**attempt)
-                except urllib.error.URLError:
+                except (urllib.error.URLError, TimeoutError):
                     if attempt == 3:
                         raise
                     time.sleep(2**attempt)

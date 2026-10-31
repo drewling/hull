@@ -7,6 +7,8 @@ use hull_core::{
 };
 use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
 
+pub mod benchmark;
+
 #[cfg(target_os = "macos")]
 mod capture;
 
