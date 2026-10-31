@@ -615,6 +615,7 @@ fn schema_36_migrates_staged_writes_with_undo_marker() {
              DROP TABLE manual_compact_caller_requests;
              DROP TABLE routine_send_command_reservations;
              DROP TABLE routine_send_operations;
+             DROP TABLE user_behavior_cursors;
              PRAGMA user_version=36;",
         )
         .unwrap();
