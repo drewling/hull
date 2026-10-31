@@ -100,8 +100,8 @@ pub use generation_admission::{
     WakeGenerateAdmission,
 };
 pub use host_conversation::{
-    HostConversationDraft, HostConversationTurn, HostConversationTurnState,
-    MAX_HOST_CONVERSATION_TEXT_BYTES,
+    HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
+    HostConversationTurnState, MAX_HOST_CONVERSATION_TEXT_BYTES,
 };
 pub(crate) use human_control::ensure_no_project_human_control;
 pub use lifecycle::OwnerLease;
