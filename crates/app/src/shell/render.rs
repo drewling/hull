@@ -7,8 +7,9 @@ use super::widgets::{
     sidebar_overlay,
 };
 use super::*;
-use crate::components::error_state;
+use crate::components::error_state_with_debug_selector;
 use crate::shortcuts_view::ShortcutsView;
+use gpui_kit::TestSupportExt;
 
 fn render_titlebar(
     layout: ShellLayout,
@@ -606,7 +607,7 @@ impl AppShell {
             .flex_col()
             .items_start()
             .gap(px(spacing::SM))
-            .child(error_state(
+            .child(error_state_with_debug_selector(
                 "runtime-bootstrap-retry",
                 "Runtime could not start",
                 retry_disabled,
@@ -614,6 +615,7 @@ impl AppShell {
                     let _ = shell.update(app, super::AppShell::retry_runtime_host);
                 },
                 theme,
+                "runtime-bootstrap-retry",
             ))
             .child(
                 div()
@@ -623,7 +625,8 @@ impl AppShell {
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .aria_label(error.clone())
-                    .child(error),
+                    .child(error)
+                    .test_support(),
             )
             .into_any_element()
     }

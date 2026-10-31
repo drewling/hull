@@ -456,26 +456,12 @@ impl AppShell {
         {
             return;
         }
-        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         let data_dir = self.runtime_data_dir.clone();
-        let worker = std::thread::Builder::new()
-            .name("hull-runtime-bootstrap".to_owned())
-            .spawn(move || {
-                let host = data_dir.map_or_else(RuntimeHost::shared, RuntimeHost::shared_at);
-                let _ = ready_tx.send(host);
-            });
-        if worker.is_err() {
-            self.runtime_startup_error =
-                Some("Runtime bootstrap worker could not start".to_owned());
-            self.snapshot = AppSnapshot::load_error("Hull".to_owned());
-            self.set_destination(AppDestination::Inbox, cx);
-            cx.notify();
-            return;
-        }
+        let bootstrap = cx.background_spawn(async move {
+            data_dir.map_or_else(RuntimeHost::shared, RuntimeHost::shared_at)
+        });
         self.runtime_bootstrap_task = Some(cx.spawn(async move |this, cx| {
-            let result = ready_rx
-                .await
-                .unwrap_or_else(|_| Err("Runtime bootstrap worker stopped".to_owned()));
+            let result = bootstrap.await;
             let _ = this.update(cx, |shell, cx| {
                 shell.runtime_bootstrap_task = None;
                 match result {
