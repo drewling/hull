@@ -42,6 +42,14 @@ impl Provider for LandingRequestProbe {
         cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         if self.inner.calls.load(Ordering::SeqCst) > 0 {
+            if request.messages().iter().any(|message| {
+                message
+                    .content()
+                    .iter()
+                    .any(|block| matches!(block, ContentBlock::ToolResult(_)))
+            }) {
+                self.inner.saw_tool_result.store(true, Ordering::SeqCst);
+            }
             self.landing_tools_empty
                 .store(request.tools().is_empty(), Ordering::SeqCst);
             if self.propose_tool_on_landing {
@@ -100,6 +108,7 @@ fn landing_request_probe(
     arguments: serde_json::Value,
     landing_tools_empty: Arc<AtomicBool>,
     count_calls: Arc<AtomicUsize>,
+    propose_tool_on_landing: bool,
     force_landing_compaction: bool,
 ) -> LandingRequestProbe {
     LandingRequestProbe {
@@ -110,14 +119,29 @@ fn landing_request_probe(
             arguments,
         },
         landing_tools_empty,
-        propose_tool_on_landing: false,
+        propose_tool_on_landing,
         count_calls,
         force_landing_compaction,
     }
 }
 
-#[tokio::test]
-async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
+struct CompletionFixture {
+    root: tempfile::TempDir,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+    run: RunId,
+    runtime: Runtime,
+    saw_result: Arc<AtomicBool>,
+    calls: Arc<AtomicUsize>,
+    landing_tools_empty: Arc<AtomicBool>,
+    count_calls: Arc<AtomicUsize>,
+    command_id: CommandId,
+    attempt: AttemptId,
+    message_id: MessageId,
+}
+
+async fn completion_fixture(propose_tool_on_landing: bool) -> CompletionFixture {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -136,6 +160,7 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
             arguments,
             landing_tools_empty.clone(),
             count_calls.clone(),
+            propose_tool_on_landing,
             true,
         )),
         vec![ToolRegistration::project_complete_work(project)],
@@ -166,9 +191,40 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
         })
         .await
         .unwrap();
-    let generation_command_id = CommandId::new();
-    let generation_attempt = AttemptId::new();
-    let user_message_id = MessageId::new();
+    CompletionFixture {
+        root,
+        project,
+        seat,
+        task,
+        run,
+        runtime,
+        saw_result,
+        calls,
+        landing_tools_empty,
+        count_calls,
+        command_id: CommandId::new(),
+        attempt: AttemptId::new(),
+        message_id: MessageId::new(),
+    }
+}
+
+#[tokio::test]
+async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
+    let CompletionFixture {
+        root,
+        project,
+        seat,
+        task,
+        run,
+        runtime,
+        saw_result,
+        calls,
+        landing_tools_empty,
+        count_calls,
+        command_id: generation_command_id,
+        attempt: generation_attempt,
+        message_id: user_message_id,
+    } = completion_fixture(false).await;
     let generation_result = runtime
         .submit(generate_command(
             generation_command_id,
@@ -218,4 +274,56 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let reopened = store.work_snapshot(project, task, 16).unwrap();
     assert_eq!(reopened.completion, Some(completion));
+}
+
+#[tokio::test]
+async fn completed_work_landing_rejects_proposed_tools_without_dispatch() {
+    let fixture = completion_fixture(true).await;
+    let result = fixture
+        .runtime
+        .submit(generate_command(
+            fixture.command_id,
+            fixture.run,
+            fixture.attempt,
+            fixture.task,
+            Scope::new(fixture.project, None, None).unwrap(),
+            fixture.seat,
+            fixture.message_id,
+            "Complete the work explicitly",
+            Some(64),
+        ))
+        .await;
+    assert!(matches!(result, Err(RuntimeError::TextOnlyToolCall)));
+
+    let snapshot = fixture
+        .runtime
+        .work_snapshot(fixture.project, fixture.task, 16)
+        .await
+        .unwrap();
+    assert_eq!(
+        snapshot.completion.unwrap().result,
+        "Recorded explicit completion"
+    );
+    assert!(fixture.saw_result.load(Ordering::SeqCst));
+    assert!(fixture.landing_tools_empty.load(Ordering::SeqCst));
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(fixture.count_calls.load(Ordering::SeqCst), 1);
+    let transcript = fixture
+        .runtime
+        .load_transcript_history(fixture.run)
+        .await
+        .unwrap();
+    assert!(transcript.iter().any(|message| {
+        message.role() == Role::System
+            && message.content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text }
+                    if text.contains("Work was completed before this final landing turn")
+                        && text.contains("none were dispatched"))
+            })
+    }));
+    assert!(!transcript.iter().any(|message| {
+        message.content().iter().any(|block| {
+            matches!(block, ContentBlock::Text { text } if text.contains("Unattended turn limit reached"))
+        })
+    }));
 }
