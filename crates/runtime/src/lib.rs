@@ -77,6 +77,7 @@ mod store_workers;
 mod team_composition;
 pub mod terminal;
 mod todo;
+mod todo_nudge;
 mod tool_activity;
 mod tool_dispatch;
 mod tool_failure_loop;
