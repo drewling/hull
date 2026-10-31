@@ -301,7 +301,10 @@ impl VoiceRuntime {
 
 impl super::Runtime {
     /// Checks whether all local voice model assets are present without loading the model.
-    pub async fn voice_model_assets_present(&self) -> Result<bool, VoiceOperationError> {
+    ///
+    /// # Errors
+    /// Returns [`VoiceOperationError::RuntimeStopping`] if Runtime is shutting down.
+    pub fn voice_model_assets_present(&self) -> Result<bool, VoiceOperationError> {
         let _operation = self
             .begin_public_operation()
             .map_err(|_| VoiceOperationError::RuntimeStopping)?;
