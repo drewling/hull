@@ -194,7 +194,8 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
     )
     .await;
     window.update(|_, cx| {
-        assert_eq!(view.read(cx).editor.read(cx).value(), "/context");
+        // GPUI simulates Return as a trailing newline; send_message trims it before dispatch.
+        assert_eq!(view.read(cx).editor.read(cx).value(), "/context\n");
         assert!(!view.read(cx).composer_sending);
     });
     executor
