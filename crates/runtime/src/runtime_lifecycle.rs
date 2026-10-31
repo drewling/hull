@@ -180,7 +180,21 @@ impl Runtime {
             .cloned()
             .ok_or(RuntimeError::RunNotActive)?;
         let finalization = initial_active.finalization.clone();
-        let _finalization = finalization.lock().await;
+        let finalization_guard = finalization.lock().await;
+        if initial_active
+            .cancellation_committed
+            .load(Ordering::Acquire)
+        {
+            let receipt = initial_active
+                .cancellation_receipt
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .clone()
+                .ok_or(RuntimeError::StoreWorkerFailed)?;
+            drop(finalization_guard);
+            wait_for_provider_stop(&initial_active).await;
+            return Ok(receipt);
+        }
         let active = {
             let active_runs = self
                 .inner
@@ -201,8 +215,13 @@ impl Runtime {
                 }
             }
         };
-        self.cancel_persisted_with_id(command_id, run, &active)
-            .await
+        let result = self
+            .cancel_persisted_with_id(command_id, run, &active)
+            .await;
+        drop(finalization_guard);
+        let receipt = result?;
+        wait_for_provider_stop(&active).await;
+        Ok(receipt)
     }
 
     async fn cancel_persisted(&self, run: RunId, active: &ActiveRun) -> Result<(), RuntimeError> {
@@ -229,6 +248,10 @@ impl Runtime {
                 }
             })
             .await?;
+        *active
+            .cancellation_receipt
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)? = Some(receipt.clone());
         active.cancellation_committed.store(true, Ordering::Release);
         active.terminal_persisted.store(true, Ordering::Release);
         active.cancellation.cancel();
@@ -255,5 +278,17 @@ impl Runtime {
 
     async fn wait_for_store_calls(&self) {
         self.inner.store_workers.wait_for_idle().await;
+    }
+}
+
+async fn wait_for_provider_stop(active: &ActiveRun) {
+    loop {
+        let notified = active.provider_stopped_notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if active.provider_stopped.load(Ordering::Acquire) {
+            return;
+        }
+        notified.await;
     }
 }

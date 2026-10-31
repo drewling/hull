@@ -999,11 +999,12 @@ impl Provider for RetryHistoryProvider {
     }
 }
 
-struct HangingProvider {
+struct StopObservedProvider {
     started: Arc<Notify>,
+    stream_dropped: Arc<AtomicBool>,
 }
 
-impl Provider for HangingProvider {
+impl Provider for StopObservedProvider {
     fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
         [Capability::Streaming].into_iter().collect()
     }
@@ -1014,13 +1015,30 @@ impl Provider for HangingProvider {
         _cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         let started = self.started.clone();
+        let stream_dropped = self.stream_dropped.clone();
         Box::pin(async move {
             started.notify_one();
-            Ok(
-                Box::pin(stream::pending::<Result<ProviderEvent, ProviderError>>())
-                    as ProviderStream,
-            )
+            Ok(Box::pin(StopObservedStream(stream_dropped)) as ProviderStream)
         })
+    }
+}
+
+struct StopObservedStream(Arc<AtomicBool>);
+
+impl futures_util::Stream for StopObservedStream {
+    type Item = Result<ProviderEvent, ProviderError>;
+
+    fn poll_next(
+        self: std::pin::Pin<&mut Self>,
+        _context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        std::task::Poll::Pending
+    }
+}
+
+impl Drop for StopObservedStream {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
     }
 }
 
@@ -3166,10 +3184,12 @@ async fn public_generate_replay_returns_original_receipt_without_lease_leak() {
 async fn public_cancel_persists_cancelled_run_and_unknown_usage() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
+    let stream_dropped = Arc::new(AtomicBool::new(false));
     let runtime = test_runtime_with(
         root.path(),
-        Arc::new(HangingProvider {
+        Arc::new(StopObservedProvider {
             started: started.clone(),
+            stream_dropped: stream_dropped.clone(),
         }),
     );
     let project = ProjectId::new();
@@ -3202,13 +3222,19 @@ async fn public_cancel_persists_cancelled_run_and_unknown_usage() {
         })
     };
     started.notified().await;
-    runtime
-        .submit(RuntimeCommand::Cancel {
-            command_id: CommandId::new(),
-            run,
-        })
-        .await
-        .unwrap();
+    let cancel = |runtime: Runtime| async move {
+        runtime
+            .submit(RuntimeCommand::Cancel {
+                command_id: CommandId::new(),
+                run,
+            })
+            .await
+            .unwrap()
+    };
+    let (first_receipt, second_receipt) =
+        tokio::join!(cancel(runtime.clone()), cancel(runtime.clone()),);
+    assert_eq!(first_receipt, second_receipt);
+    assert!(stream_dropped.load(Ordering::SeqCst));
     let generation_result = generation.await.unwrap();
     assert!(
         matches!(
@@ -3288,10 +3314,12 @@ async fn drain_shutdown_waits_for_active_provider_generation() {
 async fn cancel_active_shutdown_waits_for_cancelled_provider_generation() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
+    let stream_dropped = Arc::new(AtomicBool::new(false));
     let runtime = test_runtime_with(
         root.path(),
-        Arc::new(HangingProvider {
+        Arc::new(StopObservedProvider {
             started: started.clone(),
+            stream_dropped,
         }),
     );
     let project = ProjectId::new();

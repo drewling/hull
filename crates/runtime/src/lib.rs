@@ -246,10 +246,8 @@ use std::{
 };
 #[cfg(test)]
 use std::{ffi::OsString, fs};
-#[cfg(test)]
-use tokio::sync::Notify;
 use tokio::{
-    sync::{Mutex as AsyncMutex, Semaphore, broadcast},
+    sync::{Mutex as AsyncMutex, Notify, Semaphore, broadcast},
     task::JoinHandle,
 };
 use tokio_util::sync::CancellationToken;
@@ -564,7 +562,10 @@ struct ActiveRun {
     fence: OwnerFence,
     attempt: Option<AttemptId>,
     cancellation_committed: Arc<AtomicBool>,
+    cancellation_receipt: Arc<Mutex<Option<CommandReceipt>>>,
     terminal_persisted: Arc<AtomicBool>,
+    provider_stopped: Arc<AtomicBool>,
+    provider_stopped_notify: Arc<Notify>,
     finalization: Arc<AsyncMutex<()>>,
     operation: crate::project_operation::ProjectOperationOwner,
 }
@@ -586,6 +587,8 @@ impl Drop for RunReservation {
 struct ActiveRunGuard {
     inner: Arc<RuntimeInner>,
     run: RunId,
+    provider_stopped: Arc<AtomicBool>,
+    provider_stopped_notify: Arc<Notify>,
 }
 
 struct LeaseHeartbeat {
@@ -619,6 +622,8 @@ impl Drop for LeaseHeartbeat {
 
 impl Drop for ActiveRunGuard {
     fn drop(&mut self) {
+        self.provider_stopped.store(true, Ordering::Release);
+        self.provider_stopped_notify.notify_waiters();
         if let Ok(mut active) = self.inner.active.lock() {
             active.remove(&self.run);
         }
@@ -2085,13 +2090,17 @@ impl Runtime {
             if let Err(error) = generation_result {
                 provider_error = Some(error);
             }
-            let finalization_guard = finalization.lock().await;
-            let cancelled = cancellation.is_cancelled();
-            let cancellation_committed = active_run.cancellation_committed.load(Ordering::Acquire);
             let provider_cancelled = matches!(
                 provider_error.as_ref(),
                 Some(RuntimeError::Provider(ProviderError::Cancelled))
             );
+            if cancellation.is_cancelled() || provider_cancelled {
+                active_run.provider_stopped.store(true, Ordering::Release);
+                active_run.provider_stopped_notify.notify_waiters();
+            }
+            let finalization_guard = finalization.lock().await;
+            let cancelled = cancellation.is_cancelled();
+            let cancellation_committed = active_run.cancellation_committed.load(Ordering::Acquire);
             let effect_uncertain =
                 matches!(provider_error, Some(RuntimeError::EffectOutcomeUncertain));
             let blocked_predispatch_failure = provider_error
@@ -2209,7 +2218,10 @@ impl Runtime {
                                 fence: lease.fence,
                                 attempt: Some(next_attempt_id),
                                 cancellation_committed: active_run.cancellation_committed.clone(),
+                                cancellation_receipt: active_run.cancellation_receipt.clone(),
                                 terminal_persisted: active_run.terminal_persisted.clone(),
+                                provider_stopped: active_run.provider_stopped.clone(),
+                                provider_stopped_notify: active_run.provider_stopped_notify.clone(),
                                 finalization: active_run.finalization.clone(),
                                 operation: operation_owner.clone(),
                             };
