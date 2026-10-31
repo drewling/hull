@@ -42,8 +42,12 @@ impl HullConversationController {
 
     pub(crate) async fn load(&self) -> Result<Vec<HostConversationTurn>, RuntimeError> {
         let runtime = self.runtime.clone();
+        let guard = self.admit()?;
         self.executor
-            .spawn(async move { runtime.host_conversation_history().await })
+            .spawn(async move {
+                let _guard = guard;
+                runtime.host_conversation_history().await
+            })
             .await
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
@@ -86,8 +90,12 @@ impl HullConversationController {
 
     pub(crate) async fn load_draft(&self) -> Result<HostConversationDraft, RuntimeError> {
         let runtime = self.runtime.clone();
+        let guard = self.admit()?;
         self.executor
-            .spawn(async move { runtime.host_conversation_draft().await })
+            .spawn(async move {
+                let _guard = guard;
+                runtime.host_conversation_draft().await
+            })
             .await
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }
@@ -98,17 +106,23 @@ impl HullConversationController {
         text: String,
     ) -> impl std::future::Future<Output = Result<(), RuntimeError>> + Send + 'static {
         let runtime = self.runtime.clone();
-        let task = self
-            .executor
-            .spawn(async move { runtime.save_host_conversation_draft(revision, text).await });
+        let guard = self.admit();
+        let task = self.executor.spawn(async move {
+            let _guard = guard?;
+            runtime.save_host_conversation_draft(revision, text).await
+        });
         async move { task.await.map_err(|_| RuntimeError::StoreWorkerFailed)? }
     }
 
     /// Recovers interrupted turns before the first view history load. Navigation never calls this.
     pub(crate) async fn recover_after_restart(&self) -> Result<usize, RuntimeError> {
         let runtime = self.runtime.clone();
+        let guard = self.admit()?;
         self.executor
-            .spawn(async move { runtime.recover_host_conversation_after_restart().await })
+            .spawn(async move {
+                let _guard = guard;
+                runtime.recover_host_conversation_after_restart().await
+            })
             .await
             .map_err(|_| RuntimeError::StoreWorkerFailed)?
     }

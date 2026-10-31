@@ -57,7 +57,7 @@ use hull_runtime::{
     CommandReceipt, ConfiguredRouteSummary, HostProviderRouteSettings, ProjectEventSubscription,
     ProjectListChangePage, ProjectListEventSubscription, ProjectListPage, ProjectListSnapshot,
     ProviderUsageSnapshot, ProvisionalOutput, Runtime, RuntimeCommand, RuntimeError,
-    open_host_runtime,
+    open_project_free_host_runtime,
 };
 use hull_runtime::{CreateWorkInput, StoreError};
 pub(crate) use project_contexts::ProjectRecoveryIssue;
@@ -460,7 +460,7 @@ impl Drop for ReadGuard {
 type EventProjectionBarrier = Arc<Mutex<Option<(mpsc::Sender<()>, Arc<Notify>)>>>;
 
 #[derive(Clone)]
-pub struct RuntimeProjectData {
+pub struct RuntimeHostData {
     runtime: Runtime,
     project_contexts: Arc<ProjectRuntimeContexts>,
     executor: Handle,
@@ -476,8 +476,29 @@ pub struct RuntimeProjectData {
     #[cfg(test)]
     event_apply_result: Arc<Mutex<Option<mpsc::Sender<bool>>>>,
     route_settings: HostProviderRouteSettings,
+}
+
+/// A project selection layered over the one host Runtime and shutdown tracker.
+#[derive(Clone)]
+pub struct RuntimeProjectData {
+    host: RuntimeHostData,
     project: ProjectId,
     project_name: String,
+}
+
+impl std::ops::Deref for RuntimeProjectData {
+    type Target = RuntimeHostData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.host
+    }
+}
+
+#[cfg(test)]
+impl std::ops::DerefMut for RuntimeProjectData {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.host
+    }
 }
 
 pub(crate) struct DefaultRoutePresentation {
@@ -503,25 +524,12 @@ impl RuntimeProjectData {
         project_name: impl Into<String>,
     ) -> Self {
         Self {
-            project_contexts: Arc::new(ProjectRuntimeContexts::for_test(
+            host: RuntimeHostData::for_test(
+                runtime,
+                executor,
                 project,
-                runtime.clone(),
                 HostProviderRouteSettings::default(),
-            )),
-            runtime,
-            executor,
-            route_settings: HostProviderRouteSettings::default(),
-            #[cfg(test)]
-            event_page_wait_started: Arc::new(Mutex::new(None)),
-            #[cfg(test)]
-            event_subscribed_cursor: Arc::new(Mutex::new(None)),
-            #[cfg(test)]
-            fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            #[cfg(test)]
-            event_projection_barrier: Arc::new(Mutex::new(None)),
-            #[cfg(test)]
-            event_apply_result: Arc::new(Mutex::new(None)),
-            tracker: Arc::new(ReadTracker::new()),
+            ),
             project,
             project_name: project_name.into(),
         }
@@ -530,6 +538,11 @@ impl RuntimeProjectData {
     pub fn project(&self) -> ProjectId {
         self.project
     }
+
+    pub fn host_data(&self) -> RuntimeHostData {
+        self.host.clone()
+    }
+
     pub fn project_name(&self) -> &str {
         &self.project_name
     }
@@ -661,7 +674,36 @@ impl RuntimeProjectData {
         })
         .await
     }
+}
 
+impl RuntimeHostData {
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        runtime: Runtime,
+        executor: Handle,
+        project: ProjectId,
+        route_settings: HostProviderRouteSettings,
+    ) -> Self {
+        Self {
+            project_contexts: Arc::new(ProjectRuntimeContexts::for_test(
+                project,
+                runtime.clone(),
+                route_settings.clone(),
+            )),
+            runtime,
+            executor,
+            route_settings,
+            event_page_wait_started: Arc::new(Mutex::new(None)),
+            event_subscribed_cursor: Arc::new(Mutex::new(None)),
+            fail_next_event_page: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            event_projection_barrier: Arc::new(Mutex::new(None)),
+            event_apply_result: Arc::new(Mutex::new(None)),
+            tracker: Arc::new(ReadTracker::new()),
+        }
+    }
+}
+
+impl RuntimeHostData {
     pub(crate) async fn wait_for_project_event_retry(&self) -> Result<(), ProjectLoadError> {
         self.run_on_executor(async {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
@@ -694,7 +736,9 @@ impl RuntimeProjectData {
             .map_err(map_join_error)?
             .ok_or(ProjectLoadError::ExecutorStopped)?
     }
+}
 
+impl RuntimeProjectData {
     pub(crate) async fn send_seat_message(
         &self,
         seat: RuntimeSeatView,
@@ -925,25 +969,7 @@ impl RuntimeProjectData {
         reason = "Consumed by the projects-first sidebar integration"
     )]
     pub fn for_project(&self, project: ProjectId, project_name: impl Into<String>) -> Self {
-        Self {
-            runtime: self.runtime.clone(),
-            project_contexts: self.project_contexts.clone(),
-            executor: self.executor.clone(),
-            tracker: self.tracker.clone(),
-            #[cfg(test)]
-            event_page_wait_started: self.event_page_wait_started.clone(),
-            #[cfg(test)]
-            event_subscribed_cursor: self.event_subscribed_cursor.clone(),
-            #[cfg(test)]
-            fail_next_event_page: self.fail_next_event_page.clone(),
-            #[cfg(test)]
-            event_projection_barrier: self.event_projection_barrier.clone(),
-            #[cfg(test)]
-            event_apply_result: self.event_apply_result.clone(),
-            route_settings: self.route_settings.clone(),
-            project,
-            project_name: project_name.into(),
-        }
+        self.host.for_project(project, project_name)
     }
 
     async fn project_runtime_context(
@@ -953,6 +979,22 @@ impl RuntimeProjectData {
         let contexts = self.project_contexts.clone();
         self.executor
             .spawn(async move { contexts.ensure(project).await })
+            .await
+            .map_err(|_| "The Runtime stopped before opening the project context.".to_owned())?
+    }
+
+    pub(crate) async fn ensure_project_context(&self) -> Result<(), String> {
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or_else(|| "The Runtime stopped before opening the project context.".to_owned())?;
+        let contexts = self.project_contexts.clone();
+        let project = self.project;
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                contexts.ensure(project).await.map(|_| ())
+            })
             .await
             .map_err(|_| "The Runtime stopped before opening the project context.".to_owned())?
     }
@@ -1048,6 +1090,21 @@ impl RuntimeProjectData {
             .map_err(map_join_error)
             .and_then(|result| result.map_err(ProjectLoadError::from));
         ProjectLoadOutcome { selection, result }
+    }
+}
+
+impl RuntimeHostData {
+    #[must_use]
+    pub fn for_project(
+        &self,
+        project: ProjectId,
+        project_name: impl Into<String>,
+    ) -> RuntimeProjectData {
+        RuntimeProjectData {
+            host: self.clone(),
+            project,
+            project_name: project_name.into(),
+        }
     }
 
     #[allow(
@@ -1219,7 +1276,9 @@ impl RuntimeProjectData {
             .map_err(|_| ProjectCommandError::ExecutorStopped)?
             .map_err(ProjectCommandError::Runtime)
     }
+}
 
+impl RuntimeProjectData {
     #[cfg(test)]
     async fn start_work(&self, plan: WorkStartPlan) -> Result<StartedRun, WorkStartError> {
         self.start_work_with_progress(plan, None).await
@@ -1546,7 +1605,9 @@ impl RuntimeProjectData {
             }
         }
     }
+}
 
+impl RuntimeHostData {
     pub async fn wait_for_read_capacity(&self) -> bool {
         self.tracker.wait_for_capacity().await
     }
