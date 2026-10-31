@@ -522,8 +522,7 @@ impl OpenAiSiwcSessionManager {
         guard: tokio::sync::OwnedMutexGuard<u64>,
         _file_lock: OAuthFileLock,
     ) -> Result<Secret, OpenAiSiwcError> {
-        let refresh_token = profile.refresh_token.clone();
-        let response = self.refresh(&profile.client_id, &refresh_token).await?;
+        let response = self.refresh(&profile).await?;
         validate_token_value(&response.access_token)?;
         if response.expires_in == 0 {
             return Err(OpenAiSiwcError::Other);
@@ -569,10 +568,9 @@ impl OpenAiSiwcSessionManager {
         let Some(mut profile) = self.load_profile(reference).await? else {
             return Ok(RevocationOutcome::Confirmed);
         };
-        let refresh_token = profile.refresh_token.clone();
+        let refresh_token = std::mem::take(&mut profile.refresh_token);
         let client_id = profile.client_id.clone();
         profile.access_token.clear();
-        profile.refresh_token.clear();
         profile.id_token.clear();
         self.save_profile_locked(reference.clone(), profile, guard)
             .await?;
@@ -627,15 +625,11 @@ impl OpenAiSiwcSessionManager {
         self.token_request(&form).await
     }
 
-    async fn refresh(
-        &self,
-        client_id: &str,
-        refresh_token: &str,
-    ) -> Result<RefreshResponse, OpenAiSiwcError> {
+    async fn refresh(&self, profile: &StoredProfile) -> Result<RefreshResponse, OpenAiSiwcError> {
         let form = [
             ("grant_type", "refresh_token"),
-            ("client_id", client_id),
-            ("refresh_token", refresh_token),
+            ("client_id", profile.client_id.as_str()),
+            ("refresh_token", profile.refresh_token.as_str()),
             ("resource", RESOURCE),
         ];
         self.token_request(&form).await
