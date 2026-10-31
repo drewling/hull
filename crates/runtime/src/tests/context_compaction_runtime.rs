@@ -735,13 +735,20 @@ fn assert_legacy_retry_provider_projection(
     );
     assert!(
         requests.iter().any(|request| {
-            request.iter().any(|message| {
+            let is_summary = request.iter().any(|message| {
                 message.content().iter().any(|block| {
-                    matches!(block, ContentBlock::Text { text } if text.contains("outcome may be unknown"))
+                    matches!(block, ContentBlock::Text { text } if text.contains("Summarize the supplied conversation"))
                 })
-            })
+            });
+            !is_summary
+                && request.iter().any(|message| {
+                    message.role() == Role::System
+                        && message.content().iter().any(|block| {
+                            matches!(block, ContentBlock::Text { text } if text.contains("outcome may be unknown"))
+                        })
+                })
         }),
-        "the provider is told the omitted call may already have completed"
+        "the final retry receives the uncertainty notice after compaction"
     );
 }
 
