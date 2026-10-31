@@ -371,7 +371,7 @@ fn project_root_recovery_retry_button(
 }
 
 fn project_root_missing_path_helper() -> &'static str {
-    "Project files and seat tools are unavailable. Hull can’t add a folder to this project. To continue from a different folder, choose + New project in the sidebar. You can still review saved project details here."
+    "Project files and seat tools are unavailable. Hull can’t add a folder to this project. To use another folder, choose “Add project…” in the project switcher. Hull will add or open it as a separate project, not reconnect this one. You can still review saved project details here."
 }
 
 fn project_root_folder_name(path: &str) -> String {
@@ -400,8 +400,11 @@ mod tests {
 
         assert!(copy.contains("seat tools are unavailable"));
         assert!(copy.contains("can’t add a folder to this project"));
-        assert!(copy.contains("different folder"));
-        assert!(copy.contains("+ New project"));
+        assert!(copy.contains("another folder"));
+        assert!(copy.contains("“Add project…” in the project switcher"));
+        assert!(copy.contains("separate project"));
+        assert!(copy.contains("not reconnect this one"));
+        assert!(!copy.contains("+ New project"));
         assert!(copy.contains("review saved project details"));
     }
 
