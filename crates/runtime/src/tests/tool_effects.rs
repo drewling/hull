@@ -189,7 +189,7 @@ async fn tool_schema_min_length_is_enforced_before_effect_intent() {
             run: event_run,
             attempt: event_attempt,
             category: hull_core::ToolActivityCategory::Other,
-            outcome: hull_core::ToolActivityOutcome::Error,
+            outcome: hull_core::ToolCallNoDispatchOutcome::Error,
             ..
         } if event_run == run && event_attempt == attempt
     )));
