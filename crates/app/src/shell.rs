@@ -758,32 +758,6 @@ impl AppShell {
         format!("{prefix}…{suffix}")
     }
 
-    fn switch_project(&mut self, project: ProjectId, name: String, cx: &mut Context<Self>) {
-        if self
-            .runtime_data
-            .as_ref()
-            .is_some_and(|data| data.project() == project)
-        {
-            self.set_destination(AppDestination::ProjectHome, cx);
-            self.selected_index = None;
-            self.started_seat_to_select = None;
-            self.seat_view_target = None;
-            self.request_project_entry_load(cx);
-            cx.notify();
-            return;
-        }
-        if let Some(data) = self.host_runtime_data() {
-            self.reset_project_event_consumer();
-            self.runtime_data = Some(data.for_project(project, name));
-            self.set_destination(AppDestination::ProjectHome, cx);
-            self.selected_index = None;
-            self.started_seat_to_select = None;
-            self.seat_view_target = None;
-            self.request_project_entry_load(cx);
-            cx.notify();
-        }
-    }
-
     pub(super) fn open_project_scope(&mut self, scope: hull_core::Scope, cx: &mut Context<Self>) {
         let scope_is_present = self.project_home.as_ref().is_some_and(|home| {
             home.project == scope.project()
