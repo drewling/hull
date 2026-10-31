@@ -36,7 +36,7 @@ struct RunState {
     runtime_event_count_before_work: Option<usize>,
 }
 
-/// Owns the short-lived control socket attached to the already-running desktop RuntimeHost.
+/// Owns the short-lived control socket attached to the already-running desktop `RuntimeHost`.
 pub(crate) struct FootprintProofControl {
     stop: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<()>>,
@@ -61,15 +61,12 @@ impl FootprintProofControl {
 
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
-        let worker = match thread::Builder::new()
+        let Ok(worker) = thread::Builder::new()
             .name("hull-footprint-proof".to_owned())
-            .spawn(move || serve(listener, project, worker_stop))
-        {
-            Ok(worker) => worker,
-            Err(_) => {
-                let _ = fs::remove_file(&socket);
-                return Err("proof control worker could not be started".to_owned());
-            }
+            .spawn(move || serve(&listener, &project, &worker_stop))
+        else {
+            let _ = fs::remove_file(&socket);
+            return Err("proof control worker could not be started".to_owned());
         };
         Ok(Self {
             stop,
@@ -92,12 +89,12 @@ impl Drop for FootprintProofControl {
     }
 }
 
-fn serve(listener: UnixListener, project: RuntimeProjectData, stop: Arc<AtomicBool>) {
+fn serve(listener: &UnixListener, project: &RuntimeProjectData, stop: &Arc<AtomicBool>) {
     let state = Arc::new(Mutex::new(RunState::default()));
     while !stop.load(Ordering::Acquire) {
         match listener.accept() {
             Ok((stream, _)) => {
-                let response = handle_request(stream, &project, &state);
+                let response = handle_request(stream, project, &state);
                 if let Err(error) = response {
                     eprintln!("Hull footprint proof request failed: {error}");
                 }
@@ -133,7 +130,7 @@ fn handle_request(
         if request_bytes.len() as u64 >= MAX_REQUEST_BYTES {
             return write_response(
                 &mut stream,
-                json!({"ok": false, "error": "request too large"}),
+                &json!({"ok": false, "error": "request too large"}),
             );
         }
         request_bytes.push(byte[0]);
@@ -141,7 +138,7 @@ fn handle_request(
     let request: Value = match serde_json::from_slice(&request_bytes) {
         Ok(request) => request,
         Err(_) => {
-            return write_response(&mut stream, json!({"ok": false, "error": "invalid JSON"}));
+            return write_response(&mut stream, &json!({"ok": false, "error": "invalid JSON"}));
         }
     };
     let response = match request.get("command").and_then(Value::as_str) {
@@ -165,8 +162,8 @@ fn handle_request(
         _ => Err("unsupported proof command".to_owned()),
     };
     match response {
-        Ok(value) => write_response(&mut stream, json!({"ok": true, "result": value})),
-        Err(error) => write_response(&mut stream, json!({"ok": false, "error": error})),
+        Ok(value) => write_response(&mut stream, &json!({"ok": true, "result": value})),
+        Err(error) => write_response(&mut stream, &json!({"ok": false, "error": error})),
     }
 }
 
@@ -371,8 +368,8 @@ fn wait_idle(state: &Arc<Mutex<RunState>>, timeout: Duration) -> Result<Value, S
     }
 }
 
-fn write_response(stream: &mut UnixStream, response: Value) -> Result<(), String> {
-    let mut bytes = serde_json::to_vec(&response)
+fn write_response(stream: &mut UnixStream, response: &Value) -> Result<(), String> {
+    let mut bytes = serde_json::to_vec(response)
         .map_err(|_| "proof response could not be encoded".to_owned())?;
     bytes.push(b'\n');
     stream

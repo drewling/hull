@@ -187,7 +187,7 @@ pub struct AppShell {
     capture_mode: bool,
     runtime_data_dir: Option<std::path::PathBuf>,
     #[cfg(feature = "footprint-proof")]
-    footprint_proof_controller: Option<FootprintProofControl>,
+    _footprint_proof_controller: Option<FootprintProofControl>,
     runtime_host: Option<Arc<RuntimeHost>>,
     runtime_data: Option<RuntimeProjectData>,
     provider_usage: Vec<crate::provider_usage::ProviderUsage>,
@@ -379,7 +379,7 @@ impl AppShell {
             runtime_host: None,
             runtime_data: None,
             #[cfg(feature = "footprint-proof")]
-            footprint_proof_controller: None,
+            _footprint_proof_controller: None,
             provider_usage,
             provider_usage_task: None,
             project_items: Vec::new(),
@@ -451,6 +451,7 @@ impl AppShell {
         shell
     }
 
+    #[allow(clippy::used_underscore_binding)]
     fn start_runtime_host(&mut self, cx: &mut Context<Self>) {
         if self.capture_mode || self.runtime_bootstrap_task.is_some() || self.runtime_host.is_some()
         {
@@ -480,7 +481,7 @@ impl AppShell {
                     #[cfg(feature = "footprint-proof")]
                     if let Some(socket) = crate::launch::footprint_proof_socket_from_environment() {
                         match host.start_footprint_proof(socket) {
-                            Ok(controller) => shell.footprint_proof_controller = Some(controller),
+                            Ok(controller) => shell._footprint_proof_controller = Some(controller),
                             Err(error) => eprintln!("Hull footprint proof setup failed: {error}"),
                         }
                     }
