@@ -400,6 +400,7 @@ fn register_active_run(
         terminal_persisted: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         provider_stopped: provider_stopped.clone(),
         provider_stopped_notify: provider_stopped_notify.clone(),
+        cancel_waiters: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         finalization: finalization.clone(),
         operation: operation.clone(),
     };
@@ -420,6 +421,7 @@ fn register_active_run(
         run,
         provider_stopped,
         provider_stopped_notify,
+        cancel_waiters: active_run.cancel_waiters.clone(),
     };
     let heartbeat = runtime.start_lease_heartbeat(
         lease.fence,
