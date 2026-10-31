@@ -1,6 +1,6 @@
 # Slice 03 GOAL 13 footprint baseline
 
-Status: no accepted GOAL 13 baseline exists. The production Runtime facade and CLI idle coordinator are now available. A scoped split-path five-sample matrix was captured on 2026-10-28; see the C16 section below. It is useful production-path evidence, not completion of the full GOAL 13 contract.
+Status: no accepted GOAL 13 baseline exists. The production Runtime facade and CLI idle coordinator are now available. QA passed the artifact and provenance for a scoped split-path five-sample matrix captured on 2026-10-31; see the Slice 13 rerun below. It is useful production-path evidence, not completion of the full GOAL 13 contract.
 
 ## Acceptance matrix
 
@@ -134,7 +134,7 @@ On source `989b9c2e`, reviewer-verified tests `provider_failure_is_persisted_wit
 
 The example plans 0/1/5/20-seat idle/active cells. `--smoke --samples 1` quickly validates instrumentation. `--mcp-cycle` separately exercises local stdio MCP lifecycle and the 1→20→1 active-workload reuse/isolation path. The 2026-10-28 split matrix adds natural production CLI dormancy and Runtime-facade active streams, but does not combine those paths or establish desktop/app footprint.
 
-Do not mark any GOAL 13 row complete from these harness-capability checkpoints or the scoped split matrix alone. The historical matrix and loaded checkpoints above remain preliminary, distinct runs and must not be mixed with the 2026-10-28 measurements as one series.
+Do not mark any GOAL 13 row complete from these harness-capability checkpoints or the scoped split matrices alone. The historical matrix, loaded checkpoints, 2026-10-28 run, and 2026-10-31 rerun are separate evidence runs and must not be mixed into one series.
 
 ## Regression proposal
 
@@ -154,4 +154,29 @@ The example is the existing QA runner. Production Runtime facade, CLI idle/dorma
 
 ## Deferred evidence
 
-The preliminary values and the 2026-10-28 split-path run do not establish an accepted footprint baseline, current threshold pass, or GOAL 13 completion. The remaining proof includes one production host path across active and idle states, desktop/app workload, MCP session/connection accounting by key, grow/shrink plus isolation evidence, and the separate Slice 04 U7 native app/frame workload. The app workload does not replace Runtime footprint cells.
+The preliminary values and the 2026-10-28 and 2026-10-31 split-path runs do not establish an accepted footprint baseline, current threshold pass, or GOAL 13 completion. The remaining proof includes one production host path across active and idle states, desktop/app workload, MCP session/connection accounting by key, grow/shrink plus isolation evidence, and the separate Slice 04 U7 native app/frame workload. The app workload does not replace Runtime footprint cells.
+
+### Slice 13 split-path rerun, 2026-10-31
+
+This is a five-sample rerun of the 1/5/20-seat matrix plus its two path references: 40 observations across eight groups. The active groups use the Runtime facade with a deterministic fake provider and local stdio MCP fixture. Idle groups use the production `hull` CLI and its natural dormancy lifecycle. These are different host paths, not one coordinator curve, and neither path is the desktop app or launcher. QA independently passed the artifact and provenance checks. This is not GOAL 13 acceptance.
+
+The candidate source was `3dfaca48c5061d67e5265924320cba801339dd80` on `fix/slice13-footprint-matrix-20261031`, with a clean worktree at measurement time. The debug `hull` and `f6_footprint` binaries passed the build and matrix commands with exit status 0. Their SHA-256 values were respectively `bb75df41beb3810bdb33b137bae192b74bb4ce8a3f738c217589b2ac5c07b637` and `8b6d403c9d7c0849453d9c70031275d3eb61fc74a99f34d7bfbee37f6394fe3f`; the before/after binary hashes matched. The run used macOS 27.2 on arm64, Rust 1.99.1, debug profile, five samples per cell, a 10-second idle timeout, and approximately 20-second observation windows. Pre/post snapshots reported 10 logical CPUs, AC power at 100%, and load averages of 3.38/5.27/5.40 and 3.42/4.17/4.14. These are snapshots, not continuous host-load measurements.
+
+Raw artifacts are preserved at `~/.jcode/scratch/hull-footprint-3dfaca48c506-20261031T031122Z/`. `observations.csv` SHA-256 is `44a85019ecebac8d818269e00b8490409c148ebc14f3451d227960d33b88dd8d`; `provenance.txt` SHA-256 is `b37b5b665b5f76f65acfd8ab1b49bcc45eabd43f92965c40cedc564218236784`. The provenance records the commands, toolchain, workload, host snapshots, binary hashes, and limitations. SQLite lifecycle reads use a normal WAL-aware open with `PRAGMA query_only=ON` and fixed SELECT statements against disposable fixture databases only. `query_only` is not OS-level read-only and may create, recover, checkpoint, or clean WAL/SHM sidecars. No user database or paid/remote provider was used.
+
+| Seats / state | Host path | Startup ms median (range) | Coordinator RSS start KiB median (range) | Child RSS start KiB median (range) | Tree RSS start KiB median (range) | Tree RSS end KiB median (range) | Processes | FD total start/end |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 0 / active reference | Runtime facade | 145.672 (140.019-176.476) | 31,008 (25,344-31,696) | 24,592 (24,496-24,816) | 55,680 (49,936-56,208) | 55,472 (50,256-56,144) | 2 | 117 / 117 |
+| 1 / idle reference | Production CLI | 160.948 (134.668-925.204) | 31,984 (31,920-32,096) | 24,432 (24,400-24,560) | 56,480 (56,352-56,624) | 56,480 (56,352-56,640) | 2 | 115 / 115 |
+| 1 / idle | Production CLI | 135.738 (133.343-162.823) | 32,064 (31,872-32,144) | 24,464 (24,416-24,736) | 56,528 (56,352-56,880) | 56,480 (48,032-56,896) | 2 | 115 / 115 |
+| 1 / active | Runtime facade | 487.113 (474.055-493.148) | 32,864 (32,656-32,864) | 24,544 (24,448-24,704) | 57,408 (57,104-57,552) | 57,312 (57,008-57,456) | 2 | 117 / 117 |
+| 5 / idle | Production CLI | 135.795 (135.693-162.390) | 31,984 (28,656-32,032) | 24,464 (7,632-24,592) | 56,480 (36,288-56,560) | 56,480 (36,304-56,560) | 2 | 115 / 115 |
+| 5 / active | Runtime facade | 555.353 (534.270-572.413) | 33,600 (33,504-33,648) | 24,576 (24,432-24,816) | 58,176 (58,080-58,336) | 57,552 (41,120-57,808) | 2 | 117 / 117 |
+| 20 / idle | Production CLI | 136.018 (134.558-187.015) | 32,016 (29,664-32,176) | 24,464 (7,952-24,592) | 56,592 (37,616-56,656) | 56,528 (37,472-56,672) | 2 | 115 / 115 |
+| 20 / active | Runtime facade | 869.208 (849.436-890.720) | 35,600 (34,992-36,160) | 24,496 (24,384-24,768) | 60,064 (59,760-60,656) | 58,128 (39,696-58,368) | 2 | 117 / 117 |
+
+The six RSS drops QA identified remain in the CSV without filtering: 1/idle sample 2, tree 56,352 to 48,032 KiB and child 24,480 to 17,680 KiB; 5/active sample 3, tree 58,128 to 45,040 KiB and child 24,528 to 12,048 KiB; 5/active sample 5, coordinator 33,504 to 29,456 KiB, tree 58,240 to 41,120 KiB, and child 24,736 to 11,664 KiB; 20/idle sample 4, tree 56,592 to 44,240 KiB and child 24,592 to 13,584 KiB; 20/active sample 1, tree 59,760 to 41,952 KiB and child 24,768 to 9,360 KiB; and 20/active sample 2, tree 60,656 to 39,696 KiB and child 24,496 to 7,200 KiB. Process count remained 2 to 2 in every observation. RSS is summed resident size and can double-count shared pages.
+
+Within-path median tree RSS end rose from 1 to 20 seats by 48 KiB (0.085%) for idle CLI and 816 KiB (1.424%) for active Runtime. The corresponding FD totals were unchanged within each path: 115 idle and 117 active. These are observed scaling deltas, not budget passes. No approved absolute memory budget or accepted comparable baseline exists. The documented 20% value remains a provisional review trigger and was not applied as a pass/fail threshold. The matrix therefore sets no final memory budget. Idle CLI has no zero-seat control. For active Runtime, the 0-seat reference tree RSS end median was 55,472 KiB; observed tree RSS end divided by seat count was 57,312, 11,510.4, and 2,906.4 KiB per seat at 1/5/20 seats. Increment above that reference divided by seats was 1,840, 416, and 132.8 KiB per seat. These are amortized observations of the shared process tree, not attributable per-seat memory or product caps.
+
+The smallest next acceptance step is a one-seat smoke launched through the actual desktop/launcher host that exercises both idle and active states and reports open MCP sessions/connections by pooling key. Once that same host path and metric are observable, expand to 1/5/20 and complete the required isolation and grow/shrink checks. The current runner records MCP lifecycle events but cannot report reliable per-key open-session counts. The separate Slice 04 U7 native app/frame workload remains distinct.
