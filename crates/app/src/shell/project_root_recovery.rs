@@ -38,7 +38,6 @@ impl AppShell {
         project: ProjectId,
         selection: ProjectSelection,
         destination_generation: u64,
-        retry_focus: gpui::FocusHandle,
         retry_still_owns_focus: bool,
         cx: &mut Context<Self>,
     ) -> Option<gpui::FocusHandle> {
@@ -59,13 +58,13 @@ impl AppShell {
             home.finish_root_recovery(outcome);
         }
         if outcome == runtime_data::ProjectRootRecoveryOutcome::Recovered {
-            let should_restore_focus = retry_still_owns_focus
-                && project_home_recovery_focus_context_matches(
-                    self,
-                    project,
-                    selection,
-                    destination_generation,
-                );
+            let should_restore_focus = project_home_recovery_should_restore_focus(
+                self,
+                project,
+                selection,
+                destination_generation,
+                retry_still_owns_focus,
+            );
             let title_focus = self.project_home_title_focus.clone();
             self.request_project_home_load(cx);
             should_restore_focus.then_some(title_focus)
@@ -107,7 +106,6 @@ impl AppShell {
                             project,
                             selection,
                             destination_generation,
-                            retry_focus,
                             retry_still_owns_focus,
                             cx,
                         )
