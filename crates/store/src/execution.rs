@@ -1,12 +1,13 @@
+use super::run_state::project_blocked_run_state;
 use super::{
-    Actor, AggregateId, AttemptId, AttemptRecord, AttemptRouteSnapshot, AttemptState, CommandId,
-    CommitReceipt, DomainEvent, Generation, OwnerFence, ProjectId, ProjectOperationRef,
-    RecoverySnapshot, RunContext, RunId, RunRecord, RunState, Store, StoreError, Timestamp,
-    append_event, current_cursor, load_run_context, load_unsettled_effects, next_aggregate_version,
-    parse_attempt_state, parse_id, parse_run_state, payload_hash, pending_queue_item_id,
-    replay_receipt, run_state_text, save_receipt, start_attempt_in_transaction,
-    validate_completed_outcome_attempt_fence, validate_fence, validate_run_attempt_fence,
-    validate_run_recovery_fence, validate_run_terminal_fence,
+    Actor, AggregateId, AttemptAdmission, AttemptId, AttemptRecord, AttemptRouteSnapshot,
+    AttemptState, CommandId, CommitReceipt, DomainEvent, Generation, OwnerFence, ProjectId,
+    ProjectOperationRef, RecoverySnapshot, RunContext, RunId, RunRecord, RunState, Store,
+    StoreError, Timestamp, append_event, current_cursor, load_run_context, load_unsettled_effects,
+    next_aggregate_version, parse_attempt_state, parse_id, parse_run_state, payload_hash,
+    pending_queue_item_id, replay_receipt, run_state_text, save_receipt,
+    start_attempt_in_transaction, validate_completed_outcome_attempt_fence, validate_fence,
+    validate_run_attempt_fence, validate_run_recovery_fence, validate_run_terminal_fence,
     validate_unblocked_pending_obligation,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -136,9 +137,61 @@ impl Store {
         fence: OwnerFence,
         operation: &ProjectOperationRef,
     ) -> Result<CommitReceipt, StoreError> {
+        self.start_attempt_with_initial_dispatch_certainty(
+            command_id, run, attempt, &route, fence, operation, None,
+        )
+    }
+
+    /// Starts an attempt whose provider dispatch is instrumented by Runtime.
+    ///
+    /// The `not_dispatched` fact is inserted in the same transaction as the attempt. Runtime must
+    /// use this only when it will durably mark possible dispatch before every provider invocation.
+    /// Generic and legacy callers must keep using [`Self::start_attempt`], which leaves certainty
+    /// unknown and therefore cannot authorize same-run continuation.
+    ///
+    /// # Errors
+    /// Returns the same run, owner-fence, route, replay, and persistence errors as
+    /// [`Self::start_attempt`].
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn start_attempt_with_dispatch_tracking(
+        &self,
+        command_id: CommandId,
+        run: RunId,
+        attempt: AttemptId,
+        route: AttemptRouteSnapshot,
+        fence: OwnerFence,
+        operation: &ProjectOperationRef,
+    ) -> Result<CommitReceipt, StoreError> {
+        self.start_attempt_with_initial_dispatch_certainty(
+            command_id,
+            run,
+            attempt,
+            &route,
+            fence,
+            operation,
+            Some("not_dispatched"),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_attempt_with_initial_dispatch_certainty(
+        &self,
+        command_id: CommandId,
+        run: RunId,
+        attempt: AttemptId,
+        route: &AttemptRouteSnapshot,
+        fence: OwnerFence,
+        operation: &ProjectOperationRef,
+        initial_dispatch_certainty: Option<&'static str>,
+    ) -> Result<CommitReceipt, StoreError> {
         self.ensure_run_exists(run)?;
         let _operation_use = operation.enter_run(self, run)?;
-        let payload_hash = payload_hash("start_attempt", &(run, attempt, &route, fence))?;
+        let replay_domain = if initial_dispatch_certainty.is_some() {
+            "start_attempt.dispatch_tracked.v1"
+        } else {
+            "start_attempt"
+        };
+        let payload_hash = payload_hash(replay_domain, &(run, attempt, &route, fence))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -151,8 +204,11 @@ impl Store {
                 command_id,
                 run,
                 attempt,
-                &route,
-                fence,
+                route,
+                AttemptAdmission {
+                    fence,
+                    initial_dispatch_certainty,
+                },
                 &payload_hash,
             )?;
             transaction.commit()?;
@@ -495,7 +551,7 @@ impl Store {
             } else {
                 validate_run_terminal_fence(&transaction, run, fence)?.1
             };
-            if state == RunState::Running {
+            if matches!(state, RunState::Running | RunState::Blocked) {
                 return Err(StoreError::InvalidTransition);
             }
             if handed_off_source {
@@ -590,18 +646,19 @@ impl Store {
             let cursor = current_cursor(&transaction)?;
             let runs = {
                 let mut statement = transaction.prepare(
-                    "SELECT context_json,state FROM runs WHERE project_id=?1 AND state IN ('running','interrupted') ORDER BY rowid LIMIT 10001",
+                    "SELECT context_json,state,
+                        EXISTS(SELECT 1 FROM blocked_run_resumes b WHERE b.run_id=runs.id)
+                     FROM runs WHERE project_id=?1 AND state IN ('running','interrupted') ORDER BY rowid LIMIT 10001",
                 )?;
                 let rows = statement.query_map([project.to_string()], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?))
                 })?;
                 let mut runs = Vec::new();
                 for row in rows {
-                    let (context, state) = row?;
-                    runs.push(RunRecord {
-                        context: serde_json::from_str(&context)?,
-                        state: parse_run_state(&state)?,
-                    });
+                    let (context, state, has_blocked_marker) = row?;
+                    let context: RunContext = serde_json::from_str(&context)?;
+                    let state = project_blocked_run_state(parse_run_state(&state)?, has_blocked_marker);
+                    runs.push(RunRecord { context, state });
                 }
                 runs
             };
@@ -672,7 +729,7 @@ impl Store {
 }
 
 impl Store {
-    fn ensure_run_exists(&self, run: RunId) -> Result<(), StoreError> {
+    pub(super) fn ensure_run_exists(&self, run: RunId) -> Result<(), StoreError> {
         let exists = self.with_connection(|connection| {
             let exists = connection
                 .query_row("SELECT 1 FROM runs WHERE id=?1", [run.to_string()], |_| {
