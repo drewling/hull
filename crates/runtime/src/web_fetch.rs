@@ -18,6 +18,8 @@ mod target;
 use target::{TargetError, TargetScope};
 
 const MAX_URL_BYTES: usize = 4096;
+const MAX_DNS_ERROR_MESSAGE_BYTES: usize = 4096;
+const MAX_DNS_ORIGIN_CONTEXT_BYTES: usize = 280;
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 80 * 1024;
 const MAX_HTML_NESTING_DEPTH: usize = 200;
@@ -48,6 +50,7 @@ struct FetchOutput {
 struct RedirectRecord {
     url: String,
     status: u16,
+    destination_origin: String,
 }
 
 #[derive(Clone, Debug)]
@@ -81,7 +84,7 @@ impl AddressResolver for SystemResolver {
             lookup_host((host, port))
                 .await
                 .map(Iterator::collect::<Vec<_>>)
-                .map_err(|_| FetchFailure::resolve_failed())
+                .map_err(|_| FetchFailure::address_unavailable())
         })
     }
 }
@@ -247,7 +250,7 @@ where
     F: Fn(&reqwest::Client, &Url, &CancellationToken) -> SendFuture + Copy,
 {
     let mut current = original.clone();
-    let initial_addresses = resolve_checked(resolver, &current).await?;
+    let initial_addresses = resolve_checked(resolver, &current, original, &[]).await?;
     let scope = TargetScope::initial(&current, &initial_addresses)
         .map_err(|error| FetchFailure::target_stopped(error, original, &current, &[]))?;
     let mut visited = vec![current.as_str().to_owned()];
@@ -259,7 +262,7 @@ where
         let addresses = if redirects.is_empty() {
             initial_addresses.clone()
         } else {
-            resolve_checked(resolver, &current).await?
+            resolve_checked(resolver, &current, original, &redirects).await?
         };
         scope
             .validate_hop(&current, &addresses)
@@ -287,6 +290,7 @@ where
         redirects.push(RedirectRecord {
             url: redact_url(&current),
             status: status.as_u16(),
+            destination_origin: bounded_origin(&next),
         });
         visited.push(next.as_str().to_owned());
         current = next;
@@ -362,13 +366,59 @@ fn is_supported_content_type(content_type: &str) -> bool {
 }
 
 fn render_content(content_type: &str, body: &[u8]) -> Result<String, FetchFailure> {
-    let source = String::from_utf8_lossy(body).into_owned();
+    let mut source = String::from_utf8_lossy(body).into_owned();
     if content_type == "text/plain" {
         Ok(source)
     } else {
+        normalize_html_doctype(&mut source);
         validate_html_nesting(&source)?;
         html2md_rs::to_md::safe_from_html_to_md(source)
             .map_err(|_| FetchFailure::conversion_failed())
+    }
+}
+
+fn normalize_html_doctype(source: &mut String) {
+    let mut cursor = if source.starts_with('\u{feff}') { 3 } else { 0 };
+    loop {
+        while source
+            .as_bytes()
+            .get(cursor)
+            .is_some_and(u8::is_ascii_whitespace)
+        {
+            cursor += 1;
+        }
+
+        let Some(remaining) = source.get(cursor..) else {
+            return;
+        };
+        if let Some(comment) = remaining.strip_prefix("<!--") {
+            let Some(end) = comment.find("-->") else {
+                return;
+            };
+            cursor += 4 + end + 3;
+            continue;
+        }
+        if remaining.starts_with("<?") {
+            let Some(end) = remaining.find("?>") else {
+                return;
+            };
+            cursor += end + 2;
+            continue;
+        }
+
+        let keyword_length = "<!doctype".len();
+        let Some(keyword) = source.get(cursor..cursor + keyword_length) else {
+            return;
+        };
+        let has_doctype_keyword = keyword.eq_ignore_ascii_case("<!doctype");
+        let has_keyword_separator = source
+            .as_bytes()
+            .get(cursor + keyword_length)
+            .is_some_and(u8::is_ascii_whitespace);
+        if has_doctype_keyword && has_keyword_separator && keyword != "<!DOCTYPE" {
+            source.replace_range(cursor..cursor + keyword_length, "<!DOCTYPE");
+        }
+        return;
     }
 }
 
@@ -482,10 +532,18 @@ fn is_void_html_element(name: &str) -> bool {
 async fn resolve_checked(
     resolver: &dyn AddressResolver,
     url: &Url,
+    original: &Url,
+    redirects: &[RedirectRecord],
 ) -> Result<Vec<SocketAddr>, FetchFailure> {
-    let addresses = resolver.resolve(url).await?;
+    let addresses = resolver.resolve(url).await.map_err(|failure| {
+        if failure.code == "address_unavailable" {
+            FetchFailure::resolve_failed(original, url, redirects)
+        } else {
+            failure
+        }
+    })?;
     if addresses.is_empty() {
-        return Err(map_target_error(TargetError::EmptyResolution));
+        return Err(FetchFailure::resolve_failed(original, url, redirects));
     }
     Ok(addresses)
 }
@@ -553,6 +611,35 @@ fn truncate_utf8(value: &str, max_bytes: usize) -> (String, bool) {
     (value[..end].to_owned(), true)
 }
 
+fn bounded_origin(url: &Url) -> String {
+    let origin = url.origin().ascii_serialization();
+    truncate_utf8(&origin, MAX_DNS_ORIGIN_CONTEXT_BYTES).0
+}
+
+fn resolution_error_message(
+    original_origin: &str,
+    failed_origin: &str,
+    redirects: &[RedirectRecord],
+) -> String {
+    let original_origin = truncate_utf8(original_origin, MAX_DNS_ORIGIN_CONTEXT_BYTES).0;
+    let failed_origin = truncate_utf8(failed_origin, MAX_DNS_ORIGIN_CONTEXT_BYTES).0;
+    let redirect_context = redirects
+        .iter()
+        .map(|redirect| {
+            format!(
+                "{}>{}",
+                redirect.status,
+                truncate_utf8(&redirect.destination_origin, MAX_DNS_ORIGIN_CONTEXT_BYTES).0
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let message = format!(
+        "The target address could not be resolved. Original: {original_origin}; redirects: {redirect_context}; failed: {failed_origin}."
+    );
+    truncate_utf8(&message, MAX_DNS_ERROR_MESSAGE_BYTES).0
+}
+
 fn is_redirect(status: reqwest::StatusCode) -> bool {
     matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308)
 }
@@ -600,18 +687,18 @@ impl FetchFailure {
         redirects: &[RedirectRecord],
     ) -> Self {
         let mut failure = map_target_error(error);
-        let followed = redirects
+        let redirect_context = redirects
             .iter()
-            .map(|redirect| redirect.url.as_str())
+            .map(|redirect| format!("{}>{}", redirect.status, redirect.destination_origin))
             .collect::<Vec<_>>()
-            .join(" -> ");
-        let followed = if followed.is_empty() {
+            .join(",");
+        let redirect_context = if redirect_context.is_empty() {
             String::new()
         } else {
-            format!(" Followed: {followed}.")
+            format!(" Redirects: {redirect_context}.")
         };
         failure.message = format!(
-            "{} Original: {}.{followed} Stopped destination: {}.",
+            "{} Original: {}.{redirect_context} Stopped destination: {}.",
             failure.message,
             redact_url(original),
             redact_url(stopped)
@@ -625,10 +712,20 @@ impl FetchFailure {
             message: "The requested URL is invalid.".to_owned(),
         }
     }
-    fn resolve_failed() -> Self {
+    fn address_unavailable() -> Self {
         Self {
             code: "address_unavailable",
             message: "The target address could not be resolved.".to_owned(),
+        }
+    }
+    fn resolve_failed(original: &Url, failed: &Url, redirects: &[RedirectRecord]) -> Self {
+        Self {
+            code: "address_unavailable",
+            message: resolution_error_message(
+                &bounded_origin(original),
+                &bounded_origin(failed),
+                redirects,
+            ),
         }
     }
     fn request_failed() -> Self {
@@ -696,13 +793,17 @@ impl FetchFailure {
 #[cfg(test)]
 mod tests {
     use super::{
-        AddressResolver, FetchFailure, fetch, parse_url, redact_url, render_content, truncate_utf8,
+        AddressResolver, FetchFailure, fetch, normalize_html_doctype, parse_url, redact_url,
+        render_content, truncate_utf8,
     };
     use std::{
         future::Future,
         net::{IpAddr, Ipv4Addr, SocketAddr},
         pin::Pin,
-        sync::Mutex,
+        sync::{
+            Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
         time::Duration,
     };
     use tokio::{
@@ -716,6 +817,43 @@ mod tests {
     struct RecordingResolver {
         answers: Vec<Vec<SocketAddr>>,
         urls: Mutex<Vec<String>>,
+    }
+
+    struct FailingResolver;
+    struct FailingAfterFirstResolver {
+        first_address: SocketAddr,
+        urls: Mutex<Vec<String>>,
+    }
+
+    impl AddressResolver for FailingResolver {
+        fn resolve<'a>(
+            &'a self,
+            _url: &'a Url,
+        ) -> Pin<Box<dyn Future<Output = Result<Vec<SocketAddr>, FetchFailure>> + Send + 'a>>
+        {
+            Box::pin(async { Err(FetchFailure::address_unavailable()) })
+        }
+    }
+
+    impl AddressResolver for FailingAfterFirstResolver {
+        fn resolve<'a>(
+            &'a self,
+            url: &'a Url,
+        ) -> Pin<Box<dyn Future<Output = Result<Vec<SocketAddr>, FetchFailure>> + Send + 'a>>
+        {
+            let first_address = self.first_address;
+            let url = url.to_string();
+            Box::pin(async move {
+                let mut urls = self.urls.lock().unwrap();
+                let index = urls.len();
+                urls.push(url);
+                if index == 0 {
+                    Ok(vec![first_address])
+                } else {
+                    Err(FetchFailure::address_unavailable())
+                }
+            })
+        }
     }
 
     impl AddressResolver for RecordingResolver {
@@ -754,11 +892,97 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn dns_resolution_errors_include_bounded_redacted_origin_context() {
+        let path = "private-path-segment".repeat(90);
+        let token = "secret-query-value".repeat(90);
+        let url = Url::parse(&format!("https://example.test/{path}?token={token}")).unwrap();
+        let cancellation = CancellationToken::new();
+
+        let resolver_error = super::fetch(&url, &FailingResolver, &cancellation)
+            .await
+            .unwrap_err();
+        let empty_result = RecordingResolver {
+            answers: vec![vec![]],
+            urls: Mutex::new(Vec::new()),
+        };
+        let empty_error = super::fetch(&url, &empty_result, &cancellation)
+            .await
+            .unwrap_err();
+
+        for error in [resolver_error, empty_error] {
+            assert_eq!(error.code, "address_unavailable");
+            assert!(error.message.contains("https://example.test"));
+            assert!(!error.message.contains(&path));
+            assert!(!error.message.contains(&token));
+            assert!(!error.message.contains("token"));
+            assert!(error.message.len() <= super::MAX_DNS_ERROR_MESSAGE_BYTES);
+        }
+        let oversized_origin = "a".repeat(super::MAX_DNS_ERROR_MESSAGE_BYTES * 2);
+        let redirects = (0..super::MAX_REDIRECTS)
+            .map(|_| super::RedirectRecord {
+                url: "https://source.test".to_owned(),
+                status: 302,
+                destination_origin: oversized_origin.clone(),
+            })
+            .collect::<Vec<_>>();
+        let message =
+            super::resolution_error_message(&oversized_origin, &oversized_origin, &redirects);
+        assert!(message.len() <= super::MAX_DNS_ERROR_MESSAGE_BYTES);
+        assert!(message.contains("Original:"));
+        assert!(message.contains("redirects:"));
+        assert!(message.contains("failed:"));
+        assert_eq!(message.matches("302>").count(), super::MAX_REDIRECTS);
+    }
+
     #[test]
     fn output_truncation_respects_utf8_and_body_limits_are_finite() {
         let (truncated, did_truncate) = truncate_utf8("a🦀b", 3);
         assert_eq!(truncated, "a");
         assert!(did_truncate);
+    }
+
+    #[test]
+    fn html_conversion_accepts_case_insensitive_doctype_only_in_the_prolog() {
+        let documents = [
+            (
+                "<!doctype html><html><body>lowercase body</body></html>",
+                "lowercase body",
+            ),
+            (
+                "<!DoCtYpE html><html><body>mixed-case body</body></html>",
+                "mixed-case body",
+            ),
+            (
+                "<!-- leading comment --><!doctype html><html><body>comment body</body></html>",
+                "comment body",
+            ),
+            (
+                "\u{feff}\n<?xml version=\"1.0\"?>\n<!dOcTyPe\thtml><html><body>xml prelude body</body></html>",
+                "xml prelude body",
+            ),
+            (
+                "<!doctype\nhtml><html><body>newline separator body</body></html>",
+                "newline separator body",
+            ),
+            ("<html><body>ordinary body</body></html>", "ordinary body"),
+        ];
+        for (document, expected) in documents {
+            let rendered = render_content("text/html", document.as_bytes()).unwrap();
+            assert!(rendered.contains(expected));
+        }
+
+        let mut comment = "<!-- <!doctype html> -->".to_owned();
+        normalize_html_doctype(&mut comment);
+        assert_eq!(comment, "<!-- <!doctype html> -->");
+
+        let mut body = "<html><body><!doctype html></body></html>".to_owned();
+        normalize_html_doctype(&mut body);
+        assert_eq!(body, "<html><body><!doctype html></body></html>");
+
+        let mut near_miss = "<!doctypex html>".to_owned();
+        normalize_html_doctype(&mut near_miss);
+        assert_eq!(near_miss, "<!doctypex html>");
     }
 
     #[test]
@@ -855,6 +1079,77 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn redirected_dns_failure_keeps_hop_context_without_sending_to_failed_destination() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).await.unwrap();
+            let location = format!(
+                "http://failed.test:{}/private-next-path?token=next-secret",
+                address.port()
+            );
+            let response = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            drop(stream);
+            tokio::time::timeout(Duration::from_millis(200), listener.accept())
+                .await
+                .is_ok()
+        });
+        let resolver = FailingAfterFirstResolver {
+            first_address: address,
+            urls: Mutex::new(Vec::new()),
+        };
+        let send_count = AtomicUsize::new(0);
+        let sender = |client: &reqwest::Client,
+                      url: &Url,
+                      cancellation: &CancellationToken|
+         -> super::SendFuture {
+            send_count.fetch_add(1, Ordering::Relaxed);
+            let client = client.clone();
+            let url = url.clone();
+            let cancellation = cancellation.clone();
+            Box::pin(async move { super::send_get(&client, &url, &cancellation).await })
+        };
+        let url = Url::parse(&format!(
+            "http://start.test:{}/private-start-path?token=first-secret",
+            address.port()
+        ))
+        .unwrap();
+
+        let error = super::fetch_with_sender(&url, &resolver, &CancellationToken::new(), sender)
+            .await
+            .unwrap_err();
+        let second_request_reached_server = server.await.unwrap();
+        let resolutions = resolver.urls.lock().unwrap();
+
+        assert_eq!(error.code, "address_unavailable");
+        assert!(
+            error
+                .message
+                .contains(&format!("http://start.test:{}", address.port()))
+        );
+        assert!(
+            error
+                .message
+                .contains(&format!("302>http://failed.test:{}", address.port()))
+        );
+        assert!(error.message.contains("failed: http://failed.test:"));
+        assert!(!error.message.contains("private-start-path"));
+        assert!(!error.message.contains("private-next-path"));
+        assert!(!error.message.contains("first-secret"));
+        assert!(!error.message.contains("next-secret"));
+        assert!(error.message.len() <= super::MAX_DNS_ERROR_MESSAGE_BYTES);
+        assert_eq!(resolutions.len(), 2);
+        assert!(resolutions[1].contains("failed.test"));
+        assert_eq!(send_count.load(Ordering::Relaxed), 1);
+        assert!(!second_request_reached_server);
+    }
+
+    #[tokio::test]
     async fn same_origin_redirect_uses_each_pinned_resolution_without_ambient_headers() {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -933,6 +1228,10 @@ mod tests {
         assert!(!output.final_url.contains("second-secret"));
         assert_eq!(output.redirects.len(), 1);
         assert_eq!(output.redirects[0].url, redact_url(&url));
+        assert_eq!(
+            output.redirects[0].destination_origin,
+            format!("http://article.test:{}", address.port())
+        );
     }
 
     #[tokio::test]
@@ -973,6 +1272,11 @@ mod tests {
                 .message
                 .contains("Stopped destination: http://article.test:")
         );
+        assert!(error.message.contains(&format!(
+            "Redirects: 302>http://article.test:{}",
+            address.port()
+        )));
+        assert!(!error.message.contains("Followed:"));
         assert!(!error.message.contains("second-secret"));
         assert_eq!(resolver.urls.lock().unwrap().len(), 2);
     }

@@ -24,7 +24,7 @@ pub(crate) use bootstrap::{
 };
 pub use bootstrap::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
-    RuntimeProjectData,
+    RuntimeHostData, RuntimeProjectData,
 };
 pub(crate) use hull_conversation::HullConversationController;
 pub(crate) use project_events::valid_project_event_page;

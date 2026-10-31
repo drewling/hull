@@ -29,7 +29,12 @@ Slice 09 still depends on Slice 10 cap integration and headless acceptance proof
 
 ## Acceptance gaps
 
-No slice acceptance gap is currently known. The following non-blocking proof/diagnostic nits remain open:
+The SPEC proof and review boxes remain open. Core-impl owns CLI proof and main-lead owns slice acceptance.
+
+- Reconcile the existing SIGKILL and fake-provider evidence with the required headless `run`, `seats --json` and `seat send` journey on the acceptance head, including restart without redispatch. Complete the required fmt, Clippy, tests, review and merge evidence.
+- Reconcile Slice 10 loop-cap integration with the SPEC's opt-in per-seat limit and tools-off landing behavior. Do not infer acceptance from the existing one-shot proof.
+
+The following non-blocking proof/diagnostic nits remain open:
 
 ## Open nits
 

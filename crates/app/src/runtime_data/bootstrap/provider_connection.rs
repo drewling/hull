@@ -5,9 +5,9 @@ use hull_runtime::{
     ProviderRecoveryStatus, ProviderRouteSelectionOutcome, RouteId,
 };
 
-use super::RuntimeProjectData;
+use super::RuntimeHostData;
 
-impl RuntimeProjectData {
+impl RuntimeHostData {
     /// Returns metadata-backed recovery status for the shared host provider routes.
     #[allow(dead_code, reason = "Consumed by the provider recovery composer UI")]
     #[must_use]

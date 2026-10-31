@@ -6,7 +6,7 @@
 
 use hull_core::{CommandId, ProjectId, SeatId};
 use hull_runtime::{Runtime, RuntimeCommand, ShutdownMode};
-use hull_store::Store;
+use hull_store::{ProjectLeadState, Store};
 use std::{
     error::Error,
     fs,
@@ -97,18 +97,39 @@ async fn seed(root: &Path) -> Result<String, Box<dyn Error>> {
     if selected_project != project {
         return Err("default launch selected an unexpected project".into());
     }
-    let selected_roster = reopened.project_roster(selected_project, 1).await?;
-    if selected_roster.seats.len() != 1
-        || selected_roster.seats[0].id != seat
-        || selected_roster.seats[0].name != SEAT_NAME
+    let selected_roster = reopened.project_roster(selected_project, 2).await?;
+    let designation = reopened.project_lead_designation(selected_project).await?;
+    let Some(lead_seat) = designation
+        .seat
+        .filter(|_| designation.state == ProjectLeadState::Designated)
+    else {
+        return Err("default launch did not designate a project lead".into());
+    };
+    if selected_roster.seats.len() != 2
+        || !selected_roster
+            .seats
+            .iter()
+            .any(|selected| selected.id == seat && selected.name == SEAT_NAME)
+        || !selected_roster
+            .seats
+            .iter()
+            .any(|selected| selected.id == lead_seat)
         || selected_roster.has_more
+        || lead_seat == seat
     {
-        return Err("default launch roster verification failed".into());
+        return Err(format!(
+            "default launch roster verification failed: seeded seat persisted={}, lead present={}, seat count={}, truncated={}",
+            selected_roster.seats.iter().any(|selected| selected.id == seat && selected.name == SEAT_NAME),
+            selected_roster.seats.iter().any(|selected| selected.id == lead_seat),
+            selected_roster.seats.len(),
+            selected_roster.has_more
+        )
+        .into());
     }
     reopened.shutdown(ShutdownMode::Drain).await?;
 
     Ok(format!(
-        "seeded {} with 1 project ({PROJECT_NAME}) and 1 seat ({SEAT_NAME}); default Runtime launch selected project {project}; bounded roster page contains the seat",
+        "seeded {} with 1 project ({PROJECT_NAME}) and 1 seeded seat ({SEAT_NAME}). Default Runtime launch selected project {project}. Final roster verified: 2 seats, including the seeded seat and a distinct designated Lead.",
         root.display()
     ))
 }

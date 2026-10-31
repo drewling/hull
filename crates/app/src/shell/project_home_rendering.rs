@@ -318,7 +318,7 @@ fn project_home_header(
                 ),
         )
         .child(metadata)
-        .when_some(root_recovery, |this, notice| this.child(notice))
+        .when_some(root_recovery, gpui::ParentElement::child)
 }
 
 fn home_seat_status(seat: &crate::project_home::ProjectHomeSeat) -> AppSeatStatus {

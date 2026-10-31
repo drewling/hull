@@ -196,6 +196,7 @@ pub(super) fn project_root_recovery_notice(
                     .when_some(result, |this, result| {
                         this.child(
                             div()
+                                .id("project-root-recovery-result")
                                 .role(gpui::Role::Status)
                                 .text_size(px(META_SIZE))
                                 .text_color(theme.status_error)
