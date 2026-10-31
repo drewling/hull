@@ -926,6 +926,22 @@ impl RuntimeProjectData {
             .map_err(|_| "The Runtime stopped before opening the project context.".to_owned())?
     }
 
+    pub(crate) async fn ensure_project_context(&self) -> Result<(), String> {
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or_else(|| "The Runtime stopped before opening the project context.".to_owned())?;
+        let contexts = self.project_contexts.clone();
+        let project = self.project;
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                contexts.ensure(project).await.map(|_| ())
+            })
+            .await
+            .map_err(|_| "The Runtime stopped before opening the project context.".to_owned())?
+    }
+
     pub(crate) async fn latest_project_undo_file_count(
         &self,
         seat: SeatId,

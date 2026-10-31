@@ -23,6 +23,7 @@ struct InitializedRuntime {
     runtime: Runtime,
     route_settings: HostProviderRouteSettings,
     selected_project: Option<(ProjectId, String)>,
+    legacy_rootless_project: Option<(ProjectId, PathBuf)>,
 }
 
 static SHARED_RUNTIME_HOST: OnceLock<Mutex<Weak<RuntimeHost>>> = OnceLock::new();
@@ -50,6 +51,13 @@ impl RuntimeHost {
     }
 
     pub(super) fn start_at(root: PathBuf) -> Result<Self, String> {
+        Self::start_at_with_legacy_fallback(root, std::env::current_dir().ok())
+    }
+
+    fn start_at_with_legacy_fallback(
+        root: PathBuf,
+        legacy_fallback_root: Option<PathBuf>,
+    ) -> Result<Self, String> {
         let host_root = root.clone();
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let (stop_tx, stop_rx) = oneshot::channel();
@@ -69,7 +77,8 @@ impl RuntimeHost {
                     runtime,
                     route_settings,
                     selected_project,
-                } = match initialize_runtime(&tokio, &root) {
+                    legacy_rootless_project,
+                } = match initialize_runtime(&tokio, &root, legacy_fallback_root.as_deref()) {
                     Ok(initialized) => initialized,
                     Err(error) => {
                         let _ = ready_tx.send(Err(error));
@@ -88,6 +97,7 @@ impl RuntimeHost {
                 let project_contexts = Arc::new(ProjectRuntimeContexts::new(
                     root.clone(),
                     None,
+                    legacy_rootless_project,
                     runtime.clone(),
                     wake_routes,
                 ));
@@ -194,6 +204,7 @@ impl Drop for RuntimeHost {
 fn initialize_runtime(
     tokio: &tokio::runtime::Runtime,
     root: &Path,
+    legacy_fallback_root: Option<&Path>,
 ) -> Result<InitializedRuntime, String> {
     fs::create_dir_all(root).map_err(|_| "App data directory is unavailable".to_owned())?;
     let opened = tokio
@@ -219,11 +230,18 @@ fn initialize_runtime(
         })?;
     let runtime = opened.runtime;
     let route_settings = opened.route_settings;
+    let mut legacy_rootless_project = None;
     let selected_project = load_saved_project_id(root).and_then(|project| {
         tokio
             .block_on(runtime.project_roster(project, 1))
             .ok()
-            .map(|roster| (project, roster.project.name))
+            .map(|roster| {
+                if roster.project.root.is_none() {
+                    legacy_rootless_project =
+                        legacy_fallback_root.map(|fallback| (project, fallback.to_path_buf()));
+                }
+                (project, roster.project.name)
+            })
     });
     tokio
         .block_on(async { runtime.start_routine_scheduler() })
@@ -232,6 +250,7 @@ fn initialize_runtime(
         runtime,
         route_settings,
         selected_project,
+        legacy_rootless_project,
     })
 }
 
@@ -293,5 +312,65 @@ fn load_saved_project_id(root: &Path) -> Option<ProjectId> {
             tracing::warn!("saved project selection is unreadable; opening host without a project");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{CommandId, ProjectSelection};
+    use super::*;
+    use hull_runtime::{RuntimeCommand, ShutdownMode};
+
+    #[test]
+    fn saved_rootless_project_uses_working_directory_without_rewriting_store() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        let working_directory = temp.path().join("working-directory");
+        fs::create_dir_all(&data_dir).unwrap();
+        fs::create_dir_all(&working_directory).unwrap();
+        let project = ProjectId::new();
+        let setup_runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let opened = setup_runtime
+            .block_on(open_project_free_host_runtime(&data_dir))
+            .unwrap();
+        setup_runtime
+            .block_on(opened.runtime.submit(RuntimeCommand::CreateProject {
+                command_id: CommandId::new(),
+                project,
+                name: "Legacy project".to_owned(),
+                root: None,
+            }))
+            .unwrap();
+        setup_runtime
+            .block_on(opened.runtime.shutdown(ShutdownMode::Drain))
+            .unwrap();
+        drop(opened);
+        fs::write(data_dir.join("project-id"), project.to_string()).unwrap();
+
+        let mut host =
+            RuntimeHost::start_at_with_legacy_fallback(data_dir, Some(working_directory.clone()))
+                .expect("saved rootless project remains readable");
+        let selected = host
+            .selected_project_data()
+            .expect("saved project selection is restored");
+        setup_runtime.block_on(async {
+            selected
+                .ensure_project_context()
+                .await
+                .expect("legacy working-directory fallback opens the project context");
+            let outcome = selected
+                .load_project_home(ProjectSelection::new(project, CommandId::new()))
+                .await;
+            assert!(outcome.roster.is_ok());
+            assert_eq!(outcome.recovery_issue, None);
+
+            let roster = selected.runtime.project_roster(project, 1).await.unwrap();
+            assert_eq!(roster.project.root, None);
+        });
+        drop(selected);
+        host.shutdown_and_join();
     }
 }

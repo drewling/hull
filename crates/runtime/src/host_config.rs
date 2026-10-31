@@ -152,10 +152,38 @@ impl Runtime {
         data_dir: &Path,
         project: ProjectId,
     ) -> Result<(), OpenHostRuntimeError> {
+        self.register_host_project_context_inner(data_dir, project, None)
+            .await
+    }
+
+    /// Installs project-bound tools using `fallback_project_root` only when Store has no root.
+    /// The fallback is not persisted, matching the legacy host opener's rootless-project behavior.
+    ///
+    /// # Errors
+    /// Returns an error when neither Store nor the fallback provides a usable root, configuration
+    /// is invalid, or the context cannot be installed without colliding with another registration.
+    pub async fn register_host_project_context_with_fallback(
+        &self,
+        data_dir: &Path,
+        project: ProjectId,
+        fallback_project_root: &Path,
+    ) -> Result<(), OpenHostRuntimeError> {
+        self.register_host_project_context_inner(data_dir, project, Some(fallback_project_root))
+            .await
+    }
+
+    async fn register_host_project_context_inner(
+        &self,
+        data_dir: &Path,
+        project: ProjectId,
+        fallback_project_root: Option<&Path>,
+    ) -> Result<(), OpenHostRuntimeError> {
         let _operation = self
             .begin_public_operation()
             .map_err(OpenHostRuntimeError::Runtime)?;
-        let root = self.canonical_project_root(project).await?;
+        let root = self
+            .canonical_project_root(project, fallback_project_root)
+            .await?;
         let existing_root = self
             .inner
             .project_host_contexts
@@ -194,6 +222,7 @@ impl Runtime {
     async fn canonical_project_root(
         &self,
         project: ProjectId,
+        fallback_project_root: Option<&Path>,
     ) -> Result<PathBuf, OpenHostRuntimeError> {
         let roster = self
             .project_roster(project, 1)
@@ -202,9 +231,15 @@ impl Runtime {
                 RuntimeError::Store(error) => OpenHostRuntimeError::Store(error),
                 error => OpenHostRuntimeError::Runtime(error),
             })?;
-        let stored_root = roster.project.root.ok_or_else(|| {
-            OpenHostRuntimeError::ProjectRoot(std::io::Error::other("project has no trusted root"))
-        })?;
+        let stored_root = roster
+            .project
+            .root
+            .or_else(|| fallback_project_root.map(Path::to_path_buf))
+            .ok_or_else(|| {
+                OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
+                    "project has no trusted root",
+                ))
+            })?;
         self.blocking_call(move || {
             let root = fs::canonicalize(stored_root).and_then(|root| {
                 if root.is_dir() {
