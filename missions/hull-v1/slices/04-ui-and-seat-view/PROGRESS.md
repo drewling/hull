@@ -49,6 +49,10 @@ Seat-view item 1 is in progress on branch `feat/app-one-chat-seat-view`; PR #599
 
 ## Acceptance gaps
 
+- **Release interaction and visual review:** core-qa owns the current-head composer takeover/handback, overflow menu and onboarding evidence; the designer owns reference review. UI1 owns sidebar behavior and its current code carrier. Historical captures below do not close these paths.
+- **Launch budget:** core-app-split owns displayed-frame correlation and measurement on the existing performance carrier. The under-500ms median remains unproven.
+- **Slice close:** main-lead owns independent review, CI and acceptance after the remaining proof is available.
+
 - [x] A selected seat shows its latest completed run transcript when no run is active. Implemented with a Runtime-backed latest-run lookup and transcript fallback in the seat view; final app tests are part of this PR's validation.
 - [x] Deterministic Runtime delivery guard and held-message replay. `seat_view::tests::taking_control_protects_held_delivery_until_handback_and_replays_once` submits a message through `Runtime::deliver_seat_message` while the seat is controlled and delivery is paused, verifies it is durably Held without a provider call, then hands back through the seat-view control action and submits it once. Repeating the submission returns the same receipt without a duplicate provider call. This proves the Runtime guard/replay contract, not a release-app composer typing path.
 - [x] Deterministic takeover, handback, and held replay. `seat_view::tests::taking_control_protects_held_delivery_until_handback_and_replays_once` passed on #513 fix head `bf39b4c9`, merged to main as `4aa1b311` (#513). It requests control during an active provider run, verifies delivery is held, confirms the view reaches `ControlReady` after drain, acquires control on explicit confirmation, hands back to `Observing`, and verifies the held message is dispatched once with duplicate submission reusing its receipt. The earlier release capture remained pending and is not evidence of successful acquisition or handback.
