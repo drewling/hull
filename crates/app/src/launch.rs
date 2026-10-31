@@ -251,8 +251,7 @@ pub(crate) fn footprint_proof_socket_from_environment() -> Option<PathBuf> {
 fn validate_footprint_proof_paths(socket: &Path, data_dir: &Path) -> Result<(), String> {
     let home = env::var_os("HOME").ok_or_else(|| "Home directory is unavailable".to_owned())?;
     let scratch = env::var_os("JCODE_SCRATCH_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(home).join(".jcode/scratch"));
+        .map_or_else(|| PathBuf::from(home).join(".jcode/scratch"), PathBuf::from);
     let resolved_scratch = resolve_path(&scratch)?;
     let resolved_data = resolve_path(data_dir)?;
     let resolved_socket = resolve_path(socket)?;
