@@ -159,7 +159,7 @@ impl ShortcutsView {
     ) {
         match self.edit.clone() {
             Some(ShortcutEdit::Recording(_)) => {
-                self.record_shortcut_key(event, cx);
+                self.record_shortcut_key(event, window, cx);
                 cx.stop_propagation();
                 return;
             }
@@ -212,11 +212,33 @@ impl ShortcutsView {
         self.navigate_shortcuts_key(event, window, cx);
     }
 
-    fn record_shortcut_key(&mut self, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
+    fn record_shortcut_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(ShortcutEdit::Recording(recording)) = self.edit.clone() else {
             return;
         };
         let key = event.keystroke.key.as_str();
+        let modifiers = &event.keystroke.modifiers;
+        if key.eq_ignore_ascii_case("tab")
+            && !modifiers.platform
+            && !modifiers.control
+            && !modifiers.alt
+        {
+            self.edit = None;
+            self.notice = None;
+            if modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            window.prevent_default();
+            cx.notify();
+            return;
+        }
         if key.eq_ignore_ascii_case("escape") {
             self.edit = None;
             self.notice = None;
@@ -233,7 +255,6 @@ impl ShortcutsView {
         ) {
             return;
         }
-        let modifiers = &event.keystroke.modifiers;
         let mut parts = Vec::new();
         if modifiers.platform {
             parts.push("secondary".to_owned());
