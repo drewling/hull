@@ -63,16 +63,11 @@ pub(super) fn render(
     state: VoiceControlState,
 ) -> Option<AnyElement> {
     let handlers = VoiceControlHandlers::default();
-    let status = match state {
-        VoiceControlState::Recording => Some("Recording".to_owned()),
-        VoiceControlState::Transcribing => Some("Transcribing…".to_owned()),
-        _ => None,
-    };
     let fixture = VoiceControlProps {
         id_prefix: props.id_prefix,
         state,
         simulated_preview: true,
-        status,
+        status: None,
         disabled_reason: Some("Voice controls are disabled in the SIMULATED preview.".to_owned()),
         shortcut: props.shortcut.clone(),
         handlers: &handlers,
@@ -86,7 +81,7 @@ pub(super) fn render(
     super::render_voice_controls_inner(&fixture)
 }
 
-pub(super) fn simulated_marker(theme: &crate::theme::Theme, id_prefix: &str) -> AnyElement {
+pub(crate) fn simulated_marker(theme: &crate::theme::Theme, id_prefix: &str) -> AnyElement {
     div()
         .id(format!("{id_prefix}.voice-simulated"))
         .role(gpui::Role::Status)
