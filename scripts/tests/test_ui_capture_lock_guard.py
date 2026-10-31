@@ -178,6 +178,7 @@ exit 0
             ("security-agent", 0, "ASN:0x0-0x1234:", 0, _info_block("SecurityAgent")),
             ("lock-screen", 0, "ASN:0x0-0x1234:", 0, _info_block("Lock Screen")),
         )
+        locked_names = {"loginwindow", "screen-saver", "security-agent", "lock-screen"}
         for name, front_status, front_output, info_status, info_output in cases:
             with self.subTest(name=name):
                 result, launch_marker = self._run_capture(
@@ -190,6 +191,8 @@ exit 0
                 self.assertEqual(result.returncode, 3, result.stderr)
                 self.assertFalse(launch_marker.exists(), result.stdout + result.stderr)
                 self.assertFalse((self.scratch / name / "output").exists())
+                if name in locked_names:
+                    self.assertIn("screen is locked or at the login screen", result.stderr)
 
     def test_observed_lsappinfo_header_matches_front_asn(self) -> None:
         result, launch_marker = self._run_capture(
