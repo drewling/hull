@@ -8,6 +8,8 @@ use hull_core::{AnswerOrigin, DecisionResponsePayload, DecisionValue};
 use std::{fs, path::PathBuf};
 
 const MANUAL_ANSWER_LEARNING_PAGE_SIZE: usize = 100;
+const MANUAL_ANSWER_LEARNING_PAGE_BUDGET: usize = 2;
+const MANUAL_ANSWER_LEARNING_CONFLICT_BUDGET: usize = 3;
 
 impl Runtime {
     /// Commits a decision answer and performs best-effort learning from its durable journal.
@@ -86,10 +88,16 @@ impl Runtime {
             .store_call(move |store| store.answer_decision(input))
             .await?;
         if let Some(registration) = registration {
-            if self
-                .drain_manual_answer_learning(registration)
-                .await
-                .is_ok()
+            let target = receipt.last_cursor;
+            if let Some(target) = target
+                && self
+                    .drain_manual_answer_learning(
+                        registration,
+                        target,
+                        MANUAL_ANSWER_LEARNING_PAGE_BUDGET,
+                    )
+                    .await
+                    .unwrap_or(false)
             {
                 learning = ManualAnswerLearningStatus::Drained;
             } else {
@@ -103,10 +111,60 @@ impl Runtime {
         Ok(AnswerDecisionSubmission { receipt, learning })
     }
 
+    pub(crate) async fn resume_manual_answer_learning(
+        &self,
+        project: ProjectId,
+        through: hull_core::EventCursor,
+        page_budget: usize,
+    ) -> Result<Option<bool>, RuntimeError> {
+        if self
+            .inner
+            .shutting_down
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(RuntimeError::ShuttingDown);
+        }
+        let scope = ModelScope::Project(project);
+        let model = super::user_model::default_user_model_id(&scope);
+        let snapshot = match self.user_model_snapshot(model, scope.clone()).await {
+            Ok(snapshot) if snapshot.controls.learn_enabled() => snapshot,
+            Ok(_) | Err(RuntimeError::Store(hull_store::StoreError::UserModelNotFound)) => {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let source = super::user_model::manual_answer_source(project)?;
+        let cursor = match self.user_behavior_cursor(project, model, source.id()).await {
+            Ok(cursor) => cursor,
+            Err(RuntimeError::Store(
+                hull_store::StoreError::UserBehaviorCursorMissing
+                | hull_store::StoreError::ControlBlocked,
+            )) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if cursor.checkpoint_cursor < cursor.enable_cursor {
+            return Ok(None);
+        }
+        if cursor.checkpoint_cursor >= through {
+            return Ok(Some(true));
+        }
+        let registration = super::ManualAnswerLearningRegistration {
+            model,
+            scope,
+            source,
+            expected_state: snapshot.state_revision,
+        };
+        self.drain_manual_answer_learning(registration, through, page_budget)
+            .await
+            .map(Some)
+    }
+
     async fn drain_manual_answer_learning(
         &self,
         registration: super::ManualAnswerLearningRegistration,
-    ) -> Result<(), RuntimeError> {
+        through: hull_core::EventCursor,
+        page_budget: usize,
+    ) -> Result<bool, RuntimeError> {
         let super::ManualAnswerLearningRegistration {
             model,
             scope,
@@ -116,25 +174,48 @@ impl Runtime {
         let ModelScope::Project(project) = scope else {
             return Err(RuntimeError::InvalidUserModelInput);
         };
+        let mut pages = 0;
+        let mut conflicts = 0;
         loop {
+            if self
+                .inner
+                .shutting_down
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                return Err(RuntimeError::ShuttingDown);
+            }
+            let cursor = self
+                .user_behavior_cursor(project, model, source.id())
+                .await?;
+            if cursor.checkpoint_cursor >= through {
+                return Ok(true);
+            }
+            if pages >= page_budget || conflicts >= MANUAL_ANSWER_LEARNING_CONFLICT_BUDGET {
+                return Ok(false);
+            }
             let progress = match self
-                .ingest_user_behavior_from_cursor(
+                .ingest_user_behavior_from_cursor_through(
                     CommandId::new(),
                     model,
                     ModelScope::Project(project),
                     source.clone(),
                     expected_state,
                     MANUAL_ANSWER_LEARNING_PAGE_SIZE,
+                    Some(through),
                 )
                 .await
             {
-                Ok(progress) => progress,
+                Ok(progress) => {
+                    pages += 1;
+                    progress
+                }
                 Err(error) if error.is_revision_conflict() => {
+                    conflicts += 1;
                     let cursor = self
                         .user_behavior_cursor(project, model, source.id())
                         .await?;
-                    if cursor.checkpoint_cursor < cursor.enable_cursor {
-                        return Err(error);
+                    if cursor.checkpoint_cursor >= through {
+                        return Ok(true);
                     }
                     expected_state = self
                         .user_model_snapshot(model, ModelScope::Project(project))
@@ -146,8 +227,8 @@ impl Runtime {
                 Err(error) => return Err(error),
             };
             expected_state = progress.state_revision;
-            if progress.recorded == 0 && progress.examined < MANUAL_ANSWER_LEARNING_PAGE_SIZE {
-                return Ok(());
+            if progress.next_cursor >= through {
+                return Ok(true);
             }
             tokio::task::yield_now().await;
         }

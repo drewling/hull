@@ -29,6 +29,18 @@ pub use proposals::{GenerateDecisionProposalInput, TransitionDecisionProposalInp
 pub use rewrite::{RewriteUserModelInput, RewriteUserModelOutcome};
 
 impl crate::Runtime {
+    /// Reads the current event high-water for one project.
+    ///
+    /// # Errors
+    /// Returns a Store error or `ShuttingDown` if the Runtime is unavailable.
+    pub async fn project_event_head(
+        &self,
+        project: ProjectId,
+    ) -> Result<EventCursor, crate::RuntimeError> {
+        self.store_call(move |store| store.project_event_head(project))
+            .await
+    }
+
     /// Registers the stable manual-answer source before an eligible project answer is committed.
     ///
     /// A disabled model returns `None` without registering anything. The caller must treat an
@@ -174,6 +186,31 @@ impl crate::Runtime {
         expected_state: hull_core::ModelStateRevision,
         limit: usize,
     ) -> Result<BehaviorIngestionProgress, crate::RuntimeError> {
+        self.ingest_user_behavior_bounded(
+            command_id,
+            model,
+            scope,
+            source,
+            after,
+            None,
+            expected_state,
+            limit,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn ingest_user_behavior_bounded(
+        &self,
+        command_id: hull_core::CommandId,
+        model: UserModelId,
+        scope: ModelScope,
+        source: ModelSource,
+        after: EventCursor,
+        through: Option<EventCursor>,
+        expected_state: hull_core::ModelStateRevision,
+        limit: usize,
+    ) -> Result<BehaviorIngestionProgress, crate::RuntimeError> {
         if !(1..=100).contains(&limit) {
             return Err(crate::RuntimeError::InvalidUserModelInput);
         }
@@ -196,7 +233,10 @@ impl crate::Runtime {
             ));
         }
         let page = self
-            .store_call(move |store| store.events_after(project, after, limit))
+            .store_call(move |store| match through {
+                Some(through) => store.events_after_through(project, after, through, limit),
+                None => store.events_after(project, after, limit),
+            })
             .await?;
         let mut state = expected_state;
         let mut recorded = 0usize;
@@ -261,6 +301,33 @@ impl crate::Runtime {
         expected_state: ModelStateRevision,
         limit: usize,
     ) -> Result<BehaviorIngestionProgress, crate::RuntimeError> {
+        self.ingest_user_behavior_from_cursor_through(
+            command_id,
+            model,
+            scope,
+            source,
+            expected_state,
+            limit,
+            None,
+        )
+        .await
+    }
+
+    /// Ingests one cursor-backed journal page no later than a fixed event high-water.
+    ///
+    /// # Errors
+    /// Returns a missing-registration, stale-state, Store, evidence, or Runtime shutdown error.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn ingest_user_behavior_from_cursor_through(
+        &self,
+        command_id: hull_core::CommandId,
+        model: UserModelId,
+        scope: ModelScope,
+        source: ModelSource,
+        expected_state: ModelStateRevision,
+        limit: usize,
+        through: Option<EventCursor>,
+    ) -> Result<BehaviorIngestionProgress, crate::RuntimeError> {
         let ModelScope::Project(project) = scope else {
             return Err(crate::RuntimeError::InvalidUserModelInput);
         };
@@ -273,12 +340,13 @@ impl crate::Runtime {
             ));
         }
         let progress = self
-            .ingest_user_behavior(
+            .ingest_user_behavior_bounded(
                 command_id,
                 model,
                 ModelScope::Project(project),
                 source,
                 cursor.checkpoint_cursor,
+                through,
                 expected_state,
                 limit,
             )
@@ -471,7 +539,7 @@ pub struct AnswerDecisionSubmission {
 const MANUAL_ANSWER_SOURCE_NAMESPACE: uuid::Uuid =
     uuid::Uuid::from_u128(0x5e1f_a714_12bd_4c63_9c02_4014_6ed9_1a02);
 
-fn manual_answer_source(project: ProjectId) -> Result<ModelSource, crate::RuntimeError> {
+pub(crate) fn manual_answer_source(project: ProjectId) -> Result<ModelSource, crate::RuntimeError> {
     let id = ModelSourceId::from_uuid(uuid::Uuid::new_v5(
         &MANUAL_ANSWER_SOURCE_NAMESPACE,
         project.to_string().as_bytes(),
@@ -496,7 +564,7 @@ fn manual_answer_source(project: ProjectId) -> Result<ModelSource, crate::Runtim
 const USER_MODEL_ID_NAMESPACE: uuid::Uuid =
     uuid::Uuid::from_u128(0x9b6d_9d70_a5dd_4e48_8b11_9da5_ba12_0641);
 
-fn default_user_model_id(scope: &ModelScope) -> UserModelId {
+pub(crate) fn default_user_model_id(scope: &ModelScope) -> UserModelId {
     let name = match scope {
         ModelScope::OwnerGlobal => "hull-user-model/v1/owner-global".to_owned(),
         ModelScope::Project(project) => format!("hull-user-model/v1/project/{project}"),

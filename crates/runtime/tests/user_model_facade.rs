@@ -16,7 +16,7 @@ use hull_providers::{
 use hull_runtime::{
     DecisionReadContext, GenerateDecisionProposalInput, ImportCandidateState,
     ManualAnswerLearningStatus, ProviderRegistration, RewriteUserModelInput, Runtime,
-    RuntimeCommand, RuntimeError, TransitionDecisionProposalInput,
+    RuntimeCommand, RuntimeError, ShutdownMode, TransitionDecisionProposalInput,
 };
 use hull_store::{
     AdoptImportedEvidenceInput, AdvanceDecisionRouteInput, AnswerDecisionInput,
@@ -860,7 +860,8 @@ async fn direct_runtime_answer_registers_before_commit_and_replay_does_not_dupli
 }
 
 #[tokio::test]
-async fn answer_learning_catches_up_across_multiple_journal_pages() {
+#[allow(clippy::too_many_lines)]
+async fn answer_learning_is_bounded_and_resumes_from_its_durable_cursor_after_restart() {
     let directory = tempfile::tempdir().unwrap();
     let fixture = Box::pin(ingestion_fixture(&directory)).await;
     let default_model = fixture
@@ -893,7 +894,7 @@ async fn answer_learning_catches_up_across_multiple_journal_pages() {
     assert_eq!(first.learning, ManualAnswerLearningStatus::Drained);
 
     let project = fixture.manual.scope.project();
-    for _ in 0..101 {
+    for _ in 0..250 {
         fixture
             .runtime
             .submit(RuntimeCommand::CreateSeat {
@@ -907,24 +908,114 @@ async fn answer_learning_catches_up_across_multiple_journal_pages() {
             .unwrap();
     }
 
+    let fixed_head = fixture.store.project_event_head(project).unwrap();
+    fixture
+        .runtime
+        .submit(RuntimeCommand::CreateSeat {
+            command_id: CommandId::new(),
+            project,
+            seat: SeatId::new(),
+            name: "Beyond fixed high-water".into(),
+            role: "worker".into(),
+        })
+        .await
+        .unwrap();
+    let bounded_page = fixture
+        .store
+        .events_after_through(
+            project,
+            first.receipt.last_cursor.unwrap(),
+            fixed_head,
+            1_000,
+        )
+        .unwrap();
+    assert!(
+        bounded_page
+            .events
+            .iter()
+            .all(|event| event.cursor <= fixed_head)
+    );
+    assert_eq!(bounded_page.next_cursor, fixed_head);
+
+    let connection =
+        rusqlite::Connection::open(directory.path().join("user-model.sqlite3")).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER hold_learning_cursor
+             BEFORE UPDATE OF checkpoint_cursor ON user_behavior_cursors
+             WHEN NEW.checkpoint_cursor > OLD.checkpoint_cursor
+             BEGIN SELECT RAISE(IGNORE); END;",
+        )
+        .unwrap();
+
     let second_answer = answer_payload(
         &fixture.automatic,
         Actor::User,
         hull_core::AnswerOrigin::Manual,
     );
-    let second = fixture
+    let second = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        fixture.runtime.answer_decision_with_learning(second_answer),
+    )
+    .await
+    .expect("answer submission must not wait for persistent cursor conflicts")
+    .unwrap();
+    assert_eq!(second.learning, ManualAnswerLearningStatus::Unavailable);
+
+    let answer_cursor = second.receipt.last_cursor.unwrap();
+    let registration = fixture
         .runtime
-        .answer_decision_with_learning(second_answer)
+        .prepare_manual_answer_learning(project, CommandId::new())
+        .await
+        .unwrap()
+        .unwrap();
+    let cursor = fixture
+        .runtime
+        .user_behavior_cursor(project, default_model.model, registration.source.id())
         .await
         .unwrap();
-    assert_eq!(second.learning, ManualAnswerLearningStatus::Drained);
+    assert!(cursor.checkpoint_cursor < answer_cursor);
+    connection
+        .execute_batch("DROP TRIGGER hold_learning_cursor;")
+        .unwrap();
+    let model = default_model.model;
+    let source_id = registration.source.id();
+    let scope = fixture.scope.clone();
+    drop(connection);
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(fixture);
 
-    let evidence = fixture
-        .runtime
-        .user_model_evidence_page(default_model.model, fixture.scope, None, 10, 16 * 1024)
+    let reopened = Runtime::new(
+        Store::open(directory.path().join("user-model.sqlite3")).unwrap(),
+        directory.path().join("artifacts"),
+        Vec::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    reopened.start_routine_scheduler().unwrap();
+    let mut resumed = false;
+    for _ in 0..100 {
+        let cursor = reopened
+            .user_behavior_cursor(project, model, source_id)
+            .await
+            .unwrap();
+        if cursor.checkpoint_cursor >= answer_cursor {
+            resumed = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(
+        resumed,
+        "startup scheduler should resume the persisted cursor"
+    );
+
+    let evidence = reopened
+        .user_model_evidence_page(model, scope, None, 10, 16 * 1024)
         .await
         .unwrap();
     assert_eq!(evidence.episodes.len(), 2);
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]

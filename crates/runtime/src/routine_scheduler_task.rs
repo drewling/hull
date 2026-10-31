@@ -11,6 +11,8 @@ use std::{
 const PROJECT_PAGE_SIZE: usize = 100;
 const ROUTINE_PAGE_SIZE: usize = 200;
 const CLOCK_RESYNC_SECONDS: i64 = 60;
+const LEARNING_RETRY_SECONDS: i64 = 1;
+const LEARNING_PAGE_BUDGET: usize = 2;
 
 /// Wall-clock source shared by routine scheduling and timer waits.
 pub trait SchedulerClock: Send + Sync + 'static {
@@ -126,9 +128,16 @@ async fn scheduler_loop(
         }
         let host = crate::Runtime { inner };
         let now = clock.now();
-        let next_deadline = match scan_and_fire(&host, now, &mut pending).await {
-            Ok(deadline) => deadline,
-            Err(_) => resync_deadline(now),
+        let mut learning_pending = false;
+        let next_deadline =
+            match scan_and_fire(&host, now, &mut pending, &mut learning_pending).await {
+                Ok(deadline) => deadline,
+                Err(_) => resync_deadline(now),
+            };
+        let next_deadline = if learning_pending {
+            retry_deadline(now).into_iter().chain(next_deadline).min()
+        } else {
+            next_deadline
         };
         drop(host);
 
@@ -154,6 +163,7 @@ async fn scan_and_fire(
     runtime: &crate::Runtime,
     now: Timestamp,
     pending: &mut HashMap<(ProjectId, RoutineId), AdmitScheduledOccurrenceInput>,
+    learning_pending: &mut bool,
 ) -> Result<Option<Timestamp>, crate::RuntimeError> {
     let mut project_offset = 0;
     let mut enabled = false;
@@ -162,11 +172,27 @@ async fn scan_and_fire(
         let page = runtime
             .list_projects(project_offset, PROJECT_PAGE_SIZE)
             .await?;
-        for project in page
-            .projects
-            .into_iter()
-            .filter(|project| project.archived_at.is_none())
-        {
+        for project in page.projects {
+            if let Ok(head) = runtime.project_event_head(project.id).await {
+                match runtime
+                    .resume_manual_answer_learning(project.id, head, LEARNING_PAGE_BUDGET)
+                    .await
+                {
+                    Ok(Some(true) | None)
+                    | Err(crate::RuntimeError::Store(
+                        hull_store::StoreError::UserModelNotFound
+                        | hull_store::StoreError::UserBehaviorCursorMissing
+                        | hull_store::StoreError::ControlBlocked,
+                    )) => {}
+                    Err(crate::RuntimeError::ShuttingDown) => {
+                        return Err(crate::RuntimeError::ShuttingDown);
+                    }
+                    Ok(Some(false)) | Err(_) => *learning_pending = true,
+                }
+            }
+            if project.archived_at.is_some() {
+                continue;
+            }
             let mut after = None;
             loop {
                 let page = runtime
@@ -225,7 +251,11 @@ async fn scan_and_fire(
     }
 
     if !enabled {
-        return Ok(None);
+        return Ok(if *learning_pending {
+            retry_deadline(now)
+        } else {
+            None
+        });
     }
     // A host clock can reach the timestamp range boundary. Keep any representable due
     // deadline; otherwise wait for edits or shutdown rather than panicking or spinning.
@@ -234,6 +264,12 @@ async fn scan_and_fire(
         .into_iter()
         .chain(resync_deadline(now))
         .min())
+}
+
+fn retry_deadline(now: Timestamp) -> Option<Timestamp> {
+    now.as_utc()
+        .checked_add_signed(chrono::Duration::seconds(LEARNING_RETRY_SECONDS))
+        .map(Timestamp::from_utc)
 }
 
 fn resync_deadline(now: Timestamp) -> Option<Timestamp> {
