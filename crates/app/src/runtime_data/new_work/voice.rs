@@ -97,30 +97,26 @@ impl NewWorkComposer {
             ),
             VoiceState::CancellingStart => (
                 VoiceControlState::Cancelling,
-                Some(
-                    "Canceling voice startup. The microphone may briefly activate while startup stops; any captured audio will be discarded.".to_owned(),
-                ),
+                Some(crate::voice_controls::VOICE_CANCELING_STATUS.to_owned()),
             ),
             VoiceState::Recording { started, .. } => {
                 let seconds = started.elapsed().as_secs().min(MAX_RECORDING.as_secs());
-                let status = if self.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Holding {
-                    let remaining = MAX_RECORDING.as_secs().saturating_sub(seconds);
-                    if remaining <= 5 {
-                        format!("Listening. {remaining}s left")
+                let status =
+                    if self.dictate_key_phase == crate::voice_controls::DictateKeyPhase::Holding {
+                        let remaining = MAX_RECORDING.as_secs().saturating_sub(seconds);
+                        if remaining <= 5 {
+                            format!("Listening. {remaining}s left")
+                        } else {
+                            "Listening. Release to insert.".to_owned()
+                        }
                     } else {
-                        "Listening. Release to insert.".to_owned()
-                    }
-                } else {
-                    "Listening. Click to stop.".to_owned()
-                };
-                (
-                    VoiceControlState::Recording,
-                    Some(status),
-                )
+                        "Listening. Click to stop.".to_owned()
+                    };
+                (VoiceControlState::Recording, Some(status))
             }
             VoiceState::Transcribing { .. } => (
                 VoiceControlState::Transcribing,
-                Some("Transcribing locally…".to_owned()),
+                Some("Transcribing…".to_owned()),
             ),
             VoiceState::Draft => (
                 if self.voice_draft_edited {
@@ -508,7 +504,7 @@ fn voice_draft_restore_text(
 fn voice_error_message(error: &VoiceTaskError) -> String {
     match error {
         VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelMissing) => {
-            "The local voice model is not installed. Install it before recording.".to_owned()
+            crate::voice_controls::MODEL_MISSING_MESSAGE.to_owned()
         }
         VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelUnavailable) => {
             "The local voice model is unavailable. Check the installation and try again.".to_owned()

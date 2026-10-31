@@ -181,7 +181,7 @@ async fn prompt_preview_preserves_draft_reads_runtime_and_retries_source_failure
 }
 
 #[gpui::test]
-async fn successful_send_clears_voice_draft_and_allows_dictation_again(
+fn successful_send_clears_voice_draft_and_allows_dictation_again(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
@@ -242,7 +242,8 @@ async fn successful_send_clears_voice_draft_and_allows_dictation_again(
             ));
             view.cancel_voice_capture(cx);
 
-            view.voice_model_missing = true;
+            view.voice_model_availability =
+                crate::seat_view::voice::VoiceModelAvailability::Missing;
             view.begin_voice_capture(cx);
             assert!(matches!(
                 view.voice_state,

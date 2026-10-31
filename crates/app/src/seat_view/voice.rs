@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{AppContext, Context, Window};
+use gpui::{AnyWindowHandle, AppContext, Context, Window};
 use hull_core::{DraftRevision, VoiceCancellation, VoiceSessionId, VoiceTarget, VoiceUpdate};
 
 use super::SeatView;
@@ -12,10 +12,8 @@ use crate::{shell::runtime_data::VoiceTaskError, voice_controls::VoiceControlSta
 const MAX_RECORDING: Duration = Duration::from_secs(30);
 const MONITOR_INTERVAL: Duration = Duration::from_millis(250);
 const MODEL_AVAILABILITY_POLL_INTERVAL: Duration = Duration::from_secs(2);
-const MODEL_MISSING_MESSAGE: &str =
-    "The local voice model is not installed. Install it with `hull voice install`.";
-pub(super) const MODEL_MISSING_TOOLTIP: &str =
-    "No voice model installed. Install it with `hull voice install`.";
+pub(super) const MODEL_MISSING_MESSAGE: &str = crate::voice_controls::MODEL_MISSING_MESSAGE;
+pub(super) const MODEL_MISSING_TOOLTIP: &str = crate::voice_controls::MODEL_MISSING_TOOLTIP;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum SeatVoiceState {
@@ -42,6 +40,19 @@ impl SeatVoiceState {
                 | Self::Recording { .. }
                 | Self::Transcribing { .. }
         )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum VoiceModelAvailability {
+    #[default]
+    Available,
+    Missing,
+}
+
+impl VoiceModelAvailability {
+    pub(super) const fn is_missing(self) -> bool {
+        matches!(self, Self::Missing)
     }
 }
 
@@ -85,7 +96,7 @@ impl SeatView {
             ),
             SeatVoiceState::CancellingStart => (
                 VoiceControlState::Cancelling,
-                Some("Stopping microphone startup…".to_owned()),
+                Some(crate::voice_controls::VOICE_CANCELING_STATUS.to_owned()),
             ),
             SeatVoiceState::Recording { started, .. } => {
                 let seconds = started.elapsed().as_secs().min(MAX_RECORDING.as_secs());
@@ -104,7 +115,7 @@ impl SeatView {
             }
             SeatVoiceState::Transcribing { .. } => (
                 VoiceControlState::Transcribing,
-                Some("Transcribing locally…".to_owned()),
+                Some("Transcribing…".to_owned()),
             ),
             SeatVoiceState::Draft => {
                 let edited = self
@@ -130,7 +141,8 @@ impl SeatView {
     }
 
     pub(super) fn begin_voice_capture(&mut self, cx: &mut Context<Self>) {
-        if !crate::voice_controls::voice_record_enabled(self.voice_model_missing) {
+        if !crate::voice_controls::voice_record_enabled(self.voice_model_availability.is_missing())
+        {
             self.composer_error = Some(MODEL_MISSING_MESSAGE.to_owned());
             cx.notify();
             return;
@@ -169,25 +181,7 @@ impl SeatView {
                 Ok(session) => {
                     let accepted = this
                         .update(cx, |this, cx| {
-                            let current = this.voice_context.as_ref().is_some_and(|context| {
-                                context.attempt == attempt
-                                    && matches!(this.voice_state, SeatVoiceState::Starting)
-                                    && context.target.project() == this.target.project
-                                    && context.target.seat() == Some(this.target.seat)
-                                    && context.target.target_id() == this.voice_target_id
-                                    && context.target.draft_revision()
-                                        == DraftRevision::new(this.voice_revision)
-                            });
-                            if !current {
-                                return false;
-                            }
-                            this.voice_state = SeatVoiceState::Recording {
-                                session,
-                                started: Instant::now(),
-                            };
-                            Self::start_voice_monitor(attempt, session, window, cx);
-                            cx.notify();
-                            true
+                            this.accept_voice_capture_start(attempt, session, window, cx)
                         })
                         .unwrap_or(false);
                     if !accepted {
@@ -199,35 +193,75 @@ impl SeatView {
                 }
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        if this
-                            .voice_context
-                            .as_ref()
-                            .is_none_or(|context| context.attempt != attempt)
-                        {
-                            return;
-                        }
-                        if matches!(this.voice_state, SeatVoiceState::CancellingStart) {
-                            this.finish_cancelled_voice_start(attempt, cx);
-                        } else if matches!(this.voice_state, SeatVoiceState::Starting) {
-                            this.voice_state = SeatVoiceState::Failed;
-                            let model_missing = is_model_missing(&error);
-                            let start_availability_watch =
-                                model_missing && !this.voice_model_missing;
-                            this.voice_model_missing = model_missing;
-                            this.voice_context = None;
-                            this.composer_error = Some(voice_error_message(&error));
-                            if start_availability_watch {
-                                this.watch_for_voice_model(cx);
-                            }
-                        } else {
-                            return;
-                        }
-                        cx.notify();
+                        this.finish_voice_capture_start_error(attempt, &error, cx);
                     });
                 }
             }
         })
         .detach();
+    }
+
+    fn accept_voice_capture_start(
+        &mut self,
+        attempt: u64,
+        session: VoiceSessionId,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let current = self.voice_context.as_ref().is_some_and(|context| {
+            context.attempt == attempt
+                && matches!(self.voice_state, SeatVoiceState::Starting)
+                && context.target.project() == self.target.project
+                && context.target.seat() == Some(self.target.seat)
+                && context.target.target_id() == self.voice_target_id
+                && context.target.draft_revision() == DraftRevision::new(self.voice_revision)
+        });
+        if !current {
+            return false;
+        }
+        self.voice_state = SeatVoiceState::Recording {
+            session,
+            started: Instant::now(),
+        };
+        Self::start_voice_monitor(attempt, session, window, cx);
+        cx.notify();
+        true
+    }
+
+    fn finish_voice_capture_start_error(
+        &mut self,
+        attempt: u64,
+        error: &VoiceTaskError,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .voice_context
+            .as_ref()
+            .is_none_or(|context| context.attempt != attempt)
+        {
+            return;
+        }
+        if matches!(self.voice_state, SeatVoiceState::CancellingStart) {
+            self.finish_cancelled_voice_start(attempt, cx);
+        } else if matches!(self.voice_state, SeatVoiceState::Starting) {
+            self.voice_state = SeatVoiceState::Failed;
+            let model_missing = is_model_missing(error);
+            let start_availability_watch =
+                model_missing && !self.voice_model_availability.is_missing();
+            self.voice_model_availability = if model_missing {
+                VoiceModelAvailability::Missing
+            } else {
+                VoiceModelAvailability::Available
+            };
+            self.voice_context = None;
+            self.composer_error = Some(voice_error_message(error));
+            if start_availability_watch {
+                self.watch_for_voice_model(cx);
+            }
+        } else {
+            return;
+        }
+        cx.notify();
     }
 
     fn watch_for_voice_model(&self, cx: &mut Context<Self>) {
@@ -240,11 +274,11 @@ impl SeatView {
                 let assets_present = data.voice_model_assets_present().await.unwrap_or(false);
                 let still_waiting = this
                     .update(cx, |this, cx| {
-                        if !this.voice_model_missing {
+                        if !this.voice_model_availability.is_missing() {
                             return false;
                         }
                         if assets_present {
-                            this.voice_model_missing = false;
+                            this.voice_model_availability = VoiceModelAvailability::Available;
                             if this.composer_error.as_deref() == Some(MODEL_MISSING_MESSAGE) {
                                 this.composer_error = None;
                             }
@@ -346,9 +380,13 @@ impl SeatView {
                             this.voice_context = None;
                             this.voice_state = SeatVoiceState::Failed;
                             let model_missing = is_model_missing(&error);
-                            let start_availability_watch =
-                                model_missing && !this.voice_model_missing;
-                            this.voice_model_missing = model_missing;
+                            let start_availability_watch = model_missing
+                                && !this.voice_model_availability.is_missing();
+                            this.voice_model_availability = if model_missing {
+                                VoiceModelAvailability::Missing
+                            } else {
+                                VoiceModelAvailability::Available
+                            };
                             this.composer_error = Some(voice_error_message(&error));
                             if start_availability_watch {
                                 this.watch_for_voice_model(app);

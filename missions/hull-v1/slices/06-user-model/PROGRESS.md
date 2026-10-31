@@ -25,9 +25,11 @@ D7 is blocked pending a verified Hull-journal-only collection with authentic own
 
 ## Acceptance gaps
 
-- D7 is blocked on an approved Hull-journal-only source with authentic owner decisions. A read-only check of the canonical local Store on 2026-10-27 found 14 events across 3 projects, but zero `DecisionCreated`/`DecisionAnswered` events, decision snapshots, or user-model evidence. `HULL_SLICE06_EVAL_DATASET` was unset. No alternate approved database or configuration was found.
+Owners: core-qa owns D7 provenance and scoring once sufficient authentic journal decisions exist, after its current Slice 13 footprint work; pickup of the future run remains to be confirmed. The designer owns the import/proposal visual regrade. Main-lead also coordinates the signed CLI smoke, names any remaining implementation owner, and owns slice acceptance. The data prerequisite is not evidence of a passing evaluation.
+
+- D7 is parked pending authentic owner decisions in the Hull journal. A read-only aggregate check on 2026-10-30 found 16 events across 3 projects, with no decision-created or decision-answered events, decision snapshots, or user-model episodes or sources. `HULL_SLICE06_EVAL_DATASET` was unset in the checking process. This store cannot supply the required 50 scorable lineages.
 - The prior 38-lineage count has no verified source/selector mapping. Older local proof manifests disagree at 54-57 lineages and declare mixed owner/session-log sources, so they were not used.
-- Owner: main-lead to designate an approved Hull-journal source with authentic owner answers. Next: core-qa builds the manifest and scores when eligible records exist. Keep the 50-lineage minimum and do not create labels or mix sources.
+- Tayo confirmed that his only data directory has almost no decisions, so D7 waits for ordinary Inbox use rather than another source search. Core-qa can verify provenance and eligibility, freeze the chronological split and score when sufficient genuine records exist. Keep the 50-lineage minimum and do not create labels or mix sources. Reconcile the mechanics test's fixed cutoff with the approved evaluation before counting later records.
 - The Runtime holdout test is mechanics-only, not a selector or scorer. It requires a fixed 2026-10-20 cutoff and counts distinct items with recorded answers. The approved rubric selects whole-session lineages chronologically, using the latest max(50, ceil(30% of available lineages)) and a stable lineage-ID tie-break. Do not treat the mechanics test as selector or accuracy evidence.
 - Import preview is now available inline in the existing What Hull has learned surface. The native file chooser supports local text, Markdown and versioned JSONL, preview stays read-only, structured decisions start unselected, plain text remains preview-only, and explicit adoption rechecks files and commits through Runtime. Selection, learning-off, loading, error, cancel and success states are shown; App tests cover tab traversal into and past Import. Light/dark release captures show the inline Import decisions card; designer regrade remains pending.
 - Proposal Inbox visual regrade remains outstanding. The 2026-10-26 A5 release captures cover fixed-footer states in light/dark, plus single- and two-choice keyboard selection and submission. Native designer regrade of the keyboard follow-up and answer-editor digit typing check remain open.
@@ -40,6 +42,6 @@ Keep the 50 scorable-lineage bar. The previously reported 38-lineage set is not 
 
 ## Next, in order
 
-1. BLOCKED. Owner: main-lead to designate an approved Hull-journal source with authentic owner decisions. Then core-qa builds the manifest and scores under D7; retain the 50-lineage minimum and do not label or use mixed sources.
+1. PARKED until ordinary Inbox use yields sufficient authentic Hull-journal decisions. Then core-qa verifies eligibility, builds the manifest and scores under D7; retain the 50-lineage minimum and do not label or use mixed sources.
 2. Finish the tracked Runtime update task, then complete designer regrade for proposal Inbox states with edit and long-proposal captures.
 3. Schedule the real Luna proposal smoke from an approved signed build; complete independent review and DECISIONS.md proof.

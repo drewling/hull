@@ -12,6 +12,7 @@ use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, Theme, spacing}
 fn model_trigger(id: String, label: &str, theme: &Theme) -> Button {
     Button::new(id.clone())
         .accessibility_id(id)
+        .debug_selector(|| "model-menu-trigger-button".to_owned())
         .accessibility_label(format!("Model: {label}"))
         .tooltip("Choose the model for this seat")
         .icon(IconName::Cpu)

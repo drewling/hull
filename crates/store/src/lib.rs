@@ -11,6 +11,10 @@ use hull_core::{
     SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus,
     WakeId,
 };
+pub use hull_core::{
+    DeliveryPolicy, HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason,
+    HeldDeliveryRecord, HeldDeliveryRetirementReason, HeldDeliverySource,
+};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
@@ -49,6 +53,7 @@ mod project_work;
 mod receipts;
 mod recovery_gate;
 mod routine;
+mod routine_send;
 mod run_attempt_pointer;
 mod run_handoff_fence;
 mod run_state;
@@ -71,6 +76,7 @@ mod wake_commands;
 mod wake_queries;
 mod work_creation;
 mod work_lifecycle;
+mod work_outcome;
 mod work_snapshot;
 mod work_validation;
 pub use context_compaction::{
@@ -82,7 +88,7 @@ pub use decision::{
     DecisionHistoryCursor, DecisionHistoryPage, DecisionInboxAfter, DecisionInboxCursor,
     DecisionInboxFilter, DecisionInboxPage, DecisionModelProposalReceipt, DecisionNotification,
     DecisionNotificationEligibility, DecisionNotificationKind, DecisionOutboxCursor,
-    DecisionOutboxPage, DecisionRecord, ProposalTerminalTransition,
+    DecisionOutboxPage, DecisionRecord, InterruptedRunDecisionLink, ProposalTerminalTransition,
     RecordDecisionModelProposalInput, StopRunWithDecisionInput,
     TransitionDecisionModelProposalInput,
 };
@@ -124,12 +130,12 @@ pub use project_mutation::{
     ProjectMutationSnapshot, ProjectMutationSnapshotState,
 };
 pub use project_recently_done::{
-    MAX_PROJECT_RECENTLY_DONE_ITEMS, ProjectRecentlyDoneItem, ProjectRecentlyDoneOutcomeKind,
-    ProjectRecentlyDonePage,
+    MAX_PROJECT_RECENTLY_DONE_ITEMS, ProjectRecentlyDoneCompletion, ProjectRecentlyDoneItem,
+    ProjectRecentlyDoneOutcomeKind, ProjectRecentlyDonePage,
 };
 pub(crate) use receipts::{
     attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash, payload_hash,
-    replay_receipt, save_receipt,
+    replay_receipt, save_receipt, save_routine_receipt,
 };
 pub use recovery_gate::{
     ProjectOperationPermit, ProjectOperationRef, ProjectOperationUse, ProjectWorkerPermit,
@@ -138,9 +144,9 @@ pub use recovery_gate::{
 pub(crate) use run_state::{
     attempt_state_text, load_run_context, load_unsettled_effects, parse_attempt_state,
     parse_effect_state, parse_run_state, pending_queue_item_id, run_state_text,
-    validate_run_attempt_fence, validate_run_owner, validate_run_owner_fence,
-    validate_run_owner_fence_for_attempt_start, validate_run_recovery_fence,
-    validate_run_terminal_fence,
+    validate_completed_outcome_attempt_fence, validate_run_attempt_fence, validate_run_owner,
+    validate_run_owner_fence, validate_run_owner_fence_for_attempt_start,
+    validate_run_recovery_fence, validate_run_terminal_fence,
 };
 pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
@@ -155,13 +161,18 @@ pub use project_work::{
     CreateMissionInput, CreateSliceInput, CreateWorkInput, PodRecord, ProjectListItem,
     ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster, QueueItemState, SeatRecord,
     WorkAcceptanceRecord, WorkEvidenceRecord, WorkHandoffRecord, WorkObligationRecord,
-    WorkSnapshot,
+    WorkOutcomeRecord, WorkSnapshot,
 };
 pub use routine::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
     DeleteRoutineInput, EditRoutineInput, RoutineLastRun, RoutineLastRunState, RoutineListItem,
     RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome,
     ScheduledOccurrenceHistory, SetRoutinePausedInput,
+};
+pub use routine_send::{
+    BeginRoutineSendInput, MAX_ROUTINE_SEND_PAGE_SIZE, MAX_ROUTINE_SEND_PAYLOAD_BYTES,
+    RoutineSendBindings, RoutineSendCursor, RoutineSendIntent, RoutineSendPage, RoutineSendPayload,
+    RoutineSendStage, RoutineSendStageBinding,
 };
 pub use seat_model::{SeatModelAdmission, SeatModelSelectionReceipt};
 pub use seat_turn::SeatTurnLimit;
@@ -190,11 +201,14 @@ pub(crate) use wake_commands::{
 };
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 pub use work_creation::CreateTaskWithInput;
+pub use work_outcome::{
+    MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS, WorkOutcomeReplayInput,
+};
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 40;
+pub const CURRENT_SCHEMA_VERSION: i64 = 42;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -299,6 +313,8 @@ pub enum StoreError {
     WorkExecutionInputNotAuthorized,
     #[error("work execution input is invalid for the requested project")]
     InvalidWorkExecutionInput,
+    #[error("work completion needs a bounded nonblank result and valid evidence")]
+    InvalidWorkOutcomeInput,
     #[error("work execution input pin changed before admission")]
     WorkExecutionInputChanged,
     #[error("work obligation does not belong to the task")]
@@ -405,6 +421,12 @@ pub enum StoreError {
     InvalidDecision,
     #[error("routine definition or occurrence is invalid")]
     InvalidRoutine,
+    #[error("routine-send intent is invalid or exceeds its limits")]
+    InvalidRoutineSendIntent,
+    #[error("routine-send page limit or cursor is invalid")]
+    InvalidRoutineSendPage,
+    #[error("routine-send intent does not exist in the authorized project")]
+    RoutineSendIntentNotFound,
     #[error("routine ID already exists")]
     RoutineAlreadyExists,
     #[error("routine does not exist in the requested project")]

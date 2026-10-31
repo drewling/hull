@@ -8,7 +8,7 @@ The team is managed by agents; the only manual team-setting UI control is changi
 
 - `GOAL.md` is the source of truth. `PRODUCT.md` is the product shape.
 - `docs/design/ia.md` is the UX authority: every screen, its user job, its reference pattern, and the build order.
-- The mission is `missions/hull-v1`, with 12 slices accepted in numeric order: 01 research and spec, 02 architecture, 03 foundation (done), then 04 UI and seat view, 05 doing the work, 06 user model, 07 autonomy, 08 voice, 09 headless CLI, 10 seat harness tools, 11 UI polish pass, 12 harness completeness. Start at `missions/hull-v1/NOTES.md`. Each slice has a `SPEC.md` (what done means) and a `PROGRESS.md` (what is built, what is next, in order).
+- The mission is `missions/hull-v1`, with the original 12 slices accepted in numeric order: 01 research and spec, 02 architecture, 03 foundation (done), then 04 UI and seat view, 05 doing the work, 06 user model, 07 autonomy, 08 voice, 09 headless CLI, 10 seat harness tools, 11 UI polish pass, 12 harness completeness. Slice 13, Emergency stabilise, is the active owner-directed priority; its owner plan is in [SPEC](missions/hull-v1/slices/13-emergency-stabilise/SPEC.md), and its status is listed in the mission `PROGRESS.md`. Start at `missions/hull-v1/NOTES.md`. Each original slice has a `SPEC.md` (what done means) and a `PROGRESS.md` (what is built, what is next, in order).
 - `docs/architecture/` holds the runtime contracts. `DECISIONS.md` holds calls made for Tayo. `docs/CONVENTIONS.md` holds naming.
 - Code is in `crates/`. The app is `crates/app` and uses only the Runtime facade for Store and provider APIs, never direct `hull_store` or `hull_providers` dependencies.
 
@@ -16,9 +16,10 @@ The team is managed by agents; the only manual team-setting UI control is changi
 
 1. Own throughput, progress, and quality for the assigned outcome. Take the next step from the slice `PROGRESS.md`; keep independent work moving when blocked.
 2. Work in your own `.worktrees/<seat>` worktree, branched from main. Switch branches inside it. Merge `origin/main` into your branch if it moves.
-3. Build and check (see Building).
-4. Open one PR (see Pull requests). One reviewer OK, then merge to main.
-5. Delete the merged branch, local and remote. Take the next step.
+3. Core-app-split owns the disposable integration preview in its seat worktree. For each pass, reset it to `origin/main` and merge ready PR heads. Never merge integration into main or cherry-pick from it.
+4. Build and check (see Building).
+5. Open one PR (see Pull requests). One reviewer OK, then merge to main.
+6. Delete the merged branch, local and remote. Take the next step.
 
 `rig queue create` persists a work item and sends a destination nudge by default unless `--no-nudge` is used. `rig queue undelivered` lists pending items whose create-path nudge failed. A successful create-time nudge does not prove the work was claimed or read, and does not establish continuous polling. Verify ownership and progress from queue state.
 
@@ -35,10 +36,10 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 
 ### Building
 
-- While iterating, use `cargo check -p <crate>` or one targeted test.
-- Once per PR, just before opening it, run `cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo test -p <crate>` through `scripts/cargo-gate` for every crate the PR touches, not only the primary crate. Run `cargo fmt` without the gate.
-- Never build or test a branch with no change since its last green run.
-- All worktrees share one target directory, `/Users/light/.hull-target` (set in `.cargo/config.toml`). Do not override it or run `cargo clean`. Binaries are in `/Users/light/.hull-target/{debug,release}/`.
+- While iterating and before handoff, use `scripts/cargo-gate cargo clippy -p <crate> --all-targets -- -D warnings` and `cargo fmt`.
+- Seats open reviewed PRs against main. Core-app-split runs one combined build, Clippy and test pass on the integration preview every few ready or merged PRs, or when a seat needs a running build. Run `scripts/integrate-check` and use `scripts/cargo-gate` for the build, Clippy and tests. Share the artifact with QA. If a pass fails, name the affected crate and hold only its PR.
+- Never build or test a branch with no change since its last green run. For combined validation, the integrated head is the branch for this rule.
+- All worktrees share one target directory, `/Users/light/.hull-target` (set in `.cargo/config.toml`). Apple Silicon uses Xcode's ld-prime linker. Do not override the target directory or run `cargo clean`. Binaries are in `/Users/light/.hull-target/{debug,release}/`.
 - On macOS, the workspace compiler wrapper signs `hull` and `hull-app` after every link with a valid Apple Development identity (`com.hull.desktop.dev`, `com.hull.desktop.app`), so Keychain approval survives rebuilds. `HULL_DEV_SIGN_IDENTITY` selects a certificate fingerprint. Without an identity, builds still succeed. Changing the wrapper forces a one-time workspace rebuild, so coordinate that merge with main-lead.
 - If sccache fails in a worktree, prefix the command with `CARGO_BUILD_RUSTC_WRAPPER=` (for example `CARGO_BUILD_RUSTC_WRAPPER= scripts/cargo-gate cargo build --release -p hull-app`). This only skips sccache, the shared target directory stays the same.
 - The task runner kills commands at 600 seconds. Start a long build detached with `nohup`, send its output to a log file, and poll the log.
@@ -54,6 +55,7 @@ Keep a small ready queue for each role where useful work exists. When a seat cla
 ### Pull requests
 
 - One PR per working slice of code, tests and docs together. No docs-only PRs unless a design blocks someone.
+- Build the simplest thing that fully solves the problem, and keep each PR small enough for a person to review and understand. If a change feels bigger or more elaborate than the problem needs, stop and simplify or split it before asking for review. The reviewer pushes back on anything that adds complexity without a clear reason. Never trade away reliability on data-loss or send paths.
 - Make it a PR a person can see working: a whole screen, command or capability, not one tweak. Fold small fixes into the PR they belong to or the next real one. Ship small only for an urgent break on main.
 - Title: keep the type prefix, then plain English for what the user can now do (`feat(app): Projects now show their seats in the sidebar`, `fix(runtime): Answered questions now resume blocked work`). No ticket jargon or internal names after the colon.
 - Description: written for Tayo, not another engineer. Every PR shows what it built: a screenshot if visible, otherwise a clear list of what was added and the command or test that demonstrates it (see the PR template).
@@ -79,7 +81,7 @@ UI quality, kept light (no extra gates, tests or lints):
 - Use the tokens in `crates/app/src/theme.rs` (colors, type sizes, spacing, radii) instead of raw numbers or colors. If one is missing, add it there.
 - Before building a row, list, sidebar, form or any widget, look through the ten references in `~/.openrig/workspace/reference` (its README says what each is good for) and start from the closest. MIT and Apache ones (zeron, gpui-component, runner, arbor, tty7, zedis, hummingbird) may be adapted. GPL ones (zed, waku, sonora) are learn only. Say in the PR what you started from. Hand-roll only with a reason.
 - Every interactive row and button has hover (spanning the full row), selected, pressed and focus states, short transitions, a tooltip on icon-only buttons, and a keyboard path. Put new state styling in `theme.rs` so every screen gets it.
-- For a new screen, the designer first posts one annotated reference crop to build to. The designer clicks through the key flow once per slice acceptance, by mouse and keyboard, not per PR.
+- For a new screen, the designer first posts one annotated reference crop to build to. Agree before building, review the same build. For UI work, the builder, designer and reviewer agree up front on what good looks like, including the awkward states, so review at the end confirms and does not discover. Share an early screenshot while building so problems surface before the PR is ready. Review and QA the builder’s published build and screenshots, and rebuild only if the code changed since. Docs-only changes need no visual re-review. The designer clicks through the key flow once per slice acceptance, by mouse and keyboard, not per PR.
 
 Polish bar for every UI PR. Before opening it, look at your own screenshots as the harshest critic would and fix what you find. The designer grades the same bar.
 

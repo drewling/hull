@@ -5,6 +5,7 @@ use gpui::{
 use gpui_component::{
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
+    kbd::Kbd,
     switch::Switch,
     tooltip::Tooltip,
 };
@@ -12,8 +13,8 @@ use gpui_component::{
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
     theme::{
-        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, LABEL_SIZE, META_SIZE, PAGE_TITLE_SIZE,
-        SHORTCUT_ROW_HEIGHT, Theme, spacing,
+        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT_SM, META_SIZE, PAGE_TITLE_LINE,
+        PAGE_TITLE_SIZE, SHORTCUT_ROW_HEIGHT, TITLE_SIZE, Theme, spacing,
     },
 };
 use std::process::Command;
@@ -520,7 +521,7 @@ impl Render for ShortcutsView {
                             .tab_stop(true)
                             .flex()
                             .flex_col()
-                            .gap(px(spacing::MD))
+                            .gap(px(spacing::LG))
                             .children(groups),
                     )
                     .when(keymap.customized(), |page| {
@@ -615,6 +616,11 @@ fn render_shortcut_groups(
             Some(ShortcutEdit::Conflict { display, .. }) => display.clone(),
             _ => current_display.clone(),
         };
+        let chord = match &edit {
+            Some(ShortcutEdit::Conflict { chord, .. }) => Some(chord.as_str()),
+            _ => keymap.chord(binding.id),
+        };
+        let keystroke = chord.and_then(|chord| Keystroke::parse(chord).ok());
         let matching_conflict = conflicts
             .iter()
             .find(|(first, second)| *first == binding.id || *second == binding.id)
@@ -635,11 +641,13 @@ fn render_shortcut_groups(
         {
             continue;
         }
+        let separator_before = !rows.is_empty();
         rows.push(
             render_row(
                 ShortcutRow {
                     binding,
                     display,
+                    keystroke,
                     conflict: matching_conflict,
                     edit,
                     selected: view.selected == Some(binding.id),
@@ -649,6 +657,7 @@ fn render_shortcut_groups(
                         .as_ref()
                         .filter(|(notice_id, _)| *notice_id == binding.id)
                         .map(|(_, notice)| notice.as_str()),
+                    separator_before,
                 },
                 keymap,
                 theme,
@@ -675,35 +684,55 @@ fn render_shortcut_header(
 ) -> impl IntoElement {
     div()
         .flex()
-        .items_start()
-        .justify_between()
-        .gap(px(spacing::MD))
+        .flex_col()
+        .gap(px(spacing::LG))
+        .child(
+            div()
+                .text_size(px(PAGE_TITLE_SIZE))
+                .line_height(px(PAGE_TITLE_LINE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.text)
+                .child("Settings"),
+        )
         .child(
             div()
                 .flex()
-                .flex_col()
-                .gap(px(spacing::ICON_GAP))
+                .items_start()
+                .justify_between()
+                .gap(px(spacing::MD))
                 .child(
                     div()
-                        .text_size(px(PAGE_TITLE_SIZE))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .child("Shortcuts"),
+                        .flex()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex_col()
+                        .gap(px(spacing::XXS))
+                        .child(
+                            div()
+                                .text_size(px(TITLE_SIZE))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(theme.text)
+                                .child("Shortcuts"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(BODY_SIZE))
+                                .text_color(theme.text_muted)
+                                .child("Select a shortcut, then press the new keys."),
+                        ),
                 )
-                .child(
-                    div()
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Click a shortcut, then press the new keys."),
-                ),
+                .when(show_open_file, |header| {
+                    header.child(open_keymap_file_button(cx, "open-keymap-file"))
+                }),
         )
-        .when(show_open_file, |header| {
-            header.child(
-                Button::new("open-keymap-file")
-                    .label("Open keymap file")
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| this.reveal_keymap_file(cx))),
-            )
-        })
+}
+
+fn open_keymap_file_button(cx: &mut Context<ShortcutsView>, id: &'static str) -> impl IntoElement {
+    Button::new(id)
+        .label("Open keymap file")
+        .ghost()
+        .flex_shrink_0()
+        .on_click(cx.listener(|this, _, _, cx| this.reveal_keymap_file(cx)))
 }
 
 fn render_keymap_file_error(
@@ -723,12 +752,7 @@ fn render_keymap_file_error(
         .child(format!(
             "Your keymap file has an error on line {line}. Hull is using the default shortcuts."
         ))
-        .child(
-            Button::new("open-keymap-file-error")
-                .label("Open keymap file")
-                .ghost()
-                .on_click(cx.listener(|this, _, _, cx| this.reveal_keymap_file(cx))),
-        )
+        .child(open_keymap_file_button(cx, "open-keymap-file-error"))
 }
 
 fn render_shortcut_filter(
@@ -826,12 +850,12 @@ fn render_group(title: &str, rows: Vec<gpui::AnyElement>, theme: &Theme) -> gpui
     div()
         .flex()
         .flex_col()
-        .gap(px(spacing::MD))
+        .gap(px(spacing::XS))
         .child(
             div()
-                .text_size(px(LABEL_SIZE))
+                .text_size(px(META_SIZE))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(theme.text)
+                .text_color(theme.text_muted)
                 .child(title.to_owned()),
         )
         .child(div().border_1().border_color(theme.border).children(rows))
@@ -840,11 +864,13 @@ fn render_group(title: &str, rows: Vec<gpui::AnyElement>, theme: &Theme) -> gpui
 struct ShortcutRow<'a> {
     binding: &'static ActionBinding,
     display: String,
+    keystroke: Option<Keystroke>,
     conflict: Option<(ActionId, ActionId)>,
     edit: Option<ShortcutEdit>,
     selected: bool,
     undo: bool,
     notice: Option<&'a str>,
+    separator_before: bool,
 }
 
 fn render_row(
@@ -859,11 +885,13 @@ fn render_row(
     let ShortcutRow {
         binding,
         display,
+        keystroke,
         conflict,
         edit,
         selected,
         undo,
         notice,
+        separator_before,
     } = row;
     let id = binding.id;
     let customized = state.is_customized(id);
@@ -880,8 +908,8 @@ fn render_row(
             .flex()
             .items_center()
             .gap(px(spacing::SM))
-            .border_b_1()
             .border_color(theme.border)
+            .when(separator_before, gpui::Styled::border_t_1)
             .when(selected, |style| style.bg(theme.selected))
             .on_click({
                 let weak = (*weak).clone();
@@ -899,7 +927,42 @@ fn render_row(
     } else {
         row
     };
-    let left = div()
+    let left = render_row_description(binding, id, conflict, pending_conflict, notice, theme);
+    let result = row.child(left);
+    let action_row = ShortcutRow {
+        binding,
+        display,
+        keystroke,
+        conflict,
+        edit,
+        selected,
+        undo,
+        notice,
+        separator_before,
+    };
+    render_row_actions(
+        result,
+        &action_row,
+        customized,
+        theme,
+        weak,
+        &ConflictFocus {
+            window,
+            swap: swap_focus,
+            cancel: cancel_focus,
+        },
+    )
+}
+
+fn render_row_description(
+    binding: &'static ActionBinding,
+    id: ActionId,
+    conflict: Option<(ActionId, ActionId)>,
+    pending_conflict: Option<ActionId>,
+    notice: Option<&str>,
+    theme: &Theme,
+) -> gpui::Div {
+    div()
         .flex_1()
         .flex()
         .flex_col()
@@ -933,28 +996,7 @@ fn render_row(
                     .text_color(theme.status_error)
                     .child(notice.to_owned()),
             )
-        });
-    let result = row.child(left);
-    render_row_actions(
-        result,
-        ShortcutRow {
-            binding,
-            display,
-            conflict,
-            edit,
-            selected,
-            undo,
-            notice,
-        },
-        customized,
-        theme,
-        weak,
-        &ConflictFocus {
-            window,
-            swap: swap_focus,
-            cancel: cancel_focus,
-        },
-    )
+        })
 }
 
 fn render_conflict_hint(theme: &Theme) -> gpui::Div {
@@ -972,7 +1014,7 @@ struct ConflictFocus<'a> {
 
 fn render_row_actions(
     mut result: gpui::Stateful<gpui::Div>,
-    row: ShortcutRow<'_>,
+    row: &ShortcutRow<'_>,
     customized: bool,
     theme: &Theme,
     weak: &gpui::WeakEntity<ShortcutsView>,
@@ -1002,7 +1044,8 @@ fn render_row_actions(
     }
     result = result.child(render_shortcut_chip(
         row.binding,
-        row.display,
+        &row.display,
+        row.keystroke.as_ref(),
         recording,
         theme,
         weak,
@@ -1086,17 +1129,14 @@ fn render_conflict_detail(
 
 fn render_shortcut_chip(
     binding: &ActionBinding,
-    display: String,
+    display: &str,
+    keystroke: Option<&Keystroke>,
     recording: bool,
     theme: &Theme,
     weak: &gpui::WeakEntity<ShortcutsView>,
 ) -> impl IntoElement {
     let id = binding.id;
-    let label = if recording {
-        "Type shortcut".to_owned()
-    } else {
-        display
-    };
+    let label = recording.then_some("Type shortcut");
     let click = {
         let weak = (*weak).clone();
         move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut gpui::App| {
@@ -1104,7 +1144,25 @@ fn render_shortcut_chip(
         }
     };
     let button = Button::new(format!("shortcut-chip-{}", binding.id.key()))
-        .label(label)
+        .min_w(px(CONTROL_HEIGHT_SM))
+        .when_some(label, Button::label)
+        .when_some(keystroke.filter(|_| !recording), |button, stroke| {
+            button.child(Kbd::new(stroke.clone()))
+        })
+        .when(keystroke.is_none() && !recording, |button| {
+            button.label(display.to_owned())
+        })
+        .accessibility_label(if recording {
+            format!("Recording shortcut for {}", binding.label)
+        } else if let Some(stroke) = keystroke.as_ref() {
+            format!(
+                "Change shortcut for {}: {}",
+                binding.label,
+                spoken_keystroke_label(stroke)
+            )
+        } else {
+            format!("Change shortcut for {}: {display}", binding.label)
+        })
         .tooltip(format!("Change shortcut for {}", binding.label));
     let button = if recording {
         button.primary().on_click(click)
@@ -1126,4 +1184,77 @@ fn render_shortcut_chip(
                     .child("Press Escape to cancel. Backspace or Delete clears."),
             )
         })
+}
+
+fn spoken_keystroke_label(stroke: &Keystroke) -> String {
+    let modifiers = stroke.modifiers;
+    let mut parts = Vec::with_capacity(6);
+    if modifiers.control {
+        parts.push("Control".to_owned());
+    }
+    if modifiers.alt {
+        parts.push(if cfg!(target_os = "macos") {
+            "Option".to_owned()
+        } else {
+            "Alt".to_owned()
+        });
+    }
+    if modifiers.shift {
+        parts.push("Shift".to_owned());
+    }
+    if modifiers.platform {
+        parts.push(if cfg!(target_os = "macos") {
+            "Command".to_owned()
+        } else if cfg!(target_os = "windows") {
+            "Windows".to_owned()
+        } else {
+            "Super".to_owned()
+        });
+    }
+    if modifiers.function {
+        parts.push("Fn".to_owned());
+    }
+
+    let key = match stroke.key.as_str() {
+        "backspace" | "delete" => "Delete".to_owned(),
+        "enter" => "Return".to_owned(),
+        "escape" => "Escape".to_owned(),
+        "space" => "Space".to_owned(),
+        "tab" => "Tab".to_owned(),
+        "left" => "Left Arrow".to_owned(),
+        "right" => "Right Arrow".to_owned(),
+        "up" => "Up Arrow".to_owned(),
+        "down" => "Down Arrow".to_owned(),
+        "pageup" => "Page Up".to_owned(),
+        "pagedown" => "Page Down".to_owned(),
+        key if key.len() == 1 => key.to_uppercase(),
+        key => {
+            let mut chars = key.chars();
+            chars.next().map_or_else(
+                || key.to_owned(),
+                |first| format!("{}{}", first.to_uppercase(), chars.as_str()),
+            )
+        }
+    };
+    parts.push(key);
+    parts.join(" ")
+}
+
+#[cfg(test)]
+mod accessibility_tests {
+    use super::*;
+
+    #[test]
+    fn shortcut_accessibility_label_spells_modifier_glyphs_as_words() {
+        let stroke = Keystroke::parse("cmd-alt-shift-enter").expect("valid shortcut");
+        let spoken = spoken_keystroke_label(&stroke);
+
+        if cfg!(target_os = "macos") {
+            assert_eq!(spoken, "Option Shift Command Return");
+        } else if cfg!(target_os = "windows") {
+            assert_eq!(spoken, "Alt Shift Windows Return");
+        } else {
+            assert_eq!(spoken, "Alt Shift Super Return");
+        }
+    }
 }

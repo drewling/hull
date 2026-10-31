@@ -2,30 +2,24 @@
 //! its uncertainty, choice count, actions menu, evidence expansion and an
 //! inline correction form.
 
-use std::fmt::Write as _;
-
-use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, SharedString, Window, div, prelude::*, px,
-};
+use gpui::{AnyElement, Context, IntoElement, SharedString, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Input;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::{Disableable, IconName, Sizable, h_flex};
 use hull_core::{
-    BeliefUncertainty, ConditionalBelief, EvidenceEpisode, EvidenceEpisodeId, EvidenceTrust,
-    ModelDimension, UserModelRevision,
+    ConditionalBelief, EvidenceEpisode, EvidenceEpisodeId, EvidenceTrust, ModelDimension,
+    UserModelRevision,
 };
 
 use super::UserModelView;
 use super::interaction::{
     BeliefRowId, belief_element_id, choice_count_label, correction_form_belongs_to_belief,
-    dimension_name, primary_evidence_for_row, toggle_belief_evidence_visibility,
+    dimension_name, primary_evidence_for_row,
 };
+use crate::hull_row::keyboard_focus_ring;
 use crate::shell::runtime_data::user_model::UserModelBundle;
-use crate::theme::{
-    BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, SURFACE_RADIUS, Theme,
-    spacing,
-};
+use crate::theme::{BODY_SIZE, META_SIZE, SURFACE_RADIUS, Theme, spacing};
 
 /// Dimensions in the order the page lists them.
 pub(super) const DIMENSIONS: [ModelDimension; 5] = [
@@ -36,14 +30,8 @@ pub(super) const DIMENSIONS: [ModelDimension; 5] = [
     ModelDimension::Communication,
 ];
 
-/// Evidence lines shown before "Show all".
-const EVIDENCE_PREVIEW: usize = 3;
-
-/// One evidence line under an expanded belief.
-struct EvidenceLine {
-    inferred: bool,
-    primary: String,
-    secondary: String,
+pub(super) fn confidence_note() -> &'static str {
+    "Confidence is not yet checked."
 }
 
 pub(super) fn trust_label(trust: EvidenceTrust) -> &'static str {
@@ -55,39 +43,6 @@ pub(super) fn trust_label(trust: EvidenceTrust) -> &'static str {
     }
 }
 
-/// Loaded episodes for `ids`, the user's own words before Hull's inferences.
-fn evidence_lines(
-    episodes: &[EvidenceEpisode],
-    ids: &[EvidenceEpisodeId],
-    against: bool,
-) -> Vec<EvidenceLine> {
-    let mut matching = episodes
-        .iter()
-        .filter(|episode| ids.contains(&episode.id()))
-        .collect::<Vec<_>>();
-    matching.sort_by_key(|episode| matches!(episode.trust(), EvidenceTrust::AgentInference));
-    matching
-        .into_iter()
-        .map(|episode| {
-            let direction = if against { "Against · " } else { "" };
-            let mut secondary = episode.situation().to_owned();
-            if let Some(rationale) = episode.rationale() {
-                let _ = write!(secondary, " · Why: {rationale}");
-            }
-            EvidenceLine {
-                inferred: matches!(episode.trust(), EvidenceTrust::AgentInference),
-                primary: format!(
-                    "{direction}{} · {}: {}",
-                    trust_label(episode.trust()),
-                    crate::format::local_month_day(episode.recorded_at()),
-                    episode.selection_or_correction()
-                ),
-                secondary,
-            }
-        })
-        .collect()
-}
-
 impl UserModelView {
     pub(super) fn render_belief_list(
         &self,
@@ -97,26 +52,6 @@ impl UserModelView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let first_belief_id = DIMENSIONS
-            .into_iter()
-            .flat_map(|dimension| {
-                revision
-                    .beliefs()
-                    .iter()
-                    .filter(move |belief| belief.dimension() == dimension)
-            })
-            .next()
-            .map(BeliefRowId::from_belief);
-        let focused_dimension = self
-            .list_focus
-            .is_focused(window)
-            .then(|| {
-                self.selected_belief
-                    .as_ref()
-                    .or(first_belief_id.as_ref())
-                    .map(|id| id.dimension)
-            })
-            .flatten();
         let mut list = div()
             .w_full()
             .flex()
@@ -130,6 +65,7 @@ impl UserModelView {
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 this.handle_belief_key(event, window, cx);
             }));
+        let has_beliefs = !revision.beliefs().is_empty();
         for dimension in DIMENSIONS {
             let beliefs = revision
                 .beliefs()
@@ -141,11 +77,7 @@ impl UserModelView {
                 .flex()
                 .flex_col()
                 .border_1()
-                .border_color(if focused_dimension == Some(dimension) {
-                    theme.focus
-                } else {
-                    theme.border
-                })
+                .border_color(theme.border)
                 .rounded(px(SURFACE_RADIUS))
                 .overflow_hidden();
             if beliefs.is_empty() {
@@ -161,22 +93,25 @@ impl UserModelView {
                 );
             }
             for (index, belief) in beliefs.into_iter().enumerate() {
-                rows = rows.child(self.render_belief_row(bundle, belief, index, theme, cx));
+                rows = rows.child(self.render_belief_row(bundle, belief, index, theme, window, cx));
             }
-            list = list.child(
+            let section = div().w_full().flex().flex_col().gap(px(spacing::XS)).child(
                 div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XS))
-                    .child(
-                        div()
-                            .text_size(px(LABEL_SIZE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(dimension_name(dimension)),
-                    )
-                    .child(rows),
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(dimension_name(dimension)),
             );
+            let section = if dimension == ModelDimension::Priorities && has_beliefs {
+                section.child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(confidence_note()),
+                )
+            } else {
+                section
+            };
+            list = list.child(section.child(rows));
         }
         list.into_any_element()
     }
@@ -187,70 +122,68 @@ impl UserModelView {
         belief: &ConditionalBelief,
         index: usize,
         theme: &Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let row_id = BeliefRowId::from_belief(belief);
         let choices = belief.supporting().len() + belief.counterexamples().len();
         let selected = self.selected_belief.as_ref() == Some(&row_id);
-        let uncertainty = match belief.uncertainty() {
-            BeliefUncertainty::Supported => "Supported",
-            BeliefUncertainty::Tentative => "Tentative",
-        };
-        let mut row = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XS))
-            .p(px(spacing::SM))
-            .when(index > 0, |this| {
-                this.border_t_1().border_color(theme.border)
-            })
-            .hover(|style| style.bg(theme.hover))
-            .when(selected, |this| this.bg(theme.hover))
-            .child(
-                h_flex()
+        let focused = selected && self.list_focus.is_focused(window);
+        let mut row = theme
+            .list_row(
+                div()
+                    .id(belief_element_id("belief-row", row_id.dimension, index))
                     .w_full()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(spacing::SM))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(spacing::XS))
-                            .child(
-                                div()
-                                    .text_size(px(BODY_SIZE))
-                                    .child(belief.belief().to_owned()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(META_SIZE))
-                                    .text_color(theme.text_muted)
-                                    .child(belief.condition().to_owned()),
-                            ),
-                    )
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS))
+                    .p(px(spacing::SM))
+                    .when(index > 0, |this| {
+                        this.border_t_1().border_color(theme.border)
+                    })
                     .child(
                         h_flex()
+                            .w_full()
                             .items_center()
-                            .gap(px(spacing::XS))
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
+                            .justify_between()
+                            .gap(px(spacing::SM))
                             .child(
                                 div()
-                                    .px(px(spacing::XS))
-                                    .py(px(spacing::XXXS))
-                                    .rounded(px(CONTROL_RADIUS))
-                                    .bg(theme.surface)
-                                    .child(uncertainty),
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(spacing::XS))
+                                    .child(
+                                        div()
+                                            .text_size(px(BODY_SIZE))
+                                            .child(belief.belief().to_owned()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(META_SIZE))
+                                            .text_color(theme.text_muted)
+                                            .child(belief.condition().to_owned()),
+                                    ),
                             )
-                            .child(choice_count_label(choices))
-                            .child(self.render_belief_menu(bundle, belief, &row_id, index, cx)),
-                    ),
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap(px(spacing::XS))
+                                    .text_size(px(META_SIZE))
+                                    .text_color(theme.text_muted)
+                                    .child(choice_count_label(choices))
+                                    .child(
+                                        self.render_belief_menu(bundle, belief, &row_id, index, cx),
+                                    ),
+                            ),
+                    )
+                    .child(self.render_belief_evidence(bundle, belief, &row_id, index, theme, cx)),
+                selected,
             )
-            .child(self.render_belief_evidence(bundle, belief, &row_id, index, theme, cx));
+            .when(focused, |this| {
+                this.shadow(vec![keyboard_focus_ring(theme)])
+            });
         if let Some(episode) = row_id
             .primary_evidence()
             .filter(|_| correction_form_belongs_to_belief(self.correcting.as_ref(), &row_id))
@@ -362,105 +295,6 @@ impl UserModelView {
                     .on_click(forget),
             )
         })
-    }
-
-    fn render_belief_evidence(
-        &self,
-        bundle: &UserModelBundle,
-        belief: &ConditionalBelief,
-        row_id: &BeliefRowId,
-        index: usize,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let dimension = belief.dimension();
-        let container = div().id(belief_element_id("belief-expansion", dimension, index));
-        if self.expanded_belief.as_ref() != Some(row_id) {
-            return container;
-        }
-        let episodes = &bundle.evidence.episodes;
-        let mut lines = evidence_lines(episodes, belief.supporting(), false);
-        lines.extend(evidence_lines(episodes, belief.counterexamples(), true));
-        if lines.is_empty() {
-            return container.child(
-                div()
-                    .pl(px(spacing::LG))
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("The referenced choices are outside the loaded evidence page."),
-            );
-        }
-        let total = lines.len();
-        let show_all = self.show_all_evidence.as_ref() == Some(row_id);
-        let visible = if show_all {
-            total
-        } else {
-            total.min(EVIDENCE_PREVIEW)
-        };
-        let mut expansion = container
-            .pl(px(spacing::SM))
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XS));
-        for line in lines.into_iter().take(visible) {
-            expansion = expansion.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XXXS))
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text)
-                            .truncate()
-                            .child(line.primary),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(if line.inferred {
-                                theme.text_faint
-                            } else {
-                                theme.text_muted
-                            })
-                            .truncate()
-                            .child(line.secondary),
-                    ),
-            );
-        }
-        if total > EVIDENCE_PREVIEW {
-            let weak = cx.entity().downgrade();
-            let row_id = row_id.clone();
-            let label = if show_all {
-                "Show fewer".to_owned()
-            } else {
-                format!("Show all {total}")
-            };
-            expansion = expansion.child(
-                h_flex().w_full().justify_start().child(
-                    Button::new(belief_element_id("belief-show-all", dimension, index))
-                        .label(label.clone())
-                        .accessibility_label(label)
-                        .toggled(show_all)
-                        .tab_stop(true)
-                        .small()
-                        .ghost()
-                        .focus_visible(|style| style.border_2().border_color(theme.focus))
-                        .h(px(CONTROL_HEIGHT_SM))
-                        .px(px(spacing::SM))
-                        .on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, |view, cx| {
-                                view.show_all_evidence = toggle_belief_evidence_visibility(
-                                    view.show_all_evidence.as_ref(),
-                                    &row_id,
-                                );
-                                cx.notify();
-                            });
-                        }),
-                ),
-            );
-        }
-        expansion
     }
 
     /// The inline correction form, shared by belief rows and evidence rows.

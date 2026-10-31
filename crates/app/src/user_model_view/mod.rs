@@ -31,9 +31,10 @@ use interaction::{
     BeliefEscapeTarget, BeliefRowId, CorrectionKeyAction, CorrectionTarget,
     ForgetConfirmationKeyAction, UpdateKeyAction, UpdateReadiness, UserModelActivity,
     UserModelTabStop, belief_escape_target, correction_key_action, correction_key_chord,
-    forget_confirmation_key_action, move_belief_selection, next_user_model_tab_stop,
-    schedule_list_focus_restore, selected_belief_action, selected_belief_source,
-    toggle_selected_belief_expansion, update_disabled_reason, update_key_action,
+    forget_confirmation_key_action, model_controls_enabled, model_update_state_reason,
+    move_belief_selection, next_user_model_tab_stop, schedule_list_focus_restore,
+    selected_belief_action, selected_belief_source, toggle_selected_belief_expansion,
+    update_disabled_reason, update_key_action,
 };
 
 /// Lets native captures show the failed Update now notice without dispatching a provider request.
@@ -177,6 +178,16 @@ impl UserModelView {
         self.scope_focus.focus(window, cx);
     }
 
+    #[cfg(test)]
+    pub(crate) fn scope_focus_handle_for_test(&self) -> FocusHandle {
+        self.scope_focus.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn update_and_import_focus_handles_for_test(&self) -> (FocusHandle, FocusHandle) {
+        (self.update_focus.clone(), self.import_focus.clone())
+    }
+
     /// Whether `render_body` draws the belief list, the only body tab stop
     /// this view routes to itself.
     fn shows_belief_list(&self) -> bool {
@@ -185,8 +196,29 @@ impl UserModelView {
             .is_some_and(|bundle| bundle.snapshot.active_revision.is_some())
     }
 
+    fn shows_import_panel(&self) -> bool {
+        self.bundle
+            .as_ref()
+            .is_some_and(|bundle| bundle.snapshot.active_revision.is_some())
+            || self.import_panel.preview.is_some()
+            || self.import_panel.loading
+            || self.import_panel.error.is_some()
+    }
+
+    fn shows_empty_import_action(&self) -> bool {
+        self.bundle
+            .as_ref()
+            .is_some_and(|bundle| bundle.snapshot.active_revision.is_none())
+            && !self.shows_import_panel()
+    }
+
+    fn has_import_tab_stop(&self) -> bool {
+        (self.shows_import_panel() || self.shows_empty_import_action())
+            && !self.import_action_disabled()
+    }
+
     pub(crate) fn focus_tab_stop(
-        &self,
+        &mut self,
         backwards: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -215,15 +247,47 @@ impl UserModelView {
         let Some(next) = next_user_model_tab_stop(current, backwards) else {
             return false;
         };
-        if current == UserModelTabStop::Import && !backwards {
+        if self.failed
+            && self.shows_empty_import_action()
+            && ((current == UserModelTabStop::Update && !backwards)
+                || (current == UserModelTabStop::Import && backwards))
+        {
+            // The retained empty bundle draws Retry before its empty-state
+            // Import action. Let native traversal visit Retry in both directions.
+            return false;
+        }
+        if self.failed && current == UserModelTabStop::Beliefs && backwards {
+            // Retry is rendered immediately before the belief list on failed
+            // reloads. Let native reverse traversal visit it before any
+            // control higher in the Learned view.
+            return false;
+        }
+        // Loading and initial failure states do not draw an Import control.
+        // Let native Tab reach their visible recovery control, or leave this
+        // page when there is no body control, instead of focusing a hidden
+        // handle.
+        if next == UserModelTabStop::Import && !self.has_import_tab_stop() {
+            return false;
+        }
+        // Without a belief list the body shows its own control instead
+        // (Retry or Import). Move to the next stop actually drawn so
+        // focus never lands on a list that is not on screen.
+        if next == UserModelTabStop::Beliefs && !self.shows_belief_list() {
             window.focus_next(cx);
             cx.notify();
             return true;
         }
-        // Without a belief list the body shows its own control instead
-        // (Retry or Go to Inbox). Move to the next stop actually drawn so
-        // focus never lands on a list that is not on screen.
-        if next == UserModelTabStop::Beliefs && !self.shows_belief_list() {
+        if next == UserModelTabStop::Beliefs {
+            let rows = self.belief_rows();
+            if !self
+                .selected_belief
+                .as_ref()
+                .is_some_and(|selected| rows.contains(selected))
+            {
+                self.selected_belief = rows.first().cloned();
+            }
+        }
+        if current == UserModelTabStop::Import && !backwards {
             window.focus_next(cx);
             cx.notify();
             return true;
@@ -296,7 +360,12 @@ impl UserModelView {
         let Some(bundle) = &self.bundle else {
             return;
         };
-        if self.activity.is_busy() {
+        if !model_controls_enabled(
+            self.bundle.is_some(),
+            self.loading,
+            self.failed,
+            self.activity,
+        ) {
             return;
         }
         self.import_panel = ImportPanelState::default();
@@ -333,7 +402,13 @@ impl UserModelView {
     }
 
     fn can_update_user_model(&self) -> bool {
-        if self.activity.is_busy() || !matches!(self.scope, ModelScope::Project(_)) {
+        if !model_controls_enabled(
+            self.bundle.is_some(),
+            self.loading,
+            self.failed,
+            self.activity,
+        ) || !matches!(self.scope, ModelScope::Project(_))
+        {
             return false;
         }
         let Some(snapshot) = self.bundle.as_ref().map(|bundle| &bundle.snapshot) else {
@@ -352,6 +427,11 @@ impl UserModelView {
     }
 
     fn update_reason(&self) -> Option<&'static str> {
+        if let Some(reason) =
+            model_update_state_reason(self.bundle.is_some(), self.loading, self.failed)
+        {
+            return Some(reason);
+        }
         let has_route = user_model_update_error_capture_fixture()
             || self
                 .data
