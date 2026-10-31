@@ -1,4 +1,4 @@
-use super::{ReadAdmission, RuntimeProjectData};
+use super::{ReadAdmission, RuntimeHostData};
 use hull_runtime::{ProjectFolderImport, ProjectFolderImportError};
 use std::path::PathBuf;
 
@@ -11,7 +11,7 @@ pub(crate) enum PortableProjectFolderOutcome {
     Unavailable,
 }
 
-impl RuntimeProjectData {
+impl RuntimeHostData {
     pub(crate) async fn import_project_folder(
         &self,
         root: PathBuf,
@@ -50,6 +50,7 @@ fn map_import_error(error: &ProjectFolderImportError) -> PortableProjectFolderOu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shell::runtime_data::RuntimeProjectData;
     use hull_core::{ProjectId, SeatId};
 
     #[test]

@@ -1,14 +1,18 @@
-use std::ops::Range;
 use std::time::{Duration, Instant};
+use std::{ops::Range, rc::Rc};
 
-use gpui::{AppContext, Context, div, prelude::*, px};
-use gpui_component::{Disableable, IconName, Sizable, button::Button};
+use gpui::{AppContext, Context, Window, div, prelude::*};
 use hull_core::{
     DraftRevision, VoiceCancellation, VoiceSessionId, VoiceTarget, VoiceTargetId, VoiceUpdate,
 };
 
 use super::DecisionsView;
-use crate::theme::{META_SIZE, Theme, spacing};
+use crate::{
+    composer_pill::Listener,
+    keymap::{ActionId, KeymapState},
+    theme::Theme,
+    voice_controls::{VoiceControlHandlers, VoiceControlState, render_voice_controls},
+};
 
 const MAX_RECORDING: Duration = Duration::from_secs(30);
 const MONITOR_INTERVAL: Duration = Duration::from_millis(250);
@@ -35,6 +39,9 @@ pub(super) struct InboxVoice {
     pub(super) target_id: VoiceTargetId,
     pub(super) revision: DraftRevision,
     context: Option<VoiceContext>,
+    pub(super) dictate_pending: bool,
+    pub(super) dictate_hold_active: bool,
+    pub(super) dictate_generation: u64,
 }
 
 impl Default for InboxVoice {
@@ -44,6 +51,9 @@ impl Default for InboxVoice {
             target_id: VoiceTargetId::new(),
             revision: DraftRevision::new(0),
             context: None,
+            dictate_pending: false,
+            dictate_hold_active: false,
+            dictate_generation: 0,
         }
     }
 }
@@ -58,87 +68,212 @@ pub(super) struct VoiceContext {
 }
 
 impl DecisionsView {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn release_hold_to_talk(&mut self, cx: &mut Context<Self>) {
+        self.inbox_voice.dictate_pending = false;
+        self.inbox_voice.dictate_generation = self.inbox_voice.dictate_generation.wrapping_add(1);
+        if self.inbox_voice.dictate_hold_active {
+            self.inbox_voice.dictate_hold_active = false;
+            self.toggle_answer_recording(cx);
+        }
+    }
+
+    pub(super) fn handle_dictate_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let matches = cx
+            .try_global::<KeymapState>()
+            .is_some_and(|state| crate::keymap::matches_state(event, ActionId::Dictate, state));
+        if !matches {
+            return false;
+        }
+        if event.is_held {
+            window.prevent_default();
+            return true;
+        }
+        let enabled = cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .is_none_or(|preferences| preferences.hold_to_talk);
+        if enabled {
+            self.inbox_voice.dictate_pending = true;
+            self.inbox_voice.dictate_generation =
+                self.inbox_voice.dictate_generation.wrapping_add(1);
+            let generation = self.inbox_voice.dictate_generation;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    let voice = &mut this.inbox_voice;
+                    if voice.dictate_pending && voice.dictate_generation == generation {
+                        voice.dictate_pending = false;
+                        voice.dictate_hold_active = true;
+                        this.record_answer(cx);
+                    }
+                });
+            })
+            .detach();
+        } else {
+            self.toggle_answer_recording(cx);
+        }
+        window.prevent_default();
+        true
+    }
+
+    pub(crate) fn handle_dictate_key_up(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        if !matches!(
+            key.to_ascii_lowercase().as_str(),
+            "d" | "shift" | "cmd" | "meta" | "super"
+        ) {
+            return false;
+        }
+        if self.inbox_voice.dictate_pending {
+            self.inbox_voice.dictate_pending = false;
+            self.inbox_voice.dictate_generation =
+                self.inbox_voice.dictate_generation.wrapping_add(1);
+            self.toggle_answer_recording(cx);
+            return true;
+        }
+        if self.inbox_voice.dictate_hold_active {
+            self.inbox_voice.dictate_hold_active = false;
+            self.toggle_answer_recording(cx);
+            return true;
+        }
+        false
+    }
+
+    fn toggle_answer_recording(&mut self, cx: &mut Context<Self>) {
+        match self.inbox_voice.state {
+            VoiceState::Idle | VoiceState::Draft | VoiceState::Failed => self.record_answer(cx),
+            VoiceState::Starting | VoiceState::CancellingStart => self.cancel_answer_recording(cx),
+            VoiceState::Recording { .. } => self.stop_answer_recording(cx),
+            VoiceState::Transcribing { .. } => {}
+        }
+    }
+
+    fn answer_voice_control_status(&self) -> (VoiceControlState, Option<String>) {
+        match self.inbox_voice.state {
+            VoiceState::Idle | VoiceState::Draft => (VoiceControlState::Ready, None),
+            VoiceState::Failed => (VoiceControlState::Failed, None),
+            VoiceState::Starting => (
+                VoiceControlState::Starting,
+                Some("Preparing microphone…".to_owned()),
+            ),
+            VoiceState::CancellingStart => (
+                VoiceControlState::Cancelling,
+                Some(crate::voice_controls::VOICE_CANCELING_STATUS.to_owned()),
+            ),
+            VoiceState::Recording { started, .. } => {
+                let seconds = started.elapsed().as_secs().min(MAX_RECORDING.as_secs());
+                let status = if self.inbox_voice.dictate_hold_active {
+                    let remaining = MAX_RECORDING.as_secs().saturating_sub(seconds);
+                    if remaining <= 5 {
+                        format!("Listening. {remaining}s left")
+                    } else {
+                        "Listening. Release to insert.".to_owned()
+                    }
+                } else {
+                    "Listening. Click to stop.".to_owned()
+                };
+                (VoiceControlState::Recording, Some(status))
+            }
+            VoiceState::Transcribing { .. } => (
+                VoiceControlState::Transcribing,
+                Some("Transcribing…".to_owned()),
+            ),
+        }
+    }
+
     pub(super) fn render_answer_voice_controls(
         &self,
+        window: &Window,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let can_record = self.state.can_answer() && self.editor_decision == self.state.selected;
-        let mut controls = div().w_full().flex().items_center().gap(px(spacing::SM));
-        match self.inbox_voice.state {
-            VoiceState::Idle | VoiceState::Draft | VoiceState::Failed => {
-                controls = controls.child(
-                    Button::new("inbox-voice-record")
-                        .icon(IconName::Mic)
-                        .label(if matches!(self.inbox_voice.state, VoiceState::Failed) {
-                            "Try again"
-                        } else {
-                            "Record"
-                        })
-                        .small()
-                        .disabled(!can_record)
-                        .on_click(cx.listener(|this, _, _, cx| this.record_answer(cx))),
-                );
-            }
-            VoiceState::Starting => {
-                controls = controls.child(
-                    Button::new("inbox-voice-cancel-start")
-                        .label("Cancel")
-                        .small()
-                        .on_click(cx.listener(|this, _, _, cx| this.cancel_answer_recording(cx))),
-                );
-            }
-            VoiceState::Recording { started, .. } => {
-                let seconds = started.elapsed().as_secs().min(MAX_RECORDING.as_secs());
-                controls = controls
-                    .child(
-                        Button::new("inbox-voice-stop")
-                            .label("Stop and transcribe")
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| this.stop_answer_recording(cx))),
-                    )
-                    .child(
-                        Button::new("inbox-voice-cancel")
-                            .label("Cancel")
-                            .small()
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.cancel_answer_recording(cx)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child(format!("Recording · {seconds:02}s")),
-                    );
-            }
-            VoiceState::CancellingStart => {
-                controls = controls.child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Stopping microphone startup…"),
-                );
-            }
-            VoiceState::Transcribing { .. } => {
-                controls = controls
-                    .child(
-                        Button::new("inbox-voice-cancel-transcription")
-                            .label("Cancel")
-                            .small()
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.cancel_answer_recording(cx)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("Transcribing locally…"),
-                    );
-            }
-        }
-        controls
+        let hold_to_talk_enabled = cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .is_none_or(|preferences| preferences.hold_to_talk);
+        let (state, status) = self.answer_voice_control_status();
+        let hold_press: Option<Listener> = if hold_to_talk_enabled {
+            Some(Rc::new(cx.listener(|this, _, _, cx| {
+                if cx
+                    .try_global::<crate::voice_preferences::VoicePreferences>()
+                    .is_none_or(|preferences| preferences.hold_to_talk)
+                    && !this.inbox_voice.dictate_pending
+                {
+                    this.inbox_voice.dictate_pending = true;
+                    this.inbox_voice.dictate_generation =
+                        this.inbox_voice.dictate_generation.wrapping_add(1);
+                    let generation = this.inbox_voice.dictate_generation;
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(crate::voice_controls::HOLD_TO_TALK_THRESHOLD)
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            if this.inbox_voice.dictate_pending
+                                && this.inbox_voice.dictate_generation == generation
+                            {
+                                this.inbox_voice.dictate_pending = false;
+                                this.inbox_voice.dictate_hold_active = true;
+                                this.record_answer(cx);
+                            }
+                        });
+                    })
+                    .detach();
+                }
+            })))
+        } else {
+            None
+        };
+        let handlers = VoiceControlHandlers {
+            record: Some(Rc::new(
+                cx.listener(|this, _, _, cx| this.record_answer(cx)),
+            )),
+            stop: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.stop_answer_recording(cx);
+            }))),
+            cancel: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                this.cancel_answer_recording(cx);
+            }))),
+            discard: None,
+            hold_press,
+            hold_release: Some(Rc::new(cx.listener(|this, _, _, cx| {
+                if this.inbox_voice.dictate_pending {
+                    this.inbox_voice.dictate_pending = false;
+                    this.inbox_voice.dictate_generation =
+                        this.inbox_voice.dictate_generation.wrapping_add(1);
+                }
+                if this.inbox_voice.dictate_hold_active {
+                    this.inbox_voice.dictate_hold_active = false;
+                    this.toggle_answer_recording(cx);
+                }
+            }))),
+        };
+        let shortcut = cx
+            .try_global::<KeymapState>()
+            .and_then(|keymap| crate::keymap::display_state_chord(ActionId::Dictate, keymap));
+        div().flex().items_center().flex_shrink_0().child(
+            render_voice_controls(&crate::voice_controls::VoiceControlProps {
+                id_prefix: "inbox",
+                state,
+                status,
+                disabled_reason: (!can_record)
+                    .then(|| "Voice input is unavailable for this question".to_owned()),
+                shortcut,
+                handlers: &handlers,
+                record_enabled: can_record,
+                focus_handles: None,
+                action_focus: Some(&self.voice_focus_handle),
+                stop_focus: Some(&self.voice_stop_focus_handle),
+                theme,
+                window: Some(window),
+            })
+            .unwrap_or_else(|| div().into_any_element()),
+        )
     }
 
     pub(super) fn record_answer(&mut self, cx: &mut Context<Self>) {
@@ -263,6 +398,10 @@ impl DecisionsView {
                             _ => return false,
                         };
                         if started.elapsed() >= MAX_RECORDING {
+                            this.notices.confirm_action(
+                                "Stopped at 30 seconds. Dictate again to continue.",
+                                Instant::now(),
+                            );
                             this.stop_answer_recording(app);
                             return false;
                         }
@@ -290,6 +429,7 @@ impl DecisionsView {
         else {
             return;
         };
+        self.inbox_voice.dictate_hold_active = false;
         self.inbox_voice.state = VoiceState::Transcribing { session };
         let data = self.data.clone();
         let window = self.window_handle;
@@ -489,7 +629,7 @@ fn replace_at_selection(
 fn voice_error_message(error: &crate::shell::runtime_data::VoiceTaskError) -> String {
     use crate::shell::runtime_data::VoiceTaskError;
     match error {
-        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelMissing) => "The local voice model is not installed. Install it before recording.".to_owned(),
+        VoiceTaskError::Operation(hull_runtime::VoiceOperationError::ModelMissing) => crate::voice_controls::MODEL_MISSING_MESSAGE.to_owned(),
         VoiceTaskError::Operation(hull_runtime::VoiceOperationError::MicrophoneUnavailable) => "Microphone access or the input device is unavailable. Check system permission and try again.".to_owned(),
         VoiceTaskError::Operation(hull_runtime::VoiceOperationError::Busy) => "Another voice session is already active. Cancel it before recording again.".to_owned(),
         _ => "Voice capture or local transcription failed. Your answer draft is unchanged.".to_owned(),
@@ -503,6 +643,45 @@ mod tests {
         voice_start_attempt_is_current,
     };
     use hull_core::VoiceSessionId;
+
+    impl super::DecisionsView {
+        pub(crate) fn seed_active_voice_for_escape_test(
+            &mut self,
+            project: hull_core::ProjectId,
+            recording: bool,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> hull_core::VoiceCancellation {
+            let cancellation = hull_core::VoiceCancellation::new();
+            self.detail_open = false;
+            self.inbox_voice.context = Some(super::VoiceContext {
+                attempt: hull_core::VoiceTargetId::new(),
+                target: hull_core::VoiceTarget::decision_answer(
+                    project,
+                    None,
+                    None,
+                    self.inbox_voice.target_id,
+                    self.inbox_voice.revision,
+                    hull_core::DecisionId::new(),
+                    hull_core::DecisionRevision::FIRST,
+                ),
+                cancellation: cancellation.clone(),
+                selection: 0..0,
+                previous_text: String::new(),
+            });
+            self.inbox_voice.state = if recording {
+                VoiceState::Recording {
+                    session: VoiceSessionId::new(),
+                    started: std::time::Instant::now(),
+                }
+            } else {
+                VoiceState::Starting
+            };
+            self.focus_handle.focus(window, cx);
+            cx.notify();
+            cancellation
+        }
+    }
 
     #[gpui::test]
     #[allow(

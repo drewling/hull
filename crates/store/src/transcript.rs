@@ -97,29 +97,6 @@ impl Store {
         })
     }
 
-    /// Returns the latest committed transcript sequence for a run.
-    ///
-    /// Returns `None` when the run has no committed transcript messages.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::MalformedRecord`] for a negative sequence or a database error.
-    pub fn latest_transcript_sequence(&self, run: RunId) -> Result<Option<u64>, StoreError> {
-        self.with_connection(|connection| {
-            let latest: Option<i64> = connection.query_row(
-                "SELECT MAX(sequence) FROM transcripts WHERE run_id=?1",
-                [run.to_string()],
-                |row| row.get(0),
-            )?;
-            latest
-                .map(|sequence| {
-                    u64::try_from(sequence)
-                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-                })
-                .transpose()
-        })
-    }
-
     /// Returns committed artifact references in transcript sequence order.
     ///
     /// # Errors

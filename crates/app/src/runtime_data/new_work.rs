@@ -167,6 +167,10 @@ pub(crate) struct NewWorkComposer {
     voice_draft_text: Option<String>,
     #[cfg(target_os = "macos")]
     voice_draft_edited: bool,
+    #[cfg(target_os = "macos")]
+    dictate_key_phase: crate::voice_controls::DictateKeyPhase,
+    #[cfg(target_os = "macos")]
+    dictate_key_generation: u64,
 }
 
 impl NewWorkComposer {
@@ -380,6 +384,7 @@ impl NewWorkComposer {
         Self::build(data, shell, window, cx, false)
     }
 
+    #[allow(clippy::too_many_lines)] // Keeps composer entity, event subscription, and initial state setup together.
     fn build(
         data: RuntimeProjectData,
         shell: gpui::WeakEntity<AppShell>,
@@ -475,6 +480,10 @@ impl NewWorkComposer {
             voice_draft_text: None,
             #[cfg(target_os = "macos")]
             voice_draft_edited: false,
+            #[cfg(target_os = "macos")]
+            dictate_key_phase: crate::voice_controls::DictateKeyPhase::Idle,
+            #[cfg(target_os = "macos")]
+            dictate_key_generation: 0,
         };
         if load_projects {
             composer.select_project(
@@ -538,7 +547,12 @@ impl NewWorkComposer {
 
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(target_os = "macos")]
-        self.invalidate_voice(cx);
+        {
+            self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
+            self.dictate_key_generation = self.dictate_key_generation.wrapping_add(1);
+            self.dictate_key_phase = crate::voice_controls::DictateKeyPhase::Idle;
+            self.invalidate_voice(cx);
+        }
         self.open = false;
         self.status.error = None;
         let _ = self.shell.update(cx, |shell, cx| {
@@ -588,6 +602,10 @@ impl NewWorkComposer {
     }
 
     fn render_handlers(cx: &mut Context<Self>) -> ComposerPillHandlers {
+        #[cfg(target_os = "macos")]
+        let hold_to_talk_enabled = cx
+            .try_global::<crate::voice_preferences::VoicePreferences>()
+            .is_none_or(|preferences| preferences.hold_to_talk);
         ComposerPillHandlers {
             project: Some(Rc::new(
                 cx.listener(|this, _, window, cx| this.next_project(window, cx)),
@@ -646,6 +664,15 @@ impl NewWorkComposer {
             voice_cancel: None,
             #[cfg(not(target_os = "macos"))]
             voice_discard: None,
+            #[cfg(target_os = "macos")]
+            voice_hold_press: hold_to_talk_enabled.then(|| voice::hold_press_handler(cx)),
+            #[cfg(target_os = "macos")]
+            voice_hold_release: Some(voice::hold_release_handler(cx)),
+            #[cfg(not(target_os = "macos"))]
+            voice_hold_press: None,
+            #[cfg(not(target_os = "macos"))]
+            voice_hold_release: None,
+            #[cfg(target_os = "macos")]
             capture_key_down: Some(Rc::new(cx.listener(|this, event, window, cx| {
                 this.handle_capture_key_down(event, window, cx);
             }))),
@@ -700,7 +727,9 @@ impl Render for NewWorkComposer {
                 .or_else(|| model_picker.credential_notice.clone()),
             recovery_notice: None,
             error: model_picker.error.clone().or(presentation.error),
-            notice: model_picker.notice(),
+            notice: model_picker
+                .notice()
+                .or_else(|| self.status.routine_notice.clone()),
             send_disabled_reason: model_picker
                 .submission_blocker()
                 .map(str::to_owned)

@@ -1,5 +1,7 @@
 //! Data model for the project home screen. Rendering and shell navigation remain shell-owned.
 
+mod root_recovery;
+
 use crate::shell::runtime_data::{
     ProjectHomeLoadOutcome, ProjectHomeTodo, ProjectLoadError, ProjectRecoveryIssue,
     ProjectRootRecoveryOutcome, ProjectSelection,
@@ -400,17 +402,10 @@ impl ProjectHomeModel {
         metadata_cursor: Option<hull_core::EventCursor>,
         snapshot_cursor: Option<hull_core::EventCursor>,
     ) -> bool {
-        let observed_root = outcome
-            .roster
-            .as_ref()
-            .ok()
-            .filter(|roster| roster.project.id == self.project)
-            .and_then(|roster| roster.project.root.clone());
-        let folder_health_confirmed = outcome.folder_health_confirmed
-            && outcome
-                .roster
-                .as_ref()
-                .is_ok_and(|roster| roster.project.id == self.project);
+        let apply_metadata = home_seat_snapshot_is_current(metadata_cursor, self.metadata_cursor);
+        if apply_metadata {
+            root_recovery::apply(self, &outcome);
+        }
         let ProjectHomeLoadOutcome {
             roster,
             seat_view,
@@ -420,38 +415,12 @@ impl ProjectHomeModel {
             needs_you,
             todo_plans,
             recently_done,
-            folder_issue,
+            folder_issue: _,
             folder_health_confirmed: _,
             recovery_issue,
             observed_at,
             ..
         } = outcome;
-        let apply_metadata = home_seat_snapshot_is_current(metadata_cursor, self.metadata_cursor);
-        if apply_metadata {
-            self.folder_issue = folder_issue;
-            if let Some(
-                issue @ (ProjectRecoveryIssue::MissingRoot | ProjectRecoveryIssue::RootUnavailable),
-            ) = folder_issue
-            {
-                if self.root_recovery_issue != Some(issue)
-                    && self.root_recovery_feedback != ProjectRootRecoveryFeedback::Checking
-                {
-                    self.root_recovery_feedback = ProjectRootRecoveryFeedback::Idle;
-                }
-                self.root_recovery_issue = Some(issue);
-                self.root_recovery_path = observed_root.clone();
-            } else if folder_health_confirmed
-                && !matches!(
-                    self.root_recovery_feedback,
-                    ProjectRootRecoveryFeedback::Checking
-                        | ProjectRootRecoveryFeedback::CouldNotFinishRecovery
-                )
-            {
-                self.root_recovery_issue = None;
-                self.root_recovery_path = None;
-                self.root_recovery_feedback = ProjectRootRecoveryFeedback::Idle;
-            }
-        }
         let apply_todo_plans =
             home_seat_snapshot_is_current(snapshot_cursor, self.todo_plans_cursor);
         let apply_lead_designation =

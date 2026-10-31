@@ -325,7 +325,7 @@ impl ProjectHomeLoadOutcome {
 #[cfg(test)]
 mod tests {
     use super::super::tests::block_on_without_tokio;
-    use super::super::{ProjectSelection, RuntimeHost};
+    use super::super::{ProjectRootRecoveryOutcome, ProjectSelection, RuntimeHost};
     use hull_core::CommandId;
     use hull_runtime::RuntimeCommand;
     use std::fs;
@@ -339,7 +339,11 @@ mod tests {
         fs::create_dir_all(&data_dir).expect("data directory is created");
         fs::create_dir_all(&secondary_root).expect("secondary root is created");
         let mut host = RuntimeHost::start_at(data_dir).expect("runtime host starts");
-        let data = host.data();
+        let data = super::super::test_support::create_host_project(&host);
+        data.project_contexts
+            .ensure(data.project())
+            .await
+            .expect("baseline project context opens");
         let secondary_project = hull_core::ProjectId::new();
         data.runtime
             .submit(RuntimeCommand::CreateProject {
@@ -478,8 +482,14 @@ mod tests {
         let root = std::env::temp_dir().join(format!("hull-project-home-{}", Uuid::now_v7()));
         fs::create_dir_all(&root).unwrap();
         let mut host = RuntimeHost::start_at(root.clone()).expect("runtime host starts");
-        let data = host.data();
+        let data = super::super::test_support::create_host_project(&host);
         let selection = ProjectSelection::new(data.project(), CommandId::new());
+        let entry = block_on_without_tokio(data.load_project(selection));
+        assert_eq!(entry.selection, selection);
+        assert!(
+            entry.result.is_ok(),
+            "project entry succeeds before Home loads"
+        );
         let outcome = block_on_without_tokio(data.load_project_home(selection));
         assert_eq!(outcome.selection, selection);
         let roster = outcome.roster.expect("project metadata loads");

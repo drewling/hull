@@ -182,6 +182,7 @@ pub struct AppShell {
     new_work_notice: Option<String>,
     destination: AppDestination,
     destination_generation: u64,
+    window_title_is_settings: bool,
     snapshot: AppSnapshot,
     capture_mode: bool,
     runtime_data_dir: Option<std::path::PathBuf>,
@@ -234,6 +235,7 @@ pub struct AppShell {
     project_event_progress: project_events::ProjectEventProgress,
     capacity_wait_task: Option<Task<()>>,
     _appearance_subscription: Subscription,
+    _activation_subscription: Subscription,
     _contrast_task: Task<()>,
     ui: ShellUiState,
     focus_handle: FocusHandle,
@@ -308,6 +310,29 @@ impl AppShell {
             .unwrap_or_else(|| AppSnapshot::loading("Hull".to_owned()));
         let appearance_subscription =
             cx.observe_window_appearance(window, |_this, _window, cx| cx.notify());
+        let activation_subscription = cx.observe_window_activation(window, |shell, window, cx| {
+            if window.is_window_active() {
+                return;
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(composer) = shell.new_work.as_ref() {
+                composer.update(cx, |composer, cx| {
+                    composer.release_hold_to_talk(cx);
+                });
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(seat_view) = shell.seat_view.as_ref() {
+                seat_view.update(cx, |seat_view, cx| {
+                    seat_view.release_hold_to_talk(cx);
+                });
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(inbox) = shell.inbox.as_ref() {
+                inbox.update(cx, |inbox, cx| {
+                    inbox.release_hold_to_talk(cx);
+                });
+            }
+        });
         let increase_contrast = fixture_increase_contrast(system_increase_contrast_enabled());
         let contrast_task = watch_contrast_preference(cx);
         let focus_handle = cx.focus_handle();
@@ -349,6 +374,7 @@ impl AppShell {
             new_work_notice: None,
             destination: initial_destination(&launch),
             destination_generation: 0,
+            window_title_is_settings: false,
             snapshot,
             capture_mode: launch.fixture.is_some(),
             runtime_data_dir: launch.data_dir,
@@ -401,6 +427,7 @@ impl AppShell {
             project_event_progress: project_events::ProjectEventProgress::default(),
             capacity_wait_task: None,
             _appearance_subscription: appearance_subscription,
+            _activation_subscription: activation_subscription,
             _contrast_task: contrast_task,
             ui: ShellUiState {
                 increase_contrast,
@@ -451,10 +478,13 @@ impl AppShell {
             let _ = this.update(cx, |shell, cx| {
                 shell.runtime_bootstrap_task = None;
                 if let Ok(host) = result {
-                    shell.runtime_data = Some(host.data());
+                    shell.runtime_data = host.selected_project_data();
                     shell.runtime_host = Some(host);
+                    if shell.runtime_data.is_none() {
+                        shell.set_destination(AppDestination::HullConversation, cx);
+                    }
                     shell.request_project_list(cx);
-                    shell.request_project_home_load(cx);
+                    shell.request_project_entry_load(cx);
                     shell.request_provider_usage_snapshot(cx);
                 } else {
                     shell.snapshot = AppSnapshot::load_error("Hull".to_owned());
@@ -468,7 +498,7 @@ impl AppShell {
         if self.provider_usage_task.is_some() {
             return;
         }
-        let Some(data) = self.runtime_data.clone() else {
+        let Some(data) = self.host_runtime_data() else {
             return;
         };
         self.provider_usage_task = Some(cx.spawn(async move |this, cx| {
@@ -505,7 +535,7 @@ impl AppShell {
         if self.project_list_task.is_some() || self.project_list_refreshing {
             return;
         }
-        let Some(data) = self.runtime_data.clone() else {
+        let Some(data) = self.host_runtime_data() else {
             return;
         };
         self.inbox_count_epoch = self.inbox_count_epoch.wrapping_add(1);
@@ -560,7 +590,7 @@ impl AppShell {
         if self.project_command_task.is_some() {
             return;
         }
-        let Some(data) = self.runtime_data.clone() else {
+        let Some(data) = self.host_runtime_data() else {
             self.project_notice = Some("Runtime is not connected".to_owned());
             cx.notify();
             return;
@@ -651,18 +681,18 @@ impl AppShell {
             self.selected_index = None;
             self.started_seat_to_select = None;
             self.seat_view_target = None;
-            self.request_project_home_load(cx);
+            self.request_project_entry_load(cx);
             cx.notify();
             return;
         }
-        if let Some(data) = self.runtime_data.clone() {
+        if let Some(data) = self.host_runtime_data() {
             self.reset_project_event_consumer();
             self.runtime_data = Some(data.for_project(project, name));
             self.set_destination(AppDestination::ProjectHome, cx);
             self.selected_index = None;
             self.started_seat_to_select = None;
             self.seat_view_target = None;
-            self.request_project_home_load(cx);
+            self.request_project_entry_load(cx);
             cx.notify();
         }
     }
@@ -748,7 +778,7 @@ impl AppShell {
         select_created: Option<(ProjectId, String)>,
         cx: &mut Context<Self>,
     ) {
-        let Some(data) = self.runtime_data.clone() else {
+        let Some(data) = self.host_runtime_data() else {
             self.project_notice = Some("Runtime is not connected".to_owned());
             cx.notify();
             return;
@@ -765,13 +795,13 @@ impl AppShell {
                     Ok(_) => {
                         if let Some((project, name)) = select_created {
                             shell.reset_project_event_consumer();
-                            if let Some(data) = shell.runtime_data.as_ref() {
+                            if let Some(data) = shell.host_runtime_data() {
                                 shell.runtime_data = Some(data.for_project(project, name));
                             }
                             shell.set_destination(AppDestination::ProjectHome, cx);
                             shell.selected_index = None;
                             shell.seat_view_target = None;
-                            shell.request_project_home_load(cx);
+                            shell.request_project_entry_load(cx);
                         }
                         shell.request_project_list(cx);
                     }
@@ -816,7 +846,7 @@ impl AppShell {
         if should_refresh_inbox_count {
             self.refresh_inbox_count(cx);
         }
-        if let (Some(cursor), Some(data)) = (snapshot_cursor, self.runtime_data.clone())
+        if let (Some(cursor), Some(data)) = (snapshot_cursor, self.host_runtime_data())
             && self.project_list_event_task.is_none()
         {
             self.start_project_list_event_consumer(data, cursor, cx);
@@ -1144,7 +1174,7 @@ impl AppShell {
                             host.data()
                                 .for_project(project, started.project_name.clone()),
                         );
-                        shell.request_project_home_load(cx);
+                        shell.request_project_entry_load(cx);
                     }
                 }
                 shell.set_destination(AppDestination::Seats, cx);
@@ -1180,7 +1210,7 @@ impl AppShell {
                     if let Some(host) = shell.runtime_host.as_ref() {
                         shell.runtime_data =
                             Some(host.data().for_project(queued.project, queued.project_name));
-                        shell.request_project_home_load(cx);
+                        shell.request_project_entry_load(cx);
                     }
                 }
                 shell.set_destination(AppDestination::Seats, cx);

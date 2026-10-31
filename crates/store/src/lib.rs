@@ -11,6 +11,10 @@ use hull_core::{
     SliceId, SourceRevision, TaskId, Timestamp, ToolCallId, ToolOutcome, UsageRecord, UsageStatus,
     WakeId,
 };
+pub use hull_core::{
+    DeliveryPolicy, HeldDeliveryDisposition, HeldDeliveryId, HeldDeliveryReason,
+    HeldDeliveryRecord, HeldDeliveryRetirementReason, HeldDeliverySource,
+};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
@@ -49,6 +53,7 @@ mod project_work;
 mod receipts;
 mod recovery_gate;
 mod routine;
+mod routine_send;
 mod run_attempt_pointer;
 mod run_handoff_fence;
 mod run_state;
@@ -75,8 +80,9 @@ mod work_outcome;
 mod work_snapshot;
 mod work_validation;
 pub use context_compaction::{
-    AdmitContextCheckpointInput, ContextCheckpointAdmission, ContextCheckpointInvalidationReceipt,
-    ContextTranscriptSnapshot, InvalidateContextCheckpointInput,
+    AdmitContextCheckpointInput, ContextCheckpointAdmission, ContextCheckpointDivider,
+    ContextCheckpointDividerKind, ContextCheckpointInvalidationReceipt, ContextTranscriptSnapshot,
+    InvalidateContextCheckpointInput,
 };
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CancelDecisionInput, CreateDecisionInput,
@@ -95,8 +101,8 @@ pub use generation_admission::{
     WakeGenerateAdmission,
 };
 pub use host_conversation::{
-    HostConversationDraft, HostConversationTurn, HostConversationTurnState,
-    MAX_HOST_CONVERSATION_TEXT_BYTES,
+    HostConversationDraft, HostConversationTurn, HostConversationTurnRecovery,
+    HostConversationTurnState, MAX_HOST_CONVERSATION_TEXT_BYTES,
 };
 pub(crate) use human_control::ensure_no_project_human_control;
 pub use lifecycle::OwnerLease;
@@ -130,7 +136,7 @@ pub use project_recently_done::{
 };
 pub(crate) use receipts::{
     attach_work_evidence_payload_hash, complete_work_with_evidence_payload_hash, payload_hash,
-    replay_receipt, save_receipt,
+    replay_receipt, save_receipt, save_routine_receipt,
 };
 pub use recovery_gate::{
     ProjectOperationPermit, ProjectOperationRef, ProjectOperationUse, ProjectWorkerPermit,
@@ -163,6 +169,11 @@ pub use routine::{
     DeleteRoutineInput, EditRoutineInput, RoutineLastRun, RoutineLastRunState, RoutineListItem,
     RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput, RunRoutineNowOutcome,
     ScheduledOccurrenceHistory, SetRoutinePausedInput,
+};
+pub use routine_send::{
+    BeginRoutineSendInput, MAX_ROUTINE_SEND_PAGE_SIZE, MAX_ROUTINE_SEND_PAYLOAD_BYTES,
+    RoutineSendBindings, RoutineSendCursor, RoutineSendIntent, RoutineSendPage, RoutineSendPayload,
+    RoutineSendStage, RoutineSendStageBinding,
 };
 pub use seat_model::{SeatModelAdmission, SeatModelSelectionReceipt};
 pub use seat_turn::SeatTurnLimit;
@@ -198,7 +209,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 41;
+pub const CURRENT_SCHEMA_VERSION: i64 = 42;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -411,6 +422,12 @@ pub enum StoreError {
     InvalidDecision,
     #[error("routine definition or occurrence is invalid")]
     InvalidRoutine,
+    #[error("routine-send intent is invalid or exceeds its limits")]
+    InvalidRoutineSendIntent,
+    #[error("routine-send page limit or cursor is invalid")]
+    InvalidRoutineSendPage,
+    #[error("routine-send intent does not exist in the authorized project")]
+    RoutineSendIntentNotFound,
     #[error("routine ID already exists")]
     RoutineAlreadyExists,
     #[error("routine does not exist in the requested project")]

@@ -112,6 +112,18 @@ fn home_projection_covers_page(
 
 impl AppShell {
     pub(super) fn request_project_home_load(&mut self, cx: &mut Context<Self>) {
+        self.request_project_home_load_inner(false, cx);
+    }
+
+    pub(super) fn request_project_entry_load(&mut self, cx: &mut Context<Self>) {
+        self.request_project_home_load_inner(true, cx);
+    }
+
+    fn request_project_home_load_inner(
+        &mut self,
+        ensure_project_context: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(data) = self.runtime_data.clone() else {
             return;
         };
@@ -143,6 +155,9 @@ impl AppShell {
         let project_name = data.project_name().to_owned();
         let event_generation = self.project_event_generation;
         let task = cx.spawn(async move |this, cx| {
+            if ensure_project_context {
+                let _ = data.ensure_project_context().await;
+            }
             let outcome = data.load_project_home(selection).await;
             let _ = this.update(cx, |shell, cx| {
                 let seat_snapshot = outcome.seat_view.as_ref().ok().cloned();

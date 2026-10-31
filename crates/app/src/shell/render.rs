@@ -62,6 +62,11 @@ impl Render for AppShell {
         reason = "Keeps shell layer composition and input/focus dispatch in one ordered render pass."
     )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let settings_title = self.destination == AppDestination::Settings;
+        if self.window_title_is_settings != settings_title {
+            window.set_window_title(if settings_title { "Settings" } else { "Hull" });
+            self.window_title_is_settings = settings_title;
+        }
         let appearance = self
             .ui
             .appearance_override
@@ -226,8 +231,8 @@ impl Render for AppShell {
                 cx.stop_propagation();
             }
         }))
-        .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, window, _cx| {
-            this.handle_key_up(event, window);
+        .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, window, cx| {
+            this.handle_key_up(event, window, cx);
         }))
         .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
             this.handle_key_down(event, window, cx);

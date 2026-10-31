@@ -18,6 +18,7 @@ hull-voice = { path = "../voice" }
 bzip2.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
+getrandom.workspace = true
 globset.workspace = true
 grep-regex.workspace = true
 grep-searcher.workspace = true
@@ -72,6 +73,10 @@ path = "tests/process_tool_acceptance.rs"
 [[test]]
 name = "runtime_restart_acceptance"
 path = "tests/runtime_restart_acceptance.rs"
+
+[[test]]
+name = "mcp_stdio_acceptance"
+path = "tests/mcp_stdio_acceptance.rs"
 
 [[test]]
 name = "live_provider_cli"
