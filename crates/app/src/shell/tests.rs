@@ -1309,6 +1309,10 @@ fn rendered_shortcut_conflict_choices_are_reachable_by_keyboard(
     });
     tab_until_focused(window, &swap_focus, "Swap");
     tab_until_focused(window, &cancel_focus, "Cancel after Swap");
+    window.simulate_keystrokes("shift-tab");
+    assert!(window.update(|window, _| swap_focus.is_focused(window)));
+    window.simulate_keystrokes("tab");
+    assert!(window.update(|window, _| cancel_focus.is_focused(window)));
     window.simulate_keystrokes("enter");
     window.update(|window, cx| window.draw(cx).clear(cx));
     assert!(
@@ -1508,6 +1512,33 @@ fn rendered_shortcut_recording_cancels_clears_and_stops_on_click_away(
             .chord(crate::keymap::ActionId::ToggleSidebar),
         None,
         "a key typed after clicking away must not become the binding"
+    );
+}
+
+#[gpui::test]
+fn rendered_shortcut_recording_accepts_modified_tab(test_cx: &mut gpui::TestAppContext) {
+    let directory = tempfile::tempdir().expect("isolated keymap directory");
+    let path = directory.path().join("keymap.json");
+    test_cx.update(gpui_kit::init);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::with_path(path)));
+    let (_harness, window) = test_cx.add_window_view(|window, cx| PaletteActivationHarness {
+        shell: new_shortcuts_shell(window, cx),
+    });
+
+    window.simulate_keystrokes("cmd-,");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let chip = window
+        .debug_bounds("shortcut-chip-toggle_sidebar")
+        .expect("Toggle Sidebar has a rendered key field");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("ctrl-tab");
+
+    assert_eq!(
+        window.update(|_, cx| cx
+            .global::<crate::keymap::KeymapState>()
+            .chord(crate::keymap::ActionId::ToggleSidebar)
+            .map(str::to_owned)),
+        Some("ctrl-tab".to_owned())
     );
 }
 
