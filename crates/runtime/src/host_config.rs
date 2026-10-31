@@ -1,6 +1,8 @@
 //! Host-owned provider route configuration loaded from the private Runtime data directory.
 
 mod missing_oauth_profile;
+mod runtime_open;
+pub use runtime_open::{open_host_runtime, open_project_free_host_runtime};
 
 use hull_core::{ContentHash, ProjectId, ProjectRelativePath, SourceRevision};
 use hull_providers::{
@@ -11,7 +13,6 @@ use hull_providers::{
         OpenAiSiwcSessionManager, Secret,
     },
 };
-use hull_store::Store;
 use serde::Deserialize;
 use std::{
     collections::{HashMap, HashSet},
@@ -129,102 +130,6 @@ pub enum OpenHostRuntimeError {
     Runtime(#[source] RuntimeError),
 }
 
-/// Opens the shared host Store and registers the configured provider routes and adapters.
-///
-/// The caller owns project identity and project creation. The data directory must already exist.
-/// Missing route configuration is valid and produces an empty route set; malformed configuration
-/// fails closed.
-///
-/// # Errors
-/// Returns an error if the Store cannot be opened, provider route configuration is invalid, or
-/// Runtime initialization fails.
-pub async fn open_host_runtime(
-    data_dir: &Path,
-    project: ProjectId,
-    fallback_project_root: &Path,
-) -> Result<OpenHostRuntime, OpenHostRuntimeError> {
-    let store_path = data_dir.join("hull.sqlite");
-    let fallback_project_root = fallback_project_root.to_path_buf();
-    // A started blocking task cannot be aborted when this future is dropped. Since Runtime has
-    // not been constructed yet, there is no Runtime worker drain tracking this Store open. A
-    // cancelled startup may therefore finish opening/querying in the background. A retry may wait
-    // on the Store's exclusive coordinator lock and, if opening has progressed far enough, SQLite.
-    let (store, project_root) = tokio::task::spawn_blocking(move || {
-        let store = Store::open(store_path).map_err(OpenHostRuntimeError::Store)?;
-        let project_root = match store.project_roster(project, 1) {
-            Ok(roster) => roster
-                .project
-                .root
-                .unwrap_or_else(|| fallback_project_root.clone()),
-            Err(hull_store::StoreError::ProjectNotFound) => fallback_project_root,
-            Err(error) => return Err(OpenHostRuntimeError::Store(error)),
-        };
-        Ok((store, project_root))
-    })
-    .await
-    .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
-    let runtime_data_dir = data_dir.to_path_buf();
-    let config_data_dir = runtime_data_dir.clone();
-    // This startup read is not cancellable once the blocking task starts. It has no side effects,
-    // and the Store coordinator lock remains governed by the existing Store::open lifecycle.
-    let (project_root, host_routes) = tokio::task::spawn_blocking(move || {
-        let project_root =
-            fs::canonicalize(project_root).map_err(OpenHostRuntimeError::ProjectRoot)?;
-        if !project_root.is_dir() {
-            return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
-                "not a directory",
-            )));
-        }
-        let host_routes = load_host_provider_routes(&config_data_dir)
-            .map_err(OpenHostRuntimeError::ProviderConfig)?;
-        Ok::<_, OpenHostRuntimeError>((project_root, host_routes))
-    })
-    .await
-    .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
-    let route_settings = HostProviderRouteSettings {
-        default_route: host_routes.default_route,
-        route_source: host_routes.route_source,
-        request_defaults: host_routes.request_defaults,
-        configured_routes: host_routes
-            .routes
-            .iter()
-            .map(|route| route.id.clone())
-            .collect(),
-        route_summaries: host_routes.route_summaries,
-    };
-    let tools = host_tool_registrations(project, &project_root, &runtime_data_dir);
-    let mcp_project_root = project_root.clone();
-    let servers =
-        tokio::task::spawn_blocking(move || load_project_mcp_servers(project, &mcp_project_root))
-            .await
-            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
-            .map_err(OpenHostRuntimeError::McpConfig)?;
-    let runtime = Runtime::new_with_mcp_servers_and_hooks(
-        store,
-        runtime_data_dir.join("artifacts"),
-        host_routes.routes,
-        host_routes.providers,
-        tools,
-        servers,
-        Some(crate::hooks::HookConfigPaths {
-            user_data_dir: runtime_data_dir,
-            project_root,
-        }),
-    )
-    .await
-    .map_err(OpenHostRuntimeError::Runtime)?;
-    runtime
-        .set_initial_host_provider_route_settings(route_settings.clone())
-        .map_err(OpenHostRuntimeError::Runtime)?;
-    runtime
-        .set_host_project(project)
-        .map_err(OpenHostRuntimeError::Runtime)?;
-    Ok(OpenHostRuntime {
-        runtime,
-        route_settings,
-    })
-}
-
 impl Runtime {
     fn set_host_project(&self, project: ProjectId) -> Result<(), RuntimeError> {
         let mut host_project = self
@@ -247,10 +152,38 @@ impl Runtime {
         data_dir: &Path,
         project: ProjectId,
     ) -> Result<(), OpenHostRuntimeError> {
+        self.register_host_project_context_inner(data_dir, project, None)
+            .await
+    }
+
+    /// Installs project-bound tools using `fallback_project_root` only when Store has no root.
+    /// The fallback is not persisted, matching the legacy host opener's rootless-project behavior.
+    ///
+    /// # Errors
+    /// Returns an error when neither Store nor the fallback provides a usable root, configuration
+    /// is invalid, or the context cannot be installed without colliding with another registration.
+    pub async fn register_host_project_context_with_fallback(
+        &self,
+        data_dir: &Path,
+        project: ProjectId,
+        fallback_project_root: &Path,
+    ) -> Result<(), OpenHostRuntimeError> {
+        self.register_host_project_context_inner(data_dir, project, Some(fallback_project_root))
+            .await
+    }
+
+    async fn register_host_project_context_inner(
+        &self,
+        data_dir: &Path,
+        project: ProjectId,
+        fallback_project_root: Option<&Path>,
+    ) -> Result<(), OpenHostRuntimeError> {
         let _operation = self
             .begin_public_operation()
             .map_err(OpenHostRuntimeError::Runtime)?;
-        let root = self.canonical_project_root(project).await?;
+        let root = self
+            .canonical_project_root(project, fallback_project_root)
+            .await?;
         let existing_root = self
             .inner
             .project_host_contexts
@@ -289,6 +222,7 @@ impl Runtime {
     async fn canonical_project_root(
         &self,
         project: ProjectId,
+        fallback_project_root: Option<&Path>,
     ) -> Result<PathBuf, OpenHostRuntimeError> {
         let roster = self
             .project_roster(project, 1)
@@ -297,9 +231,15 @@ impl Runtime {
                 RuntimeError::Store(error) => OpenHostRuntimeError::Store(error),
                 error => OpenHostRuntimeError::Runtime(error),
             })?;
-        let stored_root = roster.project.root.ok_or_else(|| {
-            OpenHostRuntimeError::ProjectRoot(std::io::Error::other("project has no trusted root"))
-        })?;
+        let stored_root = roster
+            .project
+            .root
+            .or_else(|| fallback_project_root.map(Path::to_path_buf))
+            .ok_or_else(|| {
+                OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
+                    "project has no trusted root",
+                ))
+            })?;
         self.blocking_call(move || {
             let root = fs::canonicalize(stored_root).and_then(|root| {
                 if root.is_dir() {

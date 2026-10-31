@@ -5,7 +5,7 @@ use hull_core::SeatModelTarget;
 fn restarted_idle_project_can_save_its_seat_model_without_a_wake() {
     let root = tempfile::tempdir().expect("isolated host directory");
     let mut first = RuntimeHost::start_at(root.path().to_path_buf()).expect("initial host");
-    let data = first.data();
+    let data = super::super::test_support::create_host_project(&first);
     let snapshot = block_on_without_tokio(
         data.load_project(ProjectSelection::new(data.project(), CommandId::new())),
     )
@@ -17,7 +17,9 @@ fn restarted_idle_project_can_save_its_seat_model_without_a_wake() {
     drop(first);
 
     let mut restarted = RuntimeHost::start_at(root.path().to_path_buf()).expect("restarted host");
-    let data = restarted.data();
+    let data = restarted
+        .selected_project_data()
+        .expect("saved project selection");
     let before = block_on_without_tokio(data.seat_model_selection(seat)).expect("saved selection");
     let result = block_on_without_tokio(data.request_seat_model_change(
         seat,
