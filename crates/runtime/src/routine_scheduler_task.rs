@@ -173,23 +173,7 @@ async fn scan_and_fire(
             .list_projects(project_offset, PROJECT_PAGE_SIZE)
             .await?;
         for project in page.projects {
-            if let Ok(head) = runtime.project_event_head(project.id).await {
-                match runtime
-                    .resume_manual_answer_learning(project.id, head, LEARNING_PAGE_BUDGET)
-                    .await
-                {
-                    Ok(Some(true) | None)
-                    | Err(crate::RuntimeError::Store(
-                        hull_store::StoreError::UserModelNotFound
-                        | hull_store::StoreError::UserBehaviorCursorMissing
-                        | hull_store::StoreError::ControlBlocked,
-                    )) => {}
-                    Err(crate::RuntimeError::ShuttingDown) => {
-                        return Err(crate::RuntimeError::ShuttingDown);
-                    }
-                    Ok(Some(false)) | Err(_) => *learning_pending = true,
-                }
-            }
+            resume_project_learning(runtime, project.id, learning_pending).await?;
             if project.archived_at.is_some() {
                 continue;
             }
@@ -264,6 +248,35 @@ async fn scan_and_fire(
         .into_iter()
         .chain(resync_deadline(now))
         .min())
+}
+
+async fn resume_project_learning(
+    runtime: &crate::Runtime,
+    project: ProjectId,
+    learning_pending: &mut bool,
+) -> Result<(), crate::RuntimeError> {
+    match runtime.project_event_head(project).await {
+        Ok(head) => match runtime
+            .resume_manual_answer_learning(project, head, LEARNING_PAGE_BUDGET)
+            .await
+        {
+            Ok(Some(true) | None)
+            | Err(crate::RuntimeError::Store(
+                hull_store::StoreError::UserModelNotFound
+                | hull_store::StoreError::UserBehaviorCursorMissing
+                | hull_store::StoreError::ControlBlocked,
+            )) => {}
+            Err(crate::RuntimeError::ShuttingDown) => {
+                return Err(crate::RuntimeError::ShuttingDown);
+            }
+            Ok(Some(false)) | Err(_) => *learning_pending = true,
+        },
+        Err(crate::RuntimeError::ShuttingDown) => {
+            return Err(crate::RuntimeError::ShuttingDown);
+        }
+        Err(_) => *learning_pending = true,
+    }
+    Ok(())
 }
 
 fn retry_deadline(now: Timestamp) -> Option<Timestamp> {

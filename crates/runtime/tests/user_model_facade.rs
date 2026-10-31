@@ -23,16 +23,51 @@ use hull_store::{
     CreateDecisionInput, CreateWorkInput, ImportedEvidenceSource, SetLearningControlsInput, Store,
     StoreError,
 };
-use std::fs;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
+use std::{fs, future::Future, pin::Pin};
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 const REWRITE_ROUTE: &str = "rewrite-route";
 const REWRITE_OUTPUT: &str = r#"{"beliefs":[{"dimension":"Priorities","condition":"when choosing between clear options","belief":"prefers the reversible option","supporting":[0],"counterexamples":[],"uncertainty":"Supported"}],"insufficient_dimensions":["Tradeoffs","Risk","Taste","Communication"]}"#;
 const PROPOSAL_OUTPUT: &str = r#"{"selected_option":0,"payload":{"kind":"choose","value":{"value":{"kind":"text","value":"keep"}}},"basis":"The cited choice supports keeping the current choice in this instance.","evidence":[0]}"#;
+
+#[derive(Default)]
+struct RetrySignalClock {
+    first_retry_started: Notify,
+    release_first_retry: Notify,
+    second_retry_started: Notify,
+    release_second_retry: Notify,
+    sleep_count: AtomicUsize,
+}
+
+impl hull_runtime::SchedulerClock for RetrySignalClock {
+    fn now(&self) -> Timestamp {
+        Timestamp::now()
+    }
+
+    fn sleep_until<'a>(
+        &'a self,
+        _wall_deadline: Timestamp,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            match self.sleep_count.fetch_add(1, Ordering::SeqCst) {
+                0 => {
+                    self.first_retry_started.notify_one();
+                    self.release_first_retry.notified().await;
+                }
+                1 => {
+                    self.second_retry_started.notify_one();
+                    self.release_second_retry.notified().await;
+                }
+                _ => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
+            }
+        })
+    }
+}
 
 struct RewriteProvider {
     saw_text_only_low_effort: Arc<AtomicBool>,
@@ -975,6 +1010,7 @@ async fn answer_learning_is_bounded_and_resumes_from_its_durable_cursor_after_re
         .await
         .unwrap();
     assert!(cursor.checkpoint_cursor < answer_cursor);
+    let initial_checkpoint = cursor.checkpoint_cursor;
     connection
         .execute_batch("DROP TRIGGER hold_learning_cursor;")
         .unwrap();
@@ -992,7 +1028,42 @@ async fn answer_learning_is_bounded_and_resumes_from_its_durable_cursor_after_re
         Vec::new(),
     )
     .unwrap();
-    reopened.start_routine_scheduler().unwrap();
+    let fault_connection =
+        rusqlite::Connection::open(directory.path().join("user-model.sqlite3")).unwrap();
+    fault_connection
+        .execute_batch("ALTER TABLE events RENAME TO events_retry_fault;")
+        .unwrap();
+    let clock = Arc::new(RetrySignalClock::default());
+    reopened
+        .start_routine_scheduler_with_clock(clock.clone())
+        .unwrap();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        clock.first_retry_started.notified(),
+    )
+    .await
+    .expect("head-read failure should schedule an idle-scheduler retry");
+    fault_connection
+        .execute_batch("ALTER TABLE events_retry_fault RENAME TO events;")
+        .unwrap();
+    clock.release_first_retry.notify_one();
+
+    tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        clock.second_retry_started.notified(),
+    )
+    .await
+    .expect("bounded recovery should schedule another retry while backlog remains");
+    let cursor = reopened
+        .user_behavior_cursor(project, model, source_id)
+        .await
+        .unwrap();
+    assert!(
+        cursor.checkpoint_cursor > initial_checkpoint && cursor.checkpoint_cursor < answer_cursor,
+        "one bounded recovery scan should advance the cursor but leave backlog for the next retry"
+    );
+    clock.release_second_retry.notify_one();
+
     let mut resumed = false;
     for _ in 0..100 {
         let cursor = reopened
