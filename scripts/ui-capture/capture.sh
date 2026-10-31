@@ -130,13 +130,49 @@ if [ "${HULL_CAPTURE_ACTIVATE_PID:-}" = 1 ]; then
   codesign --verify --strict "$BIN" >/dev/null 2>&1 || { echo "proof binary signature verification failed" >&2; exit 3; }
   EXPECTED_ARGV="$BIN --data-dir $DATA_DIR"
   export HULL_CAPTURE_ACTIVATE_PID=1 HULL_CAPTURE_EXPECTED_COMMAND="$EXPECTED_ARGV"
+fi
+
+if ! FRONT_ASN=$(lsappinfo front 2>/dev/null); then
+  echo "could not determine the front application; refusing to launch" >&2; exit 3
+fi
+if [ -z "$FRONT_ASN" ] || [[ "$FRONT_ASN" == *$'\n'* ]]; then
+  echo "front application state is empty or malformed; refusing to launch" >&2; exit 3
+fi
+if ! FRONT_INFO=$(lsappinfo info -only name "$FRONT_ASN" 2>/dev/null); then
+  echo "could not read front application state; refusing to launch" >&2; exit 3
+fi
+if ! FRONT_NAME=$(printf '%s\n' "$FRONT_INFO" | awk '
+  {
+    line = $0
+    while (match(line, /(^|[[:space:]])name[[:space:]]*=[[:space:]]*"[^"]+"/)) {
+      count++
+      field = substr(line, RSTART, RLENGTH)
+      sub(/^.*=[[:space:]]*"/, "", field)
+      sub(/"$/, "", field)
+      if (field == "") exit 1
+      name = field
+      line = substr(line, RSTART + RLENGTH)
+    }
+  }
+  END {
+    if (count != 1 || name == "") exit 1
+    print name
+  }
+'); then
+  echo "front application state is missing a single valid name; refusing to launch" >&2; exit 3
+fi
+if ! FRONT_NAME_LOWER=$(printf '%s' "$FRONT_NAME" | tr '[:upper:]' '[:lower:]'); then
+  echo "could not normalize front application state; refusing to launch" >&2; exit 3
+fi
+case "$FRONT_NAME_LOWER" in
+  *loginwindow*|*screensaverengine*|*securityagent*|*lockscreen*|*"lock screen"*|*"screen saver"*)
+    echo "screen is locked or at the login screen: window buffers may be blank; refusing to launch" >&2; exit 3 ;;
+esac
+
+if [ "$FOCUSED_PROOF" -eq 1 ]; then
   mkdir "$OUT"
 else
   mkdir -p "$OUT"
-fi
-
-if lsappinfo info -only name "$(lsappinfo front)" | grep -q loginwindow; then
-  echo "screen is locked: window buffers are blank until unlock" >&2; exit 3
 fi
 
 LAUNCH_ARGS=("HULL_APPEARANCE=$THEME")
