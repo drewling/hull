@@ -123,13 +123,18 @@ pub enum ToolOutcome {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolResult {
     call_id: ToolCallId,
-    effect_id: EffectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    effect_id: Option<EffectId>,
     outcome: ToolOutcome,
 }
 
 impl ToolResult {
     #[must_use]
-    pub const fn new(call_id: ToolCallId, effect_id: EffectId, outcome: ToolOutcome) -> Self {
+    pub const fn new(
+        call_id: ToolCallId,
+        effect_id: Option<EffectId>,
+        outcome: ToolOutcome,
+    ) -> Self {
         Self {
             call_id,
             effect_id,
@@ -143,7 +148,7 @@ impl ToolResult {
     }
 
     #[must_use]
-    pub const fn effect_id(&self) -> EffectId {
+    pub const fn effect_id(&self) -> Option<EffectId> {
         self.effect_id
     }
 

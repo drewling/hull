@@ -1,9 +1,12 @@
 use hull_core::{
-    CommandId, ContentHash, EventCursor, OwnerFence, ProjectId, ProjectRelativePath,
-    QueueItemCloseReason, QueueItemId, RunContext, RunId, Scope, SeatId, SourceRevision, TaskId,
-    Timestamp,
+    AttemptId, CommandId, ContentHash, EffectId, EventCursor, OwnerFence, ProjectId,
+    ProjectRelativePath, QueueItemCloseReason, QueueItemId, RunContext, RunId, Scope, SeatId,
+    SourceRevision, TaskId, Timestamp, ToolActivityCategory, ToolCallId, ToolCallNoDispatchOutcome,
 };
-use hull_store::{OwnerLease, ProjectOperationPermit, Store, StoreError, WakeState};
+use hull_store::{
+    OwnerLease, ProjectOperationPermit, RecordToolCallNotDispatchedInput, Store, StoreError,
+    WakeState,
+};
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -773,6 +776,101 @@ fn cancelled_run_cannot_dispatch_an_admitted_effect() {
     assert_eq!(recovery.runs.len(), 0);
     assert_eq!(recovery.effects.len(), 1);
     assert_eq!(recovery.effects[0].state, hull_store::EffectState::Intent);
+}
+
+#[test]
+fn no_dispatch_activity_replays_once_and_prevents_later_effect_admission() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (_, fence, context, operation) = create_run(&store, project, owner);
+    let run = context.run;
+    store
+        .begin_run(CommandId::new(), context, &operation.as_ref())
+        .unwrap();
+    let attempt = AttemptId::new();
+    let route = hull_core::AttemptRouteSnapshot {
+        provider: "test-provider".to_owned(),
+        route: "test-route".to_owned(),
+        model: "test-model".to_owned(),
+        source_revision: hull_core::SourceRevision::new(
+            ProjectRelativePath::new("instructions.md").unwrap(),
+            ContentHash::sha256(b"pinned instructions"),
+        ),
+        credential_ref: None,
+    };
+    store
+        .start_attempt(
+            CommandId::new(),
+            run,
+            attempt,
+            route,
+            fence,
+            &operation.as_ref(),
+        )
+        .unwrap();
+
+    let call = ToolCallId::new();
+    let input = |command_id| RecordToolCallNotDispatchedInput {
+        command_id,
+        run,
+        attempt,
+        call,
+        category: ToolActivityCategory::ProjectFile,
+        outcome: ToolCallNoDispatchOutcome::Denied,
+        fence,
+    };
+    let first = store
+        .record_tool_call_not_dispatched(input(CommandId::new()), &operation.as_ref())
+        .unwrap();
+    let replay = store
+        .record_tool_call_not_dispatched(input(CommandId::new()), &operation.as_ref())
+        .unwrap();
+    assert_eq!(first.first_cursor, replay.first_cursor);
+    assert_eq!(first.last_cursor, replay.last_cursor);
+    assert!(matches!(
+        store.record_tool_call_not_dispatched(
+            RecordToolCallNotDispatchedInput {
+                outcome: ToolCallNoDispatchOutcome::Error,
+                ..input(CommandId::new())
+            },
+            &operation.as_ref(),
+        ),
+        Err(StoreError::ToolActivityConflict)
+    ));
+
+    assert!(matches!(
+        store.record_effect_intent(
+            CommandId::new(),
+            run,
+            attempt,
+            EffectId::new(),
+            call,
+            "project.write_file",
+            ContentHash::sha256(b"arguments"),
+            fence,
+            &operation.as_ref(),
+        ),
+        Err(StoreError::InvalidTransition)
+    ));
+
+    drop(operation);
+    drop(store);
+    let store = open_store(&directory);
+    let events = store.events_after(project, EventCursor::ZERO, 100).unwrap();
+    let no_dispatch_events: Vec<_> = events
+        .events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.event,
+                hull_core::DomainEvent::ToolCallNotDispatched { call: event_call, .. }
+                    if event_call == call
+            )
+        })
+        .collect();
+    assert_eq!(no_dispatch_events.len(), 1);
 }
 
 fn assert_cancel_preconditions(

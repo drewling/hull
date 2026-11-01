@@ -68,6 +68,7 @@ mod startup_snapshot;
 pub use startup_snapshot::SeatIdleSnapshot;
 mod team_composition;
 mod todo;
+mod tool_activity;
 mod transcript;
 mod usage;
 mod usage_read;
@@ -199,6 +200,7 @@ use seat_view::{
 };
 pub use team_composition::{CreatePodInput, RenamePodInput, SetSeatPodInput};
 pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
+pub use tool_activity::RecordToolCallNotDispatchedInput;
 pub use user_model::{
     AdoptImportedEvidenceInput, AdvanceUserBehaviorCursorInput, CorrectUserModelEvidenceInput,
     EvidenceEpisodePage, EvidencePageCursor, ImportedEvidenceSource, ModelSourcePage,
@@ -218,7 +220,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 45;
+pub const CURRENT_SCHEMA_VERSION: i64 = 46;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -387,6 +389,8 @@ pub enum StoreError {
     EffectNotDispatched,
     #[error("effect already has a different terminal outcome")]
     EffectOutcomeConflict,
+    #[error("tool-call activity already has a conflicting outcome")]
+    ToolActivityConflict,
     #[error("route configuration revision is not pinned by the run")]
     UnpinnedRouteRevision,
     #[error("usage report key already contains a conflicting revision")]
