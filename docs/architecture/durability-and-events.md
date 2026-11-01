@@ -51,6 +51,20 @@ Regression coverage: exercise real automatic and explicit manual checkpoint admi
 
 One store writer serializes small operational mutations. Query consumers use bounded snapshots/read transactions. State mutation, matching durable event, deduplication receipt and any required wake intent commit together. Only then may the runtime acknowledge a command as durably accepted or notify a consumer. Duplicate command IDs return the prior result, subject to exact payload-hash equality.
 
+### Migration coordination
+
+Snapshot 2026-10-30, main `961f7117`. Reservations are hints for coordination, not proof a migration has shipped. The PR that lands claims its actual number; if two PRs use the same number, the later merge forward-merges and renumbers. Optional migrations can be skipped and numbering stays contiguous in landing order, not reservation order. Before registering any migration, check current main and all in-flight migrations; update this table as work lands.
+
+| Version | Change | Owner | PR / status |
+|---|---|---|---|
+| 40 | Current Store schema | Store | On main (`CURRENT_SCHEMA_VERSION = 40`) |
+| 41 | Durable work outcomes | core-store-split | #884 draft head `4f61ddb5`: `CURRENT_SCHEMA_VERSION = 41` in `crates/store/src/lib.rs`; `schema_migration.rs` runs `work_outcome::migrate_schema` from v40 to v41. Cache-token changes add no migration. |
+| 42 | Learning enable cursor and revision | core-lint-and-panics | Reserved after #884; PR not yet identified |
+| 43 | Routine catch-up continuation, if migration needed | core-runtime-split | Planned; PR not yet identified |
+| 44 | Durable tool activity, if migration needed | core-store-split | Planned after #884; PR not yet identified |
+
+Cache-token work currently changes persisted JSON, not the schema version. Reservations do not authorize skipping a version or assuming a planned migration is needed.
+
 For WAL, use a fixed SQLite containing the WAL-reset fix, not an arbitrary OS copy. SQLite's [WAL documentation](https://sqlite.org/wal.html#the_wal_reset_bug), retrieved 2026-10-21 and updated 2026-08-25, reports the fix in 3.51.3 and later, with backports 3.50.7/3.44.6. Default candidate policy is 3.51.3 or later. Verify the actual linked version in a test and artefact, including a bundled build. SQLite's [atomic-commit documentation](https://sqlite.org/atomiccommit.html) and [WAL documentation](https://sqlite.org/wal.html) describe guarantees and hardware/filesystem assumptions, not immunity to disk damage or faulty flushes.
 
 Enable foreign-key enforcement on every connection. Start with WAL and `synchronous=FULL` for accepted operational changes, verify applied settings, bound busy/retry behavior and keep the DB on a local filesystem. Read transactions cannot remain open for the lifetime of a view, because they can impede checkpoint progress. Checkpoint outside critical UI paths and verify growth remains bounded. The [Store manifest](../../crates/store/Cargo.toml) owns its SQLite interface selection. Do not claim this configuration has been benchmarked.
