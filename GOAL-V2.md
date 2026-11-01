@@ -1,6 +1,6 @@
 # Hull V2: Reusable workflows and grounded research
 
-Planned specification, updated 2026-10-26. No implementation or acceptance is claimed here.
+Planned specification. No implementation or acceptance is claimed here.
 
 ## What V2 is
 

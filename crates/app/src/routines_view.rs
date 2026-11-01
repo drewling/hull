@@ -3,8 +3,8 @@
 mod presentation;
 
 use presentation::{
-    EditorKeyAction, editor_key_action, make_recurrence, parse_clock, recurrence_time,
-    unchanged_one_off,
+    EditorKeyAction, edited_recurring_recurrence, editor_key_action, make_recurrence, parse_clock,
+    recurrence_time, unchanged_one_off,
 };
 #[cfg(test)]
 use presentation::{
@@ -80,6 +80,7 @@ fn routines_capture_fixture() -> Option<RoutinesCaptureFixture> {
         Ok("last-runs") => Some(RoutinesCaptureFixture::LastRuns),
         Ok("later-page-failure") => Some(RoutinesCaptureFixture::LaterPageFailure),
         Ok("prefilled-editor") => Some(RoutinesCaptureFixture::PrefilledEditor),
+        Ok("custom-weekly-editor") => Some(RoutinesCaptureFixture::CustomWeeklyEditor),
         Ok("refreshed-conflict") => Some(RoutinesCaptureFixture::RefreshedConflict),
         _ => None,
     }
@@ -92,6 +93,7 @@ enum RoutinesCaptureFixture {
     LastRuns,
     LaterPageFailure,
     PrefilledEditor,
+    CustomWeeklyEditor,
     RefreshedConflict,
 }
 
@@ -142,6 +144,7 @@ pub(crate) struct RoutinesView {
     _time_subscription: Subscription,
     selected_target: Option<SeatId>,
     weekly: Option<bool>,
+    frequency_change: FrequencyChange,
     #[cfg(debug_assertions)]
     capture_fixture: Option<RoutinesCaptureFixture>,
     #[cfg(test)]
@@ -172,11 +175,37 @@ struct RevisionConflictNotice {
     edit_rebased: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FrequencyChange {
+    #[default]
+    Unchanged,
+    UserSelected,
+}
+
+fn frequency_for_recurrence(recurrence: &Recurrence) -> Option<bool> {
+    match recurrence {
+        Recurrence::Weekly { .. } => Some(true),
+        Recurrence::Daily { .. } => Some(false),
+        Recurrence::OneOff { .. } => None,
+    }
+}
+
+fn reconcile_unmodified_frequency(
+    frequency_change: FrequencyChange,
+    weekly: &mut Option<bool>,
+    recurrence: &Recurrence,
+) {
+    if frequency_change == FrequencyChange::Unchanged {
+        *weekly = frequency_for_recurrence(recurrence);
+    }
+}
+
 #[derive(Clone)]
 struct ConflictDraft {
     editing: RoutineDefinition,
     selected_target: Option<SeatId>,
     weekly: Option<bool>,
+    frequency_change: FrequencyChange,
     title: String,
     time: String,
 }
@@ -275,6 +304,7 @@ impl RoutinesView {
             _time_subscription: time_subscription,
             selected_target: None,
             weekly: None,
+            frequency_change: FrequencyChange::Unchanged,
             #[cfg(debug_assertions)]
             capture_fixture,
             #[cfg(test)]
@@ -326,6 +356,11 @@ impl RoutinesView {
                     window,
                     cx,
                 );
+            }
+            Some(RoutinesCaptureFixture::CustomWeeklyEditor) => {
+                if !view.load_custom_weekly_editor_capture(window, cx) {
+                    view.state.error = true;
+                }
             }
             Some(RoutinesCaptureFixture::RefreshedConflict) => {
                 view.load_refreshed_conflict_capture();
@@ -438,10 +473,12 @@ impl RoutinesView {
                 Recurrence::Weekly { .. } => Some(true),
                 Recurrence::OneOff { .. } => None,
             };
+            self.frequency_change = FrequencyChange::Unchanged;
             self.conflict_draft = Some(ConflictDraft {
                 editing: routine.clone(),
                 selected_target: Some(routine.target),
                 weekly: self.weekly,
+                frequency_change: self.frequency_change,
                 title: format!("{} (draft)", routine.work.outcome),
                 time: recurrence_time(&routine.recurrence),
             });
@@ -552,6 +589,38 @@ impl RoutinesView {
         true
     }
 
+    #[cfg(debug_assertions)]
+    fn load_custom_weekly_editor_capture(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.load_last_runs_capture() {
+            return false;
+        }
+        let Some(mut routine) = self.state.rows.first().cloned() else {
+            return false;
+        };
+        let Recurrence::Daily { at_local, zone } = &routine.recurrence else {
+            return false;
+        };
+        routine.recurrence = Recurrence::Weekly {
+            weekdays: vec![jiff::civil::Weekday::Tuesday],
+            at_local: *at_local,
+            zone: zone.clone(),
+        };
+        routine.next_due = None;
+        let Some(row) = self.state.rows.first_mut() else {
+            return false;
+        };
+        *row = routine.clone();
+        self.state
+            .previews
+            .insert(routine.id, Ok(RoutineNextRunPreview::Unavailable));
+        self.open_editor(Some(&routine), window, cx);
+        true
+    }
+
     pub(crate) fn set_target(
         &mut self,
         data: RuntimeProjectData,
@@ -585,7 +654,10 @@ impl RoutinesView {
                         self.state.error = true;
                     }
                 }
-                Some(RoutinesCaptureFixture::PrefilledEditor) => {}
+                Some(
+                    RoutinesCaptureFixture::PrefilledEditor
+                    | RoutinesCaptureFixture::CustomWeeklyEditor,
+                ) => {}
                 Some(RoutinesCaptureFixture::RefreshedConflict) => {
                     self.load_refreshed_conflict_capture();
                 }
@@ -620,6 +692,7 @@ impl RoutinesView {
             self.editing = Some(draft.editing);
             self.selected_target = draft.selected_target;
             self.weekly = draft.weekly;
+            self.frequency_change = draft.frequency_change;
             self.outcome_input.update(cx, |input, cx| {
                 input.set_value(draft.title, window, cx);
             });
@@ -653,6 +726,7 @@ impl RoutinesView {
             editing,
             selected_target: self.selected_target,
             weekly: self.weekly,
+            frequency_change: self.frequency_change,
             title: self.outcome_input.read(cx).value().to_string(),
             time: self.time_input.read(cx).value().to_string(),
         })
@@ -741,6 +815,11 @@ impl RoutinesView {
                             .find(|row| row.id == draft.editing.id)
                             .cloned()
                         {
+                            reconcile_unmodified_frequency(
+                                draft.frequency_change,
+                                &mut draft.weekly,
+                                &current.recurrence,
+                            );
                             draft.editing = current;
                             true
                         } else {
@@ -893,11 +972,10 @@ impl RoutinesView {
         self.editor_return = window.focused(cx).map(EditorReturnTarget::Focus);
         self.editing.clone_from(&routine.cloned());
         self.editor_error = None;
-        self.weekly = routine.as_ref().and_then(|item| match &item.recurrence {
-            Recurrence::Weekly { .. } => Some(true),
-            Recurrence::Daily { .. } => Some(false),
-            Recurrence::OneOff { .. } => None,
-        });
+        self.weekly = routine
+            .as_ref()
+            .and_then(|item| frequency_for_recurrence(&item.recurrence));
+        self.frequency_change = FrequencyChange::Unchanged;
         let target = routine
             .as_ref()
             .map(|item| item.target)
@@ -956,6 +1034,7 @@ impl RoutinesView {
                 .unwrap_or_else(|| draft.editing.clone());
             draft.selected_target = self.selected_target;
             draft.weekly = self.weekly;
+            draft.frequency_change = self.frequency_change;
             draft.title = self.outcome_input.read(cx).value().to_string();
             draft.time = self.time_input.read(cx).value().to_string();
         }
@@ -1024,7 +1103,44 @@ impl RoutinesView {
 
     fn toggle_weekly(&mut self, cx: &mut Context<Self>) {
         self.weekly = Some(!self.weekly.unwrap_or(true));
+        self.frequency_change = FrequencyChange::UserSelected;
         cx.notify();
+    }
+
+    fn build_editor_recurrence(&self, hour: i8, minute: i8) -> Result<Recurrence, &'static str> {
+        match (self.weekly, self.editing.as_ref()) {
+            (Some(weekly), Some(original)) => match &original.recurrence {
+                Recurrence::OneOff { .. } => make_recurrence(weekly, hour, minute)
+                    .map_err(|()| "The local time zone is unavailable. Try again later."),
+                recurrence => edited_recurring_recurrence(
+                    recurrence,
+                    weekly,
+                    self.frequency_change == FrequencyChange::UserSelected,
+                    hour,
+                    minute,
+                )
+                .ok_or("Choose Daily or Weekdays to change this routine's schedule."),
+            },
+            (Some(weekly), None) => make_recurrence(weekly, hour, minute)
+                .map_err(|()| "The local time zone is unavailable. Try again later."),
+            (None, Some(original)) => unchanged_one_off(&original.recurrence, hour, minute)
+                .ok_or("Choose Daily or Weekdays to change this one-off time."),
+            (None, None) => Err("Choose a recurrence before saving this routine."),
+        }
+    }
+
+    fn editor_recurrence(
+        &mut self,
+        hour: i8,
+        minute: i8,
+        cx: &mut Context<Self>,
+    ) -> Option<Recurrence> {
+        self.build_editor_recurrence(hour, minute)
+            .map_err(|message| {
+                self.editor_error = Some(message);
+                cx.notify();
+            })
+            .ok()
     }
 
     fn begin_save(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -1060,38 +1176,8 @@ impl RoutinesView {
             cx.notify();
             return;
         }
-        let recurrence = match (self.weekly, self.editing.as_ref()) {
-            (Some(weekly), _) => {
-                if let Ok(recurrence) = make_recurrence(weekly, hour, minute) {
-                    recurrence
-                } else {
-                    self.editor_error =
-                        Some("The local time zone is unavailable. Try again later.");
-                    cx.notify();
-                    return;
-                }
-            }
-            (None, Some(original))
-                if let Some(recurrence) = unchanged_one_off(&original.recurrence, hour, minute) =>
-            {
-                recurrence
-            }
-            (
-                None,
-                Some(RoutineDefinition {
-                    recurrence: Recurrence::OneOff { .. },
-                    ..
-                }),
-            ) => {
-                self.editor_error = Some("Choose Daily or Weekdays to change this one-off time.");
-                cx.notify();
-                return;
-            }
-            (None, _) => {
-                self.editor_error = Some("Choose a recurrence before saving this routine.");
-                cx.notify();
-                return;
-            }
+        let Some(recurrence) = self.editor_recurrence(hour, minute, cx) else {
+            return;
         };
         if let Some(original) = self.editing.clone() {
             self.save_edit(&original, target, title.trim(), recurrence, cx);
@@ -1326,9 +1412,12 @@ fn clock_label(hour: i8, minute: i8) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::presentation::{editor_frequency_label, recurrence_zone_name};
     use super::{
-        EditorKeyAction, append_zone_label, clock_label, editor_key_action, last_run_display,
-        next_run_fallback_label, parse_clock, short_zone_label, unchanged_one_off, weekday_label,
+        EditorKeyAction, FrequencyChange, append_zone_label, clock_label,
+        edited_recurring_recurrence, editor_key_action, last_run_display, next_run_fallback_label,
+        parse_clock, reconcile_unmodified_frequency, short_zone_label, unchanged_one_off,
+        weekday_label,
     };
     use chrono::{DateTime, FixedOffset};
     use gpui::{
@@ -1372,7 +1461,7 @@ mod tests {
 
         use hull_core::{
             CommandId, MissedRunPolicy, PinnedRoutineWork, ProjectId, RoutineDefinition, RoutineId,
-            RoutineRevision, Scope, SeatId,
+            RoutineRevision, Scope, SeatId, ValidatedZone,
         };
         use hull_runtime::{CreateRoutineInput, EditRoutineInput, Runtime, RuntimeCommand, Store};
 
@@ -1415,6 +1504,7 @@ mod tests {
             .block_on(runtime.author_routine_input(project, "Complete the task".to_owned()))
             .expect("routine input is authored");
         let now = Timestamp::now();
+        let zone = ValidatedZone::parse("Etc/UTC").expect("test time zone is available");
         let routine = RoutineId::new();
         let definition = RoutineDefinition {
             id: routine,
@@ -1427,7 +1517,10 @@ mod tests {
                 payload: authored.payload,
                 source_revision: authored.source_revision,
             },
-            recurrence: Recurrence::OneOff { at: now },
+            recurrence: Recurrence::Daily {
+                at_local: jiff::civil::time(9, 0, 0, 0),
+                zone: zone.clone(),
+            },
             enabled: true,
             missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
             paused_ranges: Vec::new(),
@@ -1443,6 +1536,11 @@ mod tests {
         let mut current = definition.clone();
         current.revision = RoutineRevision::FIRST.next().expect("next revision");
         current.work.outcome = "Concurrent update".to_owned();
+        current.recurrence = Recurrence::Weekly {
+            weekdays: vec![jiff::civil::Weekday::Tuesday],
+            at_local: jiff::civil::time(9, 0, 0, 0),
+            zone,
+        };
         executor
             .block_on(runtime.edit_routine(EditRoutineInput {
                 command_id: CommandId::new(),
@@ -1499,6 +1597,8 @@ mod tests {
                 view.page_load_gate = Some(page_load_gate.clone());
                 view.editing = Some(definition);
                 view.selected_target = Some(seat);
+                view.weekly = Some(false);
+                view.frequency_change = FrequencyChange::Unchanged;
                 view.outcome_input.update(cx, |input, cx| {
                     input.set_value("My unsaved draft", window, cx);
                 });
@@ -1658,6 +1758,8 @@ mod tests {
                 view.editing.as_ref().map(|item| item.work.outcome.clone()),
                 view.outcome_input.read(cx).value().to_string(),
                 view.selected_target,
+                view.weekly,
+                view.frequency_change,
                 view.edit_base_state,
             )
         });
@@ -1669,6 +1771,8 @@ mod tests {
                 Some("Latest concurrent update".to_owned()),
                 "My unsaved draft".to_owned(),
                 Some(seat),
+                Some(true),
+                FrequencyChange::Unchanged,
                 super::EditBaseState::Current,
             )
         );
@@ -1759,6 +1863,97 @@ mod tests {
         assert_eq!(parse_clock("24:00"), None);
         assert_eq!(parse_clock("12:60"), None);
         assert_eq!(parse_clock("noon"), None);
+    }
+
+    #[test]
+    fn untouched_weekly_edits_preserve_custom_days_and_named_zone() {
+        let zone = hull_core::ValidatedZone::parse("America/Los_Angeles")
+            .expect("test time zone is available");
+        let original = Recurrence::Weekly {
+            weekdays: vec![jiff::civil::Weekday::Tuesday],
+            at_local: jiff::civil::time(9, 0, 30, 123_456_789),
+            zone: zone.clone(),
+        };
+
+        assert_eq!(
+            editor_frequency_label(Some(true), false, Some(&original)),
+            "Tue"
+        );
+        assert_eq!(recurrence_zone_name(&original), Some("America/Los_Angeles"));
+        assert_eq!(
+            edited_recurring_recurrence(&original, true, false, 9, 0),
+            Some(original.clone())
+        );
+        assert_eq!(
+            edited_recurring_recurrence(&original, true, false, 10, 30),
+            Some(Recurrence::Weekly {
+                weekdays: vec![jiff::civil::Weekday::Tuesday],
+                at_local: jiff::civil::time(10, 30, 0, 0),
+                zone,
+            })
+        );
+    }
+
+    #[test]
+    fn explicit_frequency_changes_keep_the_stored_zone() {
+        let zone = hull_core::ValidatedZone::parse("America/Los_Angeles")
+            .expect("test time zone is available");
+        let original = Recurrence::Weekly {
+            weekdays: vec![jiff::civil::Weekday::Tuesday],
+            at_local: jiff::civil::time(9, 0, 0, 0),
+            zone: zone.clone(),
+        };
+
+        assert_eq!(
+            editor_frequency_label(Some(true), true, Some(&original)),
+            "Weekdays"
+        );
+        assert_eq!(
+            edited_recurring_recurrence(&original, false, true, 8, 15),
+            Some(Recurrence::Daily {
+                at_local: jiff::civil::time(8, 15, 0, 0),
+                zone: zone.clone(),
+            })
+        );
+        assert_eq!(
+            edited_recurring_recurrence(&original, true, true, 8, 15),
+            Some(Recurrence::Weekly {
+                weekdays: vec![
+                    jiff::civil::Weekday::Monday,
+                    jiff::civil::Weekday::Tuesday,
+                    jiff::civil::Weekday::Wednesday,
+                    jiff::civil::Weekday::Thursday,
+                    jiff::civil::Weekday::Friday,
+                ],
+                at_local: jiff::civil::time(8, 15, 0, 0),
+                zone,
+            })
+        );
+    }
+
+    #[test]
+    fn conflict_rebase_tracks_latest_frequency_only_when_unchanged() {
+        let daily = Recurrence::Daily {
+            at_local: jiff::civil::time(9, 0, 0, 0),
+            zone: hull_core::ValidatedZone::parse("Etc/UTC").expect("test time zone is available"),
+        };
+        let weekly = Recurrence::Weekly {
+            weekdays: vec![jiff::civil::Weekday::Tuesday],
+            at_local: jiff::civil::time(9, 0, 0, 0),
+            zone: hull_core::ValidatedZone::parse("Etc/UTC").expect("test time zone is available"),
+        };
+
+        let mut choice = Some(false);
+        reconcile_unmodified_frequency(FrequencyChange::Unchanged, &mut choice, &weekly);
+        assert_eq!(choice, Some(true));
+
+        choice = Some(true);
+        reconcile_unmodified_frequency(FrequencyChange::Unchanged, &mut choice, &daily);
+        assert_eq!(choice, Some(false));
+
+        choice = Some(true);
+        reconcile_unmodified_frequency(FrequencyChange::UserSelected, &mut choice, &daily);
+        assert_eq!(choice, Some(true));
     }
 
     #[test]

@@ -27,7 +27,7 @@ Research, architecture and foundation are finished and live in code: harness, Op
 | 07 | autonomy | Briefing projection, away switch and briefing screen, simulated away proof |
 | 08 | voice | Capture, model install, push-to-talk in every input, measured corpus |
 | 09 | headless-cli | Headless prompt mode, structured output and honest exit status |
-| 10 | seat-harness-tools | Editing, search, prompt layers, loop protection, compaction and caching |
+| 10 | harness-tools | Editing, search, prompt layers, loop protection, compaction and caching |
 | 11 | ui-polish-pass | Consistent surfaces and a finished sidebar |
 | 12 | harness-completeness | Persistent seat todos first, then the essential harness gaps |
 
