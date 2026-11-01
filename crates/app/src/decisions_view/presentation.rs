@@ -218,7 +218,7 @@ impl Render for DecisionsView {
                             .small()
                             .ghost()
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.detail_open = false;
+                                this.close_detail();
                                 cx.notify();
                             })),
                     ),
