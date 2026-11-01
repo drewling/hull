@@ -21,9 +21,9 @@ use hull_core::{
     DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, Generation,
     LearningControls, Message, MessageId, MissionId, ModelProposalReplayKey, ModelScope,
     ModelSource, ModelSourceId, PinnedAction, PodId, ProjectId, ProjectRelativePath, QueueItemId,
-    Role, RunContext, RunId, RunState, Scope, SeatId, SliceId, SourcePermissions, SourceRevision,
-    SourceStatus, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
-    UserModelProposalId, UserModelRevisionId,
+    ReviewLink, Role, RunContext, RunId, RunState, Scope, SeatId, SliceId, SourcePermissions,
+    SourceRevision, SourceStatus, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent,
+    TodoStatus, UserModelProposalId, UserModelRevisionId,
 };
 use hull_providers::{
     Capability, CapabilityAvailability, Provider, ProviderError, ProviderEvent, ProviderFuture,
@@ -75,6 +75,7 @@ enum CaptureFixture {
     RootlessProject,
     RevokedLead,
     RecentlyDone,
+    ReviewLinks,
     PortableProject,
     LoopStopRetry,
 }
@@ -288,6 +289,10 @@ fn parse_args(
             CaptureFixture::RecentlyDone,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
+        Some("--review-links-fixture") => (
+            CaptureFixture::ReviewLinks,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some("--portable-project-fixture") => (
             CaptureFixture::PortableProject,
             args.next().map(PathBuf::from).ok_or(())?,
@@ -307,7 +312,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture|--resolve-block-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--recently-done-fixture|--portable-project-fixture|--loop-stop-retry-fixture] <empty-scratch-dir>\n  --loop-stop-retry-fixture requires a path that does not already exist"
+        "usage: capture_seed [--proposal-fixture|--single-option-proposal-fixture|--todo-fixture|--todo-stress-fixture|--undo-success-fixture|--undo-conflict-fixture|--approve-fixture|--resolve-block-fixture|--sidebar-fixture|--rootless-project-fixture|--revoked-lead-fixture|--recently-done-fixture|--review-links-fixture|--portable-project-fixture|--loop-stop-retry-fixture] <empty-scratch-dir>\n  --loop-stop-retry-fixture requires a path that does not already exist"
     );
 }
 
@@ -327,6 +332,7 @@ async fn seed(
         CaptureFixture::Sidebar | CaptureFixture::RootlessProject | CaptureFixture::RevokedLead
     );
     let recently_done_fixture = matches!(fixture, CaptureFixture::RecentlyDone);
+    let review_links_fixture = matches!(fixture, CaptureFixture::ReviewLinks);
     let todo_fixture =
         matches!(fixture, CaptureFixture::Todo { .. }) || sidebar_fixture || recently_done_fixture;
     let todo_stress_fixture = matches!(fixture, CaptureFixture::Todo { stress: true });
@@ -375,7 +381,7 @@ async fn seed(
         recently_done::seed(&runtime, &artifacts, project, seat).await?;
     }
 
-    if !proposal_fixture && !resolve_block_fixture {
+    if !proposal_fixture && !resolve_block_fixture && !review_links_fixture {
         let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
         seed_transcript(
             &store,
@@ -390,6 +396,8 @@ async fn seed(
     }
     let questions = if todo_fixture {
         Vec::new()
+    } else if review_links_fixture {
+        seed_review_links_question(&store, root, &artifacts, project, &seat_ids)?
     } else {
         seed_questions(
             &store,
@@ -413,7 +421,16 @@ async fn seed(
         seed_revoked_lead_fixture(&runtime, project).await?;
     }
     runtime.shutdown(ShutdownMode::Drain).await?;
-    Ok(format_seed_summary(root, project, fixture, questions.len()))
+    let summary = format_seed_summary(root, project, fixture, questions.len());
+    if review_links_fixture {
+        let decision = questions
+            .first()
+            .map(|(request, _)| request.id)
+            .ok_or("review-link fixture did not create a decision")?;
+        Ok(format!("{summary}; review decision {decision}"))
+    } else {
+        Ok(summary)
+    }
 }
 
 async fn seed_portable_project(
@@ -489,6 +506,8 @@ fn format_seed_summary(
         question_count,
         if proposal_fixture {
             " and Store-admitted proposal capture data"
+        } else if matches!(fixture, CaptureFixture::ReviewLinks) {
+            " with typed review links"
         } else {
             ""
         }
@@ -673,6 +692,7 @@ fn resolve_block_request(
         }],
         evidence: Vec::new(),
         proposal: None,
+        review_links: Vec::new(),
     })
 }
 
@@ -1422,6 +1442,8 @@ fn seed_questions(
                     question_kind: DecisionQuestionKind::Choose,
                     response_kind: DecisionResponseKind::Choose,
                     action: None,
+                    evidence: &[],
+                    review_links: &[],
                 },
             )?,
             seat,
@@ -1455,6 +1477,8 @@ fn seed_questions(
                     question_kind: DecisionQuestionKind::ApproveAction,
                     response_kind: DecisionResponseKind::Approve,
                     action: Some(&action),
+                    evidence: &[],
+                    review_links: &[],
                 },
             )?,
             seat,
@@ -1471,6 +1495,74 @@ struct QuestionFixture<'a> {
     question_kind: DecisionQuestionKind,
     response_kind: DecisionResponseKind,
     action: Option<&'a PinnedAction>,
+    evidence: &'a [ArtifactRef],
+    review_links: &'a [ReviewLink],
+}
+
+fn seed_review_links_question(
+    store: &Store,
+    project_root: &std::path::Path,
+    artifact_root: &std::path::Path,
+    project: ProjectId,
+    seat_ids: &[(&str, SeatId)],
+) -> Result<Vec<(DecisionRequest, SeatId)>, Box<dyn std::error::Error>> {
+    let seat = seat_ids
+        .iter()
+        .find_map(|(name, id)| (*name == "Reviewer").then_some(*id))
+        .ok_or("review-link fixture needs a Reviewer seat")?;
+
+    let project_file_path = ProjectRelativePath::new("docs/review-notes.md")?;
+    let project_file_bytes = b"Capture-only project review notes.\n";
+    fs::create_dir_all(project_root.join("docs"))?;
+    fs::write(
+        project_root.join(project_file_path.as_str()),
+        project_file_bytes,
+    )?;
+
+    let artifact_bytes = b"Capture-only review artifact.\n";
+    let artifact_path = ProjectRelativePath::new(format!("{project}/review-links.md"))?;
+    let artifact = ArtifactRef {
+        path: artifact_path.clone(),
+        content_hash: ContentHash::sha256(artifact_bytes),
+        media_type: Some("text/markdown".into()),
+    };
+    let artifact_file = artifact_root.join(artifact_path.as_str());
+    if let Some(parent) = artifact_file.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(&artifact_file, artifact_bytes)?;
+
+    let evidence = [artifact.clone()];
+    let review_links = [
+        ReviewLink::Url {
+            label: "Example website".into(),
+            target: "https://example.com/review-link-fixture".into(),
+        },
+        ReviewLink::ProjectFile {
+            label: "Project review notes".into(),
+            target: project_file_path,
+        },
+        ReviewLink::Artifact {
+            label: "Review artifact".into(),
+            target: artifact,
+        },
+    ];
+    let request = seed_question(
+        store,
+        project,
+        seat,
+        QuestionFixture {
+            asker: "Reviewer",
+            question: "Review these links before choosing a rollout.",
+            options: &["Proceed", "Wait"],
+            question_kind: DecisionQuestionKind::Choose,
+            response_kind: DecisionResponseKind::Choose,
+            action: None,
+            evidence: &evidence,
+            review_links: &review_links,
+        },
+    )?;
+    Ok(vec![(request, seat)])
 }
 
 /// Opens one question from `seat` and routes it to the user, as a seat asking would.
@@ -1487,6 +1579,8 @@ fn seed_question(
         question_kind,
         response_kind,
         action,
+        evidence,
+        review_links,
     } = fixture;
     let holder = format!("capture-seed-{asker}");
     let operation = store.begin_project_operation(project)?;
@@ -1542,8 +1636,9 @@ fn seed_question(
                 action: action.cloned(),
             })
             .collect(),
-        evidence: Vec::new(),
+        evidence: evidence.to_vec(),
         proposal: None,
+        review_links: review_links.to_vec(),
     };
     let decision = request.id;
     store.create_decision(CreateDecisionInput {

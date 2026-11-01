@@ -1,6 +1,7 @@
 pub use hull_core::DecisionSnapshot;
 pub use hull_core::SeatLifecycleState;
 pub use hull_core::SeatModelTarget;
+pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
@@ -41,6 +42,7 @@ mod lifecycle;
 mod manual_compact_caller;
 mod manual_context_compaction;
 mod migration;
+mod mission_usage;
 mod persistence;
 mod project_active_work;
 mod project_definition;
@@ -63,7 +65,9 @@ mod schema_migration;
 mod seat_model;
 mod seat_turn;
 mod seat_view;
+mod seat_working_directory;
 mod staged_write;
+pub use staged_write::portable_source_write::PrepareLeadSeatInstructionWrite;
 mod startup_snapshot;
 pub use startup_snapshot::SeatIdleSnapshot;
 mod team_composition;
@@ -163,7 +167,7 @@ pub(crate) use work_validation::{
     increment_work_revision, insert_work_evidence, load_work_artifacts, parse_queue_item_state,
     task_event_scope, validate_evidence_obligation, validate_handoff_target_membership,
     validate_scope_parents, validate_seat_membership, validate_unblocked_pending_obligation,
-    validate_work_revision, work_scope,
+    validate_work_not_cancelled, validate_work_revision, work_scope,
 };
 // Stable read DTOs for the project mission and slice tree.
 pub use project_tree::{ProjectMission, ProjectMissionSnapshot, ProjectSlice};
@@ -171,8 +175,8 @@ use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub use project_work::{
     CreateMissionInput, CreateSliceInput, CreateWorkInput, PodRecord, ProjectListItem,
     ProjectListPage, ProjectListSnapshot, ProjectRecord, ProjectRoster, QueueItemState, SeatRecord,
-    WorkAcceptanceRecord, WorkEvidenceRecord, WorkHandoffRecord, WorkObligationRecord,
-    WorkOutcomeRecord, WorkSnapshot,
+    WorkAcceptanceRecord, WorkCancellationRecord, WorkEvidenceRecord, WorkHandoffRecord,
+    WorkObligationRecord, WorkOutcomeRecord, WorkSnapshot,
 };
 pub use routine::{
     AdmitScheduledOccurrenceInput, AdmitScheduledOccurrenceOutcome, CreateRoutineInput,
@@ -198,6 +202,7 @@ use seat_view::{
     current_control_revision, seat_message_hold_reason, timestamp_text,
     validate_expected_generation, validate_project_seat,
 };
+pub use seat_working_directory::SeatWorkingDirectoryReceipt;
 pub use team_composition::{CreatePodInput, RenamePodInput, SetSeatPodInput};
 pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
 pub use tool_activity::RecordToolCallNotDispatchedInput;
@@ -214,13 +219,14 @@ pub(crate) use wake_commands::{
 pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 pub use work_creation::CreateTaskWithInput;
 pub use work_outcome::{
-    MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS, WorkOutcomeReplayInput,
+    MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS, WorkCancellationReplayInput,
+    WorkOutcomeReplayInput,
 };
 
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 47;
+pub const CURRENT_SCHEMA_VERSION: i64 = 50;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -277,6 +283,8 @@ pub enum StoreError {
     InvalidHandoffEvidence,
     #[error("portable project definition conflicts with the local project or existing IDs")]
     ProjectDefinitionConflict,
+    #[error("portable source reference changed since it was read")]
+    SourceRevisionChanged,
     #[error("portable project definition contains invalid or duplicate graph data")]
     InvalidProjectDefinition,
     #[error("project is archived")]
@@ -325,8 +333,10 @@ pub enum StoreError {
     WorkExecutionInputNotAuthorized,
     #[error("work execution input is invalid for the requested project")]
     InvalidWorkExecutionInput,
-    #[error("work completion needs a bounded nonblank result and valid evidence")]
+    #[error("work outcome needs bounded nonblank text and valid evidence")]
     InvalidWorkOutcomeInput,
+    #[error("work already has a cancellation declaration")]
+    WorkAlreadyCancelled,
     #[error("work execution input pin changed before admission")]
     WorkExecutionInputChanged,
     #[error("work obligation does not belong to the task")]

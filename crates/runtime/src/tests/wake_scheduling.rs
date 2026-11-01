@@ -1,5 +1,240 @@
 use super::*;
 
+struct WakeRouteGateProvider {
+    started: Arc<Notify>,
+    release: Arc<Notify>,
+    routes: Arc<Mutex<Vec<String>>>,
+}
+
+impl Provider for WakeRouteGateProvider {
+    fn capabilities(&self, _route: &Route) -> CapabilityAvailability {
+        [Capability::Streaming].into_iter().collect()
+    }
+
+    fn stream(
+        &self,
+        request: ProviderRequest,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        let started = self.started.clone();
+        let release = self.release.clone();
+        let routes = self.routes.clone();
+        let route = request.route().id.as_str().to_owned();
+        Box::pin(async move {
+            routes.lock().unwrap().push(route);
+            started.notify_one();
+            let events = stream::once(async move {
+                release.notified().await;
+                Ok(ProviderEvent::Completed)
+            });
+            Ok(Box::pin(events) as ProviderStream)
+        })
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn wake_marks_unavailable_pending_route_failed_then_uses_current_route() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let routes = Arc::new(Mutex::new(Vec::new()));
+    let runtime = test_runtime_with(
+        root.path(),
+        Arc::new(WakeRouteGateProvider {
+            started: started.clone(),
+            release: release.clone(),
+            routes: routes.clone(),
+        }),
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    runtime
+        .submit(RuntimeCommand::CreateProject {
+            command_id: CommandId::new(),
+            project,
+            name: "failed-pending-wake-route".into(),
+            root: Some(root.path().to_path_buf()),
+        })
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+
+    let first_source = SourceRevision::new(
+        ProjectRelativePath::new("routes/test.toml").unwrap(),
+        ContentHash::sha256(b"wake routes v1"),
+    );
+    let mut removed_route = runtime
+        .inner
+        .route_registry
+        .read()
+        .unwrap()
+        .routes
+        .get(&RouteId::from("scripted-route"))
+        .unwrap()
+        .clone();
+    removed_route.id = RouteId::from("route-b");
+    runtime
+        .inner
+        .route_registry
+        .write()
+        .unwrap()
+        .routes
+        .insert(RouteId::from("route-b"), removed_route);
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
+            route_source: Some(first_source.clone()),
+            configured_routes: vec![RouteId::from("scripted-route"), RouteId::from("route-b")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+
+    let wake_id = create_due_wake(&runtime, project, seat).await;
+    let wake = runtime
+        .pending_wakes_due(project, Timestamp::now(), 8)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|wake| wake.id == wake_id)
+        .unwrap();
+
+    let blocker_task = TaskId::new();
+    runtime
+        .submit(RuntimeCommand::CreateTask {
+            command_id: CommandId::new(),
+            project,
+            task: blocker_task,
+            title: "Hold the target seat during selection".into(),
+            queue_item: QueueItemId::new(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+    let blocker_runtime = runtime.clone();
+    let blocker = tokio::spawn(async move {
+        blocker_runtime
+            .generate_with_seat_model_selection(
+                CommandId::new(),
+                RunId::new(),
+                AttemptId::new(),
+                blocker_task,
+                Scope::new(project, None, None).unwrap(),
+                seat,
+                vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Hold the active turn until released".into(),
+                    }],
+                )],
+                Some(32),
+                None,
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("the blocker generation should hold the seat");
+
+    let pending_target =
+        SeatModelTarget::Explicit(SeatModelRoute::new("route-b", first_source.clone()).unwrap());
+    let pending = runtime
+        .request_seat_model_change(CommandId::new(), project, seat, 0, pending_target.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        pending.selection.outcome,
+        Some(SeatModelSelectionOutcome::Pending)
+    );
+    let current_source = SourceRevision::new(
+        ProjectRelativePath::new("routes/test.toml").unwrap(),
+        ContentHash::sha256(b"wake routes v2"),
+    );
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("scripted-route")),
+            route_source: Some(current_source),
+            configured_routes: vec![RouteId::from("scripted-route")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+
+    let dispatch = |wake: WakeIntent, now: Timestamp| WakeDispatchInput {
+        project,
+        wake,
+        claim_command_id: CommandId::new(),
+        generate_command_id: CommandId::new(),
+        holder: "failed-pending-wake-route".into(),
+        now,
+        expires_at: Timestamp::from_utc(now.as_utc() + chrono::Duration::minutes(5)),
+        route: None,
+        route_source: None,
+        effort: None,
+        max_output_tokens: Some(32),
+    };
+    let busy_wake = runtime
+        .dispatch_wake(dispatch(wake.clone(), Timestamp::now()))
+        .await
+        .unwrap();
+    assert!(matches!(
+        busy_wake,
+        WakeDispatchOutcome::Unavailable {
+            reason: WakeUnavailableReason::RouteUnavailable,
+            ..
+        }
+    ));
+    assert_eq!(
+        runtime
+            .seat_model_selection(project, seat)
+            .await
+            .unwrap()
+            .selection
+            .outcome,
+        Some(SeatModelSelectionOutcome::Pending)
+    );
+
+    release.notify_one();
+    blocker.await.unwrap().unwrap();
+    let unavailable_wake = runtime
+        .dispatch_wake(dispatch(wake.clone(), Timestamp::now()))
+        .await
+        .unwrap();
+    assert!(matches!(
+        unavailable_wake,
+        WakeDispatchOutcome::Unavailable {
+            reason: WakeUnavailableReason::RouteUnavailable,
+            ..
+        }
+    ));
+    let failed = runtime.seat_model_selection(project, seat).await.unwrap();
+    assert_eq!(failed.selection.current, SeatModelTarget::HostDefault);
+    assert_eq!(failed.selection.pending, Some(pending_target));
+    assert_eq!(
+        failed.selection.outcome,
+        Some(SeatModelSelectionOutcome::Failed)
+    );
+    assert_eq!(routes.lock().unwrap().as_slice(), ["scripted-route"]);
+
+    let fallback_runtime = runtime.clone();
+    let fallback_input = dispatch(wake, Timestamp::now());
+    let fallback =
+        tokio::spawn(async move { fallback_runtime.dispatch_wake(fallback_input).await });
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("the wake should enter its current-route generation");
+    assert_eq!(
+        routes.lock().unwrap().as_slice(),
+        ["scripted-route", "scripted-route"]
+    );
+    release.notify_one();
+    assert!(matches!(
+        fallback.await.unwrap().unwrap(),
+        WakeDispatchOutcome::Dispatched { .. }
+    ));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[tokio::test]
 async fn explicit_seat_route_with_stale_source_is_rejected_before_wake_claim() {
     let root = tempfile::tempdir().unwrap();

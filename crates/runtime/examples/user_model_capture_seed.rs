@@ -544,6 +544,7 @@ fn seed_answer(
         }],
         evidence: Vec::new(),
         proposal: None,
+        review_links: Vec::new(),
     };
     store.create_decision(CreateDecisionInput {
         command_id: CommandId::new(),

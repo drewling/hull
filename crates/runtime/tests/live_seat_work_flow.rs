@@ -53,17 +53,18 @@ fn write_mcp_config(project_root: &Path, data_dir: &Path) {
 
 #[allow(clippy::too_many_lines)]
 async fn prepare_fixture() -> Fixture {
-    let home = PathBuf::from(env::var_os("HOME").expect("real HOME is required"));
     let scratch_root = PathBuf::from(
         env::var_os("HULL_REAL_PROVIDER_SCRATCH_DIR")
-            .expect("set HULL_REAL_PROVIDER_SCRATCH_DIR under ~/.jcode/scratch"),
+            .expect("set HULL_REAL_PROVIDER_SCRATCH_DIR under HULL_SCRATCH_DIR"),
     );
     let canonical_scratch = fs::canonicalize(&scratch_root).expect("scratch directory exists");
-    let allowed_root = fs::canonicalize(home.join(".jcode/scratch"))
-        .expect("approved Jcode scratch directory exists");
+    let allowed_root = fs::canonicalize(PathBuf::from(
+        env::var_os("HULL_SCRATCH_DIR").expect("set HULL_SCRATCH_DIR to the Hull scratch root"),
+    ))
+    .expect("Hull scratch directory exists");
     assert!(
         canonical_scratch.starts_with(&allowed_root),
-        "real-provider data must stay under ~/.jcode/scratch"
+        "real-provider data must stay under HULL_SCRATCH_DIR"
     );
     let auth_dir = PathBuf::from(
         env::var_os("HULL_REAL_PROVIDER_AUTH_DIR")

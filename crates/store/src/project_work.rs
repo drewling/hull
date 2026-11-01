@@ -173,6 +173,21 @@ pub struct WorkOutcomeRecord {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkCancellationRecord {
+    pub revision: u64,
+    pub reason: String,
+    pub actor: Actor,
+    pub declared_at: Timestamp,
+    pub source_item: QueueItemId,
+    pub source_run: hull_core::RunId,
+    pub source_attempt: hull_core::AttemptId,
+    pub evidence: Vec<ArtifactRef>,
+    /// Whether this persisted declaration still governs the work. Evidence attachment may advance
+    /// the work revision without superseding cancellation.
+    pub current: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WorkSnapshot {
     pub task: TaskId,
     pub scope: Scope,
@@ -185,6 +200,8 @@ pub struct WorkSnapshot {
     pub evidence: Vec<WorkEvidenceRecord>,
     #[serde(default)]
     pub completion: Option<WorkOutcomeRecord>,
+    #[serde(default)]
+    pub cancellation: Option<WorkCancellationRecord>,
     pub acceptance: Option<WorkAcceptanceRecord>,
     pub cursor: EventCursor,
 }

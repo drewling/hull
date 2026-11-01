@@ -31,11 +31,15 @@ gpui-component = { version = "=0.8.0", default-features = false, features = ["te
 tempfile.workspace = true
 tokio-util.workspace = true
 tracing-subscriber.workspace = true
+url.workspace = true
 
 [features]
 # Plays a capture scenario in-process against a hidden window and writes PNGs read back from
 # the renderer (scripts/ui-capture/capture.sh with HULL_CAPTURE_OFFSCREEN=1). Never shipped.
 offscreen-capture = ["gpui/test-support", "dep:gpui-platform", "gpui-platform/test-support"]
+# Exposes a local, scratch-only control socket for measuring the actual desktop RuntimeHost.
+# Used only by the Slice 13 footprint acceptance runner.
+footprint-proof = []
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "=0.6.5", default-features = false, features = ["std"] }

@@ -2,7 +2,7 @@
 
 ## Current state
 
-Shared host bootstrap registers Exa/Tavily search and credential-free fetch for Runtime, CLI and App. Deterministic coverage exercises fallback/cooldown, source attribution, durable results, redirect target pinning, secret-free headers, cancellation and bounded fetch. A fake-provider CLI journey retains source links across Runtime restart. Redirected-DNS diagnostics now distinguish proposed destinations from followed redirects.
+Shared host bootstrap registers web search and credential-free fetch for Runtime, CLI and App. Search tries a supported active-route native capability first, then credential-free DuckDuckGo, then configured Exa/Tavily providers. OpenAI and Anthropic adapters return bounded, attributed results with citation-backed snippets; missing snippets are omitted so incomplete native results fall through. Deterministic coverage exercises route scoping, fallback/cooldown, source attribution, durable results, redirect target pinning, secret-free headers, cancellation and bounded fetch. A fake-provider CLI journey retains source links across Runtime restart. Redirected-DNS diagnostics distinguish proposed destinations from followed redirects.
 
 ## Open gaps
 
