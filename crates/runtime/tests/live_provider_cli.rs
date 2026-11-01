@@ -58,13 +58,17 @@ async fn optional_saved_oauth_route_skill_and_command_use_hull_cli_and_disposabl
     };
     let Some(scratch_root) = env::var_os("HULL_REAL_PROVIDER_SCRATCH_DIR").map(PathBuf::from)
     else {
-        panic!("HULL_REAL_PROVIDER_SCRATCH_DIR must point inside ~/.jcode/scratch");
+        panic!("HULL_REAL_PROVIDER_SCRATCH_DIR must point inside HULL_SCRATCH_DIR");
     };
+    let Some(allowed_root) = env::var_os("HULL_SCRATCH_DIR").map(PathBuf::from) else {
+        panic!("HULL_SCRATCH_DIR must point to the Hull scratch directory");
+    };
+    let allowed_root = fs::canonicalize(allowed_root).expect("Hull scratch directory exists");
+    let scratch_root =
+        fs::canonicalize(&scratch_root).expect("real-provider scratch directory exists");
     assert!(
-        scratch_root.starts_with(
-            PathBuf::from(env::var_os("HOME").expect("home directory is available"))
-                .join(".jcode/scratch")
-        )
+        scratch_root.starts_with(&allowed_root),
+        "real-provider data must stay under HULL_SCRATCH_DIR"
     );
     for file in ["provider-routes.json", "provider-auth.json"] {
         assert!(
@@ -327,13 +331,17 @@ fn live_compaction_scratch() -> tempfile::TempDir {
     };
     let Some(scratch_root) = env::var_os("HULL_REAL_PROVIDER_SCRATCH_DIR").map(PathBuf::from)
     else {
-        panic!("HULL_REAL_PROVIDER_SCRATCH_DIR must point inside ~/.jcode/scratch");
+        panic!("HULL_REAL_PROVIDER_SCRATCH_DIR must point inside HULL_SCRATCH_DIR");
     };
+    let Some(allowed_root) = env::var_os("HULL_SCRATCH_DIR").map(PathBuf::from) else {
+        panic!("HULL_SCRATCH_DIR must point to the Hull scratch directory");
+    };
+    let allowed_root = fs::canonicalize(allowed_root).expect("Hull scratch directory exists");
+    let scratch_root =
+        fs::canonicalize(&scratch_root).expect("real-provider scratch directory exists");
     assert!(
-        scratch_root.starts_with(
-            PathBuf::from(env::var_os("HOME").expect("home directory is available"))
-                .join(".jcode/scratch")
-        )
+        scratch_root.starts_with(&allowed_root),
+        "real-provider data must stay under HULL_SCRATCH_DIR"
     );
     let directory = tempfile::Builder::new()
         .prefix("hull-manual-compaction-live-")
