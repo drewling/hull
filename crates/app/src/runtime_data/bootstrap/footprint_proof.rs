@@ -96,7 +96,7 @@ fn serve(listener: &UnixListener, project: &RuntimeProjectData, stop: &Arc<Atomi
     while !stop.load(Ordering::Acquire) {
         match listener.accept() {
             Ok((stream, _)) => {
-                let response = handle_request(stream, project, &state);
+                let response = handle_request(stream, project, &state, stop);
                 if let Err(error) = response {
                     eprintln!("Hull footprint proof request failed: {error}");
                 }
@@ -113,6 +113,7 @@ fn handle_request(
     mut stream: UnixStream,
     project: &RuntimeProjectData,
     state: &Arc<Mutex<RunState>>,
+    stop: &AtomicBool,
 ) -> Result<(), String> {
     stream
         .set_read_timeout(Some(Duration::from_secs(2)))
@@ -167,7 +168,7 @@ fn handle_request(
                 .and_then(Value::as_u64)
                 .unwrap_or(30)
                 .min(MAX_WAIT_SECONDS);
-            wait_idle(state, Duration::from_secs(seconds))
+            wait_idle(state, stop, Duration::from_secs(seconds))
         }
         _ => Err("unsupported proof command".to_owned()),
     };
@@ -247,27 +248,8 @@ fn start_mcp_cycle_stage(
         let current = state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !current.prepared || current.prepared_seat_count != MAX_COHORT_SEATS {
-            return Err("prepare a 20-seat cohort before the MCP cycle".to_owned());
-        }
-        if current.start_requested {
-            return Err("single-stage proof work has already been started".to_owned());
-        }
-        if current.active != 0 {
-            return Err("wait for the current MCP cycle stage to become idle".to_owned());
-        }
-        let Some(expected) = MCP_CYCLE_STAGES.get(current.mcp_cycle_stage).copied() else {
-            return Err("the MCP cycle has already completed".to_owned());
-        };
-        (current.mcp_cycle_stage, expected)
+        next_mcp_cycle_stage(&current, seat_count)?
     };
-    if seat_count != expected {
-        return Err(format!(
-            "MCP cycle stage {} requires {expected} active seat(s)",
-            stage_index + 1
-        ));
-    }
-
     let result = start_work_batch(project, state, seat_count, expected)?;
     let mut current = state
         .lock()
@@ -280,6 +262,34 @@ fn start_mcp_cycle_stage(
         "started": &result["started"],
         "mcp_cycle_stages_started": &current.mcp_cycle_stage_counts,
     }))
+}
+
+fn next_mcp_cycle_stage(current: &RunState, seat_count: usize) -> Result<(usize, usize), String> {
+    if !current.prepared || current.prepared_seat_count != MAX_COHORT_SEATS {
+        return Err("prepare a 20-seat cohort before the MCP cycle".to_owned());
+    }
+    if !current.start_requested {
+        return Err("start the 20-seat cohort before the MCP cycle".to_owned());
+    }
+    if current.failed != 0 {
+        return Err("failed proof work prevents the MCP cycle".to_owned());
+    }
+    if current.active != 0 {
+        return Err("wait for the current MCP cycle stage to become idle".to_owned());
+    }
+    if current.mcp_cycle_stage == 0 && current.completed != MAX_COHORT_SEATS {
+        return Err("complete the 20-seat cohort before the MCP cycle".to_owned());
+    }
+    let Some(expected) = MCP_CYCLE_STAGES.get(current.mcp_cycle_stage).copied() else {
+        return Err("the MCP cycle has already completed".to_owned());
+    };
+    if seat_count != expected {
+        return Err(format!(
+            "MCP cycle stage {} requires {expected} active seat(s)",
+            current.mcp_cycle_stage + 1
+        ));
+    }
+    Ok((current.mcp_cycle_stage, expected))
 }
 
 fn start_work_batch(
@@ -404,9 +414,16 @@ fn count_runtime_events(project: &RuntimeProjectData) -> Result<usize, String> {
     Err("Runtime project event count exceeded the proof bound".to_owned())
 }
 
-fn wait_idle(state: &Arc<Mutex<RunState>>, timeout: Duration) -> Result<Value, String> {
+fn wait_idle(
+    state: &Arc<Mutex<RunState>>,
+    stop: &AtomicBool,
+    timeout: Duration,
+) -> Result<Value, String> {
     let deadline = Instant::now() + timeout;
     loop {
+        if stop.load(Ordering::Acquire) {
+            return Err("proof control is shutting down".to_owned());
+        }
         let current = state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -424,6 +441,10 @@ fn wait_idle(state: &Arc<Mutex<RunState>>, timeout: Duration) -> Result<Value, S
         thread::sleep(Duration::from_millis(25));
     }
 }
+
+#[cfg(test)]
+#[path = "footprint_proof/tests.rs"]
+mod tests;
 
 fn write_response(stream: &mut UnixStream, response: &Value) -> Result<(), String> {
     let mut bytes = serde_json::to_vec(response)

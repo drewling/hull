@@ -504,10 +504,10 @@ impl AppShell {
                         {
                             match host.start_footprint_proof(socket) {
                                 Ok(controller) => {
-                                    shell._footprint_proof_controller = Some(controller)
+                                    shell._footprint_proof_controller = Some(controller);
                                 }
                                 Err(error) => {
-                                    eprintln!("Hull footprint proof setup failed: {error}")
+                                    eprintln!("Hull footprint proof setup failed: {error}");
                                 }
                             }
                         }
