@@ -1,6 +1,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use gpui_component::Selectable;
+use gpui_component::menu::DropdownMenu;
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn project_list_rows(
@@ -85,6 +86,11 @@ pub(super) fn project_list_rows(
     } else if projects.is_empty() && !loading && !error {
         rows = rows.child(projects_status("No projects yet", &theme));
     }
+    let active_ids = projects
+        .iter()
+        .filter(|item| item.archived_at.is_none())
+        .map(|item| item.id)
+        .collect::<Vec<_>>();
     for (index, project) in projects.iter().enumerate() {
         let project_id = project.id;
         let project_name = project.name.clone();
@@ -97,7 +103,6 @@ pub(super) fn project_list_rows(
                     super::AppDestination::ProjectScope(scope) if scope.project() == project_id
                 ));
         let weak_select = shell.clone();
-        let weak_menu = shell.clone();
         let menu_is_open = open_menu == Some(project_id);
         let row = crate::hull_row::HullRow::new(("project-row-container", index), &theme)
             .selected(selected)
@@ -154,6 +159,16 @@ pub(super) fn project_list_rows(
                         });
                     }),
             );
+        let position = active_ids.iter().position(|id| *id == project_id);
+        let move_up_before = position
+            .and_then(|position| position.checked_sub(1))
+            .and_then(|before| active_ids.get(before).copied());
+        let can_move_down = position.is_some_and(|position| position + 1 < active_ids.len());
+        let move_down_before = position
+            .filter(|position| position + 1 < active_ids.len())
+            .and_then(|position| active_ids.get(position + 2).copied());
+        let weak_menu_open = shell.clone();
+        let weak_menu_action = shell.clone();
         let row = row.child(
             Button::new(format!("project-menu-{index}"))
                 .icon(IconName::Ellipsis)
@@ -163,19 +178,91 @@ pub(super) fn project_list_rows(
                 .small()
                 .ghost()
                 .rounded(px(CONTROL_RADIUS))
+                .loading(command_busy)
                 .disabled(command_busy)
+                .selected(menu_is_open)
                 .group_hover(format!("project-row-group-{index}"), |style| {
                     style.opacity(1.)
                 })
                 .focus(|style| style.opacity(1.))
                 .opacity(if menu_is_open || selected { 1. } else { 0. })
-                .on_click(move |_, _, cx| {
-                    let _ = weak_menu.update(cx, |shell, cx| {
-                        shell.project_menu = if shell.project_menu == Some(project_id) {
-                            None
-                        } else {
-                            Some(project_id)
-                        };
+                .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+                    let weak = weak_menu_action.clone();
+                    let rename = PopupMenuItem::new("Rename")
+                        .disabled(command_busy)
+                        .on_click(move |_, window, cx| {
+                            let _ = weak.update(cx, |shell, cx| {
+                                shell.rename_project(project_id, window, cx);
+                            });
+                        });
+
+                    let weak = weak_menu_action.clone();
+                    let move_up = PopupMenuItem::new("Move up")
+                        .disabled(command_busy || move_up_before.is_none())
+                        .on_click(move |_, _, cx| {
+                            if let Some(before_project) = move_up_before {
+                                let _ = weak.update(cx, |shell, cx| {
+                                    shell.submit_project_command(
+                                        RuntimeCommand::ReorderProject {
+                                            command_id: CommandId::new(),
+                                            project: project_id,
+                                            before: Some(before_project),
+                                        },
+                                        None,
+                                        cx,
+                                    );
+                                });
+                            }
+                        });
+
+                    let weak = weak_menu_action.clone();
+                    let move_down = PopupMenuItem::new("Move down")
+                        .disabled(command_busy || !can_move_down)
+                        .on_click(move |_, _, cx| {
+                            if can_move_down {
+                                let _ = weak.update(cx, |shell, cx| {
+                                    shell.submit_project_command(
+                                        RuntimeCommand::ReorderProject {
+                                            command_id: CommandId::new(),
+                                            project: project_id,
+                                            before: move_down_before,
+                                        },
+                                        None,
+                                        cx,
+                                    );
+                                });
+                            }
+                        });
+
+                    let weak = weak_menu_action.clone();
+                    let state_action = if active { "Archive" } else { "Restore" };
+                    let archive = PopupMenuItem::new(state_action)
+                        .disabled(command_busy)
+                        .on_click(move |_, _, cx| {
+                            let _ = weak.update(cx, |shell, cx| {
+                                shell.submit_project_command(
+                                    RuntimeCommand::ArchiveProject {
+                                        command_id: CommandId::new(),
+                                        project: project_id,
+                                        archived: active,
+                                    },
+                                    None,
+                                    cx,
+                                );
+                            });
+                        });
+
+                    menu.item(rename)
+                        .item(move_up)
+                        .item(move_down)
+                        .item(PopupMenuItem::separator())
+                        .item(archive)
+                        .min_w(px(160.))
+                })
+                .on_open_change(move |open, _, cx| {
+                    let open = *open;
+                    let _ = weak_menu_open.update(cx, |shell, cx| {
+                        shell.project_menu = open.then_some(project_id);
                         cx.notify();
                     });
                 }),
@@ -196,104 +283,6 @@ pub(super) fn project_list_rows(
         }
         if is_current_project {
             rows = rows.child(project_navigation_rows(&theme, shell, selection));
-        }
-        if menu_is_open {
-            let weak = shell.clone();
-            let rename = Button::new(format!("rename-project-{index}"))
-                .label("Rename")
-                .small()
-                .ghost()
-                .disabled(command_busy)
-                .on_click(move |_, window, cx| {
-                    let _ =
-                        weak.update(cx, |shell, cx| shell.rename_project(project_id, window, cx));
-                });
-            let weak = shell.clone();
-            let state_action = if active { "Archive" } else { "Restore" };
-            let archive = Button::new(format!("archive-project-{index}"))
-                .label(state_action)
-                .small()
-                .ghost()
-                .disabled(command_busy)
-                .on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |shell, cx| {
-                        shell.project_menu = None;
-                        shell.submit_project_command(
-                            RuntimeCommand::ArchiveProject {
-                                command_id: CommandId::new(),
-                                project: project_id,
-                                archived: active,
-                            },
-                            None,
-                            cx,
-                        );
-                    });
-                });
-            let active_ids = projects
-                .iter()
-                .filter(|item| item.archived_at.is_none())
-                .map(|item| item.id)
-                .collect::<Vec<_>>();
-            let position = active_ids.iter().position(|id| *id == project_id);
-            let weak = shell.clone();
-            let move_up = position
-                .and_then(|position| position.checked_sub(1).map(|before| (before, position)))
-                .map(|(before, _)| {
-                    let before_project = active_ids[before];
-                    Button::new(format!("project-up-{index}"))
-                        .label("Move up")
-                        .small()
-                        .ghost()
-                        .disabled(command_busy)
-                        .on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, |shell, cx| {
-                                shell.project_menu = None;
-                                shell.submit_project_command(
-                                    RuntimeCommand::ReorderProject {
-                                        command_id: CommandId::new(),
-                                        project: project_id,
-                                        before: Some(before_project),
-                                    },
-                                    None,
-                                    cx,
-                                );
-                            });
-                        })
-                });
-            let weak = shell.clone();
-            let move_down = position
-                .and_then(|position| (position + 1 < active_ids.len()).then_some(position))
-                .map(|position| {
-                    let before = active_ids.get(position + 2).copied();
-                    Button::new(format!("project-down-{index}"))
-                        .label("Move down")
-                        .small()
-                        .ghost()
-                        .disabled(command_busy)
-                        .on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, |shell, cx| {
-                                shell.project_menu = None;
-                                shell.submit_project_command(
-                                    RuntimeCommand::ReorderProject {
-                                        command_id: CommandId::new(),
-                                        project: project_id,
-                                        before,
-                                    },
-                                    None,
-                                    cx,
-                                );
-                            });
-                        })
-                });
-            rows = rows.child(
-                h_flex()
-                    .pl(px(32.))
-                    .gap(px(4.))
-                    .children(move_up)
-                    .child(rename)
-                    .children(move_down)
-                    .child(archive),
-            );
         }
     }
     if let Some(notice) = notice {
