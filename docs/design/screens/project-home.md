@@ -2,8 +2,6 @@
 
 User job: "What is this project doing and what's stuck?" Layout, section order and data sources are in [ia.md, Project home layout](../ia.md). This file is the build target for the Slice 11 fixes: row anatomy, the repeated-text rule, states and keyboard.
 
-References: Linear project overview (single column, quiet rows, no right rail), Conductor workspace list (one row per unit of work, status first), Zed agent panel (muted meta line under a title). Learn only from Zed.
-
 ## Active work row
 
 Two lines, `SPACING::MD` side padding, `SPACING::SM` vertical, 1 px `border` between rows, full-row hover and selected fill from `theme.rs`.

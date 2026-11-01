@@ -1,6 +1,6 @@
 # Sidebar
 
-User job: "Go to any project and see what needs me." The sidebar is a standard collapsible tree: project, then Needs you, Missions with their slices, and a Seats roster. When multiple pods exist, group seats under their actual pod names and show an explicit Ungrouped group for seats without a pod. With one pod or none, show a flat Seats roster. Pods are roster groups, not a separate navigation level. References: Zed's threads sidebar (project groups with a chevron, a waiting count on the header, 20 px indent per level in its panels), Linear's sidebar (a team expands to its views), and the WAI-ARIA tree view pattern for keyboard behaviour.
+User job: "Go to any project and see what needs me." The sidebar is a standard collapsible tree: project, then Needs you, Missions with their slices, and a Seats roster. When multiple pods exist, group seats under their actual pod names and show an explicit Ungrouped group for seats without a pod. With one pod or none, show a flat Seats roster. Pods are roster groups, not a separate navigation level.
 
 ## Display only
 
