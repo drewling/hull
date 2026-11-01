@@ -577,6 +577,19 @@ impl Runtime {
                 cancellation.clone(),
             )
             .await
+        } else if let ToolBackend::ProjectUpdateLeadSeatInstructions { project, root } =
+            &registration.backend
+        {
+            crate::portable_instruction_update::update(
+                self,
+                *project,
+                root.clone(),
+                &ProjectMutationContext::new(context.clone(), tool_round, operation.clone())
+                    .ok_or(RuntimeError::InvalidToolArguments)?,
+                &call,
+                cancellation.clone(),
+            )
+            .await
         } else if let ToolBackend::ProjectRenamePod { project } = &registration.backend {
             team_composition::rename_pod(
                 self,
@@ -1097,6 +1110,7 @@ fn validate_tool_backend(
     if let ToolBackend::ProjectCreatePod { project }
     | ToolBackend::ProjectRenamePod { project }
     | ToolBackend::ProjectSetSeatPod { project }
+    | ToolBackend::ProjectUpdateLeadSeatInstructions { project, .. }
     | ToolBackend::ProjectDelegateWork { project }
     | ToolBackend::ProjectHandoffWork { project }
     | ToolBackend::ProjectCompleteWork { project }
@@ -1147,6 +1161,7 @@ fn validate_tool_backend(
         | ToolBackend::ProjectCreatePod { .. }
         | ToolBackend::ProjectRenamePod { .. }
         | ToolBackend::ProjectSetSeatPod { .. }
+        | ToolBackend::ProjectUpdateLeadSeatInstructions { .. }
         | ToolBackend::ProjectDelegateWork { .. }
         | ToolBackend::ProjectHandoffWork { .. }
         | ToolBackend::ProjectCompleteWork { .. }
