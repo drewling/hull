@@ -82,6 +82,7 @@ UI quality, kept light (no extra gates, tests or lints):
 - Apply source licenses: MIT and Apache references may be adapted; GPL references are learn-only. Hand-roll only with a reason.
 - Every interactive row and button has hover (spanning the full row), selected, pressed and focus states, short transitions, a tooltip on icon-only buttons, and a keyboard path. Put new state styling in `theme.rs` so every screen gets it.
 - For a new screen, the designer first posts one annotated reference crop to build to. Agree before building, review the same build. For UI work, the builder, designer and reviewer agree up front on what good looks like, including the awkward states, so review at the end confirms and does not discover. Share an early screenshot while building so problems surface before the PR is ready. Review and QA the builder’s published build and screenshots, and rebuild only if the code changed since. Docs-only changes need no visual re-review. The designer clicks through the key flow once per slice acceptance, by mouse and keyboard, not per PR.
+- Prefer shared components for repeated UI. Design docs should describe intended alignment, spacing, and edge treatment. The designer normally checks alignment across the whole screen and in the running app at its smallest and largest window sizes.
 
 Polish bar for every UI PR. Before opening it, look at your own screenshots as the harshest critic would and fix what you find. The designer grades the same bar.
 
@@ -110,7 +111,8 @@ Ten reference apps are cloned in `~/.openrig/workspace/reference`: zed, zeron, g
 ## Rules
 
 - Slice 13 backend trims may remove only dead, unused, duplicate or over-built internals, never capabilities named in `GOAL.md` or `GOAL-V2.md`; check both and say so in each trim PR.
-- Default to the simplest implementation that delivers the goal; remove special cases, affordances, guards, abstractions and compatibility paths without a real user or `GOAL.md`/`GOAL-V2.md` need, and justify remaining complexity against a goal.
+- On each PR, remove unnecessary machinery and simplify overbuilt code when safe, preserving `GOAL.md`/`GOAL-V2.md` capabilities and correctness on send, persistence, and data-loss paths.
+- When a bug is found, ask once why the process missed it. Update one general guidance line only if the answer applies broadly. Otherwise, fix the bug without adding process.
 
 - Delete outright. Never move things to backup or archive folders. Git history is the backup.
 - No em dashes in docs or UI copy. Plain wording.
