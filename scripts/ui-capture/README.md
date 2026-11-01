@@ -68,46 +68,6 @@ scripts/ui-capture/capture.sh target/shots/proposal-accepted light 1280x900 scri
 
 `--capture-decision UUID` is a capture-only app option that opens that Runtime-backed Inbox item directly. The fixture uses an in-process fake provider and never accesses credentials. Keep screenshot output under `target/shots`, which is ignored by Git, and close each capture app automatically when the script finishes.
 
-For typed review-link rows and bounded in-app previews, seed a fresh Runtime-backed project. The seed output includes the decision UUID. Point `HULL_APP_BIN` at the verified shared dev app rather than building a per-PR app:
-
-```sh
-SCRATCH_ROOT="${JCODE_SCRATCH_DIR:-$HOME/.jcode/scratch}"
-REVIEW_LINK_DATA=$(mktemp -d "$SCRATCH_ROOT/inbox-review-links.XXXXXX")
-scripts/cargo-gate cargo run -p hull-runtime --example capture_seed -- --review-links-fixture "$REVIEW_LINK_DATA"
-REVIEW_CAPTURE_OUT="$SCRATCH_ROOT/inbox-review-links.$$.frames"
-REVIEW_CAPTURE_LABEL="hull.cap.review-links.$$"
-REVIEW_CAPTURE_LOG="$SCRATCH_ROOT/inbox-review-links.$$.log"
-REVIEW_CAPTURE_STATUS="$SCRATCH_ROOT/inbox-review-links.$$.status"
-launchctl submit -l "$REVIEW_CAPTURE_LABEL" -- /bin/bash -c '
-  export HOME="$1"
-  export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-  export HULL_CAPTURE_OFFSCREEN=1
-  export HULL_APP_BIN="$HOME/.hull-target-dev/release/hull-app"
-  status=0
-  "$2" "$3" light 1280x900 "$4" -- --data-dir "$5" --capture-decision "$6" >"$7" 2>&1 || status=$?
-  printf "%s\n" "$status" >"$8"
-  exit "$status"
-' hull-capture "$HOME" "$PWD/scripts/ui-capture/capture.sh" \
-  "$REVIEW_CAPTURE_OUT" \
-  "$PWD/scripts/ui-capture/inbox-proposal-selected.scn" \
-  "$REVIEW_LINK_DATA" "<decision-uuid-from-seed-output>" "$REVIEW_CAPTURE_LOG" "$REVIEW_CAPTURE_STATUS"
-# Wait for the launchd worker to finish, then inspect its log and PNGs.
-deadline=$((SECONDS + 600))
-while [[ ! -f "$REVIEW_CAPTURE_STATUS" ]]; do
-  if (( SECONDS >= deadline )); then
-    launchctl remove "$REVIEW_CAPTURE_LABEL" >/dev/null 2>&1 || true
-    printf 'Capture timed out. Inspect %s\n' "$REVIEW_CAPTURE_LOG" >&2
-    exit 1
-  fi
-  sleep 1
-done
-launchctl remove "$REVIEW_CAPTURE_LABEL" >/dev/null 2>&1 || true
-if [[ $(<"$REVIEW_CAPTURE_STATUS") != 0 ]]; then cat "$REVIEW_CAPTURE_LOG"; exit 1; fi
-printf 'Frames: %s\nLog: %s\n' "$REVIEW_CAPTURE_OUT" "$REVIEW_CAPTURE_LOG"
-```
-
-The single open decision contains an `example.com` URL, a project note, and a matching bounded artifact. The URL is inert until explicitly activated; local targets are previewed in the app.
-
 For a Runtime-backed project sidebar capture with two pods, assigned and unassigned seats, and nested mission/slice rows, seed a fresh scratch directory with the dedicated fixture. The fourth seat is intentionally unassigned so the multi-pod view shows `Ungrouped` from the stored roster. The fixture also creates two missions and multiple slices for scope navigation and parent-key checks:
 
 ```sh
