@@ -4,7 +4,93 @@ use super::{
     routine, run_attempt_pointer, run_handoff_fence, seat_model, seat_turn, team_composition, todo,
     user_model,
 };
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+
+const CREATE_STAGED_WRITES_V47: &str = "CREATE TABLE staged_writes(
+    command_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    root_identity TEXT NOT NULL,
+    run_id TEXT NOT NULL REFERENCES runs(id),
+    path TEXT NOT NULL,
+    expected_hash TEXT,
+    new_hash TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('pending','settled')),
+    status TEXT CHECK(status IN ('installed','conflict','missing_stage','corrupt_stage')),
+    observed_hash TEXT,
+    conflict_reason TEXT CHECK(conflict_reason IN
+       ('target_changed','post_install_hash_mismatch','project_root_changed','source_revision_changed')),
+    undo_unavailable_round_id INTEGER REFERENCES project_mutation_rounds(id),
+    source_entity_kind TEXT CHECK(source_entity_kind IS NULL OR source_entity_kind='seat'),
+    source_entity_id TEXT,
+    FOREIGN KEY(project_id,run_id) REFERENCES runs(project_id,id),
+    CHECK((source_entity_kind IS NULL AND source_entity_id IS NULL)
+       OR (source_entity_kind='seat' AND source_entity_id IS NOT NULL))
+);
+CREATE INDEX staged_writes_by_project_state ON staged_writes(project_id,state);";
+
+fn migrate_staged_writes_v47(transaction: &Transaction<'_>) -> Result<(), StoreError> {
+    let has_table: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='staged_writes')",
+        [],
+        |row| row.get(0),
+    )?;
+    let column_count: i64 = transaction.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('staged_writes')
+          WHERE name IN ('command_id','project_id','root_identity','run_id','path','expected_hash',
+                         'new_hash','state','status','observed_hash','conflict_reason',
+                         'undo_unavailable_round_id')",
+        [],
+        |row| row.get(0),
+    )?;
+
+    if !has_table || column_count != 12 {
+        if has_table {
+            let row_count: i64 =
+                transaction
+                    .query_row("SELECT COUNT(*) FROM staged_writes", [], |row| row.get(0))?;
+            if row_count != 0 {
+                return Err(StoreError::MalformedRecord);
+            }
+            transaction.execute_batch("DROP TABLE staged_writes;")?;
+        }
+        transaction.execute_batch(CREATE_STAGED_WRITES_V47)?;
+        return Ok(());
+    }
+
+    transaction.execute_batch(
+        "ALTER TABLE staged_writes RENAME TO staged_writes_v46;
+         CREATE TABLE staged_writes(
+             command_id TEXT PRIMARY KEY,
+             project_id TEXT NOT NULL REFERENCES projects(id),
+             root_identity TEXT NOT NULL,
+             run_id TEXT NOT NULL REFERENCES runs(id),
+             path TEXT NOT NULL,
+             expected_hash TEXT,
+             new_hash TEXT NOT NULL,
+             state TEXT NOT NULL CHECK(state IN ('pending','settled')),
+             status TEXT CHECK(status IN ('installed','conflict','missing_stage','corrupt_stage')),
+             observed_hash TEXT,
+             conflict_reason TEXT CHECK(conflict_reason IN
+                ('target_changed','post_install_hash_mismatch','project_root_changed','source_revision_changed')),
+             undo_unavailable_round_id INTEGER REFERENCES project_mutation_rounds(id),
+             source_entity_kind TEXT CHECK(source_entity_kind IS NULL OR source_entity_kind='seat'),
+             source_entity_id TEXT,
+             FOREIGN KEY(project_id,run_id) REFERENCES runs(project_id,id),
+             CHECK((source_entity_kind IS NULL AND source_entity_id IS NULL)
+                OR (source_entity_kind='seat' AND source_entity_id IS NOT NULL))
+         );
+         INSERT INTO staged_writes(
+             command_id,project_id,root_identity,run_id,path,expected_hash,new_hash,state,
+             status,observed_hash,conflict_reason,undo_unavailable_round_id
+         )
+         SELECT command_id,project_id,root_identity,run_id,path,expected_hash,new_hash,state,
+                status,observed_hash,conflict_reason,undo_unavailable_round_id
+           FROM staged_writes_v46;
+         DROP TABLE staged_writes_v46;
+         CREATE INDEX staged_writes_by_project_state ON staged_writes(project_id,state);",
+    )?;
+    Ok(())
+}
 
 // Keep schema-version checks and transaction boundaries together in their historical order.
 #[allow(clippy::too_many_lines)]
@@ -696,6 +782,13 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
              );
              PRAGMA user_version=46;",
         )?;
+        transaction.commit()?;
+    }
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 46 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Exclusive)?;
+        migrate_staged_writes_v47(&transaction)?;
+        transaction.execute_batch("PRAGMA user_version=47;")?;
         transaction.commit()?;
     }
     Ok(())

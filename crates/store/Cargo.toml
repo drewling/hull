@@ -38,5 +38,13 @@ path = "tests/project_mutation.rs"
 name = "seat_start"
 path = "tests/seat_start.rs"
 
+[[test]]
+name = "project_roster"
+path = "tests/project_roster.rs"
+
+[[test]]
+name = "portable_source_write"
+path = "tests/portable_source_write.rs"
+
 [lints]
 workspace = true
