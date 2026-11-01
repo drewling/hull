@@ -90,6 +90,6 @@ pub use workflows::{
     NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition, OccurrenceError,
     OccurrenceFailureReason, OccurrenceKey, OccurrenceResolution, OccurrenceResolutionError,
     OccurrenceTiming, PausedRange, PinnedAction, PinnedProposal, PinnedRoutineWork, Recurrence,
-    RoutineDefinition, RoutineError, RoutineRevision, SkipReason, ValidatedZone,
+    ReviewLink, RoutineDefinition, RoutineError, RoutineRevision, SkipReason, ValidatedZone,
     WorkExecutionInputPin, WorkExecutionInputV1, WorkHandoffContext, WorkHandoffContextError,
 };
