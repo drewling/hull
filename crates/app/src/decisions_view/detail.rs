@@ -367,6 +367,9 @@ impl DecisionsView {
                     )),
             );
         }
+        if !request.review_links.is_empty() {
+            content = content.child(Self::render_review_links(&request.review_links, theme));
+        }
         if let Some(banner) = self.notices.banner() {
             content = content.child(
                 div()
@@ -379,6 +382,98 @@ impl DecisionsView {
             content = content.child(self.render_answer_status(status, theme, cx));
         }
         self.render_answers(content, snapshot, window, theme, cx)
+    }
+
+    fn render_review_links(links: &[hull_core::ReviewLink], theme: &Theme) -> impl IntoElement {
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Review links"),
+            )
+            .children(links.iter().enumerate().map(|(index, link)| {
+                let (kind, target) = Self::review_link_display(link);
+                let label = link.display_label();
+                let tooltip = format!("{kind}: {label} · {target}");
+                div()
+                    .id(("review-link", index))
+                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .py_1()
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(kind),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .truncate()
+                                    .text_size(px(BODY_SIZE))
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .truncate()
+                                    .text_size(px(META_SIZE))
+                                    .text_color(theme.text_muted)
+                                    .child(target),
+                            ),
+                    )
+            }))
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_faint)
+                    .child("Opening references is not available yet."),
+            )
+    }
+
+    fn review_link_display(link: &hull_core::ReviewLink) -> (&'static str, String) {
+        let (kind, target) = match link {
+            hull_core::ReviewLink::Url { target, .. } => ("URL", target.clone()),
+            hull_core::ReviewLink::ProjectFile { target, .. } => {
+                ("Project file", target.as_str().to_owned())
+            }
+            hull_core::ReviewLink::Artifact { target, .. } => (
+                "Artifact",
+                format!("{} · {}", target.path, target.content_hash),
+            ),
+        };
+        (kind, Self::safe_reference_text(&target))
+    }
+
+    fn safe_reference_text(text: &str) -> String {
+        text.chars()
+            .filter(|character| {
+                !character.is_control()
+                    && !matches!(
+                        *character,
+                        '\u{061c}'
+                            | '\u{200e}'
+                            | '\u{200f}'
+                            | '\u{202a}'..='\u{202e}'
+                            | '\u{2066}'..='\u{2069}'
+                    )
+            })
+            .collect()
     }
 
     fn render_answer_status(
@@ -1034,5 +1129,45 @@ mod inbox_shortcut_hint_tests {
             inbox_shortcut_label(Some(&keymap), ActionId::SnoozeInbox, "H", "Snooze"),
             "Snooze"
         );
+    }
+}
+
+#[cfg(test)]
+mod review_link_display_tests {
+    use super::DecisionsView;
+    use hull_core::{ArtifactRef, ContentHash, ProjectRelativePath, ReviewLink};
+
+    #[test]
+    fn review_link_display_keeps_typed_targets_and_removes_display_controls() {
+        let url = ReviewLink::Url {
+            label: "Release notes\u{202e}".into(),
+            target: "https://example.test/re\u{202e}leases".into(),
+        };
+        let file = ReviewLink::ProjectFile {
+            label: "Plan".into(),
+            target: ProjectRelativePath::new("plans/next.md").expect("valid relative path"),
+        };
+        let artifact = ReviewLink::Artifact {
+            label: "Build".into(),
+            target: ArtifactRef {
+                path: ProjectRelativePath::new("artifacts/build.zip").expect("valid relative path"),
+                content_hash: ContentHash::sha256(b"build"),
+                media_type: Some("application/zip".into()),
+            },
+        };
+
+        assert_eq!(url.display_label(), "Release notes");
+        assert_eq!(
+            DecisionsView::review_link_display(&url),
+            ("URL", "https://example.test/releases".into())
+        );
+        assert_eq!(
+            DecisionsView::review_link_display(&file),
+            ("Project file", "plans/next.md".into())
+        );
+        let (kind, target) = DecisionsView::review_link_display(&artifact);
+        assert_eq!(kind, "Artifact");
+        assert!(target.starts_with("artifacts/build.zip · "));
+        assert!(target.ends_with(&ContentHash::sha256(b"build").to_string()));
     }
 }
