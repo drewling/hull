@@ -116,9 +116,13 @@ impl MissionUsageRefresh {
 }
 
 pub(crate) fn mission_usage_summary(usage: &SeatUsage) -> MissionUsageSummary {
-    // Aggregation can collapse an estimated report into Unknown, so only reported usage is safe
-    // to present without the estimate marker.
-    let estimated = usage.status != UsageStatus::ProviderReported;
+    let estimated = usage.status == UsageStatus::Estimated;
+    let status_unknown = usage.status == UsageStatus::Unknown;
+    let status_suffix = if status_unknown {
+        " (status unknown)"
+    } else {
+        ""
+    };
     let cost_line = if usage.costs.is_empty() {
         "Cost —".to_owned()
     } else {
@@ -135,7 +139,7 @@ pub(crate) fn mission_usage_summary(usage: &SeatUsage) -> MissionUsageSummary {
         } else {
             "At least "
         };
-        format!("Cost {prefix}{amounts}")
+        format!("Cost {prefix}{amounts}{status_suffix}")
     };
 
     let token_line = match (usage.token_coverage, usage.tokens) {
@@ -149,7 +153,7 @@ pub(crate) fn mission_usage_summary(usage: &SeatUsage) -> MissionUsageSummary {
                 if estimated {
                     prefix.push_str("est. ");
                 }
-                format!("Tokens {prefix}{total}")
+                format!("Tokens {prefix}{total}{status_suffix}")
             }
             None => "Tokens —".to_owned(),
         },
@@ -1409,8 +1413,8 @@ mod tests {
         assert_eq!(
             mission_usage_summary(&usage),
             MissionUsageSummary {
-                cost_line: "Cost At least est. $0.25 USD".to_owned(),
-                token_line: "Tokens At least est. 10".to_owned(),
+                cost_line: "Cost At least $0.25 USD (status unknown)".to_owned(),
+                token_line: "Tokens At least 10 (status unknown)".to_owned(),
             }
         );
 
@@ -1428,8 +1432,8 @@ mod tests {
         assert_eq!(
             mission_usage_summary(&complete),
             MissionUsageSummary {
-                cost_line: "Cost est. $0.015 USD".to_owned(),
-                token_line: "Tokens est. 3".to_owned(),
+                cost_line: "Cost $0.015 USD (status unknown)".to_owned(),
+                token_line: "Tokens 3 (status unknown)".to_owned(),
             }
         );
     }
@@ -1463,8 +1467,8 @@ mod tests {
     #[test]
     fn partial_mission_cost_does_not_round_above_recorded_lower_bound() {
         for (micros, expected) in [
-            (5_000, "Cost At least est. $0.005 USD"),
-            (15_000, "Cost At least est. $0.015 USD"),
+            (5_000, "Cost At least $0.005 USD (status unknown)"),
+            (15_000, "Cost At least $0.015 USD (status unknown)"),
         ] {
             let usage = mission_usage(
                 UsageStatus::Unknown,
