@@ -114,7 +114,7 @@ impl Store {
                 return Ok(SeatModelSelectionReceipt { receipt, selection });
             }
             validate_seat(&transaction, project, seat)?;
-            let current = load_selection_from_connection(&transaction, project, seat)?;
+            let current = load_selection(&transaction, project, seat)?;
             if current.revision != expected_revision {
                 return Err(StoreError::RevisionConflict);
             }
@@ -225,14 +225,6 @@ fn load_selection(
     project: ProjectId,
     seat: SeatId,
 ) -> Result<SeatModelSelection, StoreError> {
-    load_selection_from_connection(connection, project, seat)
-}
-
-fn load_selection_from_connection(
-    connection: &Connection,
-    project: ProjectId,
-    seat: SeatId,
-) -> Result<SeatModelSelection, StoreError> {
     let row: Option<PersistedSelectionRow> = connection
         .query_row(
             "SELECT model_route_current_json,model_route_pending_json,model_route_revision,model_route_outcome
@@ -328,7 +320,7 @@ pub(super) fn validate_admission(
     if !sources.contains(&admission.route.source_revision) {
         return Err(StoreError::UnpinnedRouteRevision);
     }
-    let selection = load_selection_from_connection(transaction, project, seat)?;
+    let selection = load_selection(transaction, project, seat)?;
     if selection.revision != admission.expected_revision {
         return Err(StoreError::RevisionConflict);
     }
@@ -370,7 +362,7 @@ pub(super) fn apply_pending_for_admission(
     if !admission.apply_pending {
         return Ok(());
     }
-    let selection = load_selection_from_connection(transaction, project, seat)?;
+    let selection = load_selection(transaction, project, seat)?;
     let Some(pending) = selection.pending else {
         return Ok(());
     };
@@ -421,7 +413,7 @@ pub(super) fn apply_pending_at_turn_boundary(
     {
         return Ok(());
     }
-    let selection = load_selection_from_connection(transaction, project, seat)?;
+    let selection = load_selection(transaction, project, seat)?;
     let Some(pending) = selection.pending else {
         return Ok(());
     };
