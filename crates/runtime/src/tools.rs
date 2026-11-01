@@ -670,7 +670,7 @@ impl ToolRegistration {
                 "type": "object",
                 "properties": {
                     "path": {"type": ["string", "null"], "description": "Project-relative directory. Use null to return to the project root."},
-                    "expected_revision": {"type": "integer", "minimum": 0, "description": "The CWD revision shown in the current Runtime environment context."}
+                    "expected_revision": {"type": "integer", "description": "The CWD revision shown in the current Runtime environment context."}
                 },
                 "required": ["path", "expected_revision"],
                 "additionalProperties": false
@@ -1088,6 +1088,9 @@ mod tests {
             registration.schema().schema["properties"]["expected_revision"]["type"],
             "integer"
         );
+        assert!(crate::tool_schema::supported_host_tool_schema(
+            &registration.schema().schema
+        ));
         assert_eq!(registration.schema().schema["additionalProperties"], false);
     }
 
