@@ -21,7 +21,7 @@ Content column, `CHAT_COLUMN_MAX_WIDTH` (720), centred, same side padding as Pro
 
 Full width, `min_h` like the Inbox decision row (68, can grow for large text), `py_2`, bottom hairline `border`, no card, no outline. Not clickable as a whole row unless it has a target, so no hover fill on rows without an action.
 
-- Line 1, `BODY_SIZE` medium: the existing kind label ("Work completed", "Decision answered", "A failure was recorded", "Waiting for a response", "Outcome uncertain"). Failure uses `status_error` for a small leading mark and uncertain uses `status_waiting`. The label text stays `text` so colour is never the only cue. Completed and answered get no mark.
+- Line 1, `BODY_SIZE` medium: the existing kind label ("Work completed", "Decision answered", "A failure was recorded", "Work is blocked", "Waiting for a response", "Outcome uncertain"). Failure uses `status_error` for a small leading mark; uncertain and blocked use `status_waiting`. The label text stays `text` so colour is never the only cue. Completed and answered get no mark.
 - Line 2, `META_SIZE` `text_muted`: the references already shown ("Project activity", "Task activity", "Decision activity", "Run activity") joined with " · " instead of wrapped separate spans, one line, truncating. Evidence count, "{n} evidence items", on the same line, `text_faint`.
 - Action: "Open decision" as a ghost small button at the right of line 1, only when a decision exists. It needs a tooltip only if it is icon only, it is not. Tab reaches it, Enter or Space activates it. Do not show a disabled link for a missing target, show nothing.
 - A row must never call an uncertain or failed item successful, and the kind label alone carries that.

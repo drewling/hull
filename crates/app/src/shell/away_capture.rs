@@ -67,9 +67,8 @@ impl AwayCaptureData {
             project,
             match scenario {
                 AwayCaptureScenario::Long => 0..30,
-                AwayCaptureScenario::Rows
-                | AwayCaptureScenario::Partial
-                | AwayCaptureScenario::Paged => 0..4,
+                AwayCaptureScenario::Rows => 0..5,
+                AwayCaptureScenario::Partial | AwayCaptureScenario::Paged => 0..4,
                 _ => 0..0,
             },
         );
@@ -92,11 +91,12 @@ fn fixed_timestamp(value: &str) -> Option<Timestamp> {
 }
 
 fn capture_item(index: usize, project: ProjectId) -> BriefingItem {
-    let kind = match index % 4 {
+    let kind = match index % 5 {
         0 => BriefingKind::WorkCompleted,
         1 => BriefingKind::Failure,
         2 => BriefingKind::Uncertain,
-        _ => BriefingKind::Waiting,
+        3 => BriefingKind::Waiting,
+        _ => BriefingKind::Blocked,
     };
     let evidence_count = match index {
         0 => 1,
@@ -125,7 +125,7 @@ fn capture_item(index: usize, project: ProjectId) -> BriefingItem {
         kind,
         task: (index != 0).then(hull_core::TaskId::new),
         decision: (index == 3).then(hull_core::DecisionId::new),
-        run: (index <= 1).then(hull_core::RunId::new),
+        run: matches!(index % 5, 0 | 1 | 4).then(hull_core::RunId::new),
         evidence,
         summary: None,
         detail: None,
@@ -141,8 +141,12 @@ mod tests {
     fn away_capture_rows_cover_the_review_states_without_runtime_data() {
         let rows = AwayCaptureData::new(AwayCaptureScenario::Rows)
             .map_or_else(Vec::new, |fixture| fixture.items);
-        assert_eq!(rows.len(), 4);
+        assert_eq!(rows.len(), 5);
         assert!(rows.iter().any(|item| item.kind == BriefingKind::Failure));
+        assert!(
+            rows.iter()
+                .any(|item| { item.kind == BriefingKind::Blocked && item.run.is_some() })
+        );
         assert!(rows.iter().any(|item| item.kind == BriefingKind::Uncertain));
         assert!(rows.iter().any(|item| item.decision.is_some()));
         assert!(
