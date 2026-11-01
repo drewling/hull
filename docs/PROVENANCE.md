@@ -18,7 +18,7 @@ Historical source and dependency research. This is not a per-PR or per-item upda
 | jsonwebtoken 11.1.0 | MIT | Hull validates the SIWC ID-token signature, issuer, audience, expiry, key ID, and algorithm using its `rust_crypto` feature. Version and licence checked 2026-10-22. [Crate](https://crates.io/crates/jsonwebtoken/11.1.0). |
 | Locked `jsonwebtoken` Rust crypto tree | Mixed permissive licences | `Cargo.lock` pins `ed25519-dalek` 2.2.0 (BSD-3-Clause), `p256` 0.13.2, `p384` 0.13.1, `rsa` 0.9.10, `sha2` 0.10.9, `hmac` 0.12.1, `signature` 2.2.0, and `zeroize` 1.9.1 (each MIT OR Apache-2.0 except where stated). Supporting packages include `curve25519-dalek` 4.1.3 and `subtle` 2.6.1 (BSD-3-Clause), `der` 0.7.10, `ecdsa` 0.16.9, `elliptic-curve` 0.13.8, and `pkcs8` 0.10.2 (Apache-2.0 OR MIT). Versions and SPDX licence identifiers were checked against locked crate package metadata on 2026-10-22. The complete resolved graph is reproducible with `cargo tree --locked -p hull-providers -e normal`; `Cargo.lock` is authoritative. |
 
-No code is ported. If that ever changes, list each file here (source path, SHA, Hull path).
+Policy: no code may be brought in from other repos. If any is found, remove it or keep its notices and list it here (source path, SHA, Hull path).
 
 | Source (SHA) | Hull path | Use |
 |---|---|---|
