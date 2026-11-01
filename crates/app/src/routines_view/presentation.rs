@@ -473,51 +473,7 @@ impl RoutinesView {
                     )
                     .child(Textarea::new(&self.instruction_input).w_full().h(px(96.)))
             })
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap(px(spacing::XS))
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("Schedule"),
-                    )
-                    .child(
-                        Button::new("routine-frequency")
-                            .label(match (self.weekly, self.editing.as_ref()) {
-                                (Some(true), _) => "Weekdays",
-                                (Some(false), _) => "Daily",
-                                (None, Some(RoutineDefinition { recurrence: Recurrence::OneOff { .. }, .. })) => "One-time",
-                                (None, _) => "Choose frequency",
-                            })
-                            .small()
-                            .outline()
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_weekly(cx))),
-                    )
-                    .child(Input::new(&self.time_input).w(px(110.)))
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("local time"),
-                    ),
-            )
-            .when(
-                self.weekly.is_none()
-                    && matches!(
-                        self.editing.as_ref().map(|item| &item.recurrence),
-                        Some(Recurrence::OneOff { .. })
-                    ),
-                |panel| {
-                    panel.child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("This one-off keeps its scheduled time. Choose Daily or Weekdays to change it."),
-                    )
-                },
-            )
+            .child(self.render_editor_schedule(theme, cx))
             .child(
                 h_flex()
                     .items_center()
@@ -537,6 +493,81 @@ impl RoutinesView {
                             .on_click(cx.listener(|this, _, _, cx| this.cycle_target(cx))),
                     ),
             )
+    }
+
+    fn render_editor_schedule(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let recurrence = self.editing.as_ref().map(|item| &item.recurrence);
+        let frequency_changed = self.frequency_change == super::FrequencyChange::UserSelected;
+        let frequency_label = editor_frequency_label(self.weekly, frequency_changed, recurrence);
+        let zone_name = recurrence.and_then(recurrence_zone_name);
+        let one_off = matches!(recurrence, Some(Recurrence::OneOff { .. }));
+        let show_custom_days_note = !frequency_changed
+            && matches!(recurrence, Some(Recurrence::Weekly { .. }))
+            && frequency_label != "Weekdays"
+            && frequency_label != "Daily";
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(spacing::XS))
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("Schedule"),
+                    )
+                    .child(
+                        Button::new("routine-frequency")
+                            .label(frequency_label)
+                            .small()
+                            .outline()
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_weekly(cx))),
+                    )
+                    .child(Input::new(&self.time_input).w(px(110.)))
+                    .when(zone_name.is_none(), |row| {
+                        row.child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child("local time"),
+                        )
+                    }),
+            )
+            .when_some(zone_name, |panel, zone| {
+                panel.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(format!("Time zone: {zone}")),
+                )
+            })
+            .when(show_custom_days_note, |panel| {
+                panel.child(
+                    div()
+                        .w_full()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Custom days. Choose Daily or Weekdays to replace them."),
+                )
+            })
+            .when(self.weekly.is_none() && one_off, |panel| {
+                panel.child(
+                    div()
+                        .w_full()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("This one-off keeps its scheduled time. Choose Daily or Weekdays to change it."),
+                )
+            })
     }
 
     fn render_editor_actions(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -712,6 +743,87 @@ pub(super) fn parse_clock(value: &str) -> Option<(i8, i8)> {
     Some((hour, minute))
 }
 
+pub(super) fn editor_frequency_label(
+    weekly: Option<bool>,
+    frequency_touched: bool,
+    recurrence: Option<&Recurrence>,
+) -> String {
+    if !frequency_touched && let Some(recurrence) = recurrence {
+        return match recurrence {
+            Recurrence::OneOff { .. } => "One-time".to_owned(),
+            Recurrence::Daily { .. } => "Daily".to_owned(),
+            Recurrence::Weekly { weekdays, .. } => weekly_pattern_label(weekdays),
+        };
+    }
+    match weekly {
+        Some(true) => "Weekdays".to_owned(),
+        Some(false) => "Daily".to_owned(),
+        None => "Choose frequency".to_owned(),
+    }
+}
+
+fn weekly_pattern_label(weekdays: &[jiff::civil::Weekday]) -> String {
+    let days = weekdays
+        .iter()
+        .map(|weekday| weekday_label(weekday.to_monday_one_offset()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    match days.as_str() {
+        "Mon, Tue, Wed, Thu, Fri" => "Weekdays".to_owned(),
+        "Mon, Tue, Wed, Thu, Fri, Sat, Sun" => "Daily".to_owned(),
+        "" => "No days selected".to_owned(),
+        _ => days,
+    }
+}
+
+pub(super) fn recurrence_zone_name(recurrence: &Recurrence) -> Option<&str> {
+    match recurrence {
+        Recurrence::Daily { zone, .. } | Recurrence::Weekly { zone, .. } => Some(zone.name()),
+        Recurrence::OneOff { .. } => None,
+    }
+}
+
+pub(super) fn edited_recurring_recurrence(
+    original: &Recurrence,
+    weekly: bool,
+    frequency_touched: bool,
+    hour: i8,
+    minute: i8,
+) -> Option<Recurrence> {
+    let at_local = jiff::civil::time(hour, minute, 0, 0);
+    match (original, weekly, frequency_touched) {
+        (Recurrence::Daily { zone, .. } | Recurrence::Weekly { zone, .. }, false, _) => {
+            Some(Recurrence::Daily {
+                at_local,
+                zone: zone.clone(),
+            })
+        }
+        (Recurrence::Daily { zone, .. } | Recurrence::Weekly { zone, .. }, true, true) => {
+            Some(Recurrence::Weekly {
+                weekdays: standard_weekdays(),
+                at_local,
+                zone: zone.clone(),
+            })
+        }
+        (Recurrence::Weekly { weekdays, zone, .. }, true, false) => Some(Recurrence::Weekly {
+            weekdays: weekdays.clone(),
+            at_local,
+            zone: zone.clone(),
+        }),
+        _ => None,
+    }
+}
+
+fn standard_weekdays() -> Vec<jiff::civil::Weekday> {
+    vec![
+        jiff::civil::Weekday::Monday,
+        jiff::civil::Weekday::Tuesday,
+        jiff::civil::Weekday::Wednesday,
+        jiff::civil::Weekday::Thursday,
+        jiff::civil::Weekday::Friday,
+    ]
+}
+
 pub(super) fn make_recurrence(weekly: bool, hour: i8, minute: i8) -> Result<Recurrence, ()> {
     let system_zone = jiff::tz::TimeZone::system();
     let zone_name = system_zone.iana_name().unwrap_or("Etc/UTC");
@@ -719,13 +831,7 @@ pub(super) fn make_recurrence(weekly: bool, hour: i8, minute: i8) -> Result<Recu
     let at_local = jiff::civil::time(hour, minute, 0, 0);
     if weekly {
         Ok(Recurrence::Weekly {
-            weekdays: vec![
-                jiff::civil::Weekday::Monday,
-                jiff::civil::Weekday::Tuesday,
-                jiff::civil::Weekday::Wednesday,
-                jiff::civil::Weekday::Thursday,
-                jiff::civil::Weekday::Friday,
-            ],
+            weekdays: standard_weekdays(),
             at_local,
             zone,
         })
@@ -885,20 +991,11 @@ fn recurrence_label(recurrence: &hull_core::Recurrence) -> String {
             at_local,
             zone,
         } => {
-            let weekday_values = weekdays
-                .iter()
-                .map(|weekday| weekday.to_monday_one_offset())
-                .collect::<Vec<_>>();
-            let days = match weekday_values.as_slice() {
-                [1, 2, 3, 4, 5] => "Weekdays".to_owned(),
-                [1, 2, 3, 4, 5, 6, 7] => "Daily".to_owned(),
-                _ => weekdays
-                    .iter()
-                    .map(|weekday| weekday_label(weekday.to_monday_one_offset()))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            };
-            let schedule = format!("{days} {}", clock_label(at_local.hour(), at_local.minute()));
+            let schedule = format!(
+                "{} {}",
+                weekly_pattern_label(weekdays),
+                clock_label(at_local.hour(), at_local.minute())
+            );
             append_zone_label(&schedule, zone.name())
         }
     }
