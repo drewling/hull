@@ -140,6 +140,7 @@ pub(crate) struct DecisionsView {
     review_link_activation_request_id: u64,
     confirmation: Option<AnswerDecisionInput>,
     detail_open: bool,
+    detail_visible: bool,
     snoozed_toast: Option<DecisionId>,
     direct_decision_target: Option<(Option<ProjectId>, DecisionId)>,
     direct_decision_projects: Vec<ProjectId>,
@@ -283,6 +284,7 @@ impl DecisionsView {
             review_link_activation_request_id: 0,
             confirmation: None,
             detail_open: false,
+            detail_visible: false,
             snoozed_toast: None,
             direct_decision_target: None,
             direct_decision_projects: Vec::new(),
@@ -975,7 +977,7 @@ impl DecisionsView {
 
     fn review_link_activation_is_current(&self, request_id: u64, decision: DecisionId) -> bool {
         self.review_link_activation_request_id == request_id
-            && self.detail_open
+            && self.detail_visible
             && self.state.selected == Some(decision)
     }
 
