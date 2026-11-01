@@ -15,8 +15,15 @@ use hull_runtime::{
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
+fn main() -> ExitCode {
+    if let Err(error) = unsafe { hull_runtime::startup_env::load_startup_dotenv() } {
+        eprintln!("hull: {error}");
+    }
+    tokio_main()
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
+async fn tokio_main() -> ExitCode {
     hull_runtime::diagnostics::init();
     match Box::pin(run()).await {
         Ok(()) => ExitCode::SUCCESS,
