@@ -272,6 +272,10 @@ pub(crate) enum ToolBackend {
     ProjectSetSeatPod {
         project: ProjectId,
     },
+    ProjectUpdateLeadSeatInstructions {
+        project: ProjectId,
+        root: PathBuf,
+    },
     ProjectSetWorkingDirectory {
         project: ProjectId,
         root: PathBuf,
@@ -320,6 +324,7 @@ impl ToolBackend {
             Self::ProjectCreatePod { project }
             | Self::ProjectRenamePod { project }
             | Self::ProjectSetSeatPod { project }
+            | Self::ProjectUpdateLeadSeatInstructions { project, .. }
             | Self::ProjectDelegateWork { project }
             | Self::ProjectListSeats { project }
             | Self::ProjectReadSeatPlan { project }
@@ -358,6 +363,7 @@ impl ToolRegistration {
             | ToolBackend::ProjectCreatePod { project }
             | ToolBackend::ProjectRenamePod { project }
             | ToolBackend::ProjectSetSeatPod { project }
+            | ToolBackend::ProjectUpdateLeadSeatInstructions { project, .. }
             | ToolBackend::ProjectSetWorkingDirectory { project, .. }
             | ToolBackend::ProjectDelegateWork { project }
             | ToolBackend::ProjectHandoffWork { project }
@@ -625,6 +631,32 @@ impl ToolRegistration {
         );
         Self {
             backend: ToolBackend::ProjectSetSeatPod { project },
+            schema,
+        }
+    }
+
+    /// Registers the project lead's updater for an existing portable seat-instruction source.
+    #[must_use]
+    pub fn project_update_lead_seat_instructions(
+        project: ProjectId,
+        root: impl Into<PathBuf>,
+    ) -> Self {
+        let schema = schema(
+            "project.update_lead_seat_instructions",
+            serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "instructions": {"type": "string", "description": "Replacement text for the existing portable lead-seat instruction file."}
+                },
+                "required": ["instructions"],
+                "additionalProperties": false
+            }),
+        );
+        Self {
+            backend: ToolBackend::ProjectUpdateLeadSeatInstructions {
+                project,
+                root: root.into(),
+            },
             schema,
         }
     }
@@ -1002,6 +1034,35 @@ mod tests {
                 &serde_json::json!({"cursor": cursor})
             ));
         }
+    }
+
+    #[test]
+    fn lead_instruction_update_is_project_scoped_and_accepts_only_replacement_text() {
+        let project = ProjectId::new();
+        let registration = ToolRegistration::project_update_lead_seat_instructions(
+            project,
+            PathBuf::from("/fixture/project"),
+        );
+
+        assert_eq!(
+            registration.schema().name,
+            "project.update_lead_seat_instructions"
+        );
+        assert_eq!(registration.project_scope(), Some(project));
+        assert_eq!(registration.backend.requires_project_lead(), Some(project));
+        assert_eq!(
+            registration.schema().schema["required"],
+            serde_json::json!(["instructions"])
+        );
+        assert_eq!(registration.schema().schema["additionalProperties"], false);
+        assert!(crate::tool_schema::tool_arguments_match(
+            &registration.schema().schema,
+            &serde_json::json!({"instructions": "replacement"})
+        ));
+        assert!(!crate::tool_schema::tool_arguments_match(
+            &registration.schema().schema,
+            &serde_json::json!({"instructions": "replacement", "path": "other.md"})
+        ));
     }
 
     #[test]

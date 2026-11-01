@@ -46,6 +46,10 @@ mod hooks;
 mod lifecycle;
 #[path = "tests/loop_stop_retry.rs"]
 mod loop_stop_retry;
+#[path = "tests/portable_instruction_retry.rs"]
+mod portable_instruction_retry;
+#[path = "tests/portable_instruction_update.rs"]
+mod portable_instruction_update;
 #[path = "tests/process_execution.rs"]
 mod process_execution;
 #[path = "tests/process_policy.rs"]

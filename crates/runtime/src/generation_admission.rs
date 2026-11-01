@@ -5,7 +5,7 @@ use crate::{
 };
 use hull_core::{
     AttemptId, AttemptRouteSnapshot, AttemptState, ContentBlock, ContentHash, EventCursor, Message,
-    MessageId, Role, RunState, SourceRevision,
+    MessageId, Role, RunContext, RunState, SourceRevision,
 };
 use hull_store::{CommitReceipt, GeneratePayloadHashV1, OwnerLease, ProjectOperationRef};
 
@@ -15,6 +15,14 @@ fn stable_synthetic_message_id(kind: &str, identity: &str) -> MessageId {
         &uuid::Uuid::NAMESPACE_URL,
         name.as_bytes(),
     ))
+}
+
+fn portable_instruction_source_is_pinned(source: &SourceRevision, context: &RunContext) -> bool {
+    let mut same_path = context
+        .sources
+        .iter()
+        .filter(|pinned| pinned.path == source.path);
+    matches!((same_path.next(), same_path.next()), (Some(pinned), None) if pinned == source)
 }
 
 pub(super) enum AdmissionResult {
@@ -307,6 +315,11 @@ async fn prepare_blocked_resume_admission(
         || run_record.context.owner.seat != input.owner
     {
         return Err(RuntimeError::StartupReconciliationRequired);
+    }
+    if let Some(source) = input.portable_instruction_source.as_ref()
+        && !portable_instruction_source_is_pinned(source, &run_record.context)
+    {
+        return Err(RuntimeError::ContextSourceUnavailable);
     }
 
     let route = AttemptRouteSnapshot {
@@ -737,6 +750,11 @@ async fn prepare_retry_admission(
     {
         return Err(RuntimeError::StartupReconciliationRequired);
     }
+    if let Some(source) = input.portable_instruction_source.as_ref()
+        && !portable_instruction_source_is_pinned(source, &run_record.context)
+    {
+        return Err(RuntimeError::ContextSourceUnavailable);
+    }
 
     let route_snapshot = AttemptRouteSnapshot {
         provider: routes.provider.name.clone(),
@@ -956,5 +974,44 @@ fn admit_first_generate(
                 operation,
             )
             .map(hull_store::SeatMessageAdmission::Admitted),
+    }
+}
+
+#[cfg(test)]
+mod portable_instruction_pin_tests {
+    use super::portable_instruction_source_is_pinned;
+    use hull_core::{
+        ContentHash, Generation, OwnerFence, ProjectId, ProjectRelativePath, RunContext, RunId,
+        Scope, SeatId, SourceRevision, TaskId,
+    };
+
+    #[test]
+    fn retry_accepts_one_matching_portable_instruction_pin_only() {
+        let source = SourceRevision::new(
+            ProjectRelativePath::new("roles/lead.md").unwrap(),
+            ContentHash::sha256(b"lead instructions"),
+        );
+        let context_for = |sources| {
+            RunContext::new(
+                RunId::new(),
+                TaskId::new(),
+                Scope::new(ProjectId::new(), None, None).unwrap(),
+                OwnerFence::new(SeatId::new(), Generation::new(1).unwrap()),
+                sources,
+            )
+        };
+
+        assert!(portable_instruction_source_is_pinned(
+            &source,
+            &context_for(vec![source.clone()]),
+        ));
+        assert!(!portable_instruction_source_is_pinned(
+            &source,
+            &context_for(vec![source.clone(), source.clone()]),
+        ));
+        assert!(!portable_instruction_source_is_pinned(
+            &source,
+            &context_for(Vec::new())
+        ));
     }
 }
