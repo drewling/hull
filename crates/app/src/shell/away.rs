@@ -948,7 +948,8 @@ impl AppShell {
         #[cfg(not(any(test, feature = "offscreen-capture")))]
         let long_reference = false;
         for item in &self.away.items {
-            content = content.child(briefing_item(item, theme, shell, long_reference));
+            let project = briefing_project_destination(item.project, &self.project_items);
+            content = content.child(briefing_item(item, theme, shell, long_reference, project));
         }
         if self.away.briefing_error.is_some() {
             let message = if self.away.items.is_empty() {
@@ -1058,6 +1059,7 @@ fn briefing_item(
     theme: &Theme,
     shell: &gpui::WeakEntity<AppShell>,
     long_reference: bool,
+    project: Option<&hull_runtime::ProjectListItem>,
 ) -> impl IntoElement {
     let kind = match item.kind {
         BriefingKind::WorkCompleted => "Work completed",
@@ -1067,15 +1069,18 @@ fn briefing_item(
         BriefingKind::Waiting => "Waiting for a response",
         BriefingKind::Uncertain => "Outcome uncertain",
     };
-    let mut reference_labels = vec!["Project activity"];
+    let project_reference = project
+        .map(|project| format!("Project: {}", project.name))
+        .unwrap_or_else(|| "Project activity".to_owned());
+    let mut reference_labels = vec![project_reference];
     if item.task.is_some() {
-        reference_labels.push("Task activity");
+        reference_labels.push("Task activity".to_owned());
     }
     if item.decision.is_some() {
-        reference_labels.push("Decision activity");
+        reference_labels.push("Decision activity".to_owned());
     }
     if item.run.is_some() {
-        reference_labels.push("Run activity");
+        reference_labels.push("Run activity".to_owned());
     }
     let references = if long_reference {
         "A very long recorded reference path showing how lengthy activity details wrap and truncate in the Away briefing at a compact window width".to_owned()
@@ -1110,11 +1115,31 @@ fn briefing_item(
                 )
                 .child(div().min_w_0().truncate().child(kind)),
         );
+    let mut actions = div().flex().items_center().gap(px(spacing::XS));
+    let mut has_action = false;
+    if let Some(project) = project {
+        let weak = shell.clone();
+        let project_id = project.id;
+        let project_name = project.name.clone();
+        let cursor = item.cursor.get();
+        actions = actions.child(
+            Button::new(format!("away-open-project-{cursor}"))
+                .label("Open project")
+                .small()
+                .ghost()
+                .on_click(move |_, _, cx| {
+                    let _ = weak.update(cx, |shell, cx| {
+                        shell.switch_project(project_id, project_name.clone(), cx);
+                    });
+                }),
+        );
+        has_action = true;
+    }
     if let Some(decision) = item.decision {
         let weak = shell.clone();
         let project = item.project;
         let cursor = item.cursor.get();
-        heading = heading.child(
+        actions = actions.child(
             Button::new(format!("away-open-decision-{cursor}"))
                 .label("Open decision")
                 .small()
@@ -1125,6 +1150,10 @@ fn briefing_item(
                     });
                 }),
         );
+        has_action = true;
+    }
+    if has_action {
+        heading = heading.child(actions);
     }
     div()
         .flex()
@@ -1159,6 +1188,13 @@ fn briefing_item(
         )
 }
 
+fn briefing_project_destination<'a>(
+    project: hull_core::ProjectId,
+    projects: &'a [hull_runtime::ProjectListItem],
+) -> Option<&'a hull_runtime::ProjectListItem> {
+    projects.iter().find(|candidate| candidate.id == project)
+}
+
 fn briefing_facts(item: &BriefingItem, theme: &Theme) -> impl IntoElement {
     let mut facts = div().w_full().flex().flex_col().gap(px(spacing::XXXS));
     if let Some(summary) = &item.summary {
@@ -1186,6 +1222,27 @@ fn briefing_facts(item: &BriefingItem, theme: &Theme) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn briefing_project_destination_requires_a_matching_list_entry() {
+        let visible_project = hull_core::ProjectId::new();
+        let unrelated_project = hull_core::ProjectId::new();
+        let projects = vec![hull_runtime::ProjectListItem {
+            id: visible_project,
+            name: "Visible project".to_owned(),
+            root: None,
+            created_at: None,
+            order: 0,
+            archived_at: None,
+        }];
+
+        assert_eq!(
+            briefing_project_destination(visible_project, &projects)
+                .map(|project| project.name.as_str()),
+            Some("Visible project")
+        );
+        assert!(briefing_project_destination(unrelated_project, &projects).is_none());
+    }
 
     #[test]
     fn return_intent_matches_only_the_exact_returned_interval_and_cursor() {
