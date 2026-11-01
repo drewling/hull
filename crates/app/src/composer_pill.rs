@@ -687,6 +687,7 @@ impl ComposerPill {
             id_prefix: &id("voice"),
             state: self.voice_state,
             simulated_preview: false,
+            simulated_status_external: true,
             status: None,
             disabled_reason: self.voice_disabled_reason.clone(),
             shortcut,

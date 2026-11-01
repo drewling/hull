@@ -16,6 +16,14 @@ fn state_for_setting(setting: Option<&str>) -> Option<VoiceControlState> {
     }
 }
 
+fn simulated_status(state: VoiceControlState) -> Option<&'static str> {
+    match state {
+        VoiceControlState::Recording => Some("Recording"),
+        VoiceControlState::Transcribing => Some("Transcribing…"),
+        _ => None,
+    }
+}
+
 pub(crate) fn capture_fixture_state() -> Option<VoiceControlState> {
     #[cfg(debug_assertions)]
     {
@@ -40,19 +48,19 @@ pub(crate) fn capture_fixture_busy() -> bool {
 }
 
 #[cfg(test)]
-pub(crate) fn run_keyboard_fixture_child(test_name: &str) {
+pub(crate) fn run_capture_fixture_child(test_name: &str, setting: &str) {
     let output =
         std::process::Command::new(std::env::current_exe().expect("test executable is available"))
             .args(["--ignored", "--exact", test_name, "--nocapture"])
-            .env("HULL_VOICE_CAPTURE", "ready")
+            .env("HULL_VOICE_CAPTURE", setting)
             .output()
-            .expect("voice fixture keyboard child starts");
+            .expect("simulated voice fixture child starts");
     let test_passed = String::from_utf8_lossy(&output.stdout)
         .lines()
         .any(|line| line.starts_with(&format!("test {test_name} ")) && line.ends_with(" ... ok"));
     assert!(
         output.status.success() && test_passed,
-        "voice fixture keyboard child did not pass {test_name}:\n{}{}",
+        "simulated voice fixture child did not pass {test_name}:\n{}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -63,11 +71,17 @@ pub(super) fn render(
     state: VoiceControlState,
 ) -> Option<AnyElement> {
     let handlers = VoiceControlHandlers::default();
+    let status = if props.simulated_status_external {
+        None
+    } else {
+        simulated_status(state).map(str::to_owned)
+    };
     let fixture = VoiceControlProps {
         id_prefix: props.id_prefix,
         state,
         simulated_preview: true,
-        status: None,
+        simulated_status_external: props.simulated_status_external,
+        status,
         disabled_reason: Some("Voice controls are disabled in the SIMULATED preview.".to_owned()),
         shortcut: props.shortcut.clone(),
         handlers: &handlers,
@@ -82,8 +96,11 @@ pub(super) fn render(
 }
 
 pub(crate) fn simulated_marker(theme: &crate::theme::Theme, id_prefix: &str) -> AnyElement {
+    let id = format!("{id_prefix}.voice-simulated");
+    let selector = id.clone();
     div()
-        .id(format!("{id_prefix}.voice-simulated"))
+        .id(id)
+        .debug_selector(move || selector)
         .role(gpui::Role::Status)
         .aria_label("SIMULATED voice capture preview")
         .flex_shrink_0()
@@ -115,5 +132,18 @@ mod tests {
         ] {
             assert_eq!(state_for_setting(setting), expected);
         }
+    }
+
+    #[test]
+    fn simulated_capture_status_matches_recording_and_transcribing_states() {
+        assert_eq!(simulated_status(VoiceControlState::Ready), None);
+        assert_eq!(
+            simulated_status(VoiceControlState::Recording),
+            Some("Recording")
+        );
+        assert_eq!(
+            simulated_status(VoiceControlState::Transcribing),
+            Some("Transcribing…")
+        );
     }
 }
