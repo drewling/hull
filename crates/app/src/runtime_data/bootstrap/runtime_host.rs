@@ -29,6 +29,17 @@ struct InitializedRuntime {
 static SHARED_RUNTIME_HOST: OnceLock<Mutex<Weak<RuntimeHost>>> = OnceLock::new();
 
 impl RuntimeHost {
+    #[cfg(feature = "footprint-proof")]
+    pub(crate) fn start_footprint_proof(
+        &self,
+        socket: PathBuf,
+    ) -> Result<super::FootprintProofControl, String> {
+        let project = self
+            .selected_project_data()
+            .ok_or_else(|| "the selected project is not ready".to_owned())?;
+        super::footprint_proof::FootprintProofControl::start(project, socket)
+    }
+
     pub fn shared() -> Result<Arc<Self>, String> {
         Self::shared_at(app_data_dir()?)
     }
