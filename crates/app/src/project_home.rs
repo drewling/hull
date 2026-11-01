@@ -116,7 +116,9 @@ impl MissionUsageRefresh {
 }
 
 pub(crate) fn mission_usage_summary(usage: &SeatUsage) -> MissionUsageSummary {
-    let estimated = usage.status == UsageStatus::Estimated;
+    // Aggregation can collapse an estimated report into Unknown, so only reported usage is safe
+    // to present without the estimate marker.
+    let estimated = usage.status != UsageStatus::ProviderReported;
     let cost_line = if usage.costs.is_empty() {
         "Cost —".to_owned()
     } else {
@@ -161,25 +163,19 @@ pub(crate) fn mission_usage_summary(usage: &SeatUsage) -> MissionUsageSummary {
 
 fn mission_cost_amount_label(amount: &CostAmount) -> String {
     let major = amount.micros / 1_000_000;
-    let remainder = amount.micros % 1_000_000;
-    let rounded_minor = (remainder / 10_000) + u64::from(remainder % 10_000 >= 5_000);
-    let major = major + rounded_minor / 100;
-    let minor = rounded_minor % 100;
-    if amount.micros > 0 && major == 0 && minor == 0 {
-        return match amount.currency.as_str() {
-            "USD" => "<$0.01 USD".to_owned(),
-            "EUR" => "<€0.01 EUR".to_owned(),
-            "GBP" => "<£0.01 GBP".to_owned(),
-            "JPY" => "<¥0.01 JPY".to_owned(),
-            currency => format!("{currency} <0.01"),
-        };
+    let fraction = amount.micros % 1_000_000;
+    let mut fractional_digits = format!("{fraction:06}");
+    while fractional_digits.ends_with('0') && fractional_digits.len() > 2 {
+        fractional_digits.pop();
     }
+    let amount_label = format!("{major}.{fractional_digits}");
     match amount.currency.as_str() {
-        "USD" => format!("${major}.{minor:02} USD"),
-        "EUR" => format!("€{major}.{minor:02} EUR"),
-        "GBP" => format!("£{major}.{minor:02} GBP"),
-        "JPY" => format!("¥{major}.{minor:02} JPY"),
-        currency => format!("{currency} {major}.{minor:02}"),
+        "USD" => format!("${amount_label} USD"),
+        "EUR" => format!("€{amount_label} EUR"),
+        "GBP" => format!("£{amount_label} GBP"),
+        "JPY" if fraction == 0 => format!("¥{major} JPY"),
+        "JPY" => format!("JPY {amount_label}"),
+        currency => format!("{currency} {amount_label}"),
     }
 }
 
@@ -1413,19 +1409,73 @@ mod tests {
         assert_eq!(
             mission_usage_summary(&usage),
             MissionUsageSummary {
-                cost_line: "Cost At least $0.25 USD".to_owned(),
-                token_line: "Tokens At least 10".to_owned(),
+                cost_line: "Cost At least est. $0.25 USD".to_owned(),
+                token_line: "Tokens At least est. 10".to_owned(),
+            }
+        );
+
+        let complete = mission_usage(
+            UsageStatus::Unknown,
+            UsageCoverage::Complete,
+            UsageCoverage::Complete,
+            vec![cost(15_000, "USD")],
+            Some(hull_core::TokenUsage {
+                input: 1,
+                output: 2,
+                ..Default::default()
+            }),
+        );
+        assert_eq!(
+            mission_usage_summary(&complete),
+            MissionUsageSummary {
+                cost_line: "Cost est. $0.015 USD".to_owned(),
+                token_line: "Tokens est. 3".to_owned(),
             }
         );
     }
 
     #[test]
-    fn mission_cost_amount_label_never_rounds_a_positive_amount_to_zero() {
-        assert_eq!(mission_cost_amount_label(&cost(1, "USD")), "<$0.01 USD");
-        assert_eq!(mission_cost_amount_label(&cost(4_999, "USD")), "<$0.01 USD");
-        assert_eq!(mission_cost_amount_label(&cost(5_000, "USD")), "$0.01 USD");
-        assert_eq!(mission_cost_amount_label(&cost(9_999, "USD")), "$0.01 USD");
-        assert_eq!(mission_cost_amount_label(&cost(15_000, "USD")), "$0.02 USD");
+    fn mission_cost_amount_label_preserves_micro_precision() {
+        assert_eq!(mission_cost_amount_label(&cost(1, "USD")), "$0.000001 USD");
+        assert_eq!(
+            mission_cost_amount_label(&cost(4_999, "USD")),
+            "$0.004999 USD"
+        );
+        assert_eq!(mission_cost_amount_label(&cost(5_000, "USD")), "$0.005 USD");
+        assert_eq!(
+            mission_cost_amount_label(&cost(9_999, "USD")),
+            "$0.009999 USD"
+        );
+        assert_eq!(
+            mission_cost_amount_label(&cost(15_000, "USD")),
+            "$0.015 USD"
+        );
+        assert_eq!(
+            mission_cost_amount_label(&cost(1_230_000, "USD")),
+            "$1.23 USD"
+        );
+        assert_eq!(
+            mission_cost_amount_label(&cost(12_000_000, "JPY")),
+            "¥12 JPY"
+        );
+    }
+
+    #[test]
+    fn partial_mission_cost_does_not_round_above_recorded_lower_bound() {
+        for (micros, expected) in [
+            (5_000, "Cost At least est. $0.005 USD"),
+            (15_000, "Cost At least est. $0.015 USD"),
+        ] {
+            let usage = mission_usage(
+                UsageStatus::Unknown,
+                UsageCoverage::Partial,
+                UsageCoverage::Unknown,
+                vec![cost(micros, "USD")],
+                None,
+            );
+
+            assert_eq!(mission_usage_summary(&usage).cost_line, expected);
+        }
     }
 
     #[test]
