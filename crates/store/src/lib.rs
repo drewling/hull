@@ -1,6 +1,7 @@
 pub use hull_core::DecisionSnapshot;
 pub use hull_core::SeatLifecycleState;
 pub use hull_core::SeatModelTarget;
+pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, AggregateId, ArtifactRef, AttemptId, AttemptRouteSnapshot, AttemptState,
@@ -64,6 +65,7 @@ mod schema_migration;
 mod seat_model;
 mod seat_turn;
 mod seat_view;
+mod seat_working_directory;
 mod staged_write;
 pub use staged_write::portable_source_write::PrepareLeadSeatInstructionWrite;
 mod startup_snapshot;
@@ -200,6 +202,7 @@ use seat_view::{
     current_control_revision, seat_message_hold_reason, timestamp_text,
     validate_expected_generation, validate_project_seat,
 };
+pub use seat_working_directory::SeatWorkingDirectoryReceipt;
 pub use team_composition::{CreatePodInput, RenamePodInput, SetSeatPodInput};
 pub use todo::{ReplaceSeatTodoPlanInput, SeatTodoPlanCommit};
 pub use tool_activity::RecordToolCallNotDispatchedInput;
@@ -222,7 +225,7 @@ pub use work_outcome::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 48;
+pub const CURRENT_SCHEMA_VERSION: i64 = 49;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);

@@ -9,6 +9,7 @@ pub mod paths;
 pub mod scope;
 pub mod seat_model;
 pub mod seat_view;
+pub mod seat_working_directory;
 pub mod todo;
 pub mod tool_activity;
 pub mod usage;
@@ -57,6 +58,7 @@ pub use seat_view::{
     SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord, UsageCoverage,
     ViewAvailability,
 };
+pub use seat_working_directory::SeatWorkingDirectory;
 pub use todo::{TodoItem, TodoPlan, TodoPlanContent, TodoPlanError, TodoStatus};
 pub use tool_activity::{
     ToolActivityCategory, ToolActivityOutcome, ToolActivitySummary, ToolCallNoDispatchOutcome,
