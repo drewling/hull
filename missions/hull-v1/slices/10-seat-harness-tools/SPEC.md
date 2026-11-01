@@ -5,7 +5,7 @@ mission: hull-v1
 status: active
 stage: wip
 created: 2026-10-24
-intent: "Give every seat a capable, cheap, safe harness: layered system prompt, atomic editing, code search, directory mapping, loop protection, context compaction and prompt caching, built to the defaults below."
+intent: "Give every conversation (seat, lead, user chat, CLI) one shared capable, cheap, safe harness that differs only by system prompt: layered system prompt, atomic editing, code search, directory mapping, loop protection, context compaction and prompt caching, built to the defaults below."
 depends_on: ["OPR.99.0.17.9"]
 ---
 
