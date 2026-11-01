@@ -18,7 +18,7 @@ pub enum StartupEnvError {
     Parse(#[source] dotenvy::Error),
 }
 
-/// Loads only supported development credentials from `cwd/.env`.
+/// Loads only supported development credentials from the Hull repository's `.env` file.
 ///
 /// Inherited values always win.
 ///
@@ -42,11 +42,18 @@ fn repository_root() -> Result<Option<PathBuf>, StartupEnvError> {
             .map(Some);
     }
 
-    let executable_root = env::current_exe()
-        .ok()
+    let executable = env::current_exe().ok();
+    Ok(repository_root_from_paths(
+        executable.as_deref(),
+        Path::new(env!("CARGO_MANIFEST_DIR")),
+    ))
+}
+
+fn repository_root_from_paths(executable: Option<&Path>, manifest_dir: &Path) -> Option<PathBuf> {
+    let executable_root = executable
         .and_then(|executable| executable.canonicalize().ok())
         .and_then(|executable| executable.parent().and_then(find_hull_repository));
-    Ok(executable_root)
+    executable_root.or_else(|| find_hull_repository(manifest_dir))
 }
 
 fn find_hull_repository(start: &Path) -> Option<PathBuf> {
@@ -74,10 +81,10 @@ unsafe fn load_startup_dotenv_from(repo_root: &Path) -> Result<(), StartupEnvErr
 }
 
 fn read_allowed_values(
-    cwd: &Path,
+    repo_root: &Path,
     inherited: &HashSet<&str>,
 ) -> Result<Vec<(String, String)>, StartupEnvError> {
-    let path = cwd.join(".env");
+    let path = repo_root.join(".env");
     let file = match File::open(&path) {
         Ok(file) => file,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -136,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_only_the_working_directory_dotenv_file() {
+    fn reads_only_the_given_repository_root_dotenv_file() {
         let root = tempfile::tempdir().unwrap();
         let working_directory = root.path().join("project");
         std::fs::create_dir(&working_directory).unwrap();
@@ -177,5 +184,31 @@ mod tests {
             Some(repository.clone())
         );
         assert_eq!(find_hull_repository(&launch_directory), None);
+        assert_eq!(
+            find_hull_repository(&repository.join("crates/runtime")),
+            Some(repository)
+        );
+    }
+
+    #[test]
+    fn relocated_app_uses_its_build_repository_when_executable_is_outside_it() {
+        let root = tempfile::tempdir().unwrap();
+        let repository = root.path().join("repo");
+        let app_bundle = root.path().join("Applications/Hull.app/Contents/MacOS");
+        std::fs::create_dir_all(repository.join("crates/runtime")).unwrap();
+        std::fs::create_dir_all(&app_bundle).unwrap();
+        std::fs::write(repository.join("Cargo.toml"), "[workspace]\n").unwrap();
+        std::fs::write(
+            repository.join("crates/runtime/Cargo.toml"),
+            "[package]\nname = \"hull-runtime\"\n",
+        )
+        .unwrap();
+        let executable = app_bundle.join("hull-app");
+        std::fs::write(&executable, "").unwrap();
+
+        assert_eq!(
+            repository_root_from_paths(Some(&executable), &repository.join("crates/runtime")),
+            Some(repository)
+        );
     }
 }
