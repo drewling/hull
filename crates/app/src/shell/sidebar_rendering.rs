@@ -186,7 +186,7 @@ pub(super) fn project_list_rows(
                 })
                 .focus(|style| style.opacity(1.))
                 .opacity(if menu_is_open || selected { 1. } else { 0. })
-                .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                     let weak = weak_menu_action.clone();
                     let rename = PopupMenuItem::new("Rename")
                         .disabled(command_busy)
