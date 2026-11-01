@@ -336,6 +336,15 @@ pub enum DomainEvent {
         result: String,
         evidence: Vec<ArtifactRef>,
     },
+    WorkCancellationDeclared {
+        task: TaskId,
+        item: QueueItemId,
+        run: RunId,
+        attempt: AttemptId,
+        revision: u64,
+        reason: String,
+        evidence: Vec<ArtifactRef>,
+    },
     WorkAccepted {
         task: crate::TaskId,
         revision: u64,

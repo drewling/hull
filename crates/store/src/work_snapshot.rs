@@ -1,7 +1,7 @@
 use super::{
     MissionId, ProjectId, Scope, SliceId, StoreError, TaskId, WorkAcceptanceRecord,
-    WorkEvidenceRecord, WorkObligationRecord, WorkSnapshot, current_cursor, parse_id,
-    parse_queue_item_state, parse_timestamp, to_sql_conversion_error,
+    WorkCancellationRecord, WorkEvidenceRecord, WorkObligationRecord, WorkSnapshot, current_cursor,
+    parse_id, parse_queue_item_state, parse_timestamp, to_sql_conversion_error,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -38,6 +38,7 @@ pub(super) fn load(
     }
     let acceptance = load_acceptance(transaction, task)?;
     let completion = load_completion(transaction, task, header.revision, acceptance.as_ref())?;
+    let cancellation = load_cancellation(transaction, task, header.revision)?;
     let execution_input = load_execution_input(transaction, project, task)?;
     let cursor = current_cursor(transaction)?;
 
@@ -53,6 +54,7 @@ pub(super) fn load(
         obligations,
         evidence,
         completion,
+        cancellation,
         acceptance,
         cursor,
     })
@@ -342,6 +344,39 @@ fn load_completion(
                 evidence: serde_json::from_str(&evidence)?,
                 current,
                 accepted,
+            })
+        },
+    )
+    .transpose()
+}
+
+fn load_cancellation(
+    transaction: &Transaction<'_>,
+    task: TaskId,
+    current_revision: i64,
+) -> Result<Option<WorkCancellationRecord>, StoreError> {
+    type CancellationRow = (i64, String, String, String, String, String, String, String);
+    let row: Option<CancellationRow> = transaction
+        .query_row(
+            "SELECT revision,reason,actor_json,declared_at,source_item_id,source_run_id,source_attempt_id,evidence_json FROM work_cancellations WHERE task_id=?1",
+            [task.to_string()],
+            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?)),
+        )
+        .optional()?;
+    row.map(
+        |(revision, reason, actor, declared_at, item, run, attempt, evidence)| {
+            let revision = u64::try_from(revision)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            Ok(WorkCancellationRecord {
+                revision,
+                reason,
+                actor: serde_json::from_str(&actor)?,
+                declared_at: parse_timestamp(&declared_at)?,
+                source_item: parse_id(&item)?,
+                source_run: parse_id(&run)?,
+                source_attempt: parse_id(&attempt)?,
+                evidence: serde_json::from_str(&evidence)?,
+                current: i64::try_from(revision).ok() == Some(current_revision),
             })
         },
     )
