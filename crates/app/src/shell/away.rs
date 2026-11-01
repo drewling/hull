@@ -1063,6 +1063,7 @@ fn briefing_item(
         BriefingKind::WorkCompleted => "Work completed",
         BriefingKind::DecisionAnswered => "Decision answered",
         BriefingKind::Failure => "A failure was recorded",
+        BriefingKind::Blocked => "Work is blocked",
         BriefingKind::Waiting => "Waiting for a response",
         BriefingKind::Uncertain => "Outcome uncertain",
     };
@@ -1103,9 +1104,10 @@ fn briefing_item(
                 .when(item.kind == BriefingKind::Failure, |line| {
                     line.child(div().size(px(6.)).rounded_full().bg(theme.status_error))
                 })
-                .when(item.kind == BriefingKind::Uncertain, |line| {
-                    line.child(div().size(px(6.)).rounded_full().bg(theme.status_waiting))
-                })
+                .when(
+                    matches!(item.kind, BriefingKind::Uncertain | BriefingKind::Blocked),
+                    |line| line.child(div().size(px(6.)).rounded_full().bg(theme.status_waiting)),
+                )
                 .child(div().min_w_0().truncate().child(kind)),
         );
     if let Some(decision) = item.decision {
