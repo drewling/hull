@@ -776,6 +776,7 @@ fn inbox_detail_and_voice_consume_escape_before_import_notice(test_cx: &mut gpui
 }
 
 #[gpui::test]
+#[allow(clippy::too_many_lines)] // Keep navigation and delayed authorization in one mounted regression flow.
 fn leaving_inbox_for_settings_discards_late_review_link_authorization(
     test_cx: &mut gpui::TestAppContext,
 ) {

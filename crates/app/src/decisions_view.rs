@@ -111,6 +111,7 @@ enum ConfirmationButtonFocus {
     Approve,
 }
 
+#[allow(clippy::struct_excessive_bools)] // Focus, detail visibility, and proposal transitions are independent UI facts.
 pub(crate) struct DecisionsView {
     focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,

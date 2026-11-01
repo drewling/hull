@@ -369,7 +369,7 @@ impl DecisionsView {
             );
         }
         if !request.review_links.is_empty() {
-            content = content.child(self.render_review_links(
+            content = content.child(Self::render_review_links(
                 &request.review_links,
                 request.scope.project(),
                 request.id,
@@ -391,7 +391,7 @@ impl DecisionsView {
             .as_ref()
             .filter(|(decision, _)| *decision == request.id)
         {
-            content = content.child(self.render_review_link_preview(preview, theme, cx));
+            content = content.child(Self::render_review_link_preview(preview, theme, cx));
         }
         if let Some(banner) = self.notices.banner() {
             content = content.child(
@@ -408,14 +408,13 @@ impl DecisionsView {
     }
 
     fn render_review_links(
-        &self,
         links: &[hull_core::ReviewLink],
         project: ProjectId,
         decision: DecisionId,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let section = div()
+        div()
             .w_full()
             .flex()
             .flex_col()
@@ -485,8 +484,7 @@ impl DecisionsView {
                         }
                     });
                 div().on_key_down(key_handler).child(row).into_any_element()
-            }));
-        section
+            }))
     }
 
     fn activate_review_link(
@@ -546,7 +544,10 @@ impl DecisionsView {
                     self.review_link_preview = Some((
                         decision,
                         Self::review_link_preview_from_payload(
-                            label, file_name, media_type, content,
+                            &label,
+                            &file_name,
+                            media_type.as_deref(),
+                            content,
                         ),
                     ));
                 }
@@ -585,7 +586,6 @@ impl DecisionsView {
     }
 
     fn render_review_link_preview(
-        &self,
         preview: &ReviewLinkPreview,
         theme: &Theme,
         cx: &mut Context<Self>,
@@ -613,10 +613,10 @@ impl DecisionsView {
         } else {
             file_name.as_str()
         };
-        let metadata = media_type
-            .as_deref()
-            .map(|media_type| format!("{file_name} · {media_type}"))
-            .unwrap_or_else(|| file_name.to_owned());
+        let metadata = media_type.as_deref().map_or_else(
+            || file_name.to_owned(),
+            |media_type| format!("{file_name} · {media_type}"),
+        );
         let mut panel = div()
             .id("review-link-preview")
             .w_full()
@@ -767,15 +767,14 @@ impl DecisionsView {
     }
 
     fn review_link_preview_from_payload(
-        label: String,
-        file_name: String,
-        media_type: Option<String>,
+        label: &str,
+        file_name: &str,
+        media_type: Option<&str>,
         content: Vec<u8>,
     ) -> ReviewLinkPreview {
-        let label = Self::safe_reference_text(&label);
-        let file_name = Self::safe_reference_text(&file_name);
+        let label = Self::safe_reference_text(label);
+        let file_name = Self::safe_reference_text(file_name);
         let media_type = media_type
-            .as_deref()
             .map(Self::safe_reference_text)
             .filter(|value| !value.is_empty());
         if Self::review_link_payload_is_binary(&content, media_type.as_deref()) {
@@ -1564,6 +1563,7 @@ mod review_link_display_tests {
     }
 
     #[gpui::test]
+    #[allow(clippy::too_many_lines)] // Keep the mounted wide-to-narrow activation race in one end-to-end proof.
     fn wide_auto_selected_detail_opens_url_but_late_result_after_resize_does_not(
         test_cx: &mut gpui::TestAppContext,
     ) {
@@ -1734,9 +1734,9 @@ mod review_link_display_tests {
     #[test]
     fn text_preview_keeps_lines_and_shows_directional_controls_as_escapes() {
         let preview = DecisionsView::review_link_preview_from_payload(
-            "Plan".into(),
-            "plan.txt".into(),
-            Some("text/plain".into()),
+            "Plan",
+            "plan.txt",
+            Some("text/plain"),
             "first line\n\u{202e}second\tline".as_bytes().to_vec(),
         );
 
@@ -1754,9 +1754,9 @@ mod review_link_display_tests {
     #[test]
     fn invalid_utf8_preview_stays_uninterpreted_as_binary() {
         let preview = DecisionsView::review_link_preview_from_payload(
-            "Archive".into(),
-            "archive.bin".into(),
-            Some("application/octet-stream".into()),
+            "Archive",
+            "archive.bin",
+            Some("application/octet-stream"),
             vec![0xff, 0x00, 0x80],
         );
 
@@ -1773,9 +1773,9 @@ mod review_link_display_tests {
     #[test]
     fn valid_utf8_binary_control_bytes_stay_uninterpreted() {
         let preview = DecisionsView::review_link_preview_from_payload(
-            "Binary".into(),
-            "payload.dat".into(),
-            Some("text/plain".into()),
+            "Binary",
+            "payload.dat",
+            Some("text/plain"),
             vec![0x00, 0x01, 0x02],
         );
 
@@ -1792,9 +1792,9 @@ mod review_link_display_tests {
     #[test]
     fn declared_binary_media_type_stays_uninterpreted_when_utf8() {
         let preview = DecisionsView::review_link_preview_from_payload(
-            "Document".into(),
-            "document.pdf".into(),
-            Some("application/pdf".into()),
+            "Document",
+            "document.pdf",
+            Some("application/pdf"),
             b"%PDF-1.7".to_vec(),
         );
 
