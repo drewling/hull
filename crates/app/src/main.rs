@@ -48,6 +48,9 @@ use theme::TITLEBAR_LIGHT_POSITION;
 actions!(hull_app, [ShowAbout, Quit]);
 
 fn main() {
+    if let Err(error) = unsafe { hull_runtime::startup_env::load_startup_dotenv() } {
+        eprintln!("hull: {error}");
+    }
     hull_runtime::diagnostics::init();
     let launch = match AppLaunch::parse(std::env::args_os().skip(1)) {
         Ok(launch) => launch,
