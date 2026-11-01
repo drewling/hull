@@ -73,6 +73,8 @@ Register app command shortcuts in `crates/app/src/keymap.rs`; use its named acti
 
 Screenshots are window-only (scripts/ui-capture or screencapture -l <window id>), never full screen, so nothing outside Hull is captured.
 
+- Evidence proves only what it shows: isolated offscreen frames cover the captured state, and behavior tests cover the actions they exercise. Use a native run only for interactions those proofs leave unproven. Do not repeat custody or hash checks.
+
 UI quality, kept light (no extra gates, tests or lints):
 
 - Before introducing a new interaction pattern, the designer names the standard macOS, VS Code, Slack or Linear convention it follows; the reviewer rejects nonstandard alternatives.
